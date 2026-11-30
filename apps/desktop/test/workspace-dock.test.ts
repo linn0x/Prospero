@@ -15,6 +15,9 @@ describe("workspace dock preferences", () => {
   it("closes and reopens tools while preserving neighboring selection", () => {
     const opened = openDockTool(defaultDockState(), "terminal");
     expect(opened.tabs).toEqual(["files", "search", "diff", "terminal"]);
+    const withBrowser = openDockTool(opened, "browser");
+    expect(withBrowser.tabs).toEqual(["files", "search", "diff", "terminal", "browser"]);
+    expect(withBrowser.active).toBe("browser");
     expect(openDockTool(opened, "terminal").tabs).toHaveLength(4);
     const closed = closeDockTool(opened, "terminal");
     expect(closed.active).toBe("diff");

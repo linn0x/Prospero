@@ -1,4 +1,4 @@
-export const DOCK_TOOLS = ["files", "search", "diff", "task", "execution", "terminal", "trajectory"] as const;
+export const DOCK_TOOLS = ["files", "search", "diff", "browser", "task", "execution", "terminal", "trajectory"] as const;
 export type DockTool = typeof DOCK_TOOLS[number];
 export type DockState = { tabs: DockTool[]; active: DockTool | undefined; visible: boolean; tabOrder?: string[] };
 export type DockPreferences = { version: 1; width: number; autoWidth?: boolean; sessions: Array<{ id: string; state: DockState }> };

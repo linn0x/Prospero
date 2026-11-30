@@ -3659,6 +3659,15 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
       localStorage.setItem(SHELL_MODE_STORAGE_KEY, shellMode);
     } catch {}
   }, [shellMode]);
+  useEffect(() => {
+    return window.prospero.browser.subscribeReveal((payload) => {
+      if (payload?.urgent) {
+        setShellMode("workspace");
+        setView("workspaces");
+        setActiveRemoteId(undefined);
+      }
+    });
+  }, []);
   const [selectedBotId, setSelectedBotId] = useState<string>("master");
   const [selectedThreadsByBot, setSelectedThreadsByBot] = useState<Record<string, string>>({});
   const [botEditorState, setBotEditorState] = useState<{ open: boolean; bot?: PublicBot | undefined }>({ open: false });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, FilePlus2, FolderOpen, FolderPlus, PanelRight, RefreshCw } from "lucide-react";
+import { ArrowLeft, FilePlus2, FileSearch, FolderOpen, FolderPlus, PanelRight, RefreshCw } from "lucide-react";
 import type { ProjectTool } from "../../../shared/project-tools";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
@@ -13,6 +13,7 @@ import { reportError } from "../state";
 import { FileExplorer, type ExplorerAction } from "./FileExplorer";
 import { FilePreview } from "./FilePreview";
 import { ProjectFileTabs } from "./ProjectFileTabs";
+import { QuickOpenDialog } from "./QuickOpenDialog";
 import type { DocumentTabs } from "../components/TabStrip";
 import { GitPanel } from "./GitPanel";
 import { SearchPanel } from "./SearchPanel";
@@ -36,7 +37,16 @@ export function ProjectToolsPane({ root, mode, active, tabsHost, onActivate, onD
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const [confirmation, setConfirmation] = useState<ConfirmIntent>();
+  const [quickOpen, setQuickOpen] = useState(false);
   const pending = useRef(false);
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ root?: string }>).detail;
+      if (!detail?.root || detail.root === root) setQuickOpen(true);
+    };
+    window.addEventListener("prospero:quick-open", handler);
+    return () => window.removeEventListener("prospero:quick-open", handler);
+  }, [root]);
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
   const refresh = useCallback(() => { setRevision(value => value + 1); }, []);
   const onDirty = useCallback((id: string, changed: boolean) => setDirty(current => { const next = new Set(current); changed ? next.add(id) : next.delete(id); return next.size === current.size && next.has(id) === current.has(id) ? current : next; }), []);
@@ -106,7 +116,7 @@ export function ProjectToolsPane({ root, mode, active, tabsHost, onActivate, onD
     {error && <Alert variant="destructive" className="m-3 w-auto"><AlertDescription>{error}</AlertDescription><Button size="xs" variant="ghost" onClick={() => setError(undefined)}>{t("关闭", "Dismiss")}</Button></Alert>}
     <div className={cn("project-tools-body", previewOpen && tabs.length > 0 && "has-preview", !explorerVisible && "is-explorer-hidden")}>
       <aside className="project-tools-panel" aria-label={title}>
-        <div className="project-panel-heading"><strong title={root}><FolderOpen />{fileName(root)}</strong><div>{tabs.length > 0 && <Button className="project-open-files" variant="ghost" size="xs" onClick={() => setPreviewOpen(true)}>{t(`打开的文件 (${tabs.length})`, `Open files (${tabs.length})`)}</Button>}{mode === "files" && <><Button variant="ghost" size="icon-xs" aria-label={t("新建文件", "New file")} title={t("新建文件", "New file")} onClick={() => startAction({ kind: "create-file", path: "" })}><FilePlus2 /></Button><Button variant="ghost" size="icon-xs" aria-label={t("新建文件夹", "New folder")} title={t("新建文件夹", "New folder")} onClick={() => startAction({ kind: "create-directory", path: "" })}><FolderPlus /></Button></>}<Button variant="ghost" size="icon-xs" aria-label={t("刷新项目", "Refresh project")} title={t("刷新项目", "Refresh project")} onClick={refresh}><RefreshCw /></Button></div></div>
+        <div className="project-panel-heading"><strong title={root}><FolderOpen />{fileName(root)}</strong><div>{tabs.length > 0 && <Button className="project-open-files" variant="ghost" size="xs" onClick={() => setPreviewOpen(true)}>{t(`打开的文件 (${tabs.length})`, `Open files (${tabs.length})`)}</Button>}<Button variant="ghost" size="icon-xs" aria-label={t("快速打开文件 (⌘P)", "Quick Open (⌘P)")} title={t("快速打开文件 (⌘P)", "Quick Open (⌘P)")} onClick={() => setQuickOpen(true)}><FileSearch /></Button>{mode === "files" && <><Button variant="ghost" size="icon-xs" aria-label={t("新建文件", "New file")} title={t("新建文件", "New file")} onClick={() => startAction({ kind: "create-file", path: "" })}><FilePlus2 /></Button><Button variant="ghost" size="icon-xs" aria-label={t("新建文件夹", "New folder")} title={t("新建文件夹", "New folder")} onClick={() => startAction({ kind: "create-directory", path: "" })}><FolderPlus /></Button></>}<Button variant="ghost" size="icon-xs" aria-label={t("刷新项目", "Refresh project")} title={t("刷新项目", "Refresh project")} onClick={refresh}><RefreshCw /></Button></div></div>
         <div className="project-tool-tabpanel" hidden={mode !== "files"}><FileExplorer key={root} root={root} revision={revision} selected={current?.path} onOpen={path => open(path)} onAction={startAction} onError={setError} /></div>
         <div className="project-tool-tabpanel" hidden={mode !== "search"}><SearchPanel key={root} root={root} revision={revision} active={active && mode === "search" && !previewOpen} onOpen={(path, line) => open(path, "file", false, line)} /></div>
         <div className="project-tool-tabpanel" hidden={mode !== "git"}><GitPanel key={root} root={root} revision={revision} active={active && mode === "git"} onOpen={(path, staged) => open(path, "diff", staged)} onRefresh={refresh} /></div>
@@ -118,5 +128,6 @@ export function ProjectToolsPane({ root, mode, active, tabsHost, onActivate, onD
     </div>
     <Dialog open={Boolean(action)} onOpenChange={value => { if (!value && !busy) setAction(undefined); }}><DialogContent><form onSubmit={event => { event.preventDefault(); void mutate(); }}><DialogHeader><DialogTitle>{action?.kind === "trash" ? t("移入回收站", "Move to trash") : action?.kind === "rename" ? t("重命名", "Rename") : action?.kind === "create-directory" ? t("新建文件夹", "New folder") : t("新建文件", "New file")}</DialogTitle><DialogDescription>{action?.kind === "trash" ? t(`将“${action.path}”及其内容移入系统回收站。`, `Move “${action.path}” and its contents to the system trash.`) : action?.path || fileName(root)}</DialogDescription></DialogHeader>{action?.kind !== "trash" && <FieldGroup className="my-4"><Field><FieldLabel htmlFor={`${prefix}-file-name`}>{t("名称", "Name")}</FieldLabel><Input autoFocus id={`${prefix}-file-name`} data-slot="project-file-name" value={name} maxLength={255} disabled={busy} onChange={event => setName(event.target.value)} /></Field></FieldGroup>}{actionError && <p className="project-tree-message" role="alert">{actionError}</p>}<DialogFooter className="mt-4"><Button variant="outline" type="button" disabled={busy} onClick={() => setAction(undefined)}>{t("取消", "Cancel")}</Button><Button variant={action?.kind === "trash" ? "destructive" : "default"} type="submit" disabled={busy || action?.kind !== "trash" && !name.trim()}>{busy ? t("处理中…", "Working…") : t("确认", "Confirm")}</Button></DialogFooter></form></DialogContent></Dialog>
     <Dialog open={Boolean(confirmation)} onOpenChange={value => { if (!value) setConfirmation(undefined); }}><DialogContent><DialogHeader><DialogTitle>{t("有尚未保存的修改", "Unsaved changes")}</DialogTitle><DialogDescription>{t("继续会丢弃相关文件的未保存修改。你也可以取消，先保存文件。", "Continuing discards unsaved edits to the affected files. Cancel to save them first.")}</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setConfirmation(undefined)}>{t("取消", "Cancel")}</Button><Button variant="destructive" onClick={() => { const intent = confirmation; setConfirmation(undefined); if (!intent) return; if (intent.kind === "close") performClose(intent.id); else performStartAction(intent.action); }}>{t("丢弃并继续", "Discard and continue")}</Button></DialogFooter></DialogContent></Dialog>
+    <QuickOpenDialog root={root} open={quickOpen} onOpenChange={setQuickOpen} onSelect={path => { open(path); onActivate?.(); }} />
   </div>;
 }

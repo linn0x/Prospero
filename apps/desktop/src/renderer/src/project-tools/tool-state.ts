@@ -26,3 +26,61 @@ export function codeLanguage(path: string): string {
   const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
   return ({ ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript", py: "python", rs: "rust", sh: "bash", ps1: "powershell", md: "markdown", yml: "yaml", h: "c", cs: "csharp", svg: "xml", html: "xml", vue: "xml" } as Record<string, string>)[extension] ?? extension;
 }
+
+export function monacoLanguage(filePath: string): string {
+  const base = filePath.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
+  if (base === "dockerfile") return "dockerfile";
+  if (base === "makefile") return "makefile";
+  const ext = base.includes(".") ? base.split(".").at(-1) ?? "" : "";
+  const map: Record<string, string> = {
+    ts: "typescript",
+    mts: "typescript",
+    cts: "typescript",
+    tsx: "typescript",
+    js: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    jsx: "javascript",
+    json: "json",
+    jsonc: "json",
+    css: "css",
+    scss: "scss",
+    less: "less",
+    html: "html",
+    htm: "html",
+    svg: "xml",
+    xml: "xml",
+    md: "markdown",
+    mdx: "markdown",
+    markdown: "markdown",
+    rs: "rust",
+    py: "python",
+    sh: "shell",
+    bash: "shell",
+    zsh: "shell",
+    ps1: "powershell",
+    yml: "yaml",
+    yaml: "yaml",
+    toml: "ini",
+    ini: "ini",
+    sql: "sql",
+    go: "go",
+    java: "java",
+    kt: "kotlin",
+    swift: "swift",
+    c: "c",
+    h: "c",
+    cc: "cpp",
+    cpp: "cpp",
+    cxx: "cpp",
+    hpp: "cpp",
+    cs: "csharp",
+    rb: "ruby",
+    php: "php",
+    vue: "html",
+    svelte: "html",
+    graphql: "graphql",
+    gql: "graphql",
+  };
+  return map[ext] ?? "plaintext";
+}

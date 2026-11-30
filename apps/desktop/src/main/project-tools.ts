@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, open, readdir, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 import { listDir, readForEdit, resolveWithin, MAX_EDIT_BYTES } from "./fs-ops";
-import { git, status } from "./git-ops";
-import type { FileMutation, FilePreview, GitHistoryEntry, GitMutation, ProjectFile, ProjectGitStatus, SearchResult } from "../shared/project-tools";
+import { git, gitBuffer, status } from "./git-ops";
+import type { FileMutation, FilePreview, GitHistoryEntry, GitMutation, ProjectDiffContents, ProjectFile, ProjectGitStatus, SearchResult } from "../shared/project-tools";
 
 export type RustProjectBackend = {
   sessionIdForRoot(root: string): string | undefined;
@@ -52,6 +52,52 @@ export class ProjectTools {
     const root = await this.root(raw), file = relative(rel, true), sid = this.rustSession(root);
     if (sid) return (await this.rust!.listProjectFiles(sid, file)).filter(entry => entry.name.toLowerCase() !== ".git");
     return (await listDir(root, file)).filter(entry => entry.name.toLowerCase() !== ".git");
+  }
+  async listAllFiles(raw: unknown, rawQuery?: unknown): Promise<string[]> {
+    const root = await this.root(raw);
+    const query = rawQuery === undefined ? "" : string(rawQuery, 256).trim().toLowerCase();
+    const collected: string[] = [];
+    const seen = new Set<string>();
+    let gitFiles: string[] | undefined;
+    try {
+      gitFiles = (await git(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]))
+        .split("\0")
+        .filter(Boolean);
+    } catch {
+      /* Git unavailable or not a repository. */
+    }
+    const pushPath = (file: string): boolean => {
+      const normalized = file.replaceAll("\\", "/");
+      if (!normalized || normalized.split("/").some(part => part === ".git" || part === "..")) return true;
+      if (!gitFiles && normalized.split("/").some(part => ignored.has(part))) return true;
+      if (seen.has(normalized)) return true;
+      if (query) {
+        const lower = normalized.toLowerCase();
+        if (!lower.includes(query)) return true;
+      }
+      seen.add(normalized);
+      collected.push(normalized);
+      return collected.length < 5000;
+    };
+    if (gitFiles) {
+      for (const file of gitFiles) {
+        if (!pushPath(file)) break;
+      }
+    } else {
+      let visited = 0;
+      const walk = async (dir: string, depth: number): Promise<void> => {
+        if (depth > 30 || visited++ > 20_000 || collected.length >= 5000) return;
+        for (const entry of await readdir(path.join(root, dir), { withFileTypes: true }).catch(() => [])) {
+          if (ignored.has(entry.name) || entry.isSymbolicLink()) continue;
+          const file = dir ? `${dir}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) await walk(file, depth + 1);
+          else if (entry.isFile() && !pushPath(file)) return;
+        }
+      };
+      await walk("", 0);
+    }
+    collected.sort((a, b) => a.localeCompare(b));
+    return collected;
   }
   async read(raw: unknown, rel: unknown): Promise<FilePreview> {
     const root = await this.root(raw), file = relative(rel), sid = this.rustSession(root);
@@ -202,6 +248,51 @@ export class ProjectTools {
       return `${data.truncated ? "Preview truncated to 1 MB\n" : ""}@@ -0,0 +1 @@\n${data.content.toString("utf8").split("\n").map(line => `+${line}`).join("\n")}`;
     }
     return git(root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", ...(staged ? ["--cached"] : []), "--", file, ...(entry.originalPath ? [entry.originalPath] : [])]);
+  }
+  private async readGitObject(root: string, spec: string): Promise<{ text: string; binary: boolean; truncated: boolean; exists: boolean }> {
+    try {
+      const buf = await gitBuffer(root, ["show", spec]);
+      const binary = buf.includes(0);
+      const truncated = buf.byteLength > MAX_EDIT_BYTES;
+      const text = binary ? "" : (truncated ? buf.subarray(0, MAX_EDIT_BYTES) : buf).toString("utf8");
+      return { text, binary, truncated, exists: true };
+    } catch {
+      return { text: "", binary: false, truncated: false, exists: false };
+    }
+  }
+  async diffContents(raw: unknown, input: unknown, staged: unknown): Promise<ProjectDiffContents> {
+    const { root } = await this.gitRoot(raw), file = relative(input);
+    if (typeof staged !== "boolean") throw new Error("Invalid diff mode");
+    const current = await status(root);
+    const entry = current.files.find(item => item.path === file);
+    const originalPath = entry?.originalPath ? relative(entry.originalPath) : file;
+    let originalObj: { text: string; binary: boolean; truncated: boolean; exists: boolean };
+    let modifiedObj: { text: string; binary: boolean; truncated: boolean; exists: boolean };
+    if (staged) {
+      originalObj = await this.readGitObject(root, `HEAD:${originalPath}`);
+      modifiedObj = await this.readGitObject(root, `:${file}`);
+    } else {
+      const indexObj = await this.readGitObject(root, `:${file}`);
+      originalObj = indexObj.exists ? indexObj : await this.readGitObject(root, `HEAD:${originalPath}`);
+      try {
+        const worktree = await readForEdit(root, file);
+        modifiedObj = {
+          text: worktree.binary ? "" : worktree.content.toString("utf8"),
+          binary: worktree.binary,
+          truncated: worktree.truncated,
+          exists: true,
+        };
+      } catch {
+        modifiedObj = { text: "", binary: false, truncated: false, exists: false };
+      }
+    }
+    return {
+      path: file,
+      original: originalObj.text,
+      modified: modifiedObj.text,
+      binary: originalObj.binary || modifiedObj.binary,
+      truncated: originalObj.truncated || modifiedObj.truncated,
+    };
   }
   async mutateGit(raw: unknown, input: GitMutation): Promise<void> {
     const { root, sid } = await this.gitRoot(raw);

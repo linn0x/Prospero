@@ -32,6 +32,8 @@ import { NativeGhosttyManager } from "./native-ghostty";
 import { RemoteWorkspaces, RemoteWorkspaceStore } from "./remote-workspaces";
 import { remoteDirectoryRequest } from "../shared/remote-workspaces";
 import { ProjectTools } from "./project-tools";
+import { BrowserManager } from "./browser-manager";
+import { BrowserBridge } from "./browser-bridge";
 import { defaultBackend, readBackendSelection, readRuntimeSwitch, runtimeBinaryAvailable, runtimeSwitchPath, saveBackendPreference } from "./runtime-switch";
 
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,160}$/;
@@ -143,6 +145,15 @@ const terminalStreamBridge = new TerminalStreamBridge((sessionId) => {
   if (!(runtime instanceof RustRuntime)) throw new Error("Terminal streaming is unavailable for this backend");
   return runtime.createTerminalStreamSocket(sessionId);
 });
+const browserManager = new BrowserManager(() => mainWindow, (channel, payload) => {
+  sendToMainWindow(channel, payload);
+});
+const browserBridge = new BrowserBridge(
+  browserManager,
+  !SMOKE_TEST && !SELF_CHECK
+    ? (RUST_BACKEND ? resolve(rustHome, "daemon", "browser-bridge.json") : resolve(legacyHome, "browser-bridge.json"))
+    : undefined,
+);
 function shellEscapeClipboardPath(filePath: string): string {
   if (!filePath) return "";
   return /[^\w./:@~-]/.test(filePath) ? `'${filePath.replace(/'/g, "'\\''")}'` : filePath;
@@ -490,10 +501,11 @@ function createWindow(): BrowserWindow {
     if (isMainFrame) {
       terminalStreamBridge.closeAllForId(contentsId);
       nativeGhosttyManager.closeAllForContents(contentsId);
+      browserManager.setBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
     }
   });
-  contents.on("render-process-gone", () => { sessionPageRequests.cancelAll(); terminalStreamBridge.closeAllForId(contentsId); nativeGhosttyManager.closeAllForContents(contentsId); });
-  contents.once("destroyed", () => { sessionPageRequests.cancelAll(); terminalStreamBridge.closeAllForId(contentsId); nativeGhosttyManager.closeAllForContents(contentsId); });
+  contents.on("render-process-gone", () => { sessionPageRequests.cancelAll(); terminalStreamBridge.closeAllForId(contentsId); nativeGhosttyManager.closeAllForContents(contentsId); browserManager.setBounds({ x: 0, y: 0, width: 0, height: 0, visible: false }); });
+  contents.once("destroyed", () => { sessionPageRequests.cancelAll(); terminalStreamBridge.closeAllForId(contentsId); nativeGhosttyManager.closeAllForContents(contentsId); browserManager.setBounds({ x: 0, y: 0, width: 0, height: 0, visible: false }); });
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.once("ready-to-show", () => { if (!START_HIDDEN) window.show(); });
@@ -964,12 +976,14 @@ function installIpc(): void {
   }, absolutePath => shell.trashItem(absolutePath), runtime instanceof RustRuntime ? runtime : undefined);
   const projectHandlers = {
     "project-tools:list": projectTools.list.bind(projectTools),
+    "project-tools:all-files": projectTools.listAllFiles.bind(projectTools),
     "project-tools:read": projectTools.read.bind(projectTools),
     "project-tools:file": projectTools.mutateFile.bind(projectTools),
     "project-tools:search": projectTools.search.bind(projectTools),
     "project-tools:cancel-search": projectTools.cancelSearch.bind(projectTools),
     "project-tools:status": projectTools.gitStatus.bind(projectTools),
     "project-tools:diff": projectTools.diff.bind(projectTools),
+    "project-tools:diff-contents": projectTools.diffContents.bind(projectTools),
     "project-tools:history": projectTools.history.bind(projectTools),
     "project-tools:git": projectTools.mutateGit.bind(projectTools),
   };
@@ -977,6 +991,34 @@ function installIpc(): void {
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error("无效的窗口 / Invalid window");
       return (handler as (...args: unknown[]) => unknown)(...args);
+    });
+  }
+  const browserHandlers: Record<string, (...args: any[]) => unknown> = {
+    "browser:state": () => browserManager.getState(),
+    "browser:bounds": (bounds) => browserManager.setBounds(bounds),
+    "browser:new-tab": (url) => browserManager.newTab(typeof url === "string" ? url : undefined),
+    "browser:select-tab": (tabId) => browserManager.selectTab(requireId(tabId, "标签页")),
+    "browser:close-tab": (tabId) => browserManager.closeTab(requireId(tabId, "标签页")),
+    "browser:navigate": (url, tabId) => browserManager.navigate(requireSelection(url, "URL", 8192), typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:back": (tabId) => browserManager.back(typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:forward": (tabId) => browserManager.forward(typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:reload": (tabId) => browserManager.reload(typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:stop": (tabId) => browserManager.stop(typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:dev-mode": (enabled) => browserManager.setDevMode(Boolean(enabled)),
+    "browser:devtools": (tabId) => browserManager.toggleDevTools(typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:console": (tabId) => browserManager.getConsole(typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:network": (tabId) => browserManager.getNetwork(typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:clear-telemetry": (tabId) => browserManager.clearTelemetry(typeof tabId === "string" ? requireId(tabId, "标签页") : undefined),
+    "browser:resolve-approval": (id, decision) => {
+      if (decision !== "allow_once" && decision !== "allow_host" && decision !== "deny") throw new Error("授权决定无效");
+      return browserManager.resolveApproval(requireId(id, "授权请求"), decision);
+    },
+    "browser:resolve-handoff": (id, note) => browserManager.resolveHumanTakeover(requireId(id, "人工接管"), typeof note === "string" ? note : undefined),
+  };
+  for (const [channel, handler] of Object.entries(browserHandlers)) {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error("无效的窗口 / Invalid window");
+      return handler(...args);
     });
   }
   ipcMain.handle("window:menu", (event, raw: unknown) => {
@@ -1764,6 +1806,8 @@ function teardownDesktopSubsystems(): void {
   remoteShellManager.close();
   nativeGhosttyManager.closeAll();
   terminalStreamBridge.closeAll();
+  browserManager.destroy();
+  void browserBridge.stop();
 }
 
 app.on("before-quit", () => { if (quitState !== "tearing_down") quitState = "confirming_unload"; });
@@ -1815,6 +1859,12 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId("ai.prospero.desktop");
   installApplicationMenu();
   installIpc();
+  if (!SMOKE_TEST) {
+    await browserBridge.start().catch((error: unknown) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      try { store.appendLog(`[browser-bridge] failed to start: ${detail}\n`); } catch {}
+    });
+  }
   applyTheme(store.settingsSnapshot());
   mainWindow = createWindow();
   nativeTheme.on("updated", () => applyTheme(store.settingsSnapshot()));

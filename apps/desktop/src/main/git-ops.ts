@@ -56,30 +56,54 @@ async function gitTolerant(cwd: string, args: string[]): Promise<string> {
   }
 }
 
+function sanitizedGitEnv(): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  // 不继承用户的 GIT_* 环境,避免会话间串味;LANG 固定以便解析
+  return { ...env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1", GIT_TERMINAL_PROMPT: "0" };
+}
+
+function mapGitError(e: unknown): FsError & { stdout?: string } {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/not a git repository/i.test(msg)) {
+    return new FsError("not a git repository", "not_found");
+  }
+  // 把 stdout 挂到错误上,gitTolerant 需要它
+  const err = new FsError(msg.split("\n").slice(0, 3).join("\n"), "io") as FsError & {
+    stdout?: string;
+  };
+  const raw = e as { stdout?: string };
+  if (typeof raw.stdout === "string") err.stdout = raw.stdout;
+  return err;
+}
+
 export async function git(cwd: string, args: string[]): Promise<string> {
   try {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
     const { stdout } = await run("git", args, {
       cwd,
       maxBuffer: MAX_OUTPUT,
       timeout: 30_000,
       windowsHide: true,
-      // 不继承用户的 GIT_* 环境,避免会话间串味;LANG 固定以便解析
-      env: { ...env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1", GIT_TERMINAL_PROMPT: "0" },
+      env: sanitizedGitEnv(),
     });
     return stdout;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (/not a git repository/i.test(msg)) {
-      throw new FsError("not a git repository", "not_found");
-    }
-    // 把 stdout 挂到错误上,gitTolerant 需要它
-    const err = new FsError(msg.split("\n").slice(0, 3).join("\n"), "io") as FsError & {
-      stdout?: string;
-    };
-    const raw = e as { stdout?: string };
-    if (typeof raw.stdout === "string") err.stdout = raw.stdout;
-    throw err;
+    throw mapGitError(e);
+  }
+}
+
+export async function gitBuffer(cwd: string, args: string[]): Promise<Buffer> {
+  try {
+    const { stdout } = await run("git", args, {
+      cwd,
+      encoding: "buffer",
+      maxBuffer: MAX_OUTPUT,
+      timeout: 30_000,
+      windowsHide: true,
+      env: sanitizedGitEnv(),
+    });
+    return stdout;
+  } catch (e) {
+    throw mapGitError(e);
   }
 }
 

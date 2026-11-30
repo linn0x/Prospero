@@ -412,6 +412,7 @@ export type AgentModelSourceSwitchResult = {
 };
 
 export type DesktopApi = import("./project-tools").ProjectToolsApi & {
+  browser: import("./browser").BuiltInBrowserApi;
   nativeTerminal: {
     available(): Promise<{ available: boolean; reason?: string }>;
     open(sessionId: string, fontSize: number, fontFamily: string): Promise<{ id: number }>;

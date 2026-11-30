@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { FolderOpen, ListChecks } from "lucide-react";
 import type { DesktopSnapshot, JsonObject, SessionInfo, UsageReport } from "../../../shared/types";
 import { Badge } from "../components/ui/badge";
@@ -12,7 +12,9 @@ import { StatusMark } from "./session-presentation";
 import { ProjectToolsSlot } from "../project-tools/ProjectToolsHost";
 import type { DocumentTabs } from "../components/TabStrip";
 
-export function ContextDock({ session, root, snapshot, state, active = true, onChange, onTrajectoryHost }: { session: SessionInfo | undefined; root: string; snapshot: DesktopSnapshot; state: DockState; active?: boolean; onChange: (value: DockState) => void; onTrajectoryHost?: (host: HTMLDivElement | null) => void }) {
+const BuiltInBrowserPane = lazy(() => import("../browser/BuiltInBrowserPane").then(module => ({ default: module.BuiltInBrowserPane })));
+
+export function ContextDock({ session, root, snapshot, state, active = true, onChange, onToggleWide, wide = false, onTrajectoryHost }: { session: SessionInfo | undefined; root: string; snapshot: DesktopSnapshot; state: DockState; active?: boolean; onChange: (value: DockState) => void; onToggleWide?: (() => void) | undefined; wide?: boolean; onTrajectoryHost?: (host: HTMLDivElement | null) => void }) {
   const { t, status } = useLocale();
   const [usage, setUsage] = useState<UsageReport>();
   const [error, setError] = useState<string>();
@@ -21,11 +23,13 @@ export function ContextDock({ session, root, snapshot, state, active = true, onC
   const [tabsHost, setTabsHost] = useState<HTMLDivElement | null>(null);
   const [documents, setDocuments] = useState<DocumentTabs>();
   const [terminalVisited, setTerminalVisited] = useState(false);
+  const [browserVisited, setBrowserVisited] = useState(false);
   const projectTool = state.active === "files" || state.active === "search" || state.active === "diff";
   const [projectMode, setProjectMode] = useState<"files" | "search" | "git">("files");
   const mode = projectTool ? state.active === "diff" ? "git" : state.active as "files" | "search" : projectMode;
   useEffect(() => { if (projectTool) setProjectMode(mode); }, [projectTool, mode]);
   useEffect(() => { if (state.active === "terminal") setTerminalVisited(true); }, [state.active]);
+  useEffect(() => { if (state.active === "browser") setBrowserVisited(true); }, [state.active]);
   const activateFile = useCallback(() => onChange(openDockTool(state, mode === "git" ? "diff" : mode)), [state, mode, onChange]);
   const dispatch = snapshot.orchestration.dispatches.find((item) => text(item["sessionId"]) === session?.id);
   const preview = snapshot.orchestration.tasks.find((item) => text(item["id"]) === text(dispatch?.["taskId"]));
@@ -60,12 +64,13 @@ export function ContextDock({ session, root, snapshot, state, active = true, onC
     } catch (reason) { setError(reportError(reason)); } finally { setLoading(false); }
   };
   return <div className="context-dock" data-liquid-glass-scope="plain">
-    <ContextTabs state={state} onChange={onChange} onHide={() => onChange({ ...state, visible: false })} onDocumentTabsHost={setTabsHost} documents={documents} trajectory={Boolean(session && supportsTrajectory(session))} />
+    <ContextTabs state={state} onChange={onChange} onHide={() => onChange({ ...state, visible: false })} onToggleWide={onToggleWide} wide={wide} onDocumentTabsHost={setTabsHost} documents={documents} trajectory={Boolean(session && supportsTrajectory(session))} />
     <div className="context-dock-panel" hidden={!projectTool} role="tabpanel" id={`dock-panel-${projectTool ? state.active : "files"}`} aria-labelledby={`dock-tab-${projectTool ? state.active : "files"}`}>
       {root ? <ProjectToolsSlot root={root} mode={mode} active={active && projectTool} enabled={active} tabsHost={tabsHost} onActivate={activateFile} onDocumentTabs={setDocuments} /> : <div className="dock-empty"><FolderOpen /><p>{t("添加工作区后即可浏览文件。", "Add a workspace to browse its files.")}</p></div>}
     </div>
     {session && (terminalVisited || state.active === "terminal") && <div className="context-dock-panel" hidden={state.active !== "terminal"} role="tabpanel" id="dock-panel-terminal" aria-labelledby="dock-tab-terminal"><DockTerminal session={session} root={root} snapshot={snapshot} active={active && state.active === "terminal"} /></div>}
-    {state.active && !projectTool && state.active !== "terminal" ? <div className="context-dock-panel" role="tabpanel" id={`dock-panel-${state.active}`} aria-labelledby={`dock-tab-${state.active}`} tabIndex={0}>
+    {(browserVisited || state.active === "browser") && <div className="context-dock-panel" hidden={state.active !== "browser"} role="tabpanel" id="dock-panel-browser" aria-labelledby="dock-tab-browser"><Suspense fallback={<div className="dock-empty" role="status">{t("正在加载内置浏览器…", "Loading browser…")}</div>}><BuiltInBrowserPane active={active && state.active === "browser"} /></Suspense></div>}
+    {state.active && !projectTool && state.active !== "terminal" && state.active !== "browser" ? <div className="context-dock-panel" role="tabpanel" id={`dock-panel-${state.active}`} aria-labelledby={`dock-tab-${state.active}`} tabIndex={0}>
       {state.active === "trajectory" && Boolean(session && supportsTrajectory(session)) ? <div className="context-trajectory-host" ref={onTrajectoryHost} /> : <div className="context-dock-content">
         {error && <div className="workspace-action-error" role="alert"><span>{error}</span><Button size="xs" variant="ghost" disabled={loading} onClick={() => state.active === "diff" ? void reveal() : setRevision((value) => value + 1)}>{t("重试", "Retry")}</Button></div>}
         {state.active === "task" && (task && session ? <>

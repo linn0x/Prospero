@@ -60,6 +60,9 @@ export default defineConfig({
             ) {
               return "ui-primitives";
             }
+            if (normalized.includes("/node_modules/monaco-editor/")) {
+              return "monaco-editor";
+            }
             return undefined;
           },
         },

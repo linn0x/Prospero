@@ -13,7 +13,7 @@ import { fileName } from "../project-tools/tool-state";
 import type { ProjectTool } from "../../../shared/project-tools";
 import { projectForSession, sortProjectsByRecentActivity, sortSidebarSessions, workspaceChromeVisible } from "../workspace-sidebar-state";
 import { ContextDock } from "./ContextDock";
-import { clampDockWidth, DOCK_DEFAULT_WIDTH, DOCK_MIN_WIDTH, workspaceDockLayout, openDockTool, sessionDockState, supportsTrajectory, readDockPreferences, updateDockPreferences, writeDockPreferences, type DockState } from "./dock-state";
+import { clampDockWidth, DOCK_DEFAULT_WIDTH, DOCK_MIN_WIDTH, workspaceDockLayout, openDockTool, sessionDockState, supportsTrajectory, readDockPreferences, updateDockPreferences, writeDockPreferences, type DockState, type DockTool } from "./dock-state";
 import { DockSlot } from "./DockSlot";
 import {
   clampSplitRatio,
@@ -323,7 +323,7 @@ function WorkspaceSession({ session, snapshot, focus, onOpenRun, onOpenSession, 
     setDock(next);
     writeDockPreferences(updateDockPreferences(readDockPreferences(), dockId, next));
   }, [dockId]);
-  const openTool = (mode: ProjectTool): void => {
+  const openTool = (mode: ProjectTool | DockTool): void => {
     setDock(current => {
       const next = openDockTool(current, mode === "git" ? "diff" : mode);
       writeDockPreferences(updateDockPreferences(readDockPreferences(), dockId, next));
@@ -339,16 +339,36 @@ function WorkspaceSession({ session, snapshot, focus, onOpenRun, onOpenSession, 
       if (!session) setSelectedRoot(detail.root);
       openTool(detail.mode);
     };
-    const search = (event: KeyboardEvent): void => {
+    const keydown = (event: KeyboardEvent): void => {
       if (!active || !focused || event.defaultPrevented || event.isComposing || event.altKey) return;
-      if ((window.prospero.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && event.shiftKey && event.key.toLowerCase() === "f") {
-        event.preventDefault(); openTool("search");
+      const primaryMod = window.prospero.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!primaryMod) return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === "f") {
+        event.preventDefault();
+        openTool("search");
+      } else if (event.shiftKey && key === "b") {
+        event.preventDefault();
+        openTool("browser");
+      } else if (!event.shiftKey && key === "p" && root) {
+        event.preventDefault();
+        openTool("files");
+        window.dispatchEvent(new CustomEvent("prospero:quick-open", { detail: { root } }));
       }
     };
+    const unsubscribeReveal = window.prospero.browser.subscribeReveal((payload) => {
+      if (!focused) return;
+      if (!active && !payload?.urgent) return;
+      openTool("browser");
+    });
     window.addEventListener("prospero:project-tools", open);
-    window.addEventListener("keydown", search);
-    return () => { window.removeEventListener("prospero:project-tools", open); window.removeEventListener("keydown", search); };
-  }, [active, focused, dockId, focus, onToggleFocus]);
+    window.addEventListener("keydown", keydown);
+    return () => {
+      unsubscribeReveal();
+      window.removeEventListener("prospero:project-tools", open);
+      window.removeEventListener("keydown", keydown);
+    };
+  }, [active, focused, dockId, focus, onToggleFocus, root]);
   const applyDockDragWidth = (next: number): void => {
     resizerRef.current?.setAttribute("aria-valuenow", String(Math.round(next)));
     gridRef.current?.style.setProperty("--context-dock-width", `${next}px`);
@@ -360,6 +380,11 @@ function WorkspaceSession({ session, snapshot, focus, onOpenRun, onOpenSession, 
     setAutoWidth(false);
     writeDockPreferences({ ...readDockPreferences(), width: value, autoWidth: false });
   };
+  const wideTargetWidth = Math.min(maxWidth, Math.max(DOCK_DEFAULT_WIDTH + 160, Math.round(available * 0.65)));
+  const isWide = effectiveWidth >= wideTargetWidth - 24 && wideTargetWidth > DOCK_DEFAULT_WIDTH + 40;
+  const toggleWide = useCallback((): void => {
+    saveWidth(isWide ? DOCK_DEFAULT_WIDTH : wideTargetWidth);
+  }, [isWide, wideTargetWidth]);
   const endDrag = (event: PointerEvent<HTMLDivElement>, cancel: boolean): void => {
     const start = drag.current;
     if (!start || start.pointerId !== event.pointerId) return;
@@ -397,7 +422,15 @@ function WorkspaceSession({ session, snapshot, focus, onOpenRun, onOpenSession, 
         account={account}
         unread={snapshot.unreadSessionIds.includes(session.id)}
         contextVisible={dock.visible}
+        browserActive={dock.visible && dock.active === "browser"}
         onToggleContext={() => setState({ ...dock, visible: !dock.visible })}
+        onOpenBrowser={() => {
+          if (dock.visible && dock.active === "browser") {
+            setState({ ...dock, visible: false });
+          } else {
+            openTool("browser");
+          }
+        }}
         onToggleFocus={onToggleFocus}
       />
     )}
@@ -485,7 +518,7 @@ function WorkspaceSession({ session, snapshot, focus, onOpenRun, onOpenSession, 
         {overlay && <DockSlot container={dockContainer} />}
       </SheetContent>
     </Sheet>
-    {dockContainer && (visible || dockVisited) && createPortal(<ContextDock session={session} root={root} snapshot={snapshot} state={dock} active={visible} onChange={setState} onTrajectoryHost={setTrajectoryHost} />, dockContainer)}
+    {dockContainer && (visible || dockVisited) && createPortal(<ContextDock session={session} root={root} snapshot={snapshot} state={dock} active={visible} onChange={setState} onToggleWide={overlay ? undefined : toggleWide} wide={isWide} onTrajectoryHost={setTrajectoryHost} />, dockContainer)}
   </div>;
 }
 

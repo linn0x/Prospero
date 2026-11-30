@@ -59,14 +59,45 @@ const api: DesktopApi = {
     },
   },
   listProjectFiles: (root, path) => ipcRenderer.invoke("project-tools:list", root, path),
+  listProjectAllFiles: (root, query) => ipcRenderer.invoke("project-tools:all-files", root, query),
   readProjectFile: (root, path) => ipcRenderer.invoke("project-tools:read", root, path),
   mutateProjectFile: (root, mutation) => ipcRenderer.invoke("project-tools:file", root, mutation),
   searchProject: (root, query, options) => ipcRenderer.invoke("project-tools:search", root, query, options),
   cancelProjectSearch: () => ipcRenderer.invoke("project-tools:cancel-search"),
   getProjectGitStatus: root => ipcRenderer.invoke("project-tools:status", root),
   getProjectDiff: (root, path, staged) => ipcRenderer.invoke("project-tools:diff", root, path, staged),
+  getProjectDiffContents: (root, path, staged) => ipcRenderer.invoke("project-tools:diff-contents", root, path, staged),
   getProjectGitHistory: root => ipcRenderer.invoke("project-tools:history", root),
   mutateProjectGit: (root, mutation) => ipcRenderer.invoke("project-tools:git", root, mutation),
+  browser: {
+    getState: () => ipcRenderer.invoke("browser:state"),
+    setBounds: (bounds) => ipcRenderer.invoke("browser:bounds", bounds),
+    newTab: (url) => ipcRenderer.invoke("browser:new-tab", url),
+    selectTab: (tabId) => ipcRenderer.invoke("browser:select-tab", tabId),
+    closeTab: (tabId) => ipcRenderer.invoke("browser:close-tab", tabId),
+    navigate: (url, tabId) => ipcRenderer.invoke("browser:navigate", url, tabId),
+    back: (tabId) => ipcRenderer.invoke("browser:back", tabId),
+    forward: (tabId) => ipcRenderer.invoke("browser:forward", tabId),
+    reload: (tabId) => ipcRenderer.invoke("browser:reload", tabId),
+    stop: (tabId) => ipcRenderer.invoke("browser:stop", tabId),
+    setDevMode: (enabled) => ipcRenderer.invoke("browser:dev-mode", enabled),
+    toggleDevTools: (tabId) => ipcRenderer.invoke("browser:devtools", tabId),
+    getConsole: (tabId) => ipcRenderer.invoke("browser:console", tabId),
+    getNetwork: (tabId) => ipcRenderer.invoke("browser:network", tabId),
+    clearTelemetry: (tabId) => ipcRenderer.invoke("browser:clear-telemetry", tabId),
+    resolveApproval: (id, decision) => ipcRenderer.invoke("browser:resolve-approval", id, decision),
+    resolveHumanTakeover: (id, note) => ipcRenderer.invoke("browser:resolve-handoff", id, note),
+    subscribeState: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value);
+      ipcRenderer.on("browser:state", wrapped);
+      return () => ipcRenderer.removeListener("browser:state", wrapped);
+    },
+    subscribeReveal: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, payload?: { urgent?: boolean }) => listener(payload);
+      ipcRenderer.on("browser:reveal", wrapped);
+      return () => ipcRenderer.removeListener("browser:reveal", wrapped);
+    },
+  },
   modelSourceAction: action => ipcRenderer.invoke("model-source:action", action),
   subscribeModelSources: listener => {
     const wrapped = (_event: Electron.IpcRendererEvent, sources: Parameters<typeof listener>[0]) => listener(sources);

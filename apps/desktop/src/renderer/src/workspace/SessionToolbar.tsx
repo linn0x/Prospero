@@ -1,7 +1,7 @@
 import { writeTerminalMousePreference } from "./TerminalMouseToggle";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Columns2, MousePointer2, RotateCcw } from "lucide-react";
+import { Columns2, Globe, MousePointer2, RotateCcw } from "lucide-react";
 import { DesktopIcon } from "../design-system/icons";
 import type { JsonObject, NativeTerminalState, SessionInfo } from "../../../shared/types";
 import { Button } from "../components/ui/button";
@@ -13,7 +13,7 @@ import { ApiModelSourceSwitcher } from "./ApiModelSourceSwitcher";
 import { modelSourceSwitchSupported } from "./model-catalog";
 import { sessionLabel, StatusMark } from "./session-presentation";
 
-export function SessionToolbar({ session, account, unread = false, contextVisible, onToggleContext, onToggleFocus, localSelection, onLocalSelectionChange, nativeTerminal = false, nativeTerminalState, onNativeTerminalAction, onSplit, variant, actionsHost }: { session: SessionInfo; account: JsonObject | undefined; unread?: boolean; contextVisible: boolean; onToggleContext: () => void; onToggleFocus: () => void; localSelection: boolean; onLocalSelectionChange: (value: boolean) => void; onSplit?: (() => void) | undefined; nativeTerminal?: boolean; nativeTerminalState?: NativeTerminalState; onNativeTerminalAction?: (action: "acquire" | "takeover" | "release" | "reconnect") => void; variant?: "pane" | "topbar"; actionsHost?: HTMLDivElement | null | undefined }) {
+export function SessionToolbar({ session, account, unread = false, contextVisible, browserActive = false, onToggleContext, onOpenBrowser, onToggleFocus, localSelection, onLocalSelectionChange, nativeTerminal = false, nativeTerminalState, onNativeTerminalAction, onSplit, variant, actionsHost }: { session: SessionInfo; account: JsonObject | undefined; unread?: boolean; contextVisible: boolean; browserActive?: boolean; onToggleContext: () => void; onOpenBrowser?: (() => void) | undefined; onToggleFocus: () => void; localSelection: boolean; onLocalSelectionChange: (value: boolean) => void; onSplit?: (() => void) | undefined; nativeTerminal?: boolean; nativeTerminalState?: NativeTerminalState; onNativeTerminalAction?: (action: "acquire" | "takeover" | "release" | "reconnect") => void; variant?: "pane" | "topbar"; actionsHost?: HTMLDivElement | null | undefined }) {
   const { t } = useLocale();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -47,6 +47,7 @@ export function SessionToolbar({ session, account, unread = false, contextVisibl
       {showPtySourceSwitcher && <ApiModelSourceSwitcher key={session.id} session={session} account={account} triggerSize="xs" />}
       {["running", "starting", "waiting_input", "waiting_approval"].includes(session.status) && <Button variant="ghost" size="xs" disabled={busy} aria-label={t("停止当前轮次", "Stop current turn")} title={t("停止当前轮次", "Stop current turn")} onClick={() => void action(() => window.prospero.interruptSession(session.id))}><DesktopIcon name="stop" /><span className="session-toolbar-action-label">{t("停止", "Stop")}</span></Button>}
       {(session.archived || (session.kind === "pty" && ["completed", "done", "died", "failed", "stopped", "cancelled", "exited", "killed"].includes(session.status))) && <Button variant="ghost" size="xs" disabled={busy} aria-label={t("继续对话", "Resume chat")} title={t("继续对话", "Resume chat")} onClick={() => void action(() => window.prospero.setSessionArchived(session.id, false))}><RotateCcw /><span className="session-toolbar-action-label">{t("继续对话", "Resume")}</span></Button>}
+      {onOpenBrowser && <Button variant="ghost" size="xs" aria-label={t("打开内置浏览器", "Open built-in browser")} title={isMac ? t("内置浏览器 (⌘⇧B)", "Built-in browser (⌘⇧B)") : t("内置浏览器 (Ctrl+Shift+B)", "Built-in browser (Ctrl+Shift+B)")} aria-pressed={browserActive} onClick={onOpenBrowser}><Globe /><span className="session-toolbar-action-label">{t("浏览器", "Browser")}</span></Button>}
       <Button variant="ghost" size="xs" aria-label={t("切换工具栏", "Toggle tools")} title={t("文件、搜索、Git 与会话工具", "Files, search, Git and session tools")} aria-pressed={contextVisible} onClick={onToggleContext}><DesktopIcon name="sidebar" /><span className="session-toolbar-action-label">{t("工具", "Tools")}</span></Button>
       <Button variant="ghost" size="xs" aria-label={t("进入专注模式", "Enter focus mode")} title={focusTitle} onClick={onToggleFocus}><DesktopIcon name="expand" /><span className="session-toolbar-action-label">{t("专注", "Focus")}</span></Button>
       <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={t("会话操作", "Session actions")} title={t("更多会话操作", "More session actions")} />}><DesktopIcon name="more" /></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuGroup>
