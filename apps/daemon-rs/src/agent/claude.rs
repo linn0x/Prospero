@@ -1111,6 +1111,9 @@ pub(super) fn spawn_turn(
     for (key, value) in &options.environment {
         command.env(key, value);
     }
+    if let Some(mcp_json) = crate::browser_bridge::claude_browser_mcp_config(&options.environment) {
+        command.args(["--mcp-config", &mcp_json]);
+    }
     if let Some(id) = native_id {
         command.arg(format!("--resume={id}"));
     }

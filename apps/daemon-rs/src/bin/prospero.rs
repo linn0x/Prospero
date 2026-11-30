@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
+use base64::Engine;
 use clap::{Parser, Subcommand};
+use prosperod_rs::browser_bridge::{BrowserBridgeClient, run_mcp_stdio};
 use prosperod_rs::control_cli::{control_method, prospero_home};
 use serde_json::{Value, json};
 
@@ -110,6 +112,16 @@ enum Command {
     Bot {
         #[command(subcommand)]
         command: BotCommand,
+    },
+    /// Control Prospero Desktop's built-in browser.
+    Browser {
+        #[command(subcommand)]
+        command: BrowserCommand,
+    },
+    /// Run a local stdio MCP server (e.g. for Prospero's built-in browser).
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
     },
     Status {
         #[arg(long)]
@@ -627,6 +639,153 @@ enum ScheduleCommand {
     },
 }
 
+#[derive(Subcommand)]
+enum McpCommand {
+    /// Serve the built-in browser control MCP over stdio.
+    Browser,
+}
+
+#[derive(Subcommand)]
+enum BrowserCommand {
+    /// List open tabs and browser state.
+    Tabs,
+    /// Navigate to an http(s) URL.
+    Open {
+        url: String,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+        #[arg(long = "new-tab")]
+        new_tab: bool,
+    },
+    /// Capture accessibility snapshot with [ref=eN] handles.
+    Snapshot {
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+        #[arg(long = "interactive-only")]
+        interactive_only: bool,
+        #[arg(long = "max-nodes")]
+        max_nodes: Option<u64>,
+    },
+    /// Click an element by ref or CSS selector.
+    Click {
+        #[arg(long = "ref")]
+        ref_id: Option<String>,
+        #[arg(long)]
+        selector: Option<String>,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Type text into an element by ref or CSS selector.
+    Type {
+        #[arg(long = "ref")]
+        ref_id: Option<String>,
+        #[arg(long)]
+        selector: Option<String>,
+        #[arg(long)]
+        text: String,
+        #[arg(long)]
+        clear: bool,
+        #[arg(long)]
+        submit: bool,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Press a key or shortcut (e.g. Enter, Escape, Meta+a).
+    Press {
+        key: String,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Scroll the active page.
+    Scroll {
+        #[arg(long = "dx")]
+        delta_x: Option<f64>,
+        #[arg(long = "dy")]
+        delta_y: Option<f64>,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Select an option inside a <select> element.
+    Select {
+        #[arg(long = "ref")]
+        ref_id: Option<String>,
+        #[arg(long)]
+        selector: Option<String>,
+        #[arg(long)]
+        value: String,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Wait for text, selector, URL substring, or delay in ms.
+    Wait {
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long)]
+        selector: Option<String>,
+        #[arg(long = "url-includes")]
+        url_includes: Option<String>,
+        #[arg(long)]
+        ms: Option<u64>,
+        #[arg(long = "timeout-ms")]
+        timeout_ms: Option<u64>,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Capture a PNG screenshot (optionally saving to --output).
+    Screenshot {
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Read recent console logs and exceptions.
+    Console {
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+        #[arg(long)]
+        level: Option<String>,
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Read recent network requests and HTTP errors.
+    Network {
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+        #[arg(long = "errors-only")]
+        errors_only: bool,
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Evaluate JavaScript in the page via CDP.
+    Eval {
+        expression: String,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Navigate back.
+    Back {
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Reload the tab.
+    Reload {
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Close a browser tab.
+    CloseTab {
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+    /// Pause and ask the user to complete login/verification in the built-in browser.
+    Handoff {
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long = "tab")]
+        tab_id: Option<String>,
+    },
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     if let Err(error) = run().await {
@@ -642,8 +801,160 @@ async fn run() -> prosperod_rs::error::Result<()> {
         .session
         .or_else(|| std::env::var("PROSPERO_SESSION_ID").ok())
         .filter(|value| !value.trim().is_empty());
-    let (method, params) = command_request(args.command, session)?;
-    print(control_method(&home, method, params).await?);
+    match args.command {
+        Command::Mcp { command } => match command {
+            McpCommand::Browser => run_mcp_stdio(&home, session.as_deref()).await,
+        },
+        Command::Browser { command } => {
+            run_browser_command(&home, command, session.as_deref()).await
+        }
+        other => {
+            let (method, params) = command_request(other, session)?;
+            print(control_method(&home, method, params).await?);
+            Ok(())
+        }
+    }
+}
+
+async fn run_browser_command(
+    home: &std::path::Path,
+    command: BrowserCommand,
+    session: Option<&str>,
+) -> prosperod_rs::error::Result<()> {
+    let client = BrowserBridgeClient::from_home(home)?;
+    let (action, params, output_path) = match command {
+        BrowserCommand::Tabs => ("tabs", json!({}), None),
+        BrowserCommand::Open {
+            url,
+            tab_id,
+            new_tab,
+        } => (
+            "open",
+            json!({ "url": url, "tabId": tab_id, "newTab": new_tab }),
+            None,
+        ),
+        BrowserCommand::Snapshot {
+            tab_id,
+            interactive_only,
+            max_nodes,
+        } => (
+            "snapshot",
+            json!({ "tabId": tab_id, "interactiveOnly": interactive_only, "maxNodes": max_nodes }),
+            None,
+        ),
+        BrowserCommand::Click {
+            ref_id,
+            selector,
+            tab_id,
+        } => (
+            "click",
+            json!({ "ref": ref_id, "selector": selector, "tabId": tab_id }),
+            None,
+        ),
+        BrowserCommand::Type {
+            ref_id,
+            selector,
+            text,
+            clear,
+            submit,
+            tab_id,
+        } => (
+            "type",
+            json!({ "ref": ref_id, "selector": selector, "text": text, "clear": clear, "submit": submit, "tabId": tab_id }),
+            None,
+        ),
+        BrowserCommand::Press { key, tab_id } => {
+            ("press", json!({ "key": key, "tabId": tab_id }), None)
+        }
+        BrowserCommand::Scroll {
+            delta_x,
+            delta_y,
+            tab_id,
+        } => (
+            "scroll",
+            json!({ "deltaX": delta_x, "deltaY": delta_y, "tabId": tab_id }),
+            None,
+        ),
+        BrowserCommand::Select {
+            ref_id,
+            selector,
+            value,
+            tab_id,
+        } => (
+            "select",
+            json!({ "ref": ref_id, "selector": selector, "value": value, "tabId": tab_id }),
+            None,
+        ),
+        BrowserCommand::Wait {
+            text,
+            selector,
+            url_includes,
+            ms,
+            timeout_ms,
+            tab_id,
+        } => (
+            "wait",
+            json!({ "text": text, "selector": selector, "urlIncludes": url_includes, "ms": ms, "timeoutMs": timeout_ms, "tabId": tab_id }),
+            None,
+        ),
+        BrowserCommand::Screenshot { tab_id, output } => {
+            ("screenshot", json!({ "tabId": tab_id }), output)
+        }
+        BrowserCommand::Console {
+            tab_id,
+            level,
+            limit,
+        } => (
+            "console",
+            json!({ "tabId": tab_id, "level": level, "limit": limit }),
+            None,
+        ),
+        BrowserCommand::Network {
+            tab_id,
+            errors_only,
+            limit,
+        } => (
+            "network",
+            json!({ "tabId": tab_id, "errorsOnly": errors_only, "limit": limit }),
+            None,
+        ),
+        BrowserCommand::Eval { expression, tab_id } => (
+            "eval",
+            json!({ "expression": expression, "tabId": tab_id }),
+            None,
+        ),
+        BrowserCommand::Back { tab_id } => ("back", json!({ "tabId": tab_id }), None),
+        BrowserCommand::Reload { tab_id } => ("reload", json!({ "tabId": tab_id }), None),
+        BrowserCommand::CloseTab { tab_id } => ("close_tab", json!({ "tabId": tab_id }), None),
+        BrowserCommand::Handoff { reason, tab_id } => (
+            "handoff",
+            json!({ "reason": reason, "tabId": tab_id }),
+            None,
+        ),
+    };
+
+    let mut result = client.action(action, params, session).await?;
+    if let Some(output) = output_path
+        && let Some(b64) = result
+            .get("dataBase64")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.as_bytes())
+            .map_err(|err| prosperod_rs::error::Error::Invalid(format!("截图解码失败: {err}")))?;
+        if let Some(parent) = output.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&output, bytes)?;
+        if let Some(obj) = result.as_object_mut() {
+            obj.remove("dataBase64");
+            obj.insert("savedTo".into(), json!(output.to_string_lossy()));
+        }
+    }
+    print(result);
     Ok(())
 }
 
@@ -985,6 +1296,11 @@ fn command_request(
             }
         },
         Command::Schedule { command } => schedule_request(command, session)?,
+        Command::Browser { .. } | Command::Mcp { .. } => {
+            return Err(prosperod_rs::error::Error::Invalid(
+                "browser/mcp command must be dispatched in run()".into(),
+            ));
+        }
         Command::Bot { command } => match command {
             BotCommand::List => ("bot.list", json!({})),
             BotCommand::Dispatch {

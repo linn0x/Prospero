@@ -1847,6 +1847,7 @@ pub(super) async fn spawn_turn(
         app_server_args.push("-c".into());
         app_server_args.push("daybreak=true".into());
     }
+    app_server_args.extend(crate::browser_bridge::codex_browser_mcp_args(&environment));
     let mut rpc = StartingRpc::start(data, workspace, &environment, &app_server_args).await?;
     let lifecycle = rpc.guard.lifecycle();
     let policy = execution_policy(workspace, options.policy);
