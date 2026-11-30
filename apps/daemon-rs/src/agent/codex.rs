@@ -1564,6 +1564,46 @@ while True: time.sleep(1)
         }
         assert_eq!(thinking, vec!["First ", "First thought", "Second"]);
     }
+
+    #[test]
+    fn codex_user_input_encodes_images_and_history_redacts_data_urls() {
+        let img = crate::agent::AttachmentInput {
+            mime_type: "image/png".into(),
+            data_b64: "AAAA".into(),
+            name: Some("shot.png".into()),
+        };
+
+        let text_only = codex_user_input("hello", &[]);
+        assert_eq!(
+            text_only,
+            json!([{ "type": "text", "text": "hello", "text_elements": [] }])
+        );
+
+        let img_only = codex_user_input("", std::slice::from_ref(&img));
+        assert_eq!(
+            img_only,
+            json!([{ "type": "image", "url": "data:image/png;base64,AAAA" }])
+        );
+
+        let mixed = codex_user_input("看下这张图", std::slice::from_ref(&img));
+        assert_eq!(
+            mixed,
+            json!([
+                { "type": "text", "text": "看下这张图", "text_elements": [] },
+                { "type": "image", "url": "data:image/png;base64,AAAA" }
+            ])
+        );
+
+        let history_val = json!([
+            { "type": "image", "url": "data:image/png;base64,SECRET_B64" },
+            { "type": "localImage", "path": "/tmp/a.png" },
+            { "type": "text", "text": "分析" }
+        ]);
+        assert_eq!(
+            history_user_content(Some(&history_val)),
+            "[图片]\n[图片] /tmp/a.png\n分析"
+        );
+    }
 }
 
 pub(super) struct CodexTurn {
@@ -1811,6 +1851,7 @@ pub(super) async fn spawn_turn(
     data: &Path,
     workspace: &str,
     prompt: &str,
+    attachments: &[crate::agent::AttachmentInput],
     native_id: Option<&str>,
     options: &TurnOptions,
 ) -> Result<CodexTurn> {
@@ -1956,10 +1997,7 @@ pub(super) async fn spawn_turn(
     let turn_start_id = 1_000_000_u64;
     let mut turn_params = serde_json::Map::new();
     turn_params.insert("threadId".into(), json!(thread_id));
-    turn_params.insert(
-        "input".into(),
-        json!([{ "type": "text", "text": prompt, "text_elements": [] }]),
-    );
+    turn_params.insert("input".into(), codex_user_input(prompt, attachments));
     turn_params.insert(
         "approvalPolicy".into(),
         policy.approval_policy_for_turn.clone(),
@@ -3606,7 +3644,13 @@ fn history_user_content(value: Option<&Value>) -> String {
                             .get("url")
                             .or_else(|| input.get("path"))
                             .and_then(Value::as_str)
-                            .map(|path| format!("[图片] {path}")),
+                            .map(|path| {
+                                if path.starts_with("data:") {
+                                    "[图片]".to_owned()
+                                } else {
+                                    format!("[图片] {path}")
+                                }
+                            }),
                         _ => None,
                     }
                 })
@@ -3618,12 +3662,30 @@ fn history_user_content(value: Option<&Value>) -> String {
         .to_owned()
 }
 
+fn codex_user_input(prompt: &str, attachments: &[crate::agent::AttachmentInput]) -> Value {
+    let mut items = Vec::with_capacity(attachments.len() + 1);
+    if !prompt.is_empty() || attachments.is_empty() {
+        items.push(json!({ "type": "text", "text": prompt, "text_elements": [] }));
+    }
+    for attachment in attachments {
+        items.push(json!({
+            "type": "image",
+            "url": format!("data:{};base64,{}", attachment.mime_type, attachment.data_b64),
+        }));
+    }
+    Value::Array(items)
+}
+
 impl CodexTurn {
     pub(super) fn take_events(&mut self) -> Option<mpsc::Receiver<AdapterEvent>> {
         self.events.take()
     }
 
-    pub(super) async fn steer(&self, text: &str) -> Result<()> {
+    pub(super) async fn steer(
+        &self,
+        text: &str,
+        attachments: &[crate::agent::AttachmentInput],
+    ) -> Result<()> {
         let Some(turn_id) = self.current_turn.lock().await.clone() else {
             return Err(Error::Conflict);
         };
@@ -3632,7 +3694,7 @@ impl CodexTurn {
             json!({
                 "threadId": self.thread_id,
                 "expectedTurnId": turn_id,
-                "input": [{ "type": "text", "text": text, "text_elements": [] }],
+                "input": codex_user_input(text, attachments),
             }),
         )
         .await

@@ -573,15 +573,10 @@ impl Driver {
                 .steer(text, attachments)
                 .await
                 .map(|_| ControlEffectState::Received),
-            Driver::Codex(driver) => {
-                if !attachments.is_empty() {
-                    return Err(Error::Invalid("Codex 同轮引导暂不支持附件".into()));
-                }
-                driver
-                    .steer(text)
-                    .await
-                    .map(|_| ControlEffectState::Delivered)
-            }
+            Driver::Codex(driver) => driver
+                .steer(text, attachments)
+                .await
+                .map(|_| ControlEffectState::Delivered),
             Driver::Deepseek(driver) => driver
                 .steer(text, attachments)
                 .await
@@ -3131,23 +3126,16 @@ impl Agents {
                 &options,
             )
             .map(Driver::Claude),
-            AgentKind::Codex => {
-                if !attachments.is_empty() {
-                    Err(Error::Invalid(
-                        "Codex structured runtime 暂不支持图片附件".into(),
-                    ))
-                } else {
-                    super::codex::spawn_turn(
-                        self.0.database.directory(),
-                        &workspace,
-                        &driver_prompt,
-                        native_id.as_deref(),
-                        &options,
-                    )
-                    .await
-                    .map(Driver::Codex)
-                }
-            }
+            AgentKind::Codex => super::codex::spawn_turn(
+                self.0.database.directory(),
+                &workspace,
+                &driver_prompt,
+                &attachments,
+                native_id.as_deref(),
+                &options,
+            )
+            .await
+            .map(Driver::Codex),
             AgentKind::Deepseek => super::deepseek::spawn_turn(
                 &workspace,
                 &driver_prompt,

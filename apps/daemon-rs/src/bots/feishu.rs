@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Client;
 use serde::Deserialize;
@@ -20,7 +21,7 @@ use super::{
     FeishuAccessPolicy, FeishuConnectionState, FeishuDomain, FeishuGroupTrigger,
     FeishuMemoryTurnInput, FeishuThreadMetadata,
 };
-use crate::agent::ApprovalPolicy;
+use crate::agent::{ApprovalPolicy, AttachmentInput, MAX_ATTACHMENTS, image_mime};
 use crate::database::now;
 use crate::error::{Error, Result};
 use crate::protocol::{MessageRole, SessionStatus, TimelineBody, TimelineQuery, TimelineTextQuery};
@@ -29,6 +30,10 @@ const MAX_SEEN_IDS: usize = 1024;
 const STREAM_THROTTLE: Duration = Duration::from_millis(1000);
 const MAX_WATCH_DURATION: Duration = Duration::from_secs(15 * 60);
 const MAX_CARD_CHARS: usize = 8_000;
+const MAX_FEISHU_IMAGES: usize = MAX_ATTACHMENTS;
+const MAX_FEISHU_IMAGE_BYTES: usize = 6 * 1024 * 1024;
+const MAX_FEISHU_TOTAL_B64_CHARS: usize = 15 * 1024 * 1024;
+const FEISHU_RESOURCE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 pub struct FeishuWorkerConfig {
@@ -177,6 +182,24 @@ impl FeishuApiClient {
             chat_name_cache: Arc::new(Mutex::new(HashMap::new())),
             user_name_cache: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_base_url(base_url: String, app_id: String, app_secret: String) -> Self {
+        let http = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .expect("test reqwest client");
+        Self {
+            http,
+            base_url,
+            app_id,
+            app_secret,
+            token_cache: Arc::new(Mutex::new(None)),
+            chat_name_cache: Arc::new(Mutex::new(HashMap::new())),
+            user_name_cache: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 
     pub async fn tenant_access_token(&self) -> Result<String> {
@@ -365,37 +388,168 @@ impl FeishuApiClient {
         None
     }
 
-    async fn fetch_message_text(&self, message_id: &str) -> Option<String> {
+    async fn fetch_quoted_message(&self, message_id: &str) -> Option<FeishuQuotedMessage> {
         let clean = message_id.trim();
-        if clean.is_empty() {
+        if !is_safe_feishu_path_segment(clean) {
             return None;
         }
         let url = format!("{}/open-apis/im/v1/messages/{clean}", self.base_url);
-        let body = self
+        let body = match self
             .send_authed_json(
                 reqwest::Method::GET,
                 &url,
                 None,
-                Some(Duration::from_secs(3)),
+                Some(Duration::from_secs(5)),
             )
             .await
-            .ok()?;
+        {
+            Ok(body) => body,
+            Err(error) => {
+                eprintln!("[prospero][feishu] fetch quoted message {clean} failed: {error}");
+                return None;
+            }
+        };
         let item = body.pointer("/data/items/0")?;
-        let msg_type = item.get("msg_type").and_then(Value::as_str).unwrap_or("text");
+        let item_message_id = item
+            .get("message_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| is_safe_feishu_path_segment(id))
+            .unwrap_or(clean)
+            .to_owned();
+        let msg_type = item
+            .get("msg_type")
+            .and_then(Value::as_str)
+            .unwrap_or("text");
         let raw_content = item
             .pointer("/body/content")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let (extracted, is_media) = extract_message_text(msg_type, raw_content);
-        if is_media {
-            return None;
-        }
-        let trimmed = extracted.trim();
-        if trimmed.is_empty() {
+        let extracted = extract_message_content(msg_type, raw_content);
+        let trimmed = extracted.text.trim();
+        let text = if trimmed.is_empty() {
             None
         } else {
             Some(trimmed.chars().take(600).collect())
+        };
+        if text.is_none() && extracted.image_keys.is_empty() {
+            return None;
         }
+        Some(FeishuQuotedMessage {
+            message_id: item_message_id,
+            text,
+            image_keys: extracted.image_keys,
+        })
+    }
+
+    async fn download_message_image(
+        &self,
+        message_id: &str,
+        image_key: &str,
+    ) -> Result<AttachmentInput> {
+        let clean_msg = message_id.trim();
+        let clean_key = image_key.trim();
+        if !is_safe_feishu_path_segment(clean_msg) || !is_safe_feishu_path_segment(clean_key) {
+            return Err(Error::Invalid("飞书图片标识无效".into()));
+        }
+        let url = format!(
+            "{}/open-apis/im/v1/messages/{clean_msg}/resources/{clean_key}?type=image",
+            self.base_url
+        );
+        for attempt in 0..2 {
+            let token = self.tenant_access_token().await?;
+            let mut resp = self
+                .http
+                .get(&url)
+                .bearer_auth(token)
+                .timeout(FEISHU_RESOURCE_TIMEOUT)
+                .send()
+                .await
+                .map_err(|error| Error::Invalid(format!("下载飞书图片失败：{error}")))?;
+            let status = resp.status();
+            let content_type = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let is_json_error = content_type.contains("application/json") || !status.is_success();
+            if is_json_error {
+                let raw = resp
+                    .text()
+                    .await
+                    .unwrap_or_else(|_| format!("HTTP {}", status.as_u16()));
+                let parsed = serde_json::from_str::<Value>(&raw).ok();
+                let code = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("code"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1);
+                let token_expired = status == reqwest::StatusCode::UNAUTHORIZED
+                    || matches!(code, 99991663 | 99991664);
+                if token_expired && attempt == 0 {
+                    eprintln!(
+                        "[prospero][feishu] resource download token expired (status={status}, code={code}), refreshing"
+                    );
+                    self.invalidate_token().await;
+                    continue;
+                }
+                let msg = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("msg"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| raw.trim());
+                if status == reqwest::StatusCode::FORBIDDEN || matches!(code, 99991672 | 99991668) {
+                    return Err(Error::Invalid(format!(
+                        "缺少读取消息图片权限（请确认飞书应用已开通 im:resource / im:message:readonly 权限，code={code}）：{msg}"
+                    )));
+                }
+                return Err(Error::Invalid(format!(
+                    "获取飞书图片失败 (http={}, code={code}): {msg}",
+                    status.as_u16()
+                )));
+            }
+
+            if let Some(len) = resp.content_length()
+                && len as usize > MAX_FEISHU_IMAGE_BYTES
+            {
+                return Err(Error::Invalid("图片体积超过 6 MiB 上限".into()));
+            }
+            let mut bytes = Vec::new();
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|error| Error::Invalid(format!("读取飞书图片数据流失败：{error}")))?
+            {
+                if bytes.len().saturating_add(chunk.len()) > MAX_FEISHU_IMAGE_BYTES {
+                    return Err(Error::Invalid("图片体积超过 6 MiB 上限".into()));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let Some(mime) = image_mime(&bytes) else {
+                return Err(Error::Invalid(
+                    "暂仅支持 PNG / JPEG / GIF / WebP 格式图片".into(),
+                ));
+            };
+            let ext = match mime {
+                "image/png" => "png",
+                "image/jpeg" => "jpg",
+                "image/gif" => "gif",
+                "image/webp" => "webp",
+                _ => "img",
+            };
+            let data_b64 = STANDARD.encode(&bytes);
+            let name = format!("feishu-{clean_key}.{ext}")
+                .chars()
+                .take(120)
+                .collect::<String>();
+            return Ok(AttachmentInput {
+                mime_type: mime.to_owned(),
+                data_b64,
+                name: Some(name),
+            });
+        }
+        Err(Error::Invalid("下载飞书图片鉴权重试失败".into()))
     }
 
     async fn fetch_ws_endpoint(&self) -> Result<(String, EndpointClientConfig)> {
@@ -578,8 +732,48 @@ pub struct ParsedFeishuMessage {
     pub parent_id: Option<String>,
     pub sender_open_id: Option<String>,
     pub text: String,
+    pub image_keys: Vec<String>,
     pub mentioned_bot: bool,
     pub is_unsupported_media: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FeishuQuotedMessage {
+    message_id: String,
+    text: Option<String>,
+    image_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FeishuImageRef {
+    message_id: String,
+    image_key: String,
+    is_quoted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct ExtractedMessageContent {
+    text: String,
+    image_keys: Vec<String>,
+    is_unsupported_media: bool,
+}
+
+fn is_safe_feishu_path_segment(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 256
+        && !trimmed.contains("..")
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn push_unique_image_key(keys: &mut Vec<String>, raw: Option<&str>) {
+    if let Some(key) = raw.map(str::trim).filter(|k| !k.is_empty())
+        && !keys.iter().any(|existing| existing == key)
+    {
+        keys.push(key.to_owned());
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -713,8 +907,8 @@ pub(crate) fn parse_receive_event_with_name(
         None => !mentions.is_empty(),
     };
 
-    let (raw_text, is_unsupported_media) = extract_message_text(message_type, raw_content);
-    let text = strip_bot_mentions(&raw_text, &mentions, bot_open_id, bot_name);
+    let extracted = extract_message_content(message_type, raw_content);
+    let text = strip_bot_mentions(&extracted.text, &mentions, bot_open_id, bot_name);
 
     Some(ParsedFeishuMessage {
         event_id: header.event_id,
@@ -725,27 +919,55 @@ pub(crate) fn parse_receive_event_with_name(
         parent_id,
         sender_open_id,
         text,
+        image_keys: extracted.image_keys,
         mentioned_bot,
-        is_unsupported_media,
+        is_unsupported_media: extracted.is_unsupported_media,
     })
 }
 
-fn extract_message_text(message_type: &str, raw_content: &str) -> (String, bool) {
+fn extract_message_content(message_type: &str, raw_content: &str) -> ExtractedMessageContent {
     let parsed: Value = match serde_json::from_str(raw_content) {
         Ok(value) => value,
-        Err(_) => return (raw_content.trim().to_owned(), false),
+        Err(_) => {
+            return ExtractedMessageContent {
+                text: raw_content.trim().to_owned(),
+                image_keys: Vec::new(),
+                is_unsupported_media: false,
+            };
+        }
     };
     match message_type {
-        "text" => (
-            parsed
+        "text" => ExtractedMessageContent {
+            text: parsed
                 .get("text")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim()
                 .to_owned(),
-            false,
-        ),
-        "post" => (extract_post_text(&parsed), false),
+            image_keys: Vec::new(),
+            is_unsupported_media: false,
+        },
+        "image" => {
+            let mut image_keys = Vec::new();
+            push_unique_image_key(
+                &mut image_keys,
+                parsed.get("image_key").and_then(Value::as_str),
+            );
+            let is_unsupported_media = image_keys.is_empty();
+            ExtractedMessageContent {
+                text: String::new(),
+                image_keys,
+                is_unsupported_media,
+            }
+        }
+        "post" => {
+            let (text, image_keys) = extract_post_content(&parsed);
+            ExtractedMessageContent {
+                text,
+                image_keys,
+                is_unsupported_media: false,
+            }
+        }
         _ => {
             if let Some(text) = parsed
                 .get("text")
@@ -753,15 +975,23 @@ fn extract_message_text(message_type: &str, raw_content: &str) -> (String, bool)
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
             {
-                (text.to_owned(), false)
+                ExtractedMessageContent {
+                    text: text.to_owned(),
+                    image_keys: Vec::new(),
+                    is_unsupported_media: false,
+                }
             } else {
-                (String::new(), true)
+                ExtractedMessageContent {
+                    text: String::new(),
+                    image_keys: Vec::new(),
+                    is_unsupported_media: true,
+                }
             }
         }
     }
 }
 
-fn extract_post_text(value: &Value) -> String {
+fn extract_post_content(value: &Value) -> (String, Vec<String>) {
     let post = if value.get("content").is_some() {
         value
     } else if let Some(obj) = value.as_object() {
@@ -776,6 +1006,7 @@ fn extract_post_text(value: &Value) -> String {
         value
     };
     let mut lines = Vec::new();
+    let mut image_keys = Vec::new();
     if let Some(title) = post
         .get("title")
         .and_then(Value::as_str)
@@ -822,6 +1053,12 @@ fn extract_post_text(value: &Value) -> String {
                             line.push_str(t);
                         }
                     }
+                    "img" => {
+                        push_unique_image_key(
+                            &mut image_keys,
+                            item.get("image_key").and_then(Value::as_str),
+                        );
+                    }
                     _ => {}
                 }
             }
@@ -830,7 +1067,106 @@ fn extract_post_text(value: &Value) -> String {
             }
         }
     }
-    lines.join("\n")
+    (lines.join("\n"), image_keys)
+}
+
+fn select_image_refs(
+    current_message_id: &str,
+    current_keys: &[String],
+    quoted: Option<&FeishuQuotedMessage>,
+    max_images: usize,
+) -> (Vec<FeishuImageRef>, usize) {
+    let mut current_refs = Vec::new();
+    let mut quoted_refs = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut total_candidates = 0usize;
+
+    for key in current_keys {
+        if seen.insert((current_message_id.to_owned(), key.clone())) {
+            total_candidates += 1;
+            if current_refs.len() < max_images {
+                current_refs.push(FeishuImageRef {
+                    message_id: current_message_id.to_owned(),
+                    image_key: key.clone(),
+                    is_quoted: false,
+                });
+            }
+        }
+    }
+
+    if let Some(quoted_msg) = quoted {
+        for key in &quoted_msg.image_keys {
+            if seen.insert((quoted_msg.message_id.clone(), key.clone())) {
+                total_candidates += 1;
+                if current_refs.len() + quoted_refs.len() < max_images {
+                    quoted_refs.push(FeishuImageRef {
+                        message_id: quoted_msg.message_id.clone(),
+                        image_key: key.clone(),
+                        is_quoted: true,
+                    });
+                }
+            }
+        }
+    }
+
+    // Put quoted reference images first so attachment order matches [引用消息] context above user text.
+    let mut selected = quoted_refs;
+    selected.extend(current_refs);
+    let skipped = total_candidates.saturating_sub(selected.len());
+    (selected, skipped)
+}
+
+fn compose_feishu_prompt(
+    user_text: &str,
+    quoted_text: Option<&str>,
+    quoted_images_loaded: usize,
+    current_images_loaded: usize,
+    image_error: Option<&str>,
+    skipped_images: usize,
+) -> String {
+    let mut sections = Vec::new();
+    let clean_quoted = quoted_text.map(str::trim).filter(|s| !s.is_empty());
+    if clean_quoted.is_some() || quoted_images_loaded > 0 {
+        let mut quote_block = String::new();
+        if let Some(qt) = clean_quoted {
+            quote_block.push_str(&format!("[引用消息]: {qt}"));
+        } else {
+            quote_block.push_str("[引用消息]:");
+        }
+        if quoted_images_loaded > 0 {
+            if clean_quoted.is_some() {
+                quote_block.push('\n');
+            } else {
+                quote_block.push(' ');
+            }
+            quote_block.push_str(&format!(
+                "（引用消息包含 {quoted_images_loaded} 张图片，已作为附件提供）"
+            ));
+        }
+        sections.push(quote_block);
+    }
+
+    let trimmed_user = user_text.trim();
+    if !trimmed_user.is_empty() {
+        sections.push(trimmed_user.to_owned());
+    } else if quoted_images_loaded > 0 || current_images_loaded > 0 {
+        sections.push("请查看并分析发送的图片。".to_owned());
+    }
+
+    let mut notes = Vec::new();
+    if let Some(err) = image_error.map(str::trim).filter(|s| !s.is_empty()) {
+        notes.push(format!("图片拉取提示：{err}"));
+    }
+    if skipped_images > 0 {
+        notes.push(format!(
+            "另有 {skipped_images} 张图片超出单轮 {MAX_FEISHU_IMAGES} 张上限未附带"
+        ));
+    }
+    if !notes.is_empty() {
+        sections.push(format!("[系统提示]: {}", notes.join("；")));
+    }
+
+    sections.join("\n\n")
 }
 
 fn strip_bot_mentions(
@@ -1807,7 +2143,7 @@ async fn dispatch_feishu_message(
 
     let reply_in_thread = msg.root_id.is_some();
     let trimmed = msg.text.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() && msg.image_keys.is_empty() {
         if msg.is_unsupported_media {
             let _ = api
                 .reply_text(
@@ -1990,14 +2326,20 @@ async fn dispatch_feishu_message(
         chat_name: chat_name.clone(),
         sender_id: msg.sender_open_id.clone(),
         sender_name: sender_name.clone(),
-        message_preview: if prompt.is_empty() {
-            None
-        } else {
+        message_preview: if !prompt.is_empty() {
             Some(prompt.clone())
+        } else if !msg.image_keys.is_empty() {
+            Some(if msg.image_keys.len() == 1 {
+                "[图片]".to_owned()
+            } else {
+                format!("[{} 张图片]", msg.image_keys.len())
+            })
+        } else {
+            None
         },
     };
 
-    if force_new && prompt.is_empty() {
+    if force_new && prompt.is_empty() && msg.image_keys.is_empty() {
         let new_title = if is_group {
             chat_name
                 .as_deref()
@@ -2043,13 +2385,89 @@ async fn dispatch_feishu_message(
         return;
     }
 
-    let user_body_hint: String = prompt.chars().take(64).collect();
-    if !prompt.is_empty()
-        && let Some(parent_id) = msg.parent_id.as_deref()
-        && let Some(quoted) = api.fetch_message_text(parent_id).await
-    {
-        prompt = format!("[引用消息]: {quoted}\n\n{prompt}");
+    let user_body_hint: String = if !prompt.trim().is_empty() {
+        prompt.chars().take(64).collect()
+    } else if !msg.image_keys.is_empty() {
+        "[图片]".to_owned()
+    } else {
+        String::new()
+    };
+    let quoted = match msg.parent_id.as_deref() {
+        Some(parent_id) => api.fetch_quoted_message(parent_id).await,
+        None => None,
+    };
+    let (image_refs, mut skipped_images) = select_image_refs(
+        &msg.message_id,
+        &msg.image_keys,
+        quoted.as_ref(),
+        MAX_FEISHU_IMAGES,
+    );
+    let mut attachments = Vec::new();
+    let mut quoted_images_loaded = 0usize;
+    let mut current_images_loaded = 0usize;
+    let mut total_b64_chars = 0usize;
+    let mut first_image_error: Option<String> = None;
+
+    for img_ref in image_refs {
+        match api
+            .download_message_image(&img_ref.message_id, &img_ref.image_key)
+            .await
+        {
+            Ok(attachment) => {
+                let next_total = total_b64_chars.saturating_add(attachment.data_b64.len());
+                if next_total > MAX_FEISHU_TOTAL_B64_CHARS {
+                    skipped_images += 1;
+                    if first_image_error.is_none() {
+                        first_image_error = Some("部分图片因总大小超出 15 MiB 限制未附带".into());
+                    }
+                    continue;
+                }
+                total_b64_chars = next_total;
+                if img_ref.is_quoted {
+                    quoted_images_loaded += 1;
+                } else {
+                    current_images_loaded += 1;
+                }
+                attachments.push(attachment);
+            }
+            Err(error) => {
+                eprintln!(
+                    "[prospero][feishu] download image {}/{} failed: {error}",
+                    img_ref.message_id, img_ref.image_key
+                );
+                if first_image_error.is_none() {
+                    first_image_error = Some(error.to_string());
+                }
+            }
+        }
     }
+
+    let has_quoted_text = quoted
+        .as_ref()
+        .and_then(|q| q.text.as_deref())
+        .is_some_and(|t| !t.trim().is_empty());
+    if prompt.trim().is_empty() && !has_quoted_text && attachments.is_empty() {
+        let reason = first_image_error
+            .as_deref()
+            .unwrap_or("未获取到有效图片内容");
+        let _ = api
+            .reply_text(
+                &msg.message_id,
+                &format!("⚠️ 无法读取图片：{reason}"),
+                reply_in_thread,
+            )
+            .await;
+        return;
+    }
+
+    prompt = compose_feishu_prompt(
+        &prompt,
+        quoted.as_ref().and_then(|q| q.text.as_deref()),
+        quoted_images_loaded,
+        current_images_loaded,
+        first_image_error.as_deref(),
+        skipped_images,
+    );
 
     let (dispatch_prompt, thread_title_hint) = match supervisor
         .prepare_feishu_memory_turn(FeishuMemoryTurnInput {
@@ -2200,7 +2618,7 @@ async fn dispatch_feishu_message(
 
     if let Err(error) = supervisor
         .agents()
-        .send(&session_id, dispatch_prompt.clone(), None, Vec::new())
+        .send(&session_id, dispatch_prompt.clone(), None, attachments)
         .await
     {
         if let Some(guard) = non_admin_guard {
@@ -2868,7 +3286,289 @@ mod tests {
         .unwrap();
         let img = parse_receive_event(&img_payload, Some("ou_bot")).unwrap();
         assert!(img.text.is_empty());
-        assert!(img.is_unsupported_media);
+        assert!(!img.is_unsupported_media);
+        assert_eq!(img.image_keys, vec!["img_v2_abc"]);
+
+        let audio_payload = serde_json::to_vec(&json!({
+            "schema": "2.0",
+            "header": { "event_id": "evt_audio_1", "event_type": "im.message.receive_v1" },
+            "event": {
+                "sender": { "sender_type": "user" },
+                "message": {
+                    "message_id": "om_audio_1",
+                    "chat_id": "oc_p2p_1",
+                    "chat_type": "p2p",
+                    "message_type": "audio",
+                    "content": r#"{"file_key":"file_audio_1","duration":1200}"#
+                }
+            }
+        }))
+        .unwrap();
+        let audio = parse_receive_event(&audio_payload, Some("ou_bot")).unwrap();
+        assert!(audio.text.is_empty());
+        assert!(audio.image_keys.is_empty());
+        assert!(audio.is_unsupported_media);
+    }
+
+    #[test]
+    fn extracts_post_images_with_dedup_and_supports_select_and_compose_helpers() {
+        let post_content = serde_json::to_string(&json!({
+            "zh_cn": {
+                "title": "截图反馈",
+                "content": [
+                    [
+                        { "tag": "text", "text": "第一张：" },
+                        { "tag": "img", "image_key": "img_1" }
+                    ],
+                    [
+                        { "tag": "img", "image_key": "img_2" },
+                        { "tag": "img", "image_key": "img_1" }
+                    ]
+                ]
+            }
+        }))
+        .unwrap();
+        let extracted = extract_message_content("post", &post_content);
+        assert!(!extracted.is_unsupported_media);
+        assert_eq!(extracted.text, "截图反馈\n第一张：");
+        assert_eq!(extracted.image_keys, vec!["img_1", "img_2"]);
+
+        let quoted = FeishuQuotedMessage {
+            message_id: "om_parent".into(),
+            text: Some("原报错如下".into()),
+            image_keys: vec!["q_img_1".into(), "q_img_2".into(), "q_img_3".into()],
+        };
+        let (refs, skipped) = select_image_refs(
+            "om_curr",
+            &[
+                "c_img_1".into(),
+                "c_img_2".into(),
+                "c_img_3".into(),
+                "c_img_4".into(),
+            ],
+            Some(&quoted),
+            6,
+        );
+        assert_eq!(skipped, 1);
+        assert_eq!(refs.len(), 6);
+        assert!(refs[0].is_quoted && refs[0].image_key == "q_img_1");
+        assert!(refs[1].is_quoted && refs[1].image_key == "q_img_2");
+        assert!(!refs[2].is_quoted && refs[2].image_key == "c_img_1");
+        assert!(!refs[5].is_quoted && refs[5].image_key == "c_img_4");
+
+        let prompt_quoted_img = compose_feishu_prompt("帮我看下这个报错", None, 1, 0, None, 0);
+        assert_eq!(
+            prompt_quoted_img,
+            "[引用消息]: （引用消息包含 1 张图片，已作为附件提供）\n\n帮我看下这个报错"
+        );
+
+        let prompt_quoted_both =
+            compose_feishu_prompt("怎么修", Some("线上截图"), 2, 1, Some("缺少读取权限"), 1);
+        assert!(prompt_quoted_both.contains("[引用消息]: 线上截图"));
+        assert!(prompt_quoted_both.contains("引用消息包含 2 张图片"));
+        assert!(prompt_quoted_both.contains("怎么修"));
+        assert!(prompt_quoted_both.contains("图片拉取提示：缺少读取权限"));
+        assert!(prompt_quoted_both.contains("另有 1 张图片超出单轮 6 张上限未附带"));
+
+        let prompt_pure_img = compose_feishu_prompt("", None, 0, 1, None, 0);
+        assert_eq!(prompt_pure_img, "请查看并分析发送的图片。");
+    }
+
+    #[tokio::test]
+    async fn fetches_quoted_images_and_handles_token_refresh_and_permission_errors() {
+        use axum::{
+            Router,
+            extract::{Path as AxumPath, State},
+            http::{HeaderMap, StatusCode},
+            response::IntoResponse,
+            routing::{get, post},
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Clone, Default)]
+        struct MockState {
+            token_calls: Arc<AtomicUsize>,
+            resource_calls: Arc<AtomicUsize>,
+        }
+
+        const VALID_PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+
+        async fn issue_token(State(state): State<MockState>) -> impl IntoResponse {
+            let seq = state.token_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            axum::Json(json!({
+                "code": 0,
+                "msg": "ok",
+                "tenant_access_token": format!("t-mock-{seq}"),
+                "expire": 7200
+            }))
+        }
+
+        async fn get_message(AxumPath(message_id): AxumPath<String>) -> impl IntoResponse {
+            match message_id.as_str() {
+                "om_img_parent" => axum::Json(json!({
+                    "code": 0,
+                    "msg": "ok",
+                    "data": {
+                        "items": [{
+                            "message_id": "om_img_parent",
+                            "msg_type": "image",
+                            "body": { "content": r#"{"image_key":"img_parent_png"}"# }
+                        }]
+                    }
+                }))
+                .into_response(),
+                "om_post_parent" => axum::Json(json!({
+                    "code": 0,
+                    "msg": "ok",
+                    "data": {
+                        "items": [{
+                            "message_id": "om_post_parent",
+                            "msg_type": "post",
+                            "body": {
+                                "content": r#"{"zh_cn":{"title":"日志","content":[[{"tag":"text","text":"报错详情"},{"tag":"img","image_key":"img_post_png"}]]}}"#
+                            }
+                        }]
+                    }
+                }))
+                .into_response(),
+                _ => (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(json!({ "code": 230001, "msg": "not found" })),
+                )
+                    .into_response(),
+            }
+        }
+
+        async fn get_resource(
+            State(state): State<MockState>,
+            AxumPath((_message_id, image_key)): AxumPath<(String, String)>,
+            headers: HeaderMap,
+        ) -> impl IntoResponse {
+            let auth = headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            match image_key.as_str() {
+                "img_parent_png" | "img_post_png" => (
+                    [(axum::http::header::CONTENT_TYPE, "image/png")],
+                    VALID_PNG.to_vec(),
+                )
+                    .into_response(),
+                "img_refresh_png" => {
+                    let attempt = state.resource_calls.fetch_add(1, Ordering::SeqCst);
+                    if attempt == 0 && auth == "Bearer t-mock-1" {
+                        (
+                            StatusCode::OK,
+                            axum::Json(json!({ "code": 99991663, "msg": "token expired" })),
+                        )
+                            .into_response()
+                    } else {
+                        (
+                            [(axum::http::header::CONTENT_TYPE, "image/png")],
+                            VALID_PNG.to_vec(),
+                        )
+                            .into_response()
+                    }
+                }
+                "img_forbidden" => (
+                    StatusCode::FORBIDDEN,
+                    axum::Json(json!({ "code": 99991672, "msg": "no permission" })),
+                )
+                    .into_response(),
+                "img_bad_bytes" => (
+                    [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+                    b"not-an-image".to_vec(),
+                )
+                    .into_response(),
+                _ => (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(json!({ "code": 230001, "msg": "missing" })),
+                )
+                    .into_response(),
+            }
+        }
+
+        let state = MockState::default();
+        let app = Router::new()
+            .route(
+                "/open-apis/auth/v3/tenant_access_token/internal",
+                post(issue_token),
+            )
+            .route("/open-apis/im/v1/messages/{message_id}", get(get_message))
+            .route(
+                "/open-apis/im/v1/messages/{message_id}/resources/{image_key}",
+                get(get_resource),
+            )
+            .with_state(state.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = FeishuApiClient::with_base_url(
+            format!("http://{addr}"),
+            "cli_test".into(),
+            "secret_test".into(),
+        );
+
+        let quoted_img = client
+            .fetch_quoted_message("om_img_parent")
+            .await
+            .expect("quoted image message");
+        assert_eq!(quoted_img.text, None);
+        assert_eq!(quoted_img.image_keys, vec!["img_parent_png"]);
+
+        let quoted_post = client
+            .fetch_quoted_message("om_post_parent")
+            .await
+            .expect("quoted post message");
+        assert_eq!(quoted_post.text.as_deref(), Some("日志\n报错详情"));
+        assert_eq!(quoted_post.image_keys, vec!["img_post_png"]);
+
+        let att = client
+            .download_message_image("om_img_parent", "img_parent_png")
+            .await
+            .expect("png attachment");
+        assert_eq!(att.mime_type, "image/png");
+        assert_eq!(att.name.as_deref(), Some("feishu-img_parent_png.png"));
+        crate::agent::validate_message("", std::slice::from_ref(&att)).expect("valid attachment");
+
+        // Token expired (code=99991663) triggers refresh & retry automatically.
+        let refreshed = client
+            .download_message_image("om_img_parent", "img_refresh_png")
+            .await
+            .expect("refreshed attachment");
+        assert_eq!(refreshed.mime_type, "image/png");
+        assert_eq!(state.token_calls.load(Ordering::SeqCst), 2);
+
+        // Permission error surfaces im:resource hint cleanly.
+        let perm_err = client
+            .download_message_image("om_img_parent", "img_forbidden")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(perm_err.contains("im:resource"), "err was: {perm_err}");
+
+        // Non-image payload is rejected by magic bytes check.
+        let bad_err = client
+            .download_message_image("om_img_parent", "img_bad_bytes")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(bad_err.contains("PNG"), "err was: {bad_err}");
+
+        // Unsafe path segments fail fast before making requests.
+        assert!(client.fetch_quoted_message("../etc").await.is_none());
+        assert!(
+            client
+                .download_message_image("om_1", "../secret")
+                .await
+                .is_err()
+        );
+
+        server_task.abort();
     }
 
     #[test]

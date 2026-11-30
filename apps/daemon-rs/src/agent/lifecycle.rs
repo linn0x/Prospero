@@ -717,7 +717,7 @@ mod conformance {
         let data = directory.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
         assert!(
-            crate::agent::codex::spawn_turn(&data, workspace, "test", None, &options)
+            crate::agent::codex::spawn_turn(&data, workspace, "test", &[], None, &options)
                 .await
                 .is_err()
         );
