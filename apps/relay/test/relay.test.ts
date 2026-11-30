@@ -598,4 +598,45 @@ describe("relay v1 independent data-plane service", () => {
     const closed = once(host, "close"); host.send(JSON.stringify({ v: 1, routeId, hostSecret }));
     expect((await closed)[0]).toBe(1013);
   });
+
+  it("serves active cached credentials from Redis without querying MySQL", async () => {
+    const routes = new MemoryRouteStore();
+    const ephemeral = new MemoryEphemeralStore();
+    let mysqlAuthCalls = 0;
+    const origAuth = routes.authenticate.bind(routes);
+    routes.authenticate = async (...args) => {
+      mysqlAuthCalls += 1;
+      return origAuth(...args);
+    };
+
+    const { url } = await start({}, routes, ephemeral);
+    const host = await hostOnline(url);
+
+    // Host device-sync populated Redis cache, so client.open should authenticate from Redis (0 MySQL calls).
+    const first = await clientPending(url);
+    expect(mysqlAuthCalls).toBe(0);
+    await next(host);
+    await close(first.client);
+
+    // Clear Redis cache -> falls back to MySQL once and re-populates cache.
+    ephemeral.cached.clear();
+    const second = await clientPending(url);
+    expect(mysqlAuthCalls).toBe(1);
+    await next(host);
+    await close(second.client);
+
+    // Subsequent attempt hits the repopulated Redis cache (still 1 MySQL call total).
+    const third = await clientPending(url);
+    expect(mysqlAuthCalls).toBe(1);
+    await next(host);
+    await close(third.client);
+
+    // Wrong token is rejected via cache without hitting MySQL.
+    const bad = await open(`${url}/v1/client`);
+    bad.send(JSON.stringify({ type: "client.open", v: 1, routeId, deviceId, token: "wrong-token-0123456789" }));
+    expect(JSON.parse((await next(bad)).data.toString())).toMatchObject({ type: "error", code: "unauthorized" });
+    expect(mysqlAuthCalls).toBe(1);
+    await close(bad);
+    await close(host);
+  });
 });

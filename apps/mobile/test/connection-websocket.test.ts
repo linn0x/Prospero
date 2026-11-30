@@ -296,6 +296,27 @@ describe("HostConnection WebSocket candidates", () => {
     expect(connection.diagnosis?.hint).toContain("prosperod 没有响应");
   });
 
+  it("allows relay candidates up to 15s before timing out while keeping direct at 6s", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const connection = new HostConnection(makeHost("relay"), generateKeyPairB64());
+    let resolvedOrRejected = false;
+    const raced = (connection as unknown as { race(): Promise<unknown> })
+      .race()
+      .catch((error) => {
+        resolvedOrRejected = true;
+        throw error;
+      });
+    const rejected = expect(raced).rejects.toThrow();
+
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(resolvedOrRejected).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(9_000);
+    await rejected;
+    expect(connection.diagnosis?.summary).toContain("TLS");
+  });
+
   it("restarts a stopped candidate on foreground / network recovery", () => {
     vi.stubGlobal("WebSocket", FakeWebSocket);
     const host = makeHost("direct");

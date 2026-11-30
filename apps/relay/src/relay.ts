@@ -174,18 +174,22 @@ export class RelayServer {
 
   address(): AddressInfo | undefined { const address = this.http.address(); return address !== null && typeof address !== "string" ? address : undefined; }
   private async requireDependencies(): Promise<void> { await Promise.all([this.routes.ping(), this.ephemeral.ping()]); }
-  private async ready(): Promise<boolean> {
+  private async checkDependencies(): Promise<boolean> {
     try {
       await this.requireDependencies();
       return true;
     } catch (error) {
       this.logger.warn({ event: "relay.dependency_unavailable", error: errorKind(error) }, "relay dependency unavailable");
-      // Dependency health is global, but fail-closed state is route scoped: do
-      // not leave any authenticated host advertising an online route after a
-      // Redis/MySQL probe has failed.
-      this.failAllRoutes("dependency health check failed");
       return false;
     }
+  }
+  private async ready(): Promise<boolean> {
+    if (await this.checkDependencies()) return true;
+    // Dependency health is global, but fail-closed state is route scoped: do
+    // not leave any authenticated host advertising an online route after a
+    // Redis/MySQL probe has failed.
+    this.failAllRoutes("dependency health check failed");
+    return false;
   }
 
   private handleHttp(request: IncomingMessage, response: ServerResponse): void {
@@ -250,6 +254,7 @@ export class RelayServer {
     ws.once("close", () => { this.sockets.delete(ws); this.shutdownDrain?.(); });
   }
   private trackTcpSocket(socket: Socket): void {
+    socket.setNoDelay(true);
     this.tcpSockets.add(socket);
     socket.once("close", () => { this.tcpSockets.delete(socket); this.shutdownDrain?.(); });
   }
@@ -320,9 +325,13 @@ export class RelayServer {
     this.setupFirstFrame(ws, request, "host", async (data, install) => {
       let auth;
       try { auth = parseRelayHostAuthentication(safeJson(data)); } catch { this.sendErrorAndClose(ws, "bad_frame", "expected host authentication"); return; }
-      if (!(await this.allowAuth("host", sourceIp(request, this.config.trustedProxyIps)))) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
+      const [allowed, depsOk] = await Promise.all([
+        this.allowAuth("host", sourceIp(request, this.config.trustedProxyIps)),
+        this.checkDependencies(),
+      ]);
+      if (!allowed) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
       if (!isOpen(ws) || this.stopping) return;
-      if (!(await this.ready())) { this.sendErrorAndClose(ws, "internal", "relay unavailable"); return; }
+      if (!depsOk) { this.failAllRoutes("dependency health check failed"); this.sendErrorAndClose(ws, "internal", "relay unavailable"); return; }
       if (!isOpen(ws) || this.stopping) return;
       if (!routeIdMatchesHostSecret(auth.routeId, auth.hostSecret)) { this.metrics.authFailures.inc({ endpoint: "host", reason: "unauthorized" }); this.sendErrorAndClose(ws, "unauthorized", "authentication failed"); return; }
       const route = await this.routes.ensureRoute(auth.routeId);
@@ -527,9 +536,18 @@ export class RelayServer {
       if (control.type !== "client.open") { this.sendErrorAndClose(ws, "bad_frame", "expected client.open"); return; }
       let leaseId: string | undefined;
       try {
-        if (!(await this.allowAuth("client", sourceIp(request, this.config.trustedProxyIps)))) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
+        const [allowed, depsOk] = await Promise.all([
+          this.allowAuth("client", sourceIp(request, this.config.trustedProxyIps)),
+          this.checkDependencies(),
+        ]);
+        if (!allowed) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
         if (!isOpen(ws) || this.stopping) return;
-        if (!(await this.ready())) { this.failRoute(control.routeId, "dependency health check failed"); this.sendErrorAndClose(ws, "internal", "relay unavailable"); return; }
+        if (!depsOk) {
+          this.failAllRoutes("dependency health check failed");
+          this.failRoute(control.routeId, "dependency health check failed");
+          this.sendErrorAndClose(ws, "internal", "relay unavailable");
+          return;
+        }
         if (!isOpen(ws) || this.stopping) return;
         const authenticated = await this.authenticateClient(control.routeId, control.deviceId, control.token);
         if (authenticated === null) { this.metrics.authFailures.inc({ endpoint: "client", reason: "unauthorized" }); this.sendErrorAndClose(ws, "unauthorized", "authentication failed"); return; }
@@ -598,7 +616,21 @@ export class RelayServer {
 
   private async authenticateClient(routeId: string, deviceId: string, token: string): Promise<AuthenticatedDevice | null> {
     const cached = await this.ephemeral.getCachedCredential(routeId, deviceId);
-    if (cached !== null && (cached.disabledAt !== null || cached.device.revokedAt !== null || !equalCredentialDigest(cached.device.credentialDigest, token))) return null;
+    if (cached !== null) {
+      if (cached.disabledAt !== null || cached.device.revokedAt !== null || !equalCredentialDigest(cached.device.credentialDigest, token)) {
+        return null;
+      }
+      return {
+        route: {
+          routeId,
+          generation: this.hosts.get(routeId)?.generation ?? 0,
+          disabledAt: null,
+          createdAt: cached.device.createdAt,
+          lastSeenAt: cached.device.lastSeenAt,
+        },
+        device: cached.device,
+      };
+    }
     const authenticated = await this.routes.authenticate(routeId, deviceId, token);
     if (authenticated !== null) await this.ephemeral.cacheCredential(authenticated.device, authenticated.route.disabledAt, this.config.credentialCacheTtlSeconds);
     return authenticated;
@@ -611,9 +643,18 @@ export class RelayServer {
       if (control.type !== "stream.accept") { this.sendErrorAndClose(ws, "bad_frame", "expected stream.accept"); return; }
       const expected = this.streams.get(control.streamId);
       try {
-        if (!(await this.allowAuth("stream", sourceIp(request, this.config.trustedProxyIps)))) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
+        const [allowed, depsOk] = await Promise.all([
+          this.allowAuth("stream", sourceIp(request, this.config.trustedProxyIps)),
+          this.checkDependencies(),
+        ]);
+        if (!allowed) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
         if (!isOpen(ws)) { if (expected !== undefined) this.closeStream(expected, 1008, "pre-ready stream frame"); return; }
-        if (!(await this.ready())) { if (expected !== undefined) this.failRoute(expected.routeId, "dependency health check failed"); this.sendErrorAndClose(ws, "internal", "relay unavailable"); return; }
+        if (!depsOk) {
+          this.failAllRoutes("dependency health check failed");
+          if (expected !== undefined) this.failRoute(expected.routeId, "dependency health check failed");
+          this.sendErrorAndClose(ws, "internal", "relay unavailable");
+          return;
+        }
         if (!isOpen(ws)) { if (expected !== undefined) this.closeStream(expected, 1008, "pre-ready stream frame"); return; }
         const redemption = await this.ephemeral.redeemTicket(control.ticket, control.streamId);
         if (redemption.status !== "ok") {

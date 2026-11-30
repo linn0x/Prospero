@@ -127,7 +127,8 @@ export type { SessionCreateTask } from "./session-create";
 export type { DeliveryResult } from "./outbound-queue";
 
 const APP_VERSION = "0.0.14";
-const ATTEMPT_TIMEOUT_MS = 6000;
+const DIRECT_ATTEMPT_TIMEOUT_MS = 6000;
+const RELAY_ATTEMPT_TIMEOUT_MS = 15000;
 const BACKOFF_MIN = 400;
 const BACKOFF_MAX = 8000;
 /** 心跳间隔与容忍的静默时长(daemon 每 15s ping 一次) */
@@ -553,6 +554,8 @@ export class HostConnection {
     let completedWs: WebSocket | null = null;
     let settled = false;
     let rejectAttempt: ((failure: AttemptResult) => void) | null = null;
+    const attemptTimeoutMs =
+      input.path === "relay" ? RELAY_ATTEMPT_TIMEOUT_MS : DIRECT_ATTEMPT_TIMEOUT_MS;
 
     const promise = new Promise<Won>((resolve, reject) => {
       rejectAttempt = reject;
@@ -612,7 +615,7 @@ export class HostConnection {
           // the phone was actually on another subnet (or blocked by a
           // firewall). Only an opened byte stream may be called unresponsive.
           failVersion(opened && e2eReady ? "timeout" : input.beforeE2EFailure());
-        }, ATTEMPT_TIMEOUT_MS);
+        }, attemptTimeoutMs);
 
         ws.onopen = () => {
           opened = true;

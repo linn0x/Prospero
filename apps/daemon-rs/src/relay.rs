@@ -1726,61 +1726,226 @@ pub async fn run_relay_supervisor(
     }
 }
 
-async fn proxy_relay_stream(
-    mut relay: RelayDataStream,
-    local_ws_url: String,
-    mut stopping: tokio::sync::watch::Receiver<bool>,
-) -> Result<()> {
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite::Message;
-    let mut local = connect_relay_socket(
-        local_ws_url,
-        MAX_RELAY_DATA_FRAME_BYTES,
-        Duration::from_millis(AUTH_TIMEOUT_MS),
-    )
-    .await?;
+const RELAY_PROXY_QUEUE_CAPACITY: usize = 256;
+const RELAY_PROXY_BATCH_MAX: usize = 32;
+const RELAY_PROXY_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+async fn pump_ws_sink<S>(
+    mut sink: S,
+    mut rx: tokio::sync::mpsc::Receiver<tokio_tungstenite::tungstenite::Message>,
+    flush_notify: Arc<tokio::sync::Notify>,
+) -> Result<()>
+where
+    S: futures_util::Sink<
+            tokio_tungstenite::tungstenite::Message,
+            Error = tokio_tungstenite::tungstenite::Error,
+        > + Unpin,
+{
+    use futures_util::SinkExt;
+
     loop {
+        tokio::select! {
+            biased;
+            maybe_first = rx.recv() => {
+                let Some(first) = maybe_first else { break; };
+                sink.feed(first).await.map_err(|_| Error::Closed)?;
+                for _ in 1..RELAY_PROXY_BATCH_MAX {
+                    match rx.try_recv() {
+                        Ok(next) => {
+                            sink.feed(next).await.map_err(|_| Error::Closed)?;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                sink.flush().await.map_err(|_| Error::Closed)?;
+            }
+            _ = flush_notify.notified() => {
+                // Flush tungstenite's auto-queued Pong frames even when no outbound data arrives.
+                sink.flush().await.map_err(|_| Error::Closed)?;
+            }
+        }
+    }
+    let _ = sink.flush().await;
+    let _ = sink.close().await;
+    Ok(())
+}
+
+async fn pump_ws_reader<S>(
+    mut stream: S,
+    tx_peer: tokio::sync::mpsc::Sender<tokio_tungstenite::tungstenite::Message>,
+    reverse_flush: Arc<tokio::sync::Notify>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    mut stopping: tokio::sync::watch::Receiver<bool>,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+    invalid_frame_msg: &'static str,
+) -> Result<()>
+where
+    S: futures_util::Stream<
+            Item = std::result::Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + Unpin,
+{
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let mut result = Ok(());
+    loop {
+        if *shutdown_rx.borrow() || *stopping.borrow() {
+            break;
+        }
         tokio::select! {
             changed = stopping.changed() => {
                 if changed.is_err() || *stopping.borrow() {
                     break;
                 }
             }
-            frame = relay.next() => {
-                let Some(frame) = frame else { break; };
-                let frame = frame.map_err(|_| Error::Closed)?;
-                match frame {
-                    Message::Text(_) | Message::Binary(_) => {
-                        local.send(frame).await.map_err(|_| Error::Closed)?;
-                    }
-                    Message::Ping(bytes) => {
-                        relay.send(Message::Pong(bytes)).await.map_err(|_| Error::Closed)?;
-                    }
-                    Message::Pong(_) => {}
-                    Message::Close(_) => break,
-                    Message::Frame(_) => return Err(Error::Invalid("relay data frame is invalid".into())),
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    break;
                 }
             }
-            frame = local.next() => {
+            frame = stream.next() => {
                 let Some(frame) = frame else { break; };
-                let frame = frame.map_err(|_| Error::Closed)?;
+                let Ok(frame) = frame else {
+                    result = Err(Error::Closed);
+                    break;
+                };
                 match frame {
                     Message::Text(_) | Message::Binary(_) => {
-                        relay.send(frame).await.map_err(|_| Error::Closed)?;
+                        tokio::select! {
+                            changed = stopping.changed() => {
+                                if changed.is_err() || *stopping.borrow() {
+                                    break;
+                                }
+                            }
+                            changed = shutdown_rx.changed() => {
+                                if changed.is_err() || *shutdown_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            sent = tx_peer.send(frame) => {
+                                if sent.is_err() {
+                                    result = Err(Error::Closed);
+                                    break;
+                                }
+                            }
+                        }
                     }
-                    Message::Ping(bytes) => {
-                        local.send(Message::Pong(bytes)).await.map_err(|_| Error::Closed)?;
+                    Message::Ping(_) => {
+                        // tungstenite queues the matching Pong in this socket's write state; flush its sink.
+                        reverse_flush.notify_one();
                     }
                     Message::Pong(_) => {}
                     Message::Close(_) => break,
-                    Message::Frame(_) => return Err(Error::Invalid("local data frame is invalid".into())),
+                    Message::Frame(_) => {
+                        result = Err(Error::Invalid(invalid_frame_msg.into()));
+                        break;
+                    }
                 }
             }
         }
     }
-    let _ = local.close(None).await;
-    let _ = relay.close(None).await;
+    let _ = shutdown_tx.send_replace(true);
+    result
+}
+
+async fn proxy_relay_stream_connected<R, L>(
+    relay: R,
+    local: L,
+    stopping: tokio::sync::watch::Receiver<bool>,
+) -> Result<()>
+where
+    R: futures_util::Stream<
+            Item = std::result::Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + futures_util::Sink<
+            tokio_tungstenite::tungstenite::Message,
+            Error = tokio_tungstenite::tungstenite::Error,
+        > + Unpin
+        + Send
+        + 'static,
+    L: futures_util::Stream<
+            Item = std::result::Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + futures_util::Sink<
+            tokio_tungstenite::tungstenite::Message,
+            Error = tokio_tungstenite::tungstenite::Error,
+        > + Unpin
+        + Send
+        + 'static,
+{
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (relay_sink, relay_stream) = relay.split();
+    let (local_sink, local_stream) = local.split();
+
+    let (to_local_tx, to_local_rx) = tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
+    let (to_relay_tx, to_relay_rx) = tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
+    let relay_flush = Arc::new(tokio::sync::Notify::new());
+    let local_flush = Arc::new(tokio::sync::Notify::new());
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
+    let relay_reader = tokio::spawn(pump_ws_reader(
+        relay_stream,
+        to_local_tx,
+        relay_flush.clone(),
+        shutdown_rx.clone(),
+        stopping.clone(),
+        shutdown_tx.clone(),
+        "relay data frame is invalid",
+    ));
+    let local_reader = tokio::spawn(pump_ws_reader(
+        local_stream,
+        to_relay_tx,
+        local_flush.clone(),
+        shutdown_rx,
+        stopping,
+        shutdown_tx,
+        "local data frame is invalid",
+    ));
+    let mut relay_writer = tokio::spawn(pump_ws_sink(relay_sink, to_relay_rx, relay_flush));
+    let mut local_writer = tokio::spawn(pump_ws_sink(local_sink, to_local_rx, local_flush));
+
+    let (relay_res, local_res) = tokio::join!(relay_reader, local_reader);
+    let _ = tokio::time::timeout(RELAY_PROXY_DRAIN_TIMEOUT, async {
+        tokio::join!(&mut relay_writer, &mut local_writer)
+    })
+    .await;
+    relay_writer.abort();
+    local_writer.abort();
+
+    match relay_res {
+        Ok(Err(error)) => return Err(error),
+        Err(_) => return Err(Error::Closed),
+        Ok(Ok(())) => {}
+    }
+    match local_res {
+        Ok(Err(error)) => return Err(error),
+        Err(_) => return Err(Error::Closed),
+        Ok(Ok(())) => {}
+    }
     Ok(())
+}
+
+async fn proxy_relay_stream(
+    relay: RelayDataStream,
+    local_ws_url: String,
+    stopping: tokio::sync::watch::Receiver<bool>,
+) -> Result<()> {
+    let local = connect_relay_socket(
+        local_ws_url,
+        MAX_RELAY_DATA_FRAME_BYTES,
+        Duration::from_millis(AUTH_TIMEOUT_MS),
+    )
+    .await?;
+    proxy_relay_stream_connected(relay, local, stopping).await
 }
 
 fn load_relay_target(home: &Path, dev_mode: bool) -> Result<Option<RelayTarget>> {
@@ -3029,5 +3194,91 @@ mod runtime_tests {
         );
         local_server.abort();
         local_api.database.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn proxy_relay_stream_forwards_full_duplex_bursts_and_pongs() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::{accept_async, connect_async, tungstenite::Message};
+
+        let relay_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay_addr = relay_listener.local_addr().unwrap();
+        let local_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local_addr = local_listener.local_addr().unwrap();
+
+        let relay_peer = tokio::spawn(async move {
+            let (tcp, _) = relay_listener.accept().await.unwrap();
+            let mut ws = accept_async(tcp).await.unwrap();
+            ws.send(Message::Ping(vec![1, 2, 3].into())).await.unwrap();
+            let pong = tokio::time::timeout(Duration::from_secs(2), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(pong, Message::Pong(vec![1, 2, 3].into()));
+            for idx in 0..40 {
+                ws.send(Message::Text(format!("r2l-{idx}").into()))
+                    .await
+                    .unwrap();
+            }
+            let mut received = Vec::new();
+            while received.len() < 40 {
+                match tokio::time::timeout(Duration::from_secs(2), ws.next())
+                    .await
+                    .unwrap()
+                {
+                    Some(Ok(Message::Text(text))) => received.push(text.to_string()),
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(other) => panic!("unexpected relay frame: {other:?}"),
+                }
+            }
+            assert_eq!(received.len(), 40);
+            assert_eq!(received[0], "l2r-0");
+            assert_eq!(received[39], "l2r-39");
+            let _ = ws.close(None).await;
+        });
+
+        let local_peer = tokio::spawn(async move {
+            let (tcp, _) = local_listener.accept().await.unwrap();
+            let mut ws = accept_async(tcp).await.unwrap();
+            for idx in 0..40 {
+                ws.send(Message::Text(format!("l2r-{idx}").into()))
+                    .await
+                    .unwrap();
+            }
+            let mut received = Vec::new();
+            while received.len() < 40 {
+                match tokio::time::timeout(Duration::from_secs(2), ws.next())
+                    .await
+                    .unwrap()
+                {
+                    Some(Ok(Message::Text(text))) => received.push(text.to_string()),
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(other) => panic!("unexpected local frame: {other:?}"),
+                }
+            }
+            assert_eq!(received.len(), 40);
+            assert_eq!(received[0], "r2l-0");
+            assert_eq!(received[39], "r2l-39");
+        });
+
+        let (relay_client, _) = connect_async(format!("ws://127.0.0.1:{}", relay_addr.port()))
+            .await
+            .unwrap();
+        let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let proxy = tokio::spawn(proxy_relay_stream(
+            relay_client,
+            format!("ws://127.0.0.1:{}", local_addr.port()),
+            stop_rx,
+        ));
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (a, b, c) = tokio::join!(relay_peer, local_peer, proxy);
+            a.unwrap();
+            b.unwrap();
+            c.unwrap().unwrap();
+        })
+        .await
+        .unwrap();
     }
 }
