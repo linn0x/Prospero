@@ -3834,12 +3834,17 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
       return;
     }
     if (botCreatingRef.current) return;
-    botCreatingRef.current = true;
-    setBotCreating(true);
     const cwd =
       snapshotRef.current.projects[0] ||
-      sessionSnapshot.daemon.sessions[0]?.cwd ||
-      "/Users/bytedance/Prospero";
+      sessionSnapshot.daemon.sessions[0]?.cwd;
+    if (!cwd) {
+      setSessionActionError(
+        t("请先添加一个项目工作区再创建会话", "Add a project workspace before starting a session"),
+      );
+      return;
+    }
+    botCreatingRef.current = true;
+    setBotCreating(true);
     const codexAccounts = sessionLaunchAccounts(snapshotRef.current.accounts, "codex");
     const accountId = defaultSessionLaunchAccountId(codexAccounts, "codex");
     void (async () => {
@@ -3871,7 +3876,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
         setBotCreating(false);
       }
     })();
-  }, [botSession, openSession, sessionSnapshot.daemon.sessions]);
+  }, [botSession, openSession, sessionSnapshot.daemon.sessions, t]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (matchesDesktopShortcut(event, "k", window.prospero.platform)) {
