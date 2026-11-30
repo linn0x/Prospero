@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use super::{
     FeishuAccessPolicy, FeishuConnectionState, FeishuDomain, FeishuGroupTrigger,
     FeishuMemoryTurnInput, FeishuThreadMetadata,
 };
+use crate::agent::ApprovalPolicy;
 use crate::database::now;
 use crate::error::{Error, Result};
 use crate::protocol::{MessageRole, SessionStatus, TimelineBody, TimelineQuery, TimelineTextQuery};
@@ -28,9 +30,10 @@ const STREAM_THROTTLE: Duration = Duration::from_millis(1000);
 const MAX_WATCH_DURATION: Duration = Duration::from_secs(15 * 60);
 const MAX_CARD_CHARS: usize = 8_000;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct FeishuWorkerConfig {
     pub bot_id: String,
+    pub worker_generation: u64,
     pub bot_name: String,
     pub domain: FeishuDomain,
     pub app_id: String,
@@ -39,6 +42,26 @@ pub struct FeishuWorkerConfig {
     pub group_trigger: FeishuGroupTrigger,
     #[allow(dead_code)]
     pub streaming_card: bool,
+}
+
+impl fmt::Debug for FeishuWorkerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FeishuWorkerConfig")
+            .field("bot_id", &self.bot_id)
+            .field("worker_generation", &self.worker_generation)
+            .field("bot_name", &self.bot_name)
+            .field("domain", &self.domain)
+            .field("app_id", &self.app_id)
+            .field(
+                "app_secret",
+                &if self.app_secret.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                },
+            )
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -212,27 +235,64 @@ impl FeishuApiClient {
         Ok(token)
     }
 
-    pub async fn bot_info(&self) -> Result<(Option<String>, Option<String>)> {
-        let token = self.tenant_access_token().await?;
-        let url = format!("{}/open-apis/bot/v3/info", self.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(token)
-            .send()
-            .await
-            .map_err(|error| Error::Invalid(format!("获取飞书机器人信息失败：{error}")))?;
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|error| Error::Invalid(format!("解析飞书机器人信息失败：{error}")))?;
-        if body.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
-            let msg = body
-                .get("msg")
-                .and_then(Value::as_str)
-                .unwrap_or("获取机器人信息失败");
-            return Err(Error::Invalid(msg.to_owned()));
+    async fn invalidate_token(&self) {
+        let mut guard = self.token_cache.lock().await;
+        *guard = None;
+    }
+
+    async fn send_authed_json(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        payload: Option<&Value>,
+        timeout_override: Option<Duration>,
+    ) -> Result<Value> {
+        for attempt in 0..2 {
+            let token = self.tenant_access_token().await?;
+            let mut req = self.http.request(method.clone(), url).bearer_auth(token);
+            if let Some(t) = timeout_override {
+                req = req.timeout(t);
+            }
+            if let Some(body) = payload {
+                req = req.json(body);
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|error| Error::Invalid(format!("飞书请求失败：{error}")))?;
+            let status = resp.status();
+            let body: Value = resp
+                .json()
+                .await
+                .map_err(|error| Error::Invalid(format!("解析飞书响应失败：{error}")))?;
+            let code = body.get("code").and_then(Value::as_i64).unwrap_or(-1);
+            let token_expired =
+                status == reqwest::StatusCode::UNAUTHORIZED || matches!(code, 99991663 | 99991664);
+            if token_expired && attempt == 0 {
+                eprintln!("[prospero][feishu] token expired (status={status}, code={code}), refreshing");
+                self.invalidate_token().await;
+                continue;
+            }
+            if !status.is_success() || code != 0 {
+                let msg = body
+                    .get("msg")
+                    .and_then(Value::as_str)
+                    .unwrap_or("未知飞书错误");
+                return Err(Error::Invalid(format!(
+                    "飞书接口失败 (http={}, code={code}): {msg}",
+                    status.as_u16()
+                )));
+            }
+            return Ok(body);
         }
+        Err(Error::Invalid("飞书请求鉴权重试失败".into()))
+    }
+
+    pub async fn bot_info(&self) -> Result<(Option<String>, Option<String>)> {
+        let url = format!("{}/open-apis/bot/v3/info", self.base_url);
+        let body = self
+            .send_authed_json(reqwest::Method::GET, &url, None, None)
+            .await?;
         let bot = body.get("bot").unwrap_or(&Value::Null);
         let app_name = bot
             .get("app_name")
@@ -253,13 +313,11 @@ impl FeishuApiClient {
     }
 
     async fn fetch_chat_name(&self, chat_id: &str) -> Option<String> {
-        let token = self.tenant_access_token().await.ok()?;
         let url = format!("{}/open-apis/im/v1/chats/{chat_id}", self.base_url);
-        let resp = self.http.get(&url).bearer_auth(token).send().await.ok()?;
-        let body: Value = resp.json().await.ok()?;
-        if body.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
-            return None;
-        }
+        let body = self
+            .send_authed_json(reqwest::Method::GET, &url, None, None)
+            .await
+            .ok()?;
         body.pointer("/data/name")
             .and_then(Value::as_str)
             .map(str::trim)
@@ -275,7 +333,6 @@ impl FeishuApiClient {
     }
 
     async fn fetch_user_name(&self, user_id: &str) -> Option<String> {
-        let token = self.tenant_access_token().await.ok()?;
         let id_type = if user_id.starts_with("on_") {
             "union_id"
         } else if user_id.starts_with("ou_") {
@@ -287,11 +344,10 @@ impl FeishuApiClient {
             "{}/open-apis/contact/v3/users/{user_id}?user_id_type={id_type}",
             self.base_url
         );
-        let resp = self.http.get(&url).bearer_auth(token).send().await.ok()?;
-        let body: Value = resp.json().await.ok()?;
-        if body.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
-            return None;
-        }
+        let body = self
+            .send_authed_json(reqwest::Method::GET, &url, None, None)
+            .await
+            .ok()?;
         for pointer in [
             "/data/user/name",
             "/data/user/nickname",
@@ -307,6 +363,39 @@ impl FeishuApiClient {
             }
         }
         None
+    }
+
+    async fn fetch_message_text(&self, message_id: &str) -> Option<String> {
+        let clean = message_id.trim();
+        if clean.is_empty() {
+            return None;
+        }
+        let url = format!("{}/open-apis/im/v1/messages/{clean}", self.base_url);
+        let body = self
+            .send_authed_json(
+                reqwest::Method::GET,
+                &url,
+                None,
+                Some(Duration::from_secs(3)),
+            )
+            .await
+            .ok()?;
+        let item = body.pointer("/data/items/0")?;
+        let msg_type = item.get("msg_type").and_then(Value::as_str).unwrap_or("text");
+        let raw_content = item
+            .pointer("/body/content")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let (extracted, is_media) = extract_message_text(msg_type, raw_content);
+        if is_media {
+            return None;
+        }
+        let trimmed = extracted.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.chars().take(600).collect())
+        }
     }
 
     async fn fetch_ws_endpoint(&self) -> Result<(String, EndpointClientConfig)> {
@@ -348,7 +437,6 @@ impl FeishuApiClient {
         card: &Value,
         reply_in_thread: bool,
     ) -> Result<String> {
-        let token = self.tenant_access_token().await?;
         let url = format!(
             "{}/open-apis/im/v1/messages/{message_id}/reply",
             self.base_url
@@ -360,25 +448,9 @@ impl FeishuApiClient {
         if reply_in_thread && let Some(obj) = payload.as_object_mut() {
             obj.insert("reply_in_thread".into(), json!(true));
         }
-        let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(token)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|error| Error::Invalid(format!("发送飞书卡片回复失败：{error}")))?;
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|error| Error::Invalid(format!("解析飞书卡片回复失败：{error}")))?;
-        if body.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
-            let msg = body
-                .get("msg")
-                .and_then(Value::as_str)
-                .unwrap_or("发送卡片失败");
-            return Err(Error::Invalid(format!("发送飞书卡片失败：{msg}")));
-        }
+        let body = self
+            .send_authed_json(reqwest::Method::POST, &url, Some(&payload), None)
+            .await?;
         Ok(body
             .pointer("/data/message_id")
             .and_then(Value::as_str)
@@ -390,30 +462,11 @@ impl FeishuApiClient {
         if message_id.is_empty() {
             return Ok(());
         }
-        let token = self.tenant_access_token().await?;
         let url = format!("{}/open-apis/im/v1/messages/{message_id}", self.base_url);
-        let resp = self
-            .http
-            .patch(&url)
-            .bearer_auth(token)
-            .json(&json!({ "content": card.to_string() }))
-            .send()
-            .await
-            .map_err(|error| Error::Invalid(format!("更新飞书卡片失败：{error}")))?;
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|error| Error::Invalid(format!("解析飞书更新响应失败：{error}")))?;
-        let code = body.get("code").and_then(Value::as_i64).unwrap_or(-1);
-        if code != 0 {
-            let msg = body
-                .get("msg")
-                .and_then(Value::as_str)
-                .unwrap_or("更新卡片失败");
-            return Err(Error::Invalid(format!(
-                "更新飞书卡片失败 (code={code}): {msg}"
-            )));
-        }
+        let payload = json!({ "content": card.to_string() });
+        let _ = self
+            .send_authed_json(reqwest::Method::PATCH, &url, Some(&payload), None)
+            .await?;
         Ok(())
     }
 
@@ -422,34 +475,14 @@ impl FeishuApiClient {
         if clean_chat.is_empty() {
             return Err(Error::Invalid("飞书群聊/会话 ID 不能为空".into()));
         }
-        let token = self.tenant_access_token().await?;
         let url = format!(
             "{}/open-apis/im/v1/messages?receive_id_type=chat_id",
             self.base_url
         );
         let payload = build_chat_card_message_payload(clean_chat, card);
-        let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(token)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|error| Error::Invalid(format!("主动发送飞书卡片失败：{error}")))?;
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|error| Error::Invalid(format!("解析飞书发送响应失败：{error}")))?;
-        let code = body.get("code").and_then(Value::as_i64).unwrap_or(-1);
-        if code != 0 {
-            let msg = body
-                .get("msg")
-                .and_then(Value::as_str)
-                .unwrap_or("主动发送卡片失败");
-            return Err(Error::Invalid(format!(
-                "主动发送飞书卡片失败 (code={code}): {msg}"
-            )));
-        }
+        let body = self
+            .send_authed_json(reqwest::Method::POST, &url, Some(&payload), None)
+            .await?;
         Ok(body
             .pointer("/data/message_id")
             .and_then(Value::as_str)
@@ -463,7 +496,6 @@ impl FeishuApiClient {
         text: &str,
         reply_in_thread: bool,
     ) -> Result<String> {
-        let token = self.tenant_access_token().await?;
         let url = format!(
             "{}/open-apis/im/v1/messages/{message_id}/reply",
             self.base_url
@@ -475,25 +507,9 @@ impl FeishuApiClient {
         if reply_in_thread && let Some(obj) = payload.as_object_mut() {
             obj.insert("reply_in_thread".into(), json!(true));
         }
-        let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(token)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|error| Error::Invalid(format!("发送飞书文本回复失败：{error}")))?;
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|error| Error::Invalid(format!("解析飞书文本回复失败：{error}")))?;
-        if body.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
-            let msg = body
-                .get("msg")
-                .and_then(Value::as_str)
-                .unwrap_or("发送文本失败");
-            return Err(Error::Invalid(format!("发送飞书文本失败：{msg}")));
-        }
+        let body = self
+            .send_authed_json(reqwest::Method::POST, &url, Some(&payload), None)
+            .await?;
         Ok(body
             .pointer("/data/message_id")
             .and_then(Value::as_str)
@@ -563,6 +579,7 @@ pub struct ParsedFeishuMessage {
     pub sender_open_id: Option<String>,
     pub text: String,
     pub mentioned_bot: bool,
+    pub is_unsupported_media: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -590,18 +607,27 @@ struct FeishuMention {
     #[serde(default)]
     name: String,
     #[serde(default)]
-    id: FeishuMentionId,
+    id: Option<FeishuMentionId>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct FeishuMentionId {
     #[serde(default)]
-    open_id: String,
+    open_id: Option<String>,
 }
 
+#[allow(dead_code)]
 pub(crate) fn parse_receive_event(
     payload: &[u8],
     bot_open_id: Option<&str>,
+) -> Option<ParsedFeishuMessage> {
+    parse_receive_event_with_name(payload, bot_open_id, None)
+}
+
+pub(crate) fn parse_receive_event_with_name(
+    payload: &[u8],
+    bot_open_id: Option<&str>,
+    bot_name: Option<&str>,
 ) -> Option<ParsedFeishuMessage> {
     let envelope: FeishuEnvelope<'_> = serde_json::from_slice(payload).ok()?;
     if !envelope.schema.is_empty() && envelope.schema != "2.0" {
@@ -675,12 +701,20 @@ pub(crate) fn parse_receive_event(
         .unwrap_or_default();
 
     let mentioned_bot = match bot_open_id.filter(|id| !id.is_empty()) {
-        Some(open_id) => mentions.iter().any(|mention| mention.id.open_id == open_id),
+        Some(open_id) => mentions.iter().any(|mention| {
+            let mention_open_id = mention.id.as_ref().and_then(|id| id.open_id.as_deref());
+            mention_open_id == Some(open_id)
+                || (mention_open_id.is_none()
+                    && bot_name
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .is_some_and(|n| mention.name.trim() == n))
+        }),
         None => !mentions.is_empty(),
     };
 
-    let raw_text = extract_message_text(message_type, raw_content);
-    let text = strip_bot_mentions(&raw_text, &mentions, bot_open_id);
+    let (raw_text, is_unsupported_media) = extract_message_text(message_type, raw_content);
+    let text = strip_bot_mentions(&raw_text, &mentions, bot_open_id, bot_name);
 
     Some(ParsedFeishuMessage {
         event_id: header.event_id,
@@ -692,27 +726,36 @@ pub(crate) fn parse_receive_event(
         sender_open_id,
         text,
         mentioned_bot,
+        is_unsupported_media,
     })
 }
 
-fn extract_message_text(message_type: &str, raw_content: &str) -> String {
+fn extract_message_text(message_type: &str, raw_content: &str) -> (String, bool) {
     let parsed: Value = match serde_json::from_str(raw_content) {
         Ok(value) => value,
-        Err(_) => return raw_content.trim().to_owned(),
+        Err(_) => return (raw_content.trim().to_owned(), false),
     };
     match message_type {
-        "text" => parsed
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_owned(),
-        "post" => extract_post_text(&parsed),
-        other => {
-            if let Some(text) = parsed.get("text").and_then(Value::as_str) {
-                text.trim().to_owned()
+        "text" => (
+            parsed
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_owned(),
+            false,
+        ),
+        "post" => (extract_post_text(&parsed), false),
+        _ => {
+            if let Some(text) = parsed
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                (text.to_owned(), false)
             } else {
-                format!("[飞书 {other} 消息]")
+                (String::new(), true)
             }
         }
     }
@@ -722,8 +765,12 @@ fn extract_post_text(value: &Value) -> String {
     let post = if value.get("content").is_some() {
         value
     } else if let Some(obj) = value.as_object() {
-        obj.values()
-            .find(|candidate| candidate.get("content").is_some())
+        obj.get("zh_cn")
+            .filter(|candidate| candidate.get("content").is_some())
+            .or_else(|| {
+                obj.values()
+                    .find(|candidate| candidate.get("content").is_some())
+            })
             .unwrap_or(value)
     } else {
         value
@@ -746,9 +793,20 @@ fn extract_post_text(value: &Value) -> String {
             for item in elements {
                 let tag = item.get("tag").and_then(Value::as_str).unwrap_or("");
                 match tag {
-                    "text" | "a" => {
+                    "text" => {
                         if let Some(t) = item.get("text").and_then(Value::as_str) {
                             line.push_str(t);
+                        }
+                    }
+                    "a" => {
+                        let text = item.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                        let href = item.get("href").and_then(Value::as_str).unwrap_or("").trim();
+                        if !href.is_empty() && !text.is_empty() && text != href {
+                            line.push_str(&format!("[{text}]({href})"));
+                        } else if !text.is_empty() {
+                            line.push_str(text);
+                        } else if !href.is_empty() {
+                            line.push_str(href);
                         }
                     }
                     "at" => {
@@ -767,37 +825,49 @@ fn extract_post_text(value: &Value) -> String {
                     _ => {}
                 }
             }
-            let trimmed = line.trim();
-            if !trimmed.is_empty() {
-                lines.push(trimmed.to_owned());
+            if !line.trim().is_empty() {
+                lines.push(line.trim_end().to_owned());
             }
         }
     }
     lines.join("\n")
 }
 
-fn strip_bot_mentions(text: &str, mentions: &[FeishuMention], bot_open_id: Option<&str>) -> String {
+fn strip_bot_mentions(
+    text: &str,
+    mentions: &[FeishuMention],
+    bot_open_id: Option<&str>,
+    bot_name: Option<&str>,
+) -> String {
     let mut out = text.to_owned();
+    let mut stripped_names: Vec<String> = Vec::new();
     for mention in mentions {
-        if mention.key.is_empty() {
-            continue;
-        }
+        let open_id = mention.id.as_ref().and_then(|id| id.open_id.as_deref());
         let is_bot = match bot_open_id.filter(|id| !id.is_empty()) {
-            Some(open_id) => mention.id.open_id == open_id,
+            Some(target_open_id) => open_id == Some(target_open_id),
             None => mentions.len() == 1,
         };
         if is_bot {
-            out = out.replace(&mention.key, "");
-        } else if !mention.name.is_empty() {
+            if !mention.key.is_empty() {
+                out = out.replace(&mention.key, "");
+            }
+            if !mention.name.is_empty() {
+                stripped_names.push(mention.name.clone());
+            }
+        } else if !mention.key.is_empty() && !mention.name.is_empty() {
             out = out.replace(&mention.key, &format!("@{}", mention.name));
         }
     }
-    out.split('\n')
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_owned()
+    if let Some(name) = bot_name.map(str::trim).filter(|n| !n.is_empty()) {
+        stripped_names.push(name.to_owned());
+    }
+    for name in stripped_names {
+        let at_tag = format!("@{name}");
+        out = out.replace(&format!("{at_tag} "), "");
+        out = out.replace(&at_tag, "");
+    }
+    let cleaned_lines: Vec<&str> = out.lines().map(str::trim_end).collect();
+    cleaned_lines.join("\n").trim().to_owned()
 }
 
 const MAX_TABLES_PER_CARD: usize = 5;
@@ -1161,6 +1231,56 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
+fn split_markdown_chunks(text: &str, max_chars: usize) -> Vec<String> {
+    if text.chars().count() <= max_chars {
+        return vec![text.to_owned()];
+    }
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    let mut current_chars = 0usize;
+    let mut in_fence = false;
+    let mut fence_lang = String::new();
+
+    for line in text.split('\n') {
+        let line_chars = line.chars().count() + 1;
+        if current_chars > 0 && current_chars + line_chars > max_chars && chunks.len() < 3 {
+            if in_fence {
+                current.push_str("\n```");
+            }
+            chunks.push(current.trim_end().to_owned());
+            current = if in_fence {
+                format!("```{fence_lang}\n")
+            } else {
+                String::new()
+            };
+            current_chars = current.chars().count();
+        }
+        if !current.is_empty() && !current.ends_with('\n') {
+            current.push('\n');
+        }
+        current.push_str(line);
+        current_chars += line_chars;
+        let trimmed = line.trim_start();
+        if let Some(after) = trimmed.strip_prefix("```") {
+            if in_fence {
+                in_fence = false;
+                fence_lang.clear();
+            } else {
+                in_fence = true;
+                fence_lang = after.trim().to_owned();
+            }
+        }
+    }
+    if !current.trim().is_empty() {
+        chunks.push(current.trim_end().to_owned());
+    }
+    if chunks.is_empty() {
+        vec![truncate_chars(text, max_chars)]
+    } else {
+        chunks
+    }
+}
+
 #[derive(Default)]
 struct DedupeCache {
     set: HashSet<String>,
@@ -1182,6 +1302,22 @@ impl DedupeCache {
             }
         }
         true
+    }
+
+    fn insert_event_and_message(&mut self, event_id: &str, message_id: &str) -> bool {
+        let event_key = if event_id.trim().is_empty() {
+            String::new()
+        } else {
+            format!("event:{}", event_id.trim())
+        };
+        let msg_key = if message_id.trim().is_empty() {
+            String::new()
+        } else {
+            format!("msg:{}", message_id.trim())
+        };
+        let ev_ok = self.insert_if_new(event_key);
+        let msg_ok = self.insert_if_new(msg_key);
+        ev_ok && msg_ok
     }
 }
 
@@ -1207,9 +1343,11 @@ async fn run_worker(
     ) {
         Ok(client) => client,
         Err(error) => {
+            eprintln!("[prospero][feishu][bot={}] init error: {error}", config.bot_id);
             supervisor
-                .update_feishu_status(
+                .update_feishu_status_checked(
                     &config.bot_id,
+                    config.worker_generation,
                     BotFeishuRuntimeStatus {
                         state: FeishuConnectionState::Error,
                         bot_name: None,
@@ -1226,6 +1364,8 @@ async fn run_worker(
     };
 
     let dedupe = Arc::new(Mutex::new(DedupeCache::default()));
+    let chat_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
     let mut resolved_name: Option<String> = None;
     let mut resolved_open_id: Option<String> = None;
     let mut attempt = 0u32;
@@ -1240,8 +1380,9 @@ async fn run_worker(
             FeishuConnectionState::Reconnecting
         };
         supervisor
-            .update_feishu_status(
+            .update_feishu_status_checked(
                 &config.bot_id,
+                config.worker_generation,
                 BotFeishuRuntimeStatus {
                     state,
                     bot_name: resolved_name.clone(),
@@ -1254,21 +1395,34 @@ async fn run_worker(
             )
             .await;
 
-        if resolved_open_id.is_none()
-            && let Ok((name, open_id)) = api.bot_info().await
-        {
-            resolved_name = name;
-            resolved_open_id = open_id;
+        if resolved_open_id.is_none() {
+            tokio::select! {
+                _ = stop.changed() => break,
+                info_res = api.bot_info() => {
+                    if let Ok((name, open_id)) = info_res {
+                        resolved_name = name;
+                        resolved_open_id = open_id;
+                    }
+                }
+            }
         }
 
-        let endpoint_result = api.fetch_ws_endpoint().await;
+        let endpoint_result = tokio::select! {
+            _ = stop.changed() => break,
+            res = api.fetch_ws_endpoint() => res,
+        };
         let (endpoint_url, client_config) = match endpoint_result {
             Ok(result) => result,
             Err(error) => {
                 attempt = attempt.saturating_add(1);
+                eprintln!(
+                    "[prospero][feishu][bot={}] fetch_ws_endpoint failed (attempt={attempt}): {error}",
+                    config.bot_id
+                );
                 supervisor
-                    .update_feishu_status(
+                    .update_feishu_status_checked(
                         &config.bot_id,
+                        config.worker_generation,
                         BotFeishuRuntimeStatus {
                             state: FeishuConnectionState::Error,
                             bot_name: resolved_name.clone(),
@@ -1280,7 +1434,7 @@ async fn run_worker(
                         },
                     )
                     .await;
-                let backoff = reconnect_delay(attempt, None);
+                let backoff = reconnect_delay(attempt, None, None);
                 tokio::select! {
                     _ = stop.changed() => break,
                     _ = tokio::time::sleep(backoff) => continue,
@@ -1289,14 +1443,27 @@ async fn run_worker(
         };
 
         let service_id = parse_service_id(&endpoint_url);
-        let ws_connect = tokio_tungstenite::connect_async(&endpoint_url).await;
+        let ws_connect = tokio::select! {
+            _ = stop.changed() => break,
+            res = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(&endpoint_url)) => {
+                match res {
+                    Ok(inner) => inner.map_err(|e| e.to_string()),
+                    Err(_) => Err("WebSocket 握手超时（15s）".to_owned()),
+                }
+            }
+        };
         let (ws_stream, _) = match ws_connect {
             Ok(connected) => connected,
             Err(error) => {
                 attempt = attempt.saturating_add(1);
+                eprintln!(
+                    "[prospero][feishu][bot={}] connect failed (attempt={attempt}): {error}",
+                    config.bot_id
+                );
                 supervisor
-                    .update_feishu_status(
+                    .update_feishu_status_checked(
                         &config.bot_id,
+                        config.worker_generation,
                         BotFeishuRuntimeStatus {
                             state: FeishuConnectionState::Error,
                             bot_name: resolved_name.clone(),
@@ -1308,7 +1475,11 @@ async fn run_worker(
                         },
                     )
                     .await;
-                let backoff = reconnect_delay(attempt, client_config.reconnect_interval);
+                let backoff = reconnect_delay(
+                    attempt,
+                    client_config.reconnect_interval,
+                    client_config.reconnect_nonce,
+                );
                 tokio::select! {
                     _ = stop.changed() => break,
                     _ = tokio::time::sleep(backoff) => continue,
@@ -1316,12 +1487,15 @@ async fn run_worker(
             }
         };
 
-        attempt = 0;
+        let connected_instant = Instant::now();
         let connected_at = now();
         let mut last_event_at: Option<i64> = None;
+        let mut last_rx_at = Instant::now();
+        eprintln!("[prospero][feishu][bot={}] WebSocket connected", config.bot_id);
         supervisor
-            .update_feishu_status(
+            .update_feishu_status_checked(
                 &config.bot_id,
+                config.worker_generation,
                 BotFeishuRuntimeStatus {
                     state: FeishuConnectionState::Connected,
                     bot_name: resolved_name.clone(),
@@ -1337,7 +1511,6 @@ async fn run_worker(
         let (mut ws_sink, mut ws_source) = ws_stream.split();
         let (tx, mut rx) = mpsc::channel::<WsMessage>(64);
 
-        // Writer task ensures ACKs and Pings never race on the WebSocket sink.
         let writer = tokio::spawn(async move {
             while let Some(msg) = rx.recv().await {
                 if ws_sink.send(msg).await.is_err() {
@@ -1349,6 +1522,8 @@ async fn run_worker(
         let mut ping_secs = client_config.ping_interval.unwrap_or(120).clamp(15, 300);
         let mut ping_timer = tokio::time::interval(Duration::from_secs(ping_secs));
         ping_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Consume initial immediate tick before sending initial ping.
+        ping_timer.tick().await;
         let _ = tx
             .send(WsMessage::Binary(
                 PbbpFrame::new_ping(service_id).encode().into(),
@@ -1362,10 +1537,19 @@ async fn run_worker(
             tokio::select! {
                 _ = stop.changed() => {
                     let _ = tx.send(WsMessage::Close(None)).await;
-                    writer.abort();
+                    drop(tx);
+                    let mut writer_handle = writer;
+                    if tokio::time::timeout(Duration::from_secs(2), &mut writer_handle).await.is_err() {
+                        writer_handle.abort();
+                    }
+                    eprintln!("[prospero][feishu][bot={}] worker stopped cleanly", config.bot_id);
                     return;
                 }
                 _ = ping_timer.tick() => {
+                    if last_rx_at.elapsed() > Duration::from_secs(ping_secs * 2 + 15) {
+                        disconnect_reason = Some("WebSocket 心跳响应超时".into());
+                        break;
+                    }
                     let ping = PbbpFrame::new_ping(service_id).encode();
                     if tx.send(WsMessage::Binary(ping.into())).await.is_err() {
                         disconnect_reason = Some("心跳发送失败".into());
@@ -1375,8 +1559,13 @@ async fn run_worker(
                 incoming = ws_source.next() => {
                     match incoming {
                         Some(Ok(WsMessage::Binary(bytes))) => {
-                            let Ok(frame) = PbbpFrame::decode(&bytes) else {
-                                continue;
+                            last_rx_at = Instant::now();
+                            let frame = match PbbpFrame::decode(&bytes) {
+                                Ok(frame) => frame,
+                                Err(err) => {
+                                    eprintln!("[prospero][feishu][bot={}] decode frame error: {err}", config.bot_id);
+                                    continue;
+                                }
                             };
                             if frame.method == FRAME_TYPE_CONTROL {
                                 if frame.header(HEADER_TYPE) == Some(MESSAGE_TYPE_PONG)
@@ -1389,6 +1578,7 @@ async fn run_worker(
                                         ping_secs = clamped;
                                         ping_timer = tokio::time::interval(Duration::from_secs(ping_secs));
                                         ping_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                                        ping_timer.tick().await;
                                     }
                                 }
                                 continue;
@@ -1416,8 +1606,9 @@ async fn run_worker(
                                 let event_ts = now();
                                 last_event_at = Some(event_ts);
                                 supervisor
-                                    .update_feishu_status(
+                                    .update_feishu_status_checked(
                                         &config.bot_id,
+                                        config.worker_generation,
                                         BotFeishuRuntimeStatus {
                                             state: FeishuConnectionState::Connected,
                                             bot_name: resolved_name.clone(),
@@ -1430,17 +1621,32 @@ async fn run_worker(
                                     )
                                     .await;
 
-                                if let Some(parsed) = parse_receive_event(&payload, resolved_open_id.as_deref()) {
+                                if let Some(parsed) = parse_receive_event_with_name(
+                                    &payload,
+                                    resolved_open_id.as_deref(),
+                                    resolved_name.as_deref(),
+                                ) {
                                     let is_new = {
                                         let mut guard = dedupe.lock().await;
-                                        guard.insert_if_new(format!("event:{}", parsed.event_id))
-                                            && guard.insert_if_new(format!("msg:{}", parsed.message_id))
+                                        guard.insert_event_and_message(&parsed.event_id, &parsed.message_id)
                                     };
                                     if is_new {
                                         let cfg = config.clone();
                                         let api_clone = api.clone();
                                         let sup_clone = supervisor.clone();
+                                        let chat_locks_clone = Arc::clone(&chat_locks);
                                         tokio::spawn(async move {
+                                            let chat_lock = {
+                                                let mut map = chat_locks_clone.lock().await;
+                                                if map.len() > 256 {
+                                                    map.retain(|_, lock| Arc::strong_count(lock) > 1);
+                                                }
+                                                Arc::clone(
+                                                    map.entry(parsed.chat_id.clone())
+                                                        .or_insert_with(|| Arc::new(Mutex::new(()))),
+                                                )
+                                            };
+                                            let _chat_guard = chat_lock.lock().await;
                                             dispatch_feishu_message(cfg, api_clone, sup_clone, parsed).await;
                                         });
                                     }
@@ -1448,7 +1654,11 @@ async fn run_worker(
                             }
                         }
                         Some(Ok(WsMessage::Ping(payload))) => {
+                            last_rx_at = Instant::now();
                             let _ = tx.send(WsMessage::Pong(payload)).await;
+                        }
+                        Some(Ok(WsMessage::Pong(_))) => {
+                            last_rx_at = Instant::now();
                         }
                         Some(Ok(WsMessage::Close(frame))) => {
                             disconnect_reason = Some(match frame {
@@ -1457,7 +1667,9 @@ async fn run_worker(
                             });
                             break;
                         }
-                        Some(Ok(_)) => {}
+                        Some(Ok(_)) => {
+                            last_rx_at = Instant::now();
+                        }
                         Some(Err(error)) => {
                             disconnect_reason = Some(format!("WebSocket 读取失败：{error}"));
                             break;
@@ -1472,10 +1684,20 @@ async fn run_worker(
         }
 
         writer.abort();
-        attempt = attempt.saturating_add(1);
+        if connected_instant.elapsed() >= Duration::from_secs(30) {
+            attempt = 0;
+        } else {
+            attempt = attempt.saturating_add(1);
+        }
+        eprintln!(
+            "[prospero][feishu][bot={}] disconnected (attempt={attempt}): {}",
+            config.bot_id,
+            disconnect_reason.as_deref().unwrap_or("unknown")
+        );
         supervisor
-            .update_feishu_status(
+            .update_feishu_status_checked(
                 &config.bot_id,
+                config.worker_generation,
                 BotFeishuRuntimeStatus {
                     state: FeishuConnectionState::Reconnecting,
                     bot_name: resolved_name.clone(),
@@ -1488,8 +1710,11 @@ async fn run_worker(
             )
             .await;
 
-        let nonce = client_config.reconnect_nonce.unwrap_or(5).min(15);
-        let backoff = Duration::from_secs(nonce.clamp(2, 30));
+        let backoff = reconnect_delay(
+            attempt,
+            client_config.reconnect_interval,
+            client_config.reconnect_nonce,
+        );
         tokio::select! {
             _ = stop.changed() => break,
             _ = tokio::time::sleep(backoff) => {}
@@ -1508,12 +1733,19 @@ fn parse_service_id(endpoint_url: &str) -> i32 {
         .unwrap_or(0)
 }
 
-fn reconnect_delay(attempt: u32, server_interval_secs: Option<u64>) -> Duration {
-    if let Some(secs) = server_interval_secs.filter(|s| *s > 0 && *s <= 30) {
-        return Duration::from_secs(secs);
-    }
-    let exp = 2u64.saturating_pow(attempt.min(5));
-    Duration::from_secs(exp.clamp(2, 30))
+fn reconnect_delay(
+    attempt: u32,
+    server_interval_secs: Option<u64>,
+    reconnect_nonce: Option<u64>,
+) -> Duration {
+    let base_secs = if attempt == 0 {
+        server_interval_secs.filter(|s| *s > 0 && *s <= 30).unwrap_or(2)
+    } else {
+        2u64.saturating_pow(attempt.min(5)).clamp(2, 60)
+    };
+    let nonce_cap = reconnect_nonce.unwrap_or(4).clamp(1, 8);
+    let jitter_ms = ((now().unsigned_abs()) % (nonce_cap * 500 + 1)).min(3000);
+    Duration::from_secs(base_secs) + Duration::from_millis(jitter_ms)
 }
 
 async fn reply_card_with_fallback(
@@ -1534,8 +1766,10 @@ async fn reply_card_with_fallback(
     {
         return Some(reply_id);
     }
-    let _ = api.reply_text(message_id, body, reply_in_thread).await;
-    None
+    api.reply_text(message_id, body, reply_in_thread)
+        .await
+        .ok()
+        .filter(|id| !id.is_empty())
 }
 
 async fn patch_card_with_fallback(
@@ -1554,23 +1788,37 @@ async fn patch_card_with_fallback(
 }
 
 async fn dispatch_feishu_message(
-    config: FeishuWorkerConfig,
+    mut config: FeishuWorkerConfig,
     api: FeishuApiClient,
     supervisor: BotsSupervisor,
     msg: ParsedFeishuMessage,
 ) {
     let is_group = msg.chat_type == "group";
-    let (group_trigger, streaming_card) =
+    let (group_trigger, streaming_card, live_bot_name) =
         supervisor.live_feishu_runtime_options(&config.bot_id).await;
+    if let Some(name) = live_bot_name
+        && !name.trim().is_empty()
+    {
+        config.bot_name = name;
+    }
     if is_group && group_trigger == FeishuGroupTrigger::Mention && !msg.mentioned_bot {
         return;
     }
 
+    let reply_in_thread = msg.root_id.is_some();
     let trimmed = msg.text.trim();
     if trimmed.is_empty() {
+        if msg.is_unsupported_media {
+            let _ = api
+                .reply_text(
+                    &msg.message_id,
+                    "暂不支持直接解析此类飞书媒体消息，请附带文字说明",
+                    reply_in_thread,
+                )
+                .await;
+        }
         return;
     }
-    let reply_in_thread = msg.root_id.is_some();
 
     let (chat_name, sender_name) = tokio::join!(
         async {
@@ -1699,7 +1947,7 @@ async fn dispatch_feishu_message(
         return;
     }
 
-    let (force_new, prompt) = if let Some(rest) = parsed_new {
+    let (force_new, mut prompt) = if let Some(rest) = parsed_new {
         (true, rest)
     } else {
         (false, trimmed.to_owned())
@@ -1795,7 +2043,15 @@ async fn dispatch_feishu_message(
         return;
     }
 
-    let prepared = supervisor
+    let user_body_hint: String = prompt.chars().take(64).collect();
+    if !prompt.is_empty()
+        && let Some(parent_id) = msg.parent_id.as_deref()
+        && let Some(quoted) = api.fetch_message_text(parent_id).await
+    {
+        prompt = format!("[引用消息]: {quoted}\n\n{prompt}");
+    }
+
+    let (dispatch_prompt, thread_title_hint) = match supervisor
         .prepare_feishu_memory_turn(FeishuMemoryTurnInput {
             bot_id: config.bot_id.clone(),
             chat_id: msg.chat_id.clone(),
@@ -1807,10 +2063,21 @@ async fn dispatch_feishu_message(
             user_prompt: prompt.clone(),
         })
         .await
-        .ok();
-    let (dispatch_prompt, thread_title_hint) = match prepared {
-        Some(prepared) => (prepared.augmented_prompt, prepared.thread_title_hint),
-        None => (prompt.clone(), prompt.clone()),
+    {
+        Ok(prepared) => (prepared.augmented_prompt, prepared.thread_title_hint),
+        Err(error) => {
+            if !access.is_admin {
+                let _ = api
+                    .reply_text(
+                        &msg.message_id,
+                        &format!("安全上下文初始化失败，已拒绝执行：{error}"),
+                        reply_in_thread,
+                    )
+                    .await;
+                return;
+            }
+            (prompt.clone(), prompt.clone())
+        }
     };
 
     let thread = match supervisor
@@ -1897,17 +2164,48 @@ async fn dispatch_feishu_message(
         None
     };
 
-    let non_admin_guard = if !access.is_admin {
-        supervisor.begin_non_admin_guard(&config.bot_id).await.ok()
+    let was_admin_turn = access.is_admin;
+    let non_admin_guard = if !was_admin_turn {
+        match supervisor.begin_non_admin_guard(&config.bot_id).await {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                let _ = api
+                    .reply_text(
+                        &msg.message_id,
+                        &format!("工作区安全保护初始化失败，已拒绝执行：{error}"),
+                        reply_in_thread,
+                    )
+                    .await;
+                return;
+            }
+        }
     } else {
         None
     };
+
+    supervisor
+        .agents()
+        .set_control_environment_disabled(&session_id, !was_admin_turn);
+    let _ = supervisor
+        .agents()
+        .set_approval_policy(
+            &session_id,
+            if was_admin_turn {
+                ApprovalPolicy::Auto
+            } else {
+                ApprovalPolicy::Standard
+            },
+        )
+        .await;
 
     if let Err(error) = supervisor
         .agents()
         .send(&session_id, dispatch_prompt.clone(), None, Vec::new())
         .await
     {
+        if let Some(guard) = non_admin_guard {
+            let _ = supervisor.finish_non_admin_guard(guard).await;
+        }
         let err_text = format!("发送指令失败：{error}");
         if let Some(reply_id) = card_message_id.as_deref() {
             let card = build_card_json(&config.bot_name, &err_text, Some("执行失败"));
@@ -1929,17 +2227,18 @@ async fn dispatch_feishu_message(
         reply_in_thread,
         card_message_id,
         streaming_card,
+        thread.id,
         thread.title,
         session_id,
         baseline_pos,
         was_idle,
-        dispatch_prompt,
+        user_body_hint,
     )
     .await;
 
     if let Some(guard) = non_admin_guard {
         let _ = supervisor.finish_non_admin_guard(guard).await;
-    } else {
+    } else if was_admin_turn {
         supervisor.record_admin_feishu_turn_completed(&bot_id).await;
     }
 
@@ -1969,19 +2268,20 @@ async fn stream_turn_to_feishu(
     reply_in_thread: bool,
     card_message_id: Option<String>,
     streaming_card: bool,
+    thread_id: String,
     thread_title: String,
     session_id: String,
     baseline_pos: i64,
     was_idle: bool,
-    prompt: String,
+    user_body_hint: String,
 ) {
     let mut changes = supervisor.agents().changes().subscribe();
     let deadline = tokio::time::Instant::now() + MAX_WATCH_DURATION;
     let mut target_turn_id: Option<String> = None;
     let mut last_pushed_content = String::new();
     let mut last_patch_at = Instant::now() - STREAM_THROTTLE;
+    let mut consecutive_failures: u32 = 0;
     let mut saw_running = false;
-    let prompt_head: String = prompt.chars().take(48).collect();
 
     loop {
         let snapshot = read_turn_snapshot(
@@ -1989,7 +2289,7 @@ async fn stream_turn_to_feishu(
             &session_id,
             baseline_pos,
             was_idle,
-            &prompt_head,
+            &user_body_hint,
             target_turn_id.as_deref(),
         )
         .await;
@@ -2031,50 +2331,73 @@ async fn stream_turn_to_feishu(
 
             if finished {
                 let footer = format!("{} · 已完成", thread_title);
-                if let Some(reply_id) = card_message_id.as_deref() {
-                    if !patch_card_with_fallback(
-                        &api,
-                        reply_id,
-                        &config.bot_name,
-                        &body,
-                        Some(&footer),
-                    )
-                    .await
+                let chunks = split_markdown_chunks(&body, MAX_CARD_CHARS);
+                let total = chunks.len();
+                for (idx, chunk) in chunks.into_iter().enumerate() {
+                    let chunk_footer = if total > 1 {
+                        format!("{footer} ({}/{total})", idx + 1)
+                    } else {
+                        footer.clone()
+                    };
+                    if idx == 0
+                        && let Some(reply_id) = card_message_id.as_deref()
                     {
-                        let _ = api
-                            .reply_text(&incoming_message_id, &body, reply_in_thread)
-                            .await;
-                    }
-                } else {
-                    let _ = reply_card_with_fallback(
+                        if !patch_card_with_fallback(
+                            &api,
+                            reply_id,
+                            &config.bot_name,
+                            &chunk,
+                            Some(&chunk_footer),
+                        )
+                        .await
+                            && let Ok(fallback_id) = api
+                                .reply_text(&incoming_message_id, &chunk, reply_in_thread)
+                                .await
+                            && !fallback_id.is_empty()
+                        {
+                            supervisor
+                                .record_feishu_reply(&config.bot_id, &fallback_id, &thread_id)
+                                .await;
+                        }
+                    } else if let Some(reply_id) = reply_card_with_fallback(
                         &api,
                         &incoming_message_id,
                         &config.bot_name,
-                        &body,
-                        Some(&footer),
+                        &chunk,
+                        Some(&chunk_footer),
                         reply_in_thread,
                     )
-                    .await;
+                    .await
+                    {
+                        supervisor
+                            .record_feishu_reply(&config.bot_id, &reply_id, &thread_id)
+                            .await;
+                    }
                 }
                 break;
             }
 
+            let effective_throttle = STREAM_THROTTLE * 2u32.saturating_pow(consecutive_failures.min(3));
             if streaming_card
                 && let Some(reply_id) = card_message_id.as_deref()
                 && body != last_pushed_content
-                && last_patch_at.elapsed() >= STREAM_THROTTLE
+                && last_patch_at.elapsed() >= effective_throttle
             {
                 let footer = format!("{} · 生成中", thread_title);
+                last_patch_at = Instant::now();
                 if patch_card_with_fallback(&api, reply_id, &config.bot_name, &body, Some(&footer))
                     .await
                 {
                     last_pushed_content = body;
-                    last_patch_at = Instant::now();
+                    consecutive_failures = 0;
+                } else {
+                    consecutive_failures = consecutive_failures.saturating_add(1);
                 }
             }
         }
 
-        let sleep_until = (last_patch_at + STREAM_THROTTLE).min(deadline.into_std());
+        let effective_throttle = STREAM_THROTTLE * 2u32.saturating_pow(consecutive_failures.min(3));
+        let sleep_until = (last_patch_at + effective_throttle).min(deadline.into_std());
         let wait_ms = sleep_until
             .saturating_duration_since(Instant::now())
             .max(Duration::from_millis(250));
@@ -2115,27 +2438,40 @@ async fn read_turn_snapshot(
     session_id: &str,
     baseline_pos: i64,
     was_idle: bool,
-    prompt_head: &str,
+    user_body_hint: &str,
     known_turn_id: Option<&str>,
 ) -> Result<TurnSnapshot> {
     let sid = session_id.to_owned();
-    let prompt_head = prompt_head.to_owned();
+    let user_body_hint = user_body_hint.to_owned();
     let known_turn = known_turn_id.map(str::to_owned);
     supervisor
         .database()
         .read("feishu.turn_snapshot", move |store| {
             let head = store.session(&sid)?;
-            let page = store.timeline(
-                &sid,
-                TimelineQuery {
-                    before: None,
-                    after: Some(baseline_pos),
-                    limit: Some(100),
-                },
-            )?;
+            let mut items = Vec::new();
+            let mut cursor = baseline_pos;
+            for _ in 0..20 {
+                let page = store.timeline(
+                    &sid,
+                    TimelineQuery {
+                        before: None,
+                        after: Some(cursor),
+                        limit: Some(100),
+                    },
+                )?;
+                if page.items.is_empty() {
+                    break;
+                }
+                let next_cursor = page.latest_position;
+                items.extend(page.items);
+                if next_cursor <= cursor {
+                    break;
+                }
+                cursor = next_cursor;
+            }
             let turn_id = known_turn.or_else(|| {
                 if was_idle {
-                    page.items
+                    items
                         .iter()
                         .find(|record| {
                             matches!(
@@ -2146,10 +2482,10 @@ async fn read_turn_snapshot(
                                 }
                             )
                         })
-                        .or_else(|| page.items.first())
+                        .or_else(|| items.first())
                         .map(|record| record.turn_id.clone())
                 } else {
-                    page.items
+                    items
                         .iter()
                         .find(|record| {
                             matches!(
@@ -2158,8 +2494,8 @@ async fn read_turn_snapshot(
                                     role: MessageRole::User,
                                     ..
                                 }
-                            ) && (prompt_head.is_empty()
-                                || record.preview.starts_with(&prompt_head))
+                            ) && (user_body_hint.is_empty()
+                                || record.preview.contains(&user_body_hint))
                         })
                         .map(|record| record.turn_id.clone())
                 }
@@ -2181,7 +2517,7 @@ async fn read_turn_snapshot(
             let mut error_text = None;
             let mut turn_ended = false;
 
-            for record in page.items.iter().filter(|r| &r.turn_id == active_turn) {
+            for record in items.iter().filter(|r| &r.turn_id == active_turn) {
                 match &record.body {
                     TimelineBody::Message {
                         role: MessageRole::Assistant,
@@ -2486,5 +2822,84 @@ mod tests {
         let parsed: Value = serde_json::from_str(content_str).unwrap();
         assert_eq!(parsed["schema"], "2.0");
         assert_eq!(parsed["header"]["title"]["content"], "⏰ 每日早报");
+    }
+
+    #[test]
+    fn parses_post_links_null_mentions_and_unsupported_media() {
+        let post_payload = serde_json::to_vec(&json!({
+            "schema": "2.0",
+            "header": { "event_id": "evt_post_1", "event_type": "im.message.receive_v1" },
+            "event": {
+                "sender": { "sender_type": "user", "sender_id": { "open_id": "ou_u1" } },
+                "message": {
+                    "message_id": "om_post_1",
+                    "chat_id": "oc_g1",
+                    "chat_type": "group",
+                    "message_type": "post",
+                    "content": r#"{"title":"周报","content":[[{"tag":"at","user_id":"ou_bot"},{"tag":"text","text":"请看"},{"tag":"a","text":"设计文档","href":"https://example.com/doc"}]]}"#,
+                    "mentions": [
+                        { "key": "@_user_1", "id": null, "name": "ProsperoBot" }
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+        let parsed = parse_receive_event_with_name(&post_payload, Some("ou_bot"), Some("ProsperoBot"))
+            .unwrap();
+        assert!(parsed.mentioned_bot);
+        assert!(!parsed.is_unsupported_media);
+        assert!(parsed.text.contains("[设计文档](https://example.com/doc)"));
+        assert!(!parsed.text.contains("@ProsperoBot"));
+
+        let img_payload = serde_json::to_vec(&json!({
+            "schema": "2.0",
+            "header": { "event_id": "evt_img_1", "event_type": "im.message.receive_v1" },
+            "event": {
+                "sender": { "sender_type": "user", "sender_id": { "open_id": "ou_u1" } },
+                "message": {
+                    "message_id": "om_img_1",
+                    "chat_id": "oc_p2p_1",
+                    "chat_type": "p2p",
+                    "message_type": "image",
+                    "content": r#"{"image_key":"img_v2_abc"}"#
+                }
+            }
+        }))
+        .unwrap();
+        let img = parse_receive_event(&img_payload, Some("ou_bot")).unwrap();
+        assert!(img.text.is_empty());
+        assert!(img.is_unsupported_media);
+    }
+
+    #[test]
+    fn strip_bot_mentions_preserves_newlines_and_splits_markdown_chunks() {
+        let stripped = strip_bot_mentions(
+            "@ProsperoBot 第一行  @ProsperoBot\n  第二行保留缩进\n\n第三行",
+            &[],
+            Some("ou_bot"),
+            Some("ProsperoBot"),
+        );
+        assert_eq!(stripped, "第一行\n  第二行保留缩进\n\n第三行");
+
+        let long_text = "第一段。\n\n第二段非常长需要拆分测试。\n\n第三段收尾。";
+        let chunks = split_markdown_chunks(long_text, 24);
+        assert!(chunks.len() >= 2);
+        for chunk in &chunks {
+            assert!(chunk.chars().count() <= 24);
+        }
+        assert!(chunks.join("\n\n").contains("第三段收尾"));
+    }
+
+    #[test]
+    fn dedupe_cache_and_reconnect_backoff_behave_consistently() {
+        let mut cache = DedupeCache::default();
+        assert!(cache.insert_event_and_message("evt_1", "om_1"));
+        assert!(!cache.insert_event_and_message("evt_1", "om_2"));
+        assert!(!cache.insert_event_and_message("evt_2", "om_1"));
+
+        let d0 = reconnect_delay(0, Some(5), Some(1));
+        assert!(d0 >= Duration::from_secs(5));
+        let d3 = reconnect_delay(3, None, Some(1));
+        assert!(d3 >= Duration::from_secs(8));
     }
 }

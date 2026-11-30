@@ -759,5 +759,50 @@ describe("bots IPC and UI state", () => {
     expect(capsHtml).toContain("后台主动提醒推送");
     expect(capsHtml).toContain("可选外挂渠道");
     expect(capsHtml).toContain("飞书 / Lark IM 机器人");
+
+    // Memory category tabs carry proper role="tab" & aria-selected attributes
+    expect(memoryHtml).toContain('role="tab"');
+    expect(memoryHtml).toContain('aria-selected="true"');
+
+    // FeishuAccessControlPanel manual vs immediate save mode copy
+    const manualAclHtml = renderToStaticMarkup(
+      <FeishuAccessControlPanel
+        accessPolicy="admins_only"
+        adminUsers={[{ openId: "ou_admin_1", name: "管理员" }]}
+        saveMode="manual"
+        onChange={() => {}}
+      />,
+    );
+    expect(manualAclHtml).toContain("修改将在点击保存后生效");
+    expect(manualAclHtml).not.toContain("切换后立即生效");
+
+    const immediateAclHtml = renderToStaticMarkup(
+      <FeishuAccessControlPanel
+        accessPolicy="admins_only"
+        adminUsers={[{ openId: "ou_admin_1", name: "管理员" }]}
+        onChange={() => {}}
+      />,
+    );
+    expect(immediateAclHtml).toContain("切换后立即生效");
+  });
+
+  it("deduplicates paired tool.start and tool.end events sharing the same callId", () => {
+    const entries = extractBotQaEntries([
+      {
+        key: "turn:dedupe",
+        ordinal: 1,
+        event: {
+          kind: "conversation.turn",
+          completed: true,
+          users: [{ displayKey: "u-1", kind: "user.message", text: "查日志" }],
+          activity: [
+            { displayKey: "ts-1", kind: "tool.start", callId: "call-1", tool: "shell" },
+            { displayKey: "te-1", kind: "tool.end", callId: "call-1", tool: "shell", state: "success" },
+          ],
+          outcomes: [{ displayKey: "a-1", kind: "assistant.text", text: "正常" }],
+        },
+      },
+    ]);
+    expect(entries[0]?.toolCount).toBe(1);
   });
 });

@@ -1,15 +1,23 @@
-import { describe, expect, it } from "vitest";
-import type { PublicBot } from "@prospero/protocol";
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { describe, expect, it, vi } from "vitest";
+import type { BotThread, PublicBot } from "@prospero/protocol";
 import {
   buildMobileBotCreateInput,
   buildMobileBotUpdateInput,
   computeOneShotTimestamp,
   filterMobileMemoryItems,
   formatMobileBotSchedule,
+  formatMobileThreadPreview,
   mobileBotWorkingStatus,
   mobileMemoryCategoryLabel,
+  resolveOneShotTaskRunAt,
+  sortMobileBotThreads,
   splitMobileMemoryItems,
 } from "../src/lib/bot-helpers";
+import type { HostConnection } from "../src/lib/connection";
+import type { ConnStatus } from "../src/lib/store";
+import { useMobileBots } from "../src/lib/use-bots";
 
 describe("mobile bot helpers", () => {
   it("formats recurring and one-shot schedules into readable Chinese labels", () => {
@@ -193,5 +201,218 @@ describe("mobile bot helpers", () => {
     expect(mobileBotWorkingStatus("done")).toBeUndefined();
     expect(mobileBotWorkingStatus("died")).toBeUndefined();
     expect(mobileBotWorkingStatus(undefined)).toBeUndefined();
+  });
+
+  it("defaults new bots to admins_only, clears account/sourceBinding on agent switch, preserves one_shot runAt, and sorts/strips threads", () => {
+    const created = buildMobileBotCreateInput({
+      name: "安全助手",
+      avatar: "🛡️",
+      description: "Desc",
+      systemPrompt: "Prompt",
+      agent: "codex",
+    });
+    expect(created.feishu?.accessPolicy).toBe("admins_only");
+
+    const boundBot: PublicBot = {
+      id: "sub-1",
+      kind: "sub",
+      name: "Coder",
+      avatar: "🤖",
+      description: "Desc",
+      systemPrompt: "Prompt",
+      agent: "codex",
+      accountId: "acct-123",
+      model: "gpt-6",
+      effort: "medium",
+      sourceBinding: {
+        sourceId: "src-1",
+        routeId: "route-1",
+        boundAccountId: "acct-123",
+      },
+      workspace: "/tmp/ws",
+      customWorkspace: null,
+      allowCrossWorkspace: false,
+      autoMemory: true,
+      proactiveNotifications: true,
+      feishu: {
+        enabled: false,
+        domain: "feishu",
+        appId: "",
+        hasAppSecret: false,
+        groupTrigger: "mention",
+        streamingCard: true,
+        accessPolicy: "admins_only",
+        adminUsers: [],
+      },
+      feishuStatus: { state: "disabled", recentSenders: [] },
+      threads: [],
+      tasks: [],
+      memoryItems: [],
+      recentMemoryEvents: [],
+      unreadProactiveCount: 0,
+      notices: [],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const sameAgentUpdate = buildMobileBotUpdateInput(boundBot, { name: "Renamed" });
+    expect(sameAgentUpdate.accountId).toBe("acct-123");
+    expect(sameAgentUpdate.sourceBinding).toEqual(boundBot.sourceBinding);
+
+    const switchedAgentUpdate = buildMobileBotUpdateInput(boundBot, { agent: "claude" });
+    expect(switchedAgentUpdate.agent).toBe("claude");
+    expect(switchedAgentUpdate.accountId).toBeNull();
+    expect(switchedAgentUpdate.sourceBinding).toBeNull();
+
+    const preserved = resolveOneShotTaskRunAt(
+      { kind: "one_shot", runAt: 1_800_000_000_000 },
+      "1h",
+      false,
+      1_700_000_000_000,
+    );
+    expect(preserved).toBe(1_800_000_000_000);
+
+    const updatedDelay = resolveOneShotTaskRunAt(
+      { kind: "one_shot", runAt: 1_800_000_000_000 },
+      "15m",
+      true,
+      1_700_000_000_000,
+    );
+    expect(updatedDelay).toBe(1_700_000_000_000 + 15 * 60_000);
+
+    const threads: BotThread[] = [
+      {
+        id: "t-old",
+        botId: "sub-1",
+        sessionId: "s-old",
+        title: "Old",
+        channel: "desktop",
+        isPrimary: false,
+        unreadCount: 0,
+        messageCount: 1,
+        createdAt: 1,
+        updatedAt: 100,
+      },
+      {
+        id: "t-feishu",
+        botId: "sub-1",
+        sessionId: "s-feishu",
+        title: "Feishu",
+        channel: "feishu_group",
+        isPrimary: false,
+        unreadCount: 2,
+        lastMessagePreview:
+          "[飞书群聊: 项目群 | 发言人: Alice (管理员)]\n查看进展\n\n<prospero_memory_context>\nhidden\n</prospero_memory_context>",
+        messageCount: 4,
+        createdAt: 2,
+        updatedAt: 300,
+      },
+      {
+        id: "t-primary",
+        botId: "sub-1",
+        sessionId: "s-primary",
+        title: "Primary",
+        channel: "desktop",
+        isPrimary: true,
+        unreadCount: 0,
+        messageCount: 2,
+        createdAt: 1,
+        updatedAt: 50,
+      },
+    ];
+    const sorted = sortMobileBotThreads(threads);
+    expect(sorted.map((t) => t.id)).toEqual(["t-primary", "t-feishu", "t-old"]);
+    expect(formatMobileThreadPreview(threads[1]!)).toBe("查看进展");
+  });
+
+  it("resets mobile bot state when switching hosts and ignores stale async fetches", async () => {
+    let resolveHost1!: (value: { ok: boolean; bots: PublicBot[] }) => void;
+    const listeners = new Set<(msg: { bots: PublicBot[] }) => void>();
+    const makeConn = (botActionImpl: HostConnection["botAction"]): HostConnection =>
+      ({
+        supportsBots: true,
+        botAction: botActionImpl,
+        events: {
+          on: (_ev: string, fn: (msg: { bots: PublicBot[] }) => void) => {
+            listeners.add(fn);
+            return () => listeners.delete(fn);
+          },
+        },
+      }) as unknown as HostConnection;
+
+    const conn1 = makeConn(
+      () =>
+        new Promise((resolve) => {
+          resolveHost1 = resolve as typeof resolveHost1;
+        }),
+    );
+    const conn2 = makeConn(
+      vi.fn(async () => ({
+        type: "bot.result",
+        requestId: "r2",
+        ok: true,
+        bots: [
+          {
+            ...buildMobileBotCreateInput({
+              name: "Host2 Bot",
+              avatar: "🚀",
+              description: "",
+              systemPrompt: "",
+              agent: "codex",
+            }),
+            id: "master",
+            kind: "master",
+            workspace: "/tmp/h2",
+            feishu: {
+              enabled: false,
+              domain: "feishu",
+              appId: "",
+              hasAppSecret: false,
+              groupTrigger: "mention",
+              streamingCard: true,
+              accessPolicy: "admins_only",
+              adminUsers: [],
+            },
+            feishuStatus: { state: "disabled", recentSenders: [] },
+            threads: [],
+            tasks: [],
+            memoryItems: [],
+            recentMemoryEvents: [],
+            unreadProactiveCount: 0,
+            notices: [],
+            createdAt: 1,
+            updatedAt: 1,
+          } as PublicBot,
+        ],
+      })),
+    );
+
+    let latest!: ReturnType<typeof useMobileBots>;
+    function Harness({ conn, status }: { conn: HostConnection | null; status: ConnStatus }) {
+      latest = useMobileBots(conn, status, ["bots.v1"]);
+      return null;
+    }
+
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(React.createElement(Harness, { conn: conn1, status: "connected" }));
+    });
+    expect(latest.loading).toBe(true);
+
+    // Switch host before conn1 resolves: bots must reset and stale conn1 result must be ignored.
+    await act(async () => {
+      renderer.update(React.createElement(Harness, { conn: conn2, status: "connected" }));
+      await Promise.resolve();
+    });
+    expect(latest.bots.map((b) => b.name)).toEqual(["Host2 Bot"]);
+
+    await act(async () => {
+      resolveHost1({
+        ok: true,
+        bots: [{ ...latest.bots[0]!, name: "Stale Host1 Bot" }],
+      });
+      await Promise.resolve();
+    });
+    expect(latest.bots.map((b) => b.name)).toEqual(["Host2 Bot"]);
   });
 });

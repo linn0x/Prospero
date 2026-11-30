@@ -250,14 +250,6 @@
   white-space: nowrap;
 }
 
-.bots-pane-subtitle {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
 .bots-meta-chip {
   display: inline-flex;
   align-items: center;
@@ -280,49 +272,11 @@
   opacity: 0.85;
 }
 
-.bots-acl-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
-  background: var(--success-soft);
-  color: var(--foreground);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    border-color var(--motion-fast) var(--ease-out),
-    background-color var(--motion-fast) var(--ease-out);
-}
-
-.bots-acl-pill:hover {
-  border-color: color-mix(in srgb, var(--success) 55%, transparent);
-  background: color-mix(in srgb, var(--success) 18%, var(--surface-1));
-}
-
-.bots-acl-pill:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
-}
-
 .bots-pane-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-}
-
-.bots-header-divider {
-  width: 1px;
-  height: 16px;
-  margin: 0 4px;
-  background: var(--border);
-  flex-shrink: 0;
 }
 
 .bots-header-delete-btn {
@@ -669,14 +623,6 @@
   );
   font-size: 32px;
   box-shadow: 0 10px 26px color-mix(in srgb, var(--primary) 12%, transparent);
-}
-
-.bots-hero-meta-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
 }
 
 .bots-hero-prompts {

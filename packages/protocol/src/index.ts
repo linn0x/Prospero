@@ -215,7 +215,27 @@ export type {
   S2COrchestrationSnapshot,
   S2CConnectionPong,
 } from "./schemas.js";
-export { AgentAccountSchema, ApiHeadersSchema, ModelSourceSchema, ModelSourceEndpointSchema, ModelSourceRouteSchema, ModelSourceBindingSchema, ModelSourceActionSchema, ModelSourceMigrationSchema, C2SModelSourceActionSchema, S2CModelSourceResultSchema, C2SBotActionSchema, S2CBotResultSchema, S2CBotsChangedSchema } from "./schemas.js";
+export { AgentAccountSchema, ApiHeadersSchema, ModelSourceSchema, ModelSourceEndpointSchema, ModelSourceRouteSchema, ModelSourceBindingSchema, ModelSourceActionSchema, ModelSourceMigrationSchema, C2SModelSourceActionSchema, S2CModelSourceResultSchema, BotActionSchema, PublicBotSchema, C2SBotActionSchema, S2CBotResultSchema, S2CBotsChangedSchema } from "./schemas.js";
 export type { ModelSource, ModelSourceRoute, ModelSourceBinding, ModelSourceAction, ModelSourceMigration, C2SModelSourceAction, S2CModelSourceResult, C2SBotAction, S2CBotResult, S2CBotsChanged } from "./schemas.js";
+
+export {
+  BOT_AVATAR_PRESETS,
+  BOT_MEMORY_CATEGORIES,
+  BOT_ROLE_PRESETS,
+  BOT_SCHEDULE_PRESETS,
+  BOT_ONESHOT_DELAYS,
+  computeBotOneShotTimestamp,
+  botMemoryCategoryLabel,
+  formatBotScheduleSummary,
+  formatBotNextRunRelative,
+  splitBotMemoryItems,
+  stripInjectedMemoryContext,
+  parseFeishuPromptHeader,
+} from "./bots.js";
+export type {
+  BotTranslate,
+  BotOneShotDelayId,
+  ParsedFeishuPromptHeader,
+} from "./bots.js";
 
 export { executionPending, runtimeStatus, latestExecution, latestOperation } from "./runtime-status.js";

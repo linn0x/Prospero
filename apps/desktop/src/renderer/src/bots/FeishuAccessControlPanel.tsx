@@ -24,17 +24,21 @@ export function accessPolicyLabel(
   }
 }
 
+const MAX_FEISHU_ADMINS = 50;
+
 export function FeishuAccessControlPanel({
   accessPolicy,
   adminUsers,
   recentSenders = [],
   disabled = false,
+  saveMode = "immediate",
   onChange,
 }: {
   accessPolicy: FeishuAccessPolicy;
   adminUsers: BotFeishuAdmin[];
   recentSenders?: BotFeishuRecentSender[];
   disabled?: boolean;
+  saveMode?: "immediate" | "manual";
   onChange: (nextPolicy: FeishuAccessPolicy, nextAdmins: BotFeishuAdmin[]) => void;
 }) {
   const { t } = useLocale();
@@ -53,18 +57,18 @@ export function FeishuAccessControlPanel({
       setLocalError(t("请先填写飞书 Open ID（如 ou_xxx）。", "Enter a Feishu Open ID (e.g. ou_xxx)."));
       return false;
     }
-    if (!/^[a-zA-Z0-9._-]{1,120}$/.test(cleanId)) {
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(cleanId)) {
       setLocalError(
         t(
-          "Open ID 仅支持字母、数字、点、下划线和短横线。",
-          "Open ID can only contain letters, digits, dots, underscores, and hyphens.",
+          "Open ID 仅支持字母、数字、下划线和短横线。",
+          "Open ID can only contain letters, digits, underscores, and hyphens.",
         ),
       );
       return false;
     }
-    setLocalError(undefined);
     const cleanName = nameRaw?.trim() || null;
     if (adminSet.has(cleanId)) {
+      setLocalError(undefined);
       if (cleanName) {
         onChange(
           accessPolicy,
@@ -75,6 +79,16 @@ export function FeishuAccessControlPanel({
       }
       return true;
     }
+    if (adminUsers.length >= MAX_FEISHU_ADMINS) {
+      setLocalError(
+        t(
+          `最多配置 ${MAX_FEISHU_ADMINS} 位管理员，请先移除冗余条目。`,
+          `Up to ${MAX_FEISHU_ADMINS} admins are allowed.`,
+        ),
+      );
+      return false;
+    }
+    setLocalError(undefined);
     onChange(accessPolicy, [...adminUsers, { openId: cleanId, name: cleanName }]);
     return true;
   };
@@ -127,7 +141,9 @@ export function FeishuAccessControlPanel({
             {t("访问权限策略", "Access Policy")}
           </strong>
           <span className="text-[11px] text-muted-foreground">
-            {t("切换后立即生效，不会断开飞书连接", "Takes effect live without reconnecting")}
+            {saveMode === "manual"
+              ? t("修改将在点击保存后生效", "Changes take effect after saving")
+              : t("切换后立即生效，不会断开飞书连接", "Takes effect live without reconnecting")}
           </span>
         </div>
 

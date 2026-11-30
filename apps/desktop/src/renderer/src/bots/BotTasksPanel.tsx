@@ -1,5 +1,10 @@
 import { useMemo, useState } from "react";
 import {
+  BOT_ONESHOT_DELAYS,
+  BOT_SCHEDULE_PRESETS,
+  computeBotOneShotTimestamp,
+} from "@prospero/protocol";
+import {
   BellRing,
   Clock,
   Pause,
@@ -111,6 +116,7 @@ export function BotTasksPanel({
   const [busyTaskId, setBusyTaskId] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [dialogError, setDialogError] = useState<string | undefined>(undefined);
 
   const feishuChats = useMemo(
     () =>
@@ -126,6 +132,7 @@ export function BotTasksPanel({
   const openCreate = (preset?: TaskPreset) => {
     setEditingTask(undefined);
     setError(undefined);
+    setDialogError(undefined);
     if (preset) {
       setName(language === "zh" ? preset.nameZh : preset.nameEn);
       setPrompt(language === "zh" ? preset.promptZh : preset.promptEn);
@@ -153,6 +160,7 @@ export function BotTasksPanel({
   const openEdit = (task: BotTask) => {
     setEditingTask(task);
     setError(undefined);
+    setDialogError(undefined);
     setName(task.name);
     setPrompt(task.prompt);
     setKind(task.kind);
@@ -172,7 +180,7 @@ export function BotTasksPanel({
   const submitForm = async () => {
     if (saving) return;
     setSaving(true);
-    setError(undefined);
+    setDialogError(undefined);
     try {
       let parsedRunAt: number | null = null;
       if (kind === "one_shot") {
@@ -220,7 +228,7 @@ export function BotTasksPanel({
       if (res.bots) onBotsUpdated(res.bots);
       setDialogOpen(false);
     } catch (reason) {
-      setError(displayError(reason));
+      setDialogError(displayError(reason));
     } finally {
       setSaving(false);
     }
@@ -231,6 +239,12 @@ export function BotTasksPanel({
     action: "task.pause" | "task.resume" | "task.delete" | "task.run",
   ) => {
     if (busyTaskId) return;
+    if (
+      action === "task.delete" &&
+      !window.confirm(t("确认删除该后台任务？删除后不可恢复。", "Delete this background task?"))
+    ) {
+      return;
+    }
     setBusyTaskId(taskId);
     setError(undefined);
     try {
@@ -478,6 +492,26 @@ export function BotTasksPanel({
             {kind === "one_shot" ? (
               <div className="grid gap-1.5">
                 <label className="text-xs font-medium">{t("提醒时间", "Reminder Date & Time")}</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {BOT_ONESHOT_DELAYS.map((preset) => (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        const target = new Date(computeBotOneShotTimestamp(preset.id));
+                        setRunAtLocal(
+                          new Date(target.getTime() - target.getTimezoneOffset() * 60_000)
+                            .toISOString()
+                            .slice(0, 16),
+                        );
+                      }}
+                    >
+                      {t(preset.label, preset.labelEn)}
+                    </Button>
+                  ))}
+                </div>
                 <Input
                   type="datetime-local"
                   value={runAtLocal}
@@ -487,6 +521,19 @@ export function BotTasksPanel({
             ) : (
               <div className="grid gap-1.5">
                 <label className="text-xs font-medium">{t("周期规则 (RRULE)", "Schedule Rule (RRULE)")}</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {BOT_SCHEDULE_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      size="xs"
+                      variant={rrule === preset.rrule ? "secondary" : "outline"}
+                      onClick={() => setRrule(preset.rrule)}
+                    >
+                      {t(preset.label, preset.labelEn)}
+                    </Button>
+                  ))}
+                </div>
                 <Input
                   value={rrule}
                   onChange={(e) => setRrule(e.target.value)}
@@ -529,9 +576,9 @@ export function BotTasksPanel({
             )}
           </div>
 
-          {error && (
+          {dialogError && (
             <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>{dialogError}</AlertDescription>
             </Alert>
           )}
 

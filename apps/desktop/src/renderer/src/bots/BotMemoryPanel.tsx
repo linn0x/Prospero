@@ -73,9 +73,14 @@ export function BotMemoryPanel({
     return active.filter((item) => {
       if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
       if (!q) return true;
-      return item.content.toLowerCase().includes(q);
+      const catLabel = memoryCategoryLabel(item.category, t).toLowerCase();
+      return (
+        item.content.toLowerCase().includes(q) ||
+        item.scope.toLowerCase().includes(q) ||
+        catLabel.includes(q)
+      );
     });
-  }, [active, categoryFilter, query]);
+  }, [active, categoryFilter, query, t]);
 
   const handleAdd = async () => {
     const clean = newContent.trim();
@@ -256,7 +261,9 @@ export function BotMemoryPanel({
         <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("记忆分类筛选", "Filter memories")}>
           <button
             type="button"
+            role="tab"
             data-slot="bot-control"
+            aria-selected={categoryFilter === "all"}
             className="bot-conv-filter-btn"
             data-active={categoryFilter === "all"}
             onClick={() => setCategoryFilter("all")}
@@ -269,7 +276,9 @@ export function BotMemoryPanel({
               <button
                 key={opt.value}
                 type="button"
+                role="tab"
                 data-slot="bot-control"
+                aria-selected={categoryFilter === opt.value}
                 className="bot-conv-filter-btn"
                 data-active={categoryFilter === opt.value}
                 onClick={() => setCategoryFilter(opt.value)}

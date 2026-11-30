@@ -1493,6 +1493,11 @@ fn is_sensitive_path(path: &Path) -> bool {
                 | "prospero.sqlite-wal"
                 | "prospero.sqlite-shm"
                 | "bots.json"
+                | "registry.json"
+                | "tasks.json"
+                | "memory-items.json"
+                | "threads.json"
+                | "memory-index.json"
                 | "secrets.key"
         ) {
             return true;

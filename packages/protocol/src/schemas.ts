@@ -656,23 +656,211 @@ export const S2CModelSourceResultSchema = z.object({
   error: AgentAccountFeatureErrorSchema.optional(),
 });
 
+const botIdString = z.string().min(1).max(160);
+const botKindSchema = z.enum(["master", "sub"]);
+const feishuDomainSchema = z.enum(["feishu", "lark"]);
+const feishuGroupTriggerSchema = z.enum(["mention", "all"]);
+const feishuAccessPolicySchema = z.enum(["everyone", "admins_dm_all_groups", "admins_only"]);
+const feishuConnectionStateSchema = z.enum(["disabled", "connecting", "connected", "reconnecting", "error"]);
+const botThreadChannelSchema = z.enum(["desktop", "feishu_p2p", "feishu_group"]);
+const botTaskKindSchema = z.enum(["cron", "heartbeat", "one_shot"]);
+const botTaskStatusSchema = z.enum(["enabled", "paused", "completed"]);
+const botTaskDeliverySchema = z.enum(["primary_thread", "new_side_chat"]);
+const botMemoryCategorySchema = z.enum(["profile", "preference", "habit", "project", "rule", "fact"]);
+const botMemoryScopeSchema = z.enum(["global", "chat", "user", "member"]);
+const botMemorySourceSchema = z.enum(["manual", "auto"]);
+
+const botSourceBindingSchema = z.object({
+  sourceId: botIdString,
+  routeId: botIdString,
+  boundAccountId: botIdString,
+}).strict();
+
+const botFeishuAdminSchema = z.object({
+  openId: z.string().trim().min(1).max(160),
+  name: z.string().max(160).nullish(),
+}).passthrough();
+
+const botFeishuInputSchema = z.object({
+  enabled: z.boolean(),
+  domain: feishuDomainSchema.default("feishu"),
+  appId: z.string().max(160),
+  appSecret: z.string().max(512).nullish(),
+  groupTrigger: feishuGroupTriggerSchema.default("mention"),
+  streamingCard: z.boolean().default(true),
+  accessPolicy: feishuAccessPolicySchema.default("admins_only"),
+  adminUsers: z.array(botFeishuAdminSchema).max(50).default([]),
+}).strict();
+
+const botUpsertInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  avatar: z.string().max(32).default("🤖"),
+  description: z.string().max(2000).default(""),
+  systemPrompt: z.string().max(20_000).default(""),
+  agent: AgentKindSchema,
+  accountId: z.string().max(160).nullish(),
+  model: z.string().max(300).nullish(),
+  effort: z.string().max(40).nullish(),
+  sourceBinding: botSourceBindingSchema.nullish(),
+  customWorkspace: z.string().max(1000).nullish(),
+  allowCrossWorkspace: z.boolean().default(false),
+  autoMemory: z.boolean().default(true),
+  proactiveNotifications: z.boolean().default(true),
+  feishu: botFeishuInputSchema.nullish(),
+}).strict();
+
+const botTaskInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1).max(20_000),
+  kind: botTaskKindSchema.default("cron"),
+  rrule: z.string().max(500).nullish(),
+  runAt: z.number().int().nonnegative().nullish(),
+  delivery: botTaskDeliverySchema.nullish(),
+  notifyApp: z.boolean().nullish(),
+  notifyFeishuChatId: z.string().max(160).nullish(),
+}).strict();
+
+const botTaskUpdateInputSchema = z.object({
+  name: z.string().trim().min(1).max(120).nullish(),
+  prompt: z.string().trim().min(1).max(20_000).nullish(),
+  kind: botTaskKindSchema.nullish(),
+  rrule: z.string().max(500).nullish(),
+  runAt: z.number().int().nonnegative().nullish(),
+  delivery: botTaskDeliverySchema.nullish(),
+  notifyApp: z.boolean().nullish(),
+  notifyFeishuChatId: z.string().max(160).nullish(),
+  status: botTaskStatusSchema.nullish(),
+}).strict();
+
+export const BotActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("list") }).strict(),
+  z.object({ kind: z.literal("create"), input: botUpsertInputSchema }).strict(),
+  z.object({ kind: z.literal("update"), botId: botIdString, input: botUpsertInputSchema }).strict(),
+  z.object({ kind: z.literal("delete"), botId: botIdString }).strict(),
+  z.object({ kind: z.literal("thread.create"), botId: botIdString, title: z.string().max(200).nullish() }).strict(),
+  z.object({ kind: z.literal("thread.adopt"), botId: botIdString, sessionId: botIdString }).strict(),
+  z.object({ kind: z.literal("thread.archive"), botId: botIdString, threadId: botIdString }).strict(),
+  z.object({ kind: z.literal("thread.dispatch"), botId: botIdString, task: z.string().trim().min(1).max(50_000), threadId: botIdString.nullish(), title: z.string().max(200).nullish() }).strict(),
+  z.object({ kind: z.literal("feishu.test"), botId: botIdString.nullish(), domain: feishuDomainSchema.default("feishu"), appId: z.string().trim().min(1).max(160), appSecret: z.string().max(512).nullish() }).strict(),
+  z.object({ kind: z.literal("feishu.reconnect"), botId: botIdString }).strict(),
+  z.object({ kind: z.literal("feishu.access.update"), botId: botIdString, accessPolicy: feishuAccessPolicySchema, adminUsers: z.array(botFeishuAdminSchema).max(50).default([]) }).strict(),
+  z.object({ kind: z.literal("memory.read"), botId: botIdString }).strict(),
+  z.object({ kind: z.literal("memory.write"), botId: botIdString, content: z.string().max(200_000) }).strict(),
+  z.object({ kind: z.literal("memory.list"), botId: botIdString }).strict(),
+  z.object({ kind: z.literal("memory.entry.read"), botId: botIdString, key: z.string().min(1).max(300) }).strict(),
+  z.object({ kind: z.literal("memory.entry.write"), botId: botIdString, key: z.string().min(1).max(300), content: z.string().max(200_000), label: z.string().max(200).nullish(), chatId: z.string().max(160).nullish(), chatName: z.string().max(200).nullish(), userId: z.string().max(160).nullish(), userName: z.string().max(200).nullish() }).strict(),
+  z.object({ kind: z.literal("memory.entry.delete"), botId: botIdString, key: z.string().min(1).max(300) }).strict(),
+  z.object({ kind: z.literal("thread.ensure_primary"), botId: botIdString }).strict(),
+  z.object({ kind: z.literal("thread.mark_read"), botId: botIdString, threadId: botIdString }).strict(),
+  z.object({ kind: z.literal("task.create"), botId: botIdString, input: botTaskInputSchema }).strict(),
+  z.object({ kind: z.literal("task.update"), botId: botIdString, taskId: botIdString, input: botTaskUpdateInputSchema }).strict(),
+  z.object({ kind: z.literal("task.pause"), botId: botIdString, taskId: botIdString }).strict(),
+  z.object({ kind: z.literal("task.resume"), botId: botIdString, taskId: botIdString }).strict(),
+  z.object({ kind: z.literal("task.delete"), botId: botIdString, taskId: botIdString }).strict(),
+  z.object({ kind: z.literal("task.run"), botId: botIdString, taskId: botIdString }).strict(),
+  z.object({ kind: z.literal("notices.ack"), botId: botIdString, noticeId: botIdString.nullish() }).strict(),
+  z.object({ kind: z.literal("memory.item.add"), botId: botIdString, category: botMemoryCategorySchema, content: z.string().trim().min(1).max(500), scope: botMemoryScopeSchema.nullish(), pinned: z.boolean().nullish(), source: botMemorySourceSchema.nullish() }).strict(),
+  z.object({ kind: z.literal("memory.item.update"), botId: botIdString, itemId: botIdString, category: botMemoryCategorySchema.nullish(), content: z.string().trim().min(1).max(500).nullish(), pinned: z.boolean().nullish() }).strict(),
+  z.object({ kind: z.literal("memory.item.delete"), botId: botIdString, itemId: botIdString }).strict(),
+  z.object({ kind: z.literal("memory.item.restore"), botId: botIdString, itemId: botIdString }).strict(),
+]);
+
+const botThreadSchema = z.object({
+  id: z.string(),
+  botId: z.string(),
+  sessionId: z.string(),
+  title: z.string(),
+  channel: botThreadChannelSchema,
+  isPrimary: z.boolean(),
+  unreadCount: z.number(),
+}).passthrough();
+
+const botTaskSchema = z.object({
+  id: z.string(),
+  botId: z.string(),
+  name: z.string(),
+  prompt: z.string(),
+  kind: botTaskKindSchema,
+  status: botTaskStatusSchema,
+}).passthrough();
+
+const botMemoryItemSchema = z.object({
+  id: z.string(),
+  category: botMemoryCategorySchema,
+  content: z.string(),
+  scope: botMemoryScopeSchema,
+  pinned: z.boolean(),
+  source: botMemorySourceSchema,
+  archived: z.boolean(),
+}).passthrough();
+
+const publicBotFeishuConfigSchema = z.object({
+  enabled: z.boolean(),
+  domain: feishuDomainSchema,
+  appId: z.string(),
+  hasAppSecret: z.boolean(),
+  groupTrigger: feishuGroupTriggerSchema,
+  streamingCard: z.boolean(),
+  accessPolicy: feishuAccessPolicySchema,
+  adminUsers: z.array(botFeishuAdminSchema),
+}).passthrough();
+
+const botFeishuRuntimeStatusSchema = z.object({
+  state: feishuConnectionStateSchema,
+  recentSenders: z.array(z.object({
+    openId: z.string(),
+    denied: z.boolean(),
+    lastSeenAt: z.number(),
+  }).passthrough()),
+}).passthrough();
+
+export const PublicBotSchema = z.object({
+  id: z.string(),
+  kind: botKindSchema,
+  name: z.string(),
+  avatar: z.string(),
+  description: z.string(),
+  systemPrompt: z.string(),
+  agent: AgentKindSchema,
+  workspace: z.string(),
+  allowCrossWorkspace: z.boolean(),
+  autoMemory: z.boolean(),
+  proactiveNotifications: z.boolean(),
+  feishu: publicBotFeishuConfigSchema,
+  feishuStatus: botFeishuRuntimeStatusSchema,
+  threads: z.array(botThreadSchema),
+  tasks: z.array(botTaskSchema),
+  memoryItems: z.array(botMemoryItemSchema),
+}).passthrough();
+
 export const C2SBotActionSchema = z.object({
   type: z.literal("bot.action"),
   requestId: z.string().min(1).max(100),
-  action: z.record(z.unknown()),
+  action: BotActionSchema,
 }).strict();
 
 export const S2CBotResultSchema = z.object({
   type: z.literal("bot.result"),
   requestId: z.string().min(1).max(100),
   ok: z.boolean(),
-  error: AgentAccountFeatureErrorSchema.optional(),
+  bot: PublicBotSchema.nullish(),
+  bots: z.array(PublicBotSchema).nullish(),
+  thread: botThreadSchema.nullish(),
+  sessionId: z.string().nullish(),
+  probe: z.object({ ok: z.boolean(), wsReady: z.boolean(), message: z.string() }).passthrough().nullish(),
+  memory: z.object({ botId: z.string(), key: z.string(), content: z.string() }).passthrough().nullish(),
+  memories: z.array(z.object({ key: z.string(), scope: botMemoryScopeSchema, label: z.string() }).passthrough()).nullish(),
+  task: botTaskSchema.nullish(),
+  tasks: z.array(botTaskSchema).nullish(),
+  memoryItem: botMemoryItemSchema.nullish(),
+  memoryItems: z.array(botMemoryItemSchema).nullish(),
+  error: AgentAccountFeatureErrorSchema.nullish(),
 }).passthrough();
 
 export const S2CBotsChangedSchema = z.object({
   type: z.literal("bots.changed"),
-  bots: z.array(z.any()),
-});
+  bots: z.array(PublicBotSchema),
+}).passthrough();
 
 export type ModelSource = z.infer<typeof ModelSourceSchema>;
 export type ModelSourceRoute = z.infer<typeof ModelSourceRouteSchema>;

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::watch;
 use toml::Value as TomlValue;
 use ts_rs::TS;
 
@@ -300,11 +300,24 @@ struct State {
     root: PathBuf,
     agents: Agents,
     closed: AtomicBool,
-    inflight: Mutex<HashSet<String>>,
+    inflight: std::sync::Mutex<HashSet<String>>,
     write_lock: std::sync::Mutex<()>,
     parsed: std::sync::Mutex<ParsedSchedules>,
     retry_counts: std::sync::Mutex<HashMap<String, usize>>,
     changed: watch::Sender<u64>,
+}
+
+struct ScheduleInflightGuard {
+    inflight: Arc<State>,
+    id: String,
+}
+
+impl Drop for ScheduleInflightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.inflight.inflight.lock() {
+            set.remove(&self.id);
+        }
+    }
 }
 
 impl Schedules {
@@ -321,7 +334,7 @@ impl Schedules {
             root,
             agents,
             closed: AtomicBool::new(false),
-            inflight: Mutex::new(HashSet::new()),
+            inflight: std::sync::Mutex::new(HashSet::new()),
             write_lock: std::sync::Mutex::new(()),
             parsed: std::sync::Mutex::new(ParsedSchedules::default()),
             retry_counts: std::sync::Mutex::new(HashMap::new()),
@@ -409,9 +422,6 @@ impl Schedules {
         let now = now();
         let id = validate_schedule_id(&input.id.unwrap_or_else(|| slug(&input.name)))?.to_owned();
         let path = self.file_for(&id);
-        if path.exists() {
-            return Err(Error::Conflict);
-        }
         let actor = input
             .actor_session_id
             .as_deref()
@@ -426,36 +436,43 @@ impl Schedules {
             actor.as_ref().map(|head| head.workspace.clone()),
         )?;
         let cwds = normalize_directories(input.cwds.unwrap_or_else(|| vec![cwd.clone()]), &cwd)?;
-        let task = ScheduledAgentTask {
-            version: 1,
-            id,
-            kind: input.kind.unwrap_or(ScheduledAgentTaskKind::Heartbeat),
-            name: required_text(&input.name, 500, "name 无效")?,
-            prompt: required_text(&input.prompt, MAX_PROMPT_CHARS, "prompt 无效")?,
-            status: input.status.unwrap_or(ScheduledAgentTaskStatus::Enabled),
-            rrule: required_text(&input.rrule, MAX_RRULE_CHARS, "rrule 无效")?,
-            agent: input
-                .agent
-                .unwrap_or_else(|| actor.map_or(AgentKind::Codex, |head| head.agent)),
-            approval_policy: input.approval_policy.unwrap_or_else(|| "standard".into()),
-            cwd,
-            cwds,
-            account_id: input.account_id,
-            model: input.model,
-            reasoning_effort: input.reasoning_effort,
-            mode: input.mode,
-            target_thread_id: input.target_thread_id,
-            last_session_id: None,
-            last_run_at: None,
-            next_run_at: 0,
-            last_error: None,
-            created_at: now,
-            updated_at: now,
-            path: path.to_string_lossy().into_owned(),
+        let task = {
+            let _guard = self.0.write_lock.lock().map_err(|_| Error::Closed)?;
+            if path.exists() {
+                return Err(Error::Conflict);
+            }
+            let task = ScheduledAgentTask {
+                version: 1,
+                id,
+                kind: input.kind.unwrap_or(ScheduledAgentTaskKind::Heartbeat),
+                name: required_text(&input.name, 500, "name 无效")?,
+                prompt: required_text(&input.prompt, MAX_PROMPT_CHARS, "prompt 无效")?,
+                status: input.status.unwrap_or(ScheduledAgentTaskStatus::Enabled),
+                rrule: required_text(&input.rrule, MAX_RRULE_CHARS, "rrule 无效")?,
+                agent: input
+                    .agent
+                    .unwrap_or_else(|| actor.map_or(AgentKind::Codex, |head| head.agent)),
+                approval_policy: input.approval_policy.unwrap_or_else(|| "standard".into()),
+                cwd,
+                cwds,
+                account_id: input.account_id,
+                model: input.model,
+                reasoning_effort: input.reasoning_effort,
+                mode: input.mode,
+                target_thread_id: input.target_thread_id,
+                last_session_id: None,
+                last_run_at: None,
+                next_run_at: 0,
+                last_error: None,
+                created_at: now,
+                updated_at: now,
+                path: path.to_string_lossy().into_owned(),
+            };
+            let mut task = validate_task(task)?;
+            task.next_run_at = next_run_after(&task.rrule, now)?;
+            self.write(&task)?;
+            task
         };
-        let mut task = validate_task(task)?;
-        task.next_run_at = next_run_after(&task.rrule, now)?;
-        self.write(&task)?;
         self.publish();
         Ok(task)
     }
@@ -542,6 +559,7 @@ impl Schedules {
     }
 
     pub fn delete(&self, id: &str) -> Result<serde_json::Value> {
+        let _guard = self.0.write_lock.lock().map_err(|_| Error::Closed)?;
         let id = validate_schedule_id(id)?;
         if let Ok(mut retries) = self.0.retry_counts.lock() {
             retries.remove(id);
@@ -560,6 +578,7 @@ impl Schedules {
                 Err(error)
             }
         })?;
+        drop(_guard);
         self.publish();
         Ok(serde_json::json!({"id": id, "deleted": deleted}))
     }
@@ -590,11 +609,15 @@ impl Schedules {
 
     async fn trigger(&self, task: ScheduledAgentTask, timestamp: i64) -> Result<ScheduleRunResult> {
         {
-            let mut inflight = self.0.inflight.lock().await;
+            let mut inflight = self.0.inflight.lock().map_err(|_| Error::Closed)?;
             if !inflight.insert(task.id.clone()) {
                 return Err(Error::Conflict);
             }
         }
+        let _inflight_guard = ScheduleInflightGuard {
+            inflight: Arc::clone(&self.0),
+            id: task.id.clone(),
+        };
         let mut active_session_id = task.last_session_id.clone();
         let result = self
             .trigger_inner(task.clone(), timestamp, &mut active_session_id)
@@ -602,7 +625,6 @@ impl Schedules {
         if let Err(error) = &result {
             let _ = self.record_trigger_failure(&task, timestamp, active_session_id, error);
         }
-        self.0.inflight.lock().await.remove(&task.id);
         result
     }
 

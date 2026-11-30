@@ -336,6 +336,8 @@ const BotsModePane = lazy(() =>
     default: module.BotsModePane,
   })),
 );
+import type { BotEditorSection } from "./bots/BotEditorDialog";
+
 const BotEditorDialog = lazy(() =>
   import("./bots/BotEditorDialog").then((module) => ({
     default: module.BotEditorDialog,
@@ -3670,14 +3672,20 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
   }, []);
   const [selectedBotId, setSelectedBotId] = useState<string>("master");
   const [selectedThreadsByBot, setSelectedThreadsByBot] = useState<Record<string, string>>({});
-  const [botEditorState, setBotEditorState] = useState<{ open: boolean; bot?: PublicBot | undefined }>({ open: false });
+  const [botEditorState, setBotEditorState] = useState<{
+    open: boolean;
+    bot?: PublicBot | undefined;
+    section?: BotEditorSection | undefined;
+  }>({ open: false });
   const botsSupported =
     snapshot.daemon.running &&
     snapshot.daemon.capabilities?.includes("bots.v1") === true &&
     typeof window.prospero?.botAction === "function";
+  const botThreadSessionIdsRef = useRef<Set<string>>(new Set());
   const botSessionSignature = useMemo(
     () =>
       snapshot.daemon.sessions
+        .filter((session) => botThreadSessionIdsRef.current.has(session.id))
         .map((session) => `${session.id}:${session.status}`)
         .slice(0, 60)
         .join("|"),
@@ -3733,6 +3741,11 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     setNewSessionOpen(true);
   }, [activeId, activeRemoteId, sessionSnapshot]);
   const botsState = useBots(botsSupported, botSessionSignature);
+  useEffect(() => {
+    botThreadSessionIdsRef.current = new Set(
+      botsState.bots.flatMap((bot) => bot.threads.map((thread) => thread.sessionId)),
+    );
+  }, [botsState.bots]);
   const seenBotNoticeIdsRef = useRef<Set<string>>(new Set());
   const botNoticesInitializedRef = useRef(false);
   useEffect(() => {
@@ -4167,7 +4180,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
                   snapshot={sessionSnapshot}
                   onSelectThread={selectBotThread}
                   onArchiveThread={archiveBotThread}
-                  onEditBot={(targetBot) => setBotEditorState({ open: true, bot: targetBot })}
+                  onEditBot={(targetBot, section) => setBotEditorState({ open: true, bot: targetBot, section })}
                   onOpenNewBot={() => setBotEditorState({ open: true })}
                   onBotsUpdated={botsState.applyBots}
                 />
@@ -4283,6 +4296,12 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
           <BotEditorDialog
             open
             bot={botEditorState.bot}
+            liveBot={
+              botEditorState.bot
+                ? (botsState.bots.find((b) => b.id === botEditorState.bot?.id) ?? botEditorState.bot)
+                : undefined
+            }
+            initialSection={botEditorState.section ?? "persona"}
             snapshot={sessionSnapshot}
             onOpenChange={(next) => {
               if (!next) setBotEditorState({ open: false });

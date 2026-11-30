@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   CircleAlert,
@@ -129,6 +129,7 @@ function toSourceAgent(agent: BotAgent): SourceRuntimeAgent {
 export function BotEditorDialog({
   open,
   bot,
+  liveBot,
   initialSection = "persona",
   snapshot,
   onOpenChange,
@@ -137,6 +138,7 @@ export function BotEditorDialog({
 }: {
   open: boolean;
   bot?: PublicBot | undefined;
+  liveBot?: PublicBot | undefined;
   initialSection?: BotEditorSection;
   snapshot: DesktopSnapshot;
   onOpenChange: (open: boolean) => void;
@@ -146,6 +148,7 @@ export function BotEditorDialog({
   const { language, t } = useLocale();
   const isEditing = Boolean(bot);
   const isMaster = bot?.kind === "master";
+  const initializedKeyRef = useRef<string | undefined>(undefined);
 
   const [section, setSection] = useState<BotEditorSection>(initialSection);
   const [name, setName] = useState("");
@@ -191,7 +194,13 @@ export function BotEditorDialog({
   const sourceAgent = toSourceAgent(agent);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKeyRef.current = undefined;
+      return;
+    }
+    const initKey = `${bot?.id ?? "new"}:${initialSection}`;
+    if (initializedKeyRef.current === initKey) return;
+    initializedKeyRef.current = initKey;
     setSection(initialSection);
     setError(undefined);
     setProbeResult(undefined);
@@ -362,6 +371,7 @@ export function BotEditorDialog({
         };
       }
 
+      const freshBot = liveBot ?? bot;
       const payload: BotUpsertInput = {
         name: name.trim(),
         avatar: avatar.trim() || "🤖",
@@ -372,10 +382,10 @@ export function BotEditorDialog({
         model: nextModel,
         effort: nextEffort,
         sourceBinding: nextSourceBinding,
-        customWorkspace: bot?.customWorkspace ?? null,
+        customWorkspace: freshBot?.customWorkspace ?? null,
         allowCrossWorkspace,
-        autoMemory: bot?.autoMemory ?? true,
-        proactiveNotifications: bot?.proactiveNotifications ?? true,
+        autoMemory: freshBot?.autoMemory ?? true,
+        proactiveNotifications: freshBot?.proactiveNotifications ?? true,
         feishu: {
           enabled: feishuEnabled,
           domain: feishuDomain,
@@ -642,7 +652,10 @@ export function BotEditorDialog({
                     value={[useSource ? "source" : "account"]}
                     onValueChange={(values) => {
                       if (values[0] === "account") setUseSource(false);
-                      if (values[0] === "source") setUseSource(true);
+                      if (values[0] === "source") {
+                        setUseSource(true);
+                        if (agent === "deepseek") setAgent("codex");
+                      }
                     }}
                     variant="outline"
                     size="sm"
@@ -886,6 +899,7 @@ export function BotEditorDialog({
                   adminUsers={feishuAdmins}
                   recentSenders={bot?.feishuStatus.recentSenders ?? []}
                   disabled={saving}
+                  saveMode="manual"
                   onChange={(nextPolicy, nextAdmins) => {
                     setFeishuAccessPolicy(nextPolicy);
                     setFeishuAdmins(nextAdmins);

@@ -1319,7 +1319,9 @@ export function ChatPane({ session, account, snapshot, botContext, onOpenSession
     setBotViewMode(mode);
     writeBotChatViewMode(mode);
   }, []);
-  const qaCount = useMemo(() => (inBotMode ? extractBotQaEntries(displayItems).length : 0), [displayItems, inBotMode]);
+  const qaEntries = useMemo(() => (inBotMode ? extractBotQaEntries(displayItems) : []), [displayItems, inBotMode]);
+  const qaCount = qaEntries.length;
+  const clearQaSearch = useCallback(() => setQaSearch(""), []);
   const starterProjects = useMemo<StarterProjectChip[]>(() => {
     if (!isBotSession || displayItems.length > 0 || !snapshot?.projects.length) return [];
     return snapshot.projects.slice(0, 6).map((project) => ({
@@ -1805,6 +1807,7 @@ export function ChatPane({ session, account, snapshot, botContext, onOpenSession
         botDescription={botContext.description}
         speakerNames={botContext.speakerNames}
         displayItems={displayItems}
+        entries={qaEntries}
         resolutions={timeline.resolutions}
         nextOrdinal={timeline.nextOrdinal}
         pagedEnabled={paged.enabled}
@@ -1815,7 +1818,7 @@ export function ChatPane({ session, account, snapshot, botContext, onOpenSession
         handleTimelineScroll={handleTimelineScroll}
         timelineViewport={timelineViewport}
         searchQuery={qaSearch}
-        onClearSearch={() => setQaSearch("")}
+        onClearSearch={clearQaSearch}
         onError={setOperationError}
         openOutput={openOutput}
         renderActivityEvent={renderQaActivityEvent}

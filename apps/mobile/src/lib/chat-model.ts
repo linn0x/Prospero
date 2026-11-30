@@ -4,16 +4,17 @@
  * 事件是增量的(text.delta 一片片来、tool.end 要回填 tool.start),
  * UI 需要的是稳定有序的条目列表 —— 这里做这层转换,纯函数便于测试。
  */
-import type {
-  ApprovalPolicy,
-  AgentEventBody,
-  AgentQuestion,
-  AgentQuestionAnswer,
-  AgentUserAttachment,
-  FileDiff,
-  PermissionReply,
-  SubagentInfo,
-  ToolState,
+import {
+  stripInjectedMemoryContext as stripProtocolMemoryContext,
+  type ApprovalPolicy,
+  type AgentEventBody,
+  type AgentQuestion,
+  type AgentQuestionAnswer,
+  type AgentUserAttachment,
+  type FileDiff,
+  type PermissionReply,
+  type SubagentInfo,
+  type ToolState,
 } from "@prospero/protocol";
 
 export interface UserItem {
@@ -224,7 +225,7 @@ export function foldCodexTurns(items: ChatItem[], expansion: Readonly<Record<str
  * 同一 msgId 的文本增量合并进同一个助手条目;tool.end 回填对应的 tool 条目。
  */
 export function stripInjectedMemoryContext(raw: string): string {
-  return raw.replace(/\n*<prospero_memory_context>[\s\S]*?(?:<\/prospero_memory_context>|$)\s*/g, "").trim();
+  return stripProtocolMemoryContext(raw);
 }
 
 export function applyEvent(items: ChatItem[], ev: AgentEventBody): ChatItem[] {

@@ -331,6 +331,13 @@ export function BotConversationList({
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
+                      if (
+                        !window.confirm(
+                          t("确认移除该分支对话？移除后将不再显示在侧栏列表中。", "Archive this side chat?"),
+                        )
+                      ) {
+                        return;
+                      }
                       onArchiveThread(botId, thread.id);
                     }}
                   >

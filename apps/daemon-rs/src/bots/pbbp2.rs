@@ -76,10 +76,15 @@ impl PbbpFrame {
     }
 
     pub fn into_event_ack(mut self, code: i32, biz_rt_ms: u64) -> Self {
-        self.headers.push(PbbpHeader {
-            key: HEADER_BIZ_RT.into(),
-            value: biz_rt_ms.to_string(),
-        });
+        let rt_val = biz_rt_ms.to_string();
+        if let Some(existing) = self.headers.iter_mut().find(|h| h.key == HEADER_BIZ_RT) {
+            existing.value = rt_val;
+        } else {
+            self.headers.push(PbbpHeader {
+                key: HEADER_BIZ_RT.into(),
+                value: rt_val,
+            });
+        }
         self.payload = serde_json::to_vec(&json!({ "code": code })).ok();
         self
     }
@@ -321,6 +326,7 @@ impl ChunkAssembler {
                 .saturating_add(chunk.len());
             if next_total > MAX_ASSEMBLED_BYTES {
                 self.entries.remove(message_id);
+                self.order.retain(|id| id != message_id);
                 return None;
             }
             buffer.total_bytes = next_total;
@@ -333,6 +339,7 @@ impl ChunkAssembler {
         }
 
         let buffer = self.entries.remove(message_id)?;
+        self.order.retain(|id| id != message_id);
         let mut combined = Vec::with_capacity(buffer.total_bytes);
         for part in buffer.parts.into_iter().flatten() {
             combined.extend_from_slice(&part);
@@ -438,11 +445,39 @@ mod tests {
     }
 
     #[test]
-    fn assembles_out_of_order_chunks() {
+    fn assembles_out_of_order_chunks_and_prunes_order_queue() {
         let mut assembler = ChunkAssembler::default();
         assert!(assembler.push("m1", 3, 2, b"world!".to_vec()).is_none());
         assert!(assembler.push("m1", 3, 0, b"hello ".to_vec()).is_none());
+        assert_eq!(assembler.entries.len(), 1);
+        assert_eq!(assembler.order.len(), 1);
         let done = assembler.push("m1", 3, 1, b"feishu ".to_vec()).unwrap();
         assert_eq!(done, b"hello feishu world!");
+        assert!(assembler.entries.is_empty());
+        assert!(assembler.order.is_empty());
+
+        // Event ack must replace pre-existing HEADER_BIZ_RT instead of duplicating.
+        let frame = PbbpFrame {
+            seq_id: 1,
+            log_id: 2,
+            service: 3,
+            method: FRAME_TYPE_DATA,
+            headers: vec![PbbpHeader {
+                key: HEADER_BIZ_RT.into(),
+                value: "99".into(),
+            }],
+            payload_encoding: None,
+            payload_type: None,
+            payload: None,
+            log_id_new: None,
+        };
+        let ack = frame.into_event_ack(200, 17);
+        let biz_rt_headers: Vec<&str> = ack
+            .headers
+            .iter()
+            .filter(|h| h.key == HEADER_BIZ_RT)
+            .map(|h| h.value.as_str())
+            .collect();
+        assert_eq!(biz_rt_headers, vec!["17"]);
     }
 }

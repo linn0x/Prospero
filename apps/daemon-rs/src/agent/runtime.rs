@@ -790,6 +790,7 @@ struct State {
     control_environment: std::sync::Mutex<Option<crate::control_cli::ControlEnvironment>>,
     execution_environment: Mutex<HashMap<String, Vec<(String, String)>>>,
     non_interactive_question_sessions: std::sync::Mutex<std::collections::HashSet<String>>,
+    control_restricted_sessions: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 fn is_managed_bot_workspace_path(daemon_home: &Path, workspace: &str) -> bool {
@@ -840,7 +841,27 @@ impl Agents {
             non_interactive_question_sessions: std::sync::Mutex::new(
                 std::collections::HashSet::new(),
             ),
+            control_restricted_sessions: std::sync::Mutex::new(
+                std::collections::HashSet::new(),
+            ),
         }))
+    }
+
+    pub fn set_control_environment_disabled(&self, session_id: &str, disabled: bool) {
+        if let Ok(mut set) = self.0.control_restricted_sessions.lock() {
+            if disabled {
+                set.insert(session_id.to_owned());
+            } else {
+                set.remove(session_id);
+            }
+        }
+    }
+
+    pub fn is_control_environment_disabled(&self, session_id: &str) -> bool {
+        self.0
+            .control_restricted_sessions
+            .lock()
+            .is_ok_and(|set| set.contains(session_id))
     }
 
     pub fn set_disable_interactive_questions(&self, session_id: &str, disabled: bool) {
@@ -3063,7 +3084,8 @@ impl Agents {
         });
         let mut environment =
             Self::account_environment(&self.0.database, effective_env_account).await?;
-        if let Ok(control) = self.0.control_environment.lock()
+        if !self.is_control_environment_disabled(id)
+            && let Ok(control) = self.0.control_environment.lock()
             && let Some(control) = control.as_ref()
         {
             environment.extend(control.vars(Some(id)));

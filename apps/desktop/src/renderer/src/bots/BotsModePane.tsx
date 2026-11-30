@@ -30,6 +30,7 @@ import { useLocale } from "../locale";
 import { displayError } from "../state";
 import { BotCapabilitiesPanel } from "./BotCapabilitiesPanel";
 import { BotConversationList } from "./BotConversationList";
+import type { BotEditorSection } from "./BotEditorDialog";
 import { BotInspectorSheet, type BotStudioTab } from "./BotInspectorSheet";
 import { BotMemoryPanel } from "./BotMemoryPanel";
 import { BotTasksPanel } from "./BotTasksPanel";
@@ -76,7 +77,7 @@ export function BotsModePane({
   snapshot: DesktopSnapshot;
   onSelectThread: (botId: string, threadId: string) => void;
   onArchiveThread: (botId: string, threadId: string) => void;
-  onEditBot: (bot: PublicBot) => void;
+  onEditBot: (bot: PublicBot, section?: BotEditorSection) => void;
   onOpenNewBot: () => void;
   onBotsUpdated: (bots: PublicBot[]) => void;
 }) {
@@ -91,11 +92,23 @@ export function BotsModePane({
   const [hydratedSession, setHydratedSession] = useState<SessionInfo | undefined>(undefined);
   const [memoryBannerBusy, setMemoryBannerBusy] = useState(false);
   const [noticeBusy, setNoticeBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const ensuredPrimaryForRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setWorkbenchTab("chat");
   }, [bot?.id]);
+
+  useEffect(() => {
+    if (bot?.id && bot.threads.length > 0) {
+      ensuredPrimaryForRef.current.delete(bot.id);
+    }
+  }, [bot?.id, bot?.threads.length]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Auto-enter persistent Primary Thread when opening a Bot with no active thread
   useEffect(() => {
@@ -103,17 +116,23 @@ export function BotsModePane({
     if (ensuredPrimaryForRef.current.has(bot.id)) return;
     ensuredPrimaryForRef.current.add(bot.id);
     let cancelled = false;
+    let settled = false;
     void runBotAction({ kind: "thread.ensure_primary", botId: bot.id })
       .then((res) => {
+        settled = true;
         if (cancelled) return;
         if (res.bots) onBotsUpdated(res.bots);
         if (res.thread) onSelectThread(bot.id, res.thread.id);
       })
       .catch(() => {
+        settled = true;
         ensuredPrimaryForRef.current.delete(bot.id);
       });
     return () => {
       cancelled = true;
+      if (!settled) {
+        ensuredPrimaryForRef.current.delete(bot.id);
+      }
     };
   }, [activeThread, bot, onBotsUpdated, onSelectThread]);
 
@@ -197,9 +216,9 @@ export function BotsModePane({
   const recentAddedMemory = useMemo(() => {
     const ev = bot?.recentMemoryEvents?.[0];
     if (!ev || ev.reverted || ev.action !== "added") return undefined;
-    if (Date.now() - ev.createdAt > 10 * 60_000) return undefined;
+    if (nowMs - ev.createdAt > 10 * 60_000) return undefined;
     return ev;
-  }, [bot?.recentMemoryEvents]);
+  }, [bot?.recentMemoryEvents, nowMs]);
 
   if (!bot) {
     return (
@@ -275,7 +294,7 @@ export function BotsModePane({
     setMemoryBannerBusy(true);
     try {
       const res = await runBotAction({
-        kind: "memory.item.restore",
+        kind: "memory.item.delete",
         botId: bot.id,
         itemId: recentAddedMemory.itemId,
       });
@@ -438,8 +457,8 @@ export function BotsModePane({
         <BotCapabilitiesPanel
           bot={bot}
           onBotsUpdated={onBotsUpdated}
-          onEditPersona={() => onEditBot(bot)}
-          onEditFeishu={() => onEditBot(bot)}
+          onEditPersona={() => onEditBot(bot, "persona")}
+          onEditFeishu={() => onEditBot(bot, "feishu")}
           onOpenFeishuAccess={() => {
             setInspectorTab("access");
             setInspectorOpen(true);
@@ -611,9 +630,9 @@ export function BotsModePane({
         initialTab={inspectorTab}
         onOpenChange={setInspectorOpen}
         onBotsUpdated={onBotsUpdated}
-        onEditBot={() => {
+        onEditBot={(targetSection) => {
           setInspectorOpen(false);
-          onEditBot(bot);
+          onEditBot(bot, targetSection ?? "persona");
         }}
       />
     </div>

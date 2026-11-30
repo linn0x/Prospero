@@ -35,6 +35,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale } from "../locale";
 import { displayError } from "../state";
+import type { BotEditorSection } from "./BotEditorDialog";
 import { FeishuAccessControlPanel } from "./FeishuAccessControlPanel";
 import { runBotAction } from "./use-bots";
 
@@ -122,7 +123,7 @@ export function BotInspectorSheet({
   activeThread?: BotThread | undefined;
   initialTab?: BotStudioTab;
   onOpenChange: (open: boolean) => void;
-  onEditBot: () => void;
+  onEditBot: (section?: BotEditorSection) => void;
   onBotsUpdated?: ((bots: PublicBot[]) => void) | undefined;
 }) {
   const { t } = useLocale();
@@ -159,6 +160,7 @@ export function BotInspectorSheet({
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const entryReqSeqRef = useRef(0);
+  const listReqSeqRef = useRef(0);
 
   const loadEntry = useCallback(
     async (botId: string, key: string, silent = false): Promise<void> => {
@@ -194,6 +196,7 @@ export function BotInspectorSheet({
   const loadList = useCallback(
     async (options?: { silent?: boolean; preferKey?: string }): Promise<void> => {
       const silent = options?.silent ?? false;
+      const seq = ++listReqSeqRef.current;
       if (!silent) {
         setLoadingList(true);
         setError(undefined);
@@ -203,6 +206,7 @@ export function BotInspectorSheet({
           kind: "memory.list",
           botId: bot.id,
         });
+        if (seq !== listReqSeqRef.current) return;
         const nextEntries = result.memories ?? [];
         setEntries(nextEntries);
 
@@ -219,11 +223,11 @@ export function BotInspectorSheet({
           await loadEntry(bot.id, resolvedKey, silent);
         }
       } catch (reason) {
-        if (!silent) {
+        if (!silent && seq === listReqSeqRef.current) {
           setError(displayError(reason));
         }
       } finally {
-        if (!silent) {
+        if (!silent && seq === listReqSeqRef.current) {
           setLoadingList(false);
         }
       }
@@ -253,11 +257,11 @@ export function BotInspectorSheet({
   }, [activeThread?.feishuChatId, bot.id, initialTab, loadList, open]);
 
   useEffect(() => {
-    if (!open || typeof window.prospero?.subscribeBots !== "function") return;
+    if (!open || studioTab !== "memory" || typeof window.prospero?.subscribeBots !== "function") return;
     return window.prospero.subscribeBots(() => {
       void loadList({ silent: true });
     });
-  }, [loadList, open]);
+  }, [loadList, open, studioTab]);
 
   const counts = useMemo(() => {
     let global = 0;
@@ -305,9 +309,20 @@ export function BotInspectorSheet({
           ? "member"
           : "global");
 
+  const confirmDiscardUnsaved = (): boolean => {
+    if (!dirtyRef.current) return true;
+    return window.confirm(
+      t(
+        "当前记忆文档有未保存修改，确定放弃修改吗？",
+        "You have unsaved changes in this memory document. Discard changes?",
+      ),
+    );
+  };
+
   const selectEntry = async (key: string): Promise<void> => {
     setCreateOpen(false);
     if (key === selectedKey && !dirty) return;
+    if (key !== selectedKey && !confirmDiscardUnsaved()) return;
     setSelectedKey(key);
     selectedKeyRef.current = key;
     setConfirmDelete(false);
@@ -477,17 +492,50 @@ export function BotInspectorSheet({
     }
   };
 
-  const knownChats = useMemo(
-    () =>
-      entries.filter(
-        (item): item is BotMemoryEntry & { chatId: string } =>
-          item.scope === "chat" && Boolean(item.chatId),
-      ),
-    [entries],
-  );
+  const knownChats = useMemo(() => {
+    const byId = new Map<string, { key: string; chatId: string; chatName?: string | null; label: string }>();
+    for (const item of entries) {
+      if (item.scope === "chat" && item.chatId) {
+        byId.set(item.chatId, {
+          key: item.key,
+          chatId: item.chatId,
+          chatName: item.chatName ?? null,
+          label: item.label,
+        });
+      }
+    }
+    for (const thread of bot.threads) {
+      const chatId = thread.feishuChatId?.trim();
+      if (!chatId || byId.has(chatId)) continue;
+      const chatName = thread.chatName?.trim() || thread.title;
+      byId.set(chatId, {
+        key: `chat:${chatId}`,
+        chatId,
+        chatName,
+        label: chatName ? `${chatName} (${chatId})` : chatId,
+      });
+    }
+    for (const sender of bot.feishuStatus.recentSenders) {
+      const chatId = sender.lastChatId?.trim();
+      if (!chatId || byId.has(chatId)) continue;
+      const chatName = sender.lastChatName?.trim() || null;
+      byId.set(chatId, {
+        key: `chat:${chatId}`,
+        chatId,
+        chatName,
+        label: chatName ? `${chatName} (${chatId})` : chatId,
+      });
+    }
+    return Array.from(byId.values());
+  }, [bot.feishuStatus.recentSenders, bot.threads, entries]);
+
+  const handleOpenChange = (nextOpen: boolean): void => {
+    if (!nextOpen && !confirmDiscardUnsaved()) return;
+    onOpenChange(nextOpen);
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="flex h-[min(84vh,720px)] w-[min(940px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[940px]">
         {/* Studio Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5 pr-12 bg-[var(--surface-1)]">
@@ -553,7 +601,7 @@ export function BotInspectorSheet({
                 )}
               </button>
             </div>
-            <Button variant="outline" size="xs" onClick={onEditBot}>
+            <Button variant="outline" size="xs" onClick={() => onEditBot("persona")}>
               <Settings data-icon="inline-start" />
               {t("编辑配置", "Edit Bot")}
             </Button>
@@ -979,7 +1027,7 @@ export function BotInspectorSheet({
                       {t("重连", "Reconnect")}
                     </Button>
                   )}
-                  <Button variant="outline" size="xs" onClick={onEditBot}>
+                  <Button variant="outline" size="xs" onClick={() => onEditBot("feishu")}>
                     <Settings data-icon="inline-start" />
                     {t("修改凭据", "Edit Credentials")}
                   </Button>

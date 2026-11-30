@@ -157,6 +157,12 @@ impl ControlClient {
             .map_err(|error| Error::Invalid(error.to_string()))?
             .request(method, url)
             .bearer_auth(&self.token);
+        if let Ok(session_id) = std::env::var("PROSPERO_SESSION_ID") {
+            let trimmed = session_id.trim();
+            if !trimmed.is_empty() {
+                request = request.header("x-prospero-session-id", trimmed);
+            }
+        }
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -277,6 +283,25 @@ fn valid_base_url(value: &str) -> bool {
 
 fn valid_token(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn ensure_bot_action_ok(value: Value) -> Result<Value> {
+    if value.get("ok") == Some(&Value::Bool(false)) {
+        let error_obj = value.get("error");
+        let message = error_obj
+            .and_then(|err| err.get("message").and_then(Value::as_str).or_else(|| err.as_str()))
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Bot 操作失败");
+        let code = error_obj
+            .and_then(|err| err.get("code").and_then(Value::as_str))
+            .or_else(|| value.get("code").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("bot_action_failed");
+        return Err(Error::Feature(code.to_owned(), message.to_owned()));
+    }
+    Ok(value)
 }
 
 pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<Value> {
@@ -943,25 +968,27 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
             let thread_id = optional_text(&params, "threadId");
             let title = optional_text(&params, "title");
             let req_id = format!("cli-{}", uuid::Uuid::new_v4().simple());
-            client
-                .post(
-                    "/v1/bots",
-                    json!({
-                        "type": "bot.action",
-                        "requestId": req_id,
-                        "action": strip_empty(
-                            json!({
-                                "kind": "thread.dispatch",
-                                "botId": bot_id,
-                                "task": task,
-                                "threadId": thread_id,
-                                "title": title,
-                            }),
-                            &[],
-                        ),
-                    }),
-                )
-                .await
+            ensure_bot_action_ok(
+                client
+                    .post(
+                        "/v1/bots",
+                        json!({
+                            "type": "bot.action",
+                            "requestId": req_id,
+                            "action": strip_empty(
+                                json!({
+                                    "kind": "thread.dispatch",
+                                    "botId": bot_id,
+                                    "task": task,
+                                    "threadId": thread_id,
+                                    "title": title,
+                                }),
+                                &[],
+                            ),
+                        }),
+                    )
+                    .await?,
+            )
         }
         "bot.task.list" => {
             let bot_id = required_text(&params, "botId")?;
@@ -987,32 +1014,34 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
                 optional_text(&params, "delivery").unwrap_or_else(|| "primary_thread".into());
             let notify_feishu_chat_id = optional_text(&params, "notifyFeishuChatId");
             let req_id = format!("cli-{}", uuid::Uuid::new_v4().simple());
-            client
-                .post(
-                    "/v1/bots",
-                    json!({
-                        "type": "bot.action",
-                        "requestId": req_id,
-                        "action": {
-                            "kind": "task.create",
-                            "botId": bot_id,
-                            "input": strip_empty(
-                                json!({
-                                    "name": name,
-                                    "prompt": prompt,
-                                    "kind": kind,
-                                    "rrule": rrule,
-                                    "runAt": run_at,
-                                    "delivery": delivery,
-                                    "notifyApp": true,
-                                    "notifyFeishuChatId": notify_feishu_chat_id,
-                                }),
-                                &[],
-                            ),
-                        },
-                    }),
-                )
-                .await
+            ensure_bot_action_ok(
+                client
+                    .post(
+                        "/v1/bots",
+                        json!({
+                            "type": "bot.action",
+                            "requestId": req_id,
+                            "action": {
+                                "kind": "task.create",
+                                "botId": bot_id,
+                                "input": strip_empty(
+                                    json!({
+                                        "name": name,
+                                        "prompt": prompt,
+                                        "kind": kind,
+                                        "rrule": rrule,
+                                        "runAt": run_at,
+                                        "delivery": delivery,
+                                        "notifyApp": true,
+                                        "notifyFeishuChatId": notify_feishu_chat_id,
+                                    }),
+                                    &[],
+                                ),
+                            },
+                        }),
+                    )
+                    .await?,
+            )
         }
         "bot.task.pause" | "bot.task.resume" | "bot.task.delete" | "bot.task.run" => {
             let bot_id = required_text(&params, "botId")?;
@@ -1024,20 +1053,22 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
                 _ => "task.run",
             };
             let req_id = format!("cli-{}", uuid::Uuid::new_v4().simple());
-            client
-                .post(
-                    "/v1/bots",
-                    json!({
-                        "type": "bot.action",
-                        "requestId": req_id,
-                        "action": {
-                            "kind": action_kind,
-                            "botId": bot_id,
-                            "taskId": task_id,
-                        },
-                    }),
-                )
-                .await
+            ensure_bot_action_ok(
+                client
+                    .post(
+                        "/v1/bots",
+                        json!({
+                            "type": "bot.action",
+                            "requestId": req_id,
+                            "action": {
+                                "kind": action_kind,
+                                "botId": bot_id,
+                                "taskId": task_id,
+                            },
+                        }),
+                    )
+                    .await?,
+            )
         }
         "bot.memory.list" => {
             let bot_id = required_text(&params, "botId")?;
@@ -1061,42 +1092,46 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let req_id = format!("cli-{}", uuid::Uuid::new_v4().simple());
-            client
-                .post(
-                    "/v1/bots",
-                    json!({
-                        "type": "bot.action",
-                        "requestId": req_id,
-                        "action": {
-                            "kind": "memory.item.add",
-                            "botId": bot_id,
-                            "category": category,
-                            "content": content,
-                            "pinned": pinned,
-                            "source": "auto",
-                        },
-                    }),
-                )
-                .await
+            ensure_bot_action_ok(
+                client
+                    .post(
+                        "/v1/bots",
+                        json!({
+                            "type": "bot.action",
+                            "requestId": req_id,
+                            "action": {
+                                "kind": "memory.item.add",
+                                "botId": bot_id,
+                                "category": category,
+                                "content": content,
+                                "pinned": pinned,
+                                "source": "auto",
+                            },
+                        }),
+                    )
+                    .await?,
+            )
         }
         "bot.memory.delete" => {
             let bot_id = required_text(&params, "botId")?;
             let item_id = required_text(&params, "itemId")?;
             let req_id = format!("cli-{}", uuid::Uuid::new_v4().simple());
-            client
-                .post(
-                    "/v1/bots",
-                    json!({
-                        "type": "bot.action",
-                        "requestId": req_id,
-                        "action": {
-                            "kind": "memory.item.delete",
-                            "botId": bot_id,
-                            "itemId": item_id,
-                        },
-                    }),
-                )
-                .await
+            ensure_bot_action_ok(
+                client
+                    .post(
+                        "/v1/bots",
+                        json!({
+                            "type": "bot.action",
+                            "requestId": req_id,
+                            "action": {
+                                "kind": "memory.item.delete",
+                                "botId": bot_id,
+                                "itemId": item_id,
+                            },
+                        }),
+                    )
+                    .await?,
+            )
         }
         _ => Err(Error::Feature(
             "method_not_found".into(),
@@ -1106,7 +1141,7 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
 }
 
 fn timeout_for(method: &str, params: &Value) -> Duration {
-    if method == "worker.start" || method == "schedule.run" {
+    if method == "worker.start" || method == "schedule.run" || method == "bot.task.run" || method == "bot.dispatch" {
         return Duration::from_secs(5 * 60);
     }
     if (method == "mail.check" || method == "mail.ask")
@@ -1293,7 +1328,11 @@ fn required_text(value: &Value, key: &str) -> Result<String> {
         return Err(Error::Invalid(format!("缺少 {key}")));
     };
     let text = text.trim();
-    if text.is_empty() || text.chars().any(|c| c == '\0' || c.is_control()) {
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|c| c == '\0' || (c.is_control() && !matches!(c, '\n' | '\r' | '\t')))
+    {
         return Err(Error::Invalid(format!("缺少 {key}")));
     }
     Ok(text.to_owned())
@@ -1874,5 +1913,29 @@ mod operation_wait_tests {
                 .unwrap();
         assert!(refreshed_skill.contains("--agent agy"));
         server.abort();
+    }
+
+    #[test]
+    fn required_text_allows_newlines_and_ensure_bot_action_checks_ok() {
+        let payload = json!({
+            "content": "line one\nline two\tindented\r\n",
+            "bad": "hello\u{0007}bell"
+        });
+        assert_eq!(
+            required_text(&payload, "content").unwrap(),
+            "line one\nline two\tindented"
+        );
+        assert!(required_text(&payload, "bad").is_err());
+
+        assert!(ensure_bot_action_ok(json!({ "ok": true, "bots": [] })).is_ok());
+        let err = ensure_bot_action_ok(json!({
+            "ok": false,
+            "error": { "code": "forbidden", "message": "无权操作" }
+        }))
+        .unwrap_err();
+        assert!(err.to_string().contains("无权操作"));
+
+        assert_eq!(timeout_for("bot.dispatch", &json!({})), Duration::from_secs(300));
+        assert_eq!(timeout_for("bot.task.run", &json!({})), Duration::from_secs(300));
     }
 }

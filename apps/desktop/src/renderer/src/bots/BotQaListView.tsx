@@ -1,4 +1,14 @@
-import { memo, useMemo, useState, type ReactNode, type RefObject, type UIEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+  type UIEvent,
+} from "react";
+import { parseFeishuPromptHeader, stripInjectedMemoryContext } from "@prospero/protocol";
 import {
   Bot,
   Check,
@@ -44,14 +54,7 @@ import { MarkdownContent } from "../chat/MarkdownContent";
 import { useLocale } from "../locale";
 import { array, number, record, text } from "../state";
 
-const FEISHU_GROUP_HEADER_RE =
-  /^\[飞书群聊:\s*(.+?)\s*\|\s*发言人:\s*(.+?)(?:\s*\(([^()]+)\))?\]\s*(?:\n([\s\S]*))?$/;
-const FEISHU_DM_HEADER_RE =
-  /^\[飞书私聊\s*\|\s*发言人:\s*(.+?)(?:\s*\(([^()]+)\))?\]\s*(?:\n([\s\S]*))?$/;
-
-export function stripInjectedMemoryContext(raw: string): string {
-  return raw.replace(/\n*<prospero_memory_context>[\s\S]*?(?:<\/prospero_memory_context>|$)\s*/g, "").trim();
-}
+export { stripInjectedMemoryContext };
 
 export type ParsedBotQuestion = {
   channel: "feishu_group" | "feishu_p2p" | "desktop";
@@ -63,34 +66,21 @@ export type ParsedBotQuestion = {
 };
 
 export function parseBotQuestionMessage(raw: string): ParsedBotQuestion {
-  const stripped = stripInjectedMemoryContext(raw);
-  const groupMatch = FEISHU_GROUP_HEADER_RE.exec(stripped);
-  if (groupMatch) {
-    const roleLabel = groupMatch[3]?.trim() || undefined;
+  const parsed = parseFeishuPromptHeader(raw);
+  if (parsed.channel === "feishu_group" || parsed.channel === "feishu_p2p") {
     return {
-      channel: "feishu_group",
-      chatName: groupMatch[1]?.trim() || undefined,
-      speaker: groupMatch[2]?.trim() || undefined,
-      roleLabel,
-      isAdmin: roleLabel === "管理员",
-      body: (groupMatch[4] ?? "").trim(),
-    };
-  }
-  const dmMatch = FEISHU_DM_HEADER_RE.exec(stripped);
-  if (dmMatch) {
-    const roleLabel = dmMatch[2]?.trim() || undefined;
-    return {
-      channel: "feishu_p2p",
-      speaker: dmMatch[1]?.trim() || undefined,
-      roleLabel,
-      isAdmin: roleLabel === "管理员",
-      body: (dmMatch[3] ?? "").trim(),
+      channel: parsed.channel,
+      chatName: parsed.chatName,
+      speaker: parsed.senderName,
+      roleLabel: parsed.roleLabel,
+      isAdmin: parsed.role === "admin",
+      body: parsed.body,
     };
   }
   return {
     channel: "desktop",
     isAdmin: false,
-    body: stripped,
+    body: parsed.body,
   };
 }
 
@@ -198,10 +188,18 @@ export function extractBotQaEntries(displayItems: readonly ChatTimelineItem[]): 
 
       let reasoningCount = 0;
       let toolCount = 0;
+      const seenToolCallIds = new Set<string>();
       for (const act of activity) {
         const actKind = text(act.kind);
         if (actKind === "reasoning") reasoningCount += 1;
-        else if (actKind === "tool.start" || actKind === "tool.end") toolCount += 1;
+        else if (actKind === "tool.start" || actKind === "tool.end") {
+          const callId = text(act.callId);
+          if (callId) {
+            if (seenToolCallIds.has(callId)) continue;
+            seenToolCallIds.add(callId);
+          }
+          toolCount += 1;
+        }
       }
 
       const completed = event.completed === true;
@@ -368,6 +366,13 @@ const BotQaTableRow = memo(function BotQaTableRow({
   const [processOpen, setProcessOpen] = useState(false);
   const [activityLimit, setActivityLimit] = useState(PROCESS_HISTORY_LIMIT);
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== undefined) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+  }, []);
 
   const failed = ["failed", "error"].includes(entry.finish);
   const stopped = ["interrupted", "cancelled", "canceled"].includes(entry.finish);
@@ -385,7 +390,13 @@ const BotQaTableRow = memo(function BotQaTableRow({
     try {
       await window.prospero?.writeClipboard(combinedAnswerText);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      if (copiedTimerRef.current !== undefined) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = undefined;
+        setCopied(false);
+      }, 1500);
     } catch {
       // ignore clipboard errors
     }
@@ -424,13 +435,14 @@ const BotQaTableRow = memo(function BotQaTableRow({
         : t("桌面端", "Desktop");
 
   return (
-    <article
+    <div
       className="bot-qa-row-wrapper"
+      role="row"
       data-completed={entry.completed ? "true" : "false"}
       data-failed={failed ? "true" : undefined}
       data-testid="bot-qa-item"
     >
-      <div className="bot-qa-table-row" role="row">
+      <div className="bot-qa-table-row">
         <div className="bot-qa-cell" role="cell" data-col="index">
           <span className="bot-qa-index">#{entry.index}</span>
           <span
@@ -698,7 +710,7 @@ const BotQaTableRow = memo(function BotQaTableRow({
           </div>
         </div>
       )}
-    </article>
+    </div>
   );
 });
 
@@ -708,6 +720,7 @@ export type BotQaListViewProps = {
   botDescription?: string | undefined;
   speakerNames?: Readonly<Record<string, string>> | undefined;
   displayItems: readonly ChatTimelineItem[];
+  entries?: readonly BotQaEntry[] | undefined;
   resolutions: ReadonlySet<string>;
   nextOrdinal: number;
   pagedEnabled: boolean;
@@ -731,6 +744,7 @@ export const BotQaListView = memo(function BotQaListView({
   botDescription,
   speakerNames,
   displayItems,
+  entries,
   resolutions,
   nextOrdinal,
   pagedEnabled,
@@ -750,7 +764,10 @@ export const BotQaListView = memo(function BotQaListView({
   const { t } = useLocale();
   const normalizedQuery = searchQuery.trim();
 
-  const allEntries = useMemo(() => extractBotQaEntries(displayItems), [displayItems]);
+  const allEntries = useMemo(
+    () => (entries ? entries : extractBotQaEntries(displayItems)),
+    [displayItems, entries],
+  );
   const historyWindow = useMemo(
     () => getChatTimelineItemWindow(displayItems, nextOrdinal, historyCursor?.end ?? null),
     [displayItems, historyCursor?.end, nextOrdinal],

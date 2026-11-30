@@ -956,7 +956,7 @@ async fn authorize(State(api): State<Api>, request: Request, next: Next) -> Resp
         .into_response();
     };
     let request_timeout = if request.method() == axum::http::Method::POST
-        && (matches!(path, "/v1/terminals" | "/v1/agent-sessions")
+        && (matches!(path, "/v1/terminals" | "/v1/agent-sessions" | "/v1/bots")
             || path.starts_with("/v1/agent-sessions/")
             || path.ends_with("/archive")
             || path.ends_with("/resume")
@@ -1700,7 +1700,7 @@ async fn route_remote_ws_message(
         | "agent.account.logout"
         | "agent.account.delete" => remote_accounts_control(api, socket, channel, message).await,
         "model.source.action" => remote_model_sources_control(api, socket, channel, message).await,
-        "bot.action" => remote_bots_control(api, socket, channel, message).await,
+        "bot.action" => remote_bots_control(api, socket, channel, device, message).await,
         "launch.models.get" => remote_launch_models(api, socket, channel, message).await,
         "agent.models.get" => remote_agent_models(api, socket, channel, message).await,
         "agent.modes.get" => remote_agent_modes(api, socket, channel, message).await,
@@ -1943,10 +1943,22 @@ async fn remote_bots_control(
     api: &Api,
     socket: &mut WebSocket,
     channel: &mut SecureChannel,
+    device: &DeviceRecord,
     message: JsonValue,
 ) -> Result<()> {
     let request: BotActionRequest = serde_json::from_value(message)?;
-    let response = bots_action_route(State(api.clone()), Ok(Json(request))).await;
+    if !is_read_only_bot_action(&request.action)
+        && (!device.allow_shell || !device.can_orchestrate())
+    {
+        let failure = BotActionResult::failure(
+            &request.request_id,
+            "forbidden",
+            "这台设备没有 Bot 管理或执行权限",
+        );
+        let response = Json(failure).into_response();
+        return send_http_json_response(socket, channel, response).await;
+    }
+    let response = execute_bot_action(api, request, None).await;
     send_http_json_response(socket, channel, response).await
 }
 
@@ -5827,6 +5839,7 @@ async fn bots_list_route(State(api): State<Api>) -> Response {
 
 async fn bots_action_route(
     State(api): State<Api>,
+    headers: axum::http::HeaderMap,
     body: std::result::Result<Json<BotActionRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let Json(request) = match body {
@@ -5836,11 +5849,37 @@ async fn bots_action_route(
                 .into_response();
         }
     };
+    let caller_session_id = headers
+        .get("x-prospero-session-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    execute_bot_action(&api, request, caller_session_id).await
+}
+
+async fn execute_bot_action(
+    api: &Api,
+    request: BotActionRequest,
+    caller_session_id: Option<&str>,
+) -> Response {
     let request_id = request.request_id.clone();
+    if let Some(session_id) = caller_session_id
+        && let Some((caller_bot_id, allow_cross_workspace)) =
+            api.bots.bot_id_for_session(session_id).await
+        && !allow_cross_workspace
+        && !caller_bot_action_allowed(&request.action, &caller_bot_id)
+    {
+        return Json(BotActionResult::failure(
+            &request_id,
+            "forbidden",
+            "当前 Bot 未开启跨工作区协同，无权修改或调度其他 Bot",
+        ))
+        .into_response();
+    }
     match api.bots.handle_action(request).await {
         Ok(result) => Json(result).into_response(),
         Err(error) => {
-            let err = feature_error(error);
+            let err = bot_error(error);
             Json(BotActionResult::failure(
                 &request_id,
                 &err.code,
@@ -5848,6 +5887,71 @@ async fn bots_action_route(
             ))
             .into_response()
         }
+    }
+}
+
+fn is_read_only_bot_action(action: &crate::bots::BotAction) -> bool {
+    use crate::bots::BotAction;
+    matches!(
+        action,
+        BotAction::List
+            | BotAction::MemoryRead { .. }
+            | BotAction::MemoryList { .. }
+            | BotAction::MemoryEntryRead { .. }
+    )
+}
+
+fn caller_bot_action_allowed(action: &crate::bots::BotAction, caller_bot_id: &str) -> bool {
+    use crate::bots::BotAction;
+    match action {
+        BotAction::List => true,
+        BotAction::Create { .. }
+        | BotAction::Update { .. }
+        | BotAction::Delete { .. }
+        | BotAction::ThreadDispatch { .. }
+        | BotAction::FeishuAccessUpdate { .. } => false,
+        BotAction::ThreadCreate { bot_id, .. }
+        | BotAction::ThreadAdopt { bot_id, .. }
+        | BotAction::ThreadArchive { bot_id, .. }
+        | BotAction::FeishuReconnect { bot_id }
+        | BotAction::MemoryRead { bot_id }
+        | BotAction::MemoryWrite { bot_id, .. }
+        | BotAction::MemoryList { bot_id }
+        | BotAction::MemoryEntryRead { bot_id, .. }
+        | BotAction::MemoryEntryWrite { bot_id, .. }
+        | BotAction::MemoryEntryDelete { bot_id, .. }
+        | BotAction::ThreadEnsurePrimary { bot_id }
+        | BotAction::ThreadMarkRead { bot_id, .. }
+        | BotAction::TaskCreate { bot_id, .. }
+        | BotAction::TaskUpdate { bot_id, .. }
+        | BotAction::TaskPause { bot_id, .. }
+        | BotAction::TaskResume { bot_id, .. }
+        | BotAction::TaskDelete { bot_id, .. }
+        | BotAction::TaskRunNow { bot_id, .. }
+        | BotAction::NoticesAck { bot_id, .. }
+        | BotAction::MemoryItemAdd { bot_id, .. }
+        | BotAction::MemoryItemUpdate { bot_id, .. }
+        | BotAction::MemoryItemDelete { bot_id, .. }
+        | BotAction::MemoryItemRestore { bot_id, .. } => bot_id == caller_bot_id,
+        BotAction::FeishuTest {
+            bot_id: Some(bot_id),
+            ..
+        } => bot_id == caller_bot_id,
+        BotAction::FeishuTest { bot_id: None, .. } => false,
+    }
+}
+
+fn bot_error(error: Error) -> crate::accounts::models::FeatureError {
+    use crate::accounts::models::FeatureError;
+    match error {
+        Error::NotFound => FeatureError::new("not_found", "Bot 或资源不存在"),
+        Error::Conflict => FeatureError::new("conflict", "操作冲突，请刷新后重试"),
+        Error::InUse => FeatureError::new("in_use", "资源正在使用中"),
+        Error::Busy => FeatureError::new("busy", "服务繁忙，请稍后重试"),
+        Error::Forbidden => FeatureError::new("forbidden", "无权执行此 Bot 操作"),
+        Error::Feature(code, message) => FeatureError { code, message },
+        Error::Invalid(message) => FeatureError::new("invalid_request", &message),
+        other => FeatureError::new("internal_error", &other.to_string()),
     }
 }
 
@@ -10465,5 +10569,50 @@ mod reliability_header_tests {
         reconcile_idempotency_key(&headers, &mut operation).unwrap();
         headers.append("idempotency-key", "op-one".parse().unwrap());
         assert!(reconcile_idempotency_key(&headers, &mut operation).is_err());
+    }
+
+    #[test]
+    fn caller_bot_action_scoping_enforces_cross_bot_isolation() {
+        use crate::bots::BotAction;
+        assert!(caller_bot_action_allowed(&BotAction::List, "bot-sub-1"));
+        assert!(caller_bot_action_allowed(
+            &BotAction::MemoryList {
+                bot_id: "bot-sub-1".into()
+            },
+            "bot-sub-1"
+        ));
+        assert!(!caller_bot_action_allowed(
+            &BotAction::MemoryList {
+                bot_id: "bot-other".into()
+            },
+            "bot-sub-1"
+        ));
+        assert!(!caller_bot_action_allowed(
+            &BotAction::ThreadDispatch {
+                bot_id: "bot-other".into(),
+                task: "run".into(),
+                thread_id: None,
+                title: None,
+            },
+            "bot-sub-1"
+        ));
+        assert!(!caller_bot_action_allowed(
+            &BotAction::FeishuTest {
+                bot_id: None,
+                domain: crate::bots::FeishuDomain::Feishu,
+                app_id: "cli_x".into(),
+                app_secret: None,
+            },
+            "bot-sub-1"
+        ));
+
+        assert!(is_read_only_bot_action(&BotAction::List));
+        assert!(is_read_only_bot_action(&BotAction::MemoryList {
+            bot_id: "bot-sub-1".into()
+        }));
+        assert!(!is_read_only_bot_action(&BotAction::TaskRunNow {
+            bot_id: "bot-sub-1".into(),
+            task_id: "t-1".into(),
+        }));
     }
 }
