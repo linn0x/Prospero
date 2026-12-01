@@ -6,6 +6,7 @@ import { compatibleEnginesForProtocol } from "../src/renderer/src/workspace/ApiM
 import { ModelSwitcher } from "../src/renderer/src/workspace/ModelSwitcher";
 import { SessionToolbar } from "../src/renderer/src/workspace/SessionToolbar";
 import { isApiProfileAccount, modelSourceSwitchSupported } from "../src/renderer/src/workspace/model-catalog";
+import { sessionModelSourceSwitchRequest } from "../src/shared/model-sources";
 
 vi.mock("../src/renderer/src/locale", () => ({
   useLocale: () => ({
@@ -192,5 +193,67 @@ describe("API model source switcher", () => {
       />,
     );
     expect(nativePtyHtml).not.toContain("session-model-chip");
+  });
+
+  it("validates and preserves credentialId in sessionModelSourceSwitchRequest", () => {
+    expect(sessionModelSourceSwitchRequest({
+      sourceId: "src-1",
+      routeId: "route-1",
+      revision: 3,
+      credentialId: "cred-b",
+      agent: "claude",
+      effort: " high ",
+    })).toEqual({
+      sourceId: "src-1",
+      routeId: "route-1",
+      revision: 3,
+      credentialId: "cred-b",
+      agent: "claude",
+      effort: "high",
+    });
+
+    expect(sessionModelSourceSwitchRequest({
+      sourceId: "src-1",
+      routeId: "route-1",
+      revision: 1,
+      credentialId: undefined,
+    })).toEqual({
+      sourceId: "src-1",
+      routeId: "route-1",
+      revision: 1,
+    });
+
+    expect(sessionModelSourceSwitchRequest({
+      sourceId: "src-1",
+      routeId: "route-1",
+      revision: 1,
+      credentialId: null,
+    })).toEqual({
+      sourceId: "src-1",
+      routeId: "route-1",
+      revision: 1,
+    });
+
+    for (const badCredentialId of ["", "cred b", "cred\nb", 123, {}]) {
+      expect(() => sessionModelSourceSwitchRequest({
+        sourceId: "src-1",
+        routeId: "route-1",
+        revision: 1,
+        credentialId: badCredentialId,
+      })).toThrow("模型凭据 无效");
+    }
+
+    expect(() => sessionModelSourceSwitchRequest({
+      sourceId: "src-1",
+      routeId: "route-1",
+      revision: 0,
+    })).toThrow("模型源版本无效");
+
+    expect(() => sessionModelSourceSwitchRequest({
+      sourceId: "src-1",
+      routeId: "route-1",
+      revision: 1,
+      agent: "shell",
+    })).toThrow("执行引擎无效");
   });
 });

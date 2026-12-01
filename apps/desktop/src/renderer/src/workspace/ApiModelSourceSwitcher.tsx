@@ -64,6 +64,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
   }, []);
 
   const sourceState = useModelSources(open);
+  const sourcesLoading = open && (sourceState.phase === "disabled" || sourceState.loading || sourceState.revalidating);
   const sourceMeta = record(account?.["modelSource"]);
   const boundSourceId = typeof sourceMeta["sourceId"] === "string" ? sourceMeta["sourceId"] : undefined;
   const boundRouteId = typeof sourceMeta["routeId"] === "string" ? sourceMeta["routeId"] : undefined;
@@ -94,7 +95,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
   const sessionBusy = !isPty && ["running", "waiting_approval", "waiting_input"].includes(session.status);
 
   useEffect(() => {
-    if (!open || sourceState.loading || initializedForOpen.current) return;
+    if (!open || sourcesLoading || initializedForOpen.current) return;
     initializedForOpen.current = true;
     const matchedSource = boundSourceId ? sourceState.sources.find((item) => item.id === boundSourceId) : undefined;
     const matchedRoute = matchedSource && boundRouteId ? matchedSource.routes.find((item) => item.id === boundRouteId) : undefined;
@@ -117,7 +118,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
         setEffort(resolveRouteEffort(choice.route, activeEffort, true));
       }
     }
-  }, [boundCredentialId, boundRouteId, boundSourceId, currentEngine, isPty, open, session.agentControls?.currentEffort, session.effort, sourceState.loading, sourceState.sources]);
+  }, [boundCredentialId, boundRouteId, boundSourceId, currentEngine, isPty, open, session.agentControls?.currentEffort, session.effort, sourcesLoading, sourceState.sources]);
 
   const choice = selectedSourceRoute(sourceState.sources, selection);
   const compatibleEngines = useMemo(
@@ -146,7 +147,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
   };
 
   const apply = async (): Promise<void> => {
-    if (!selection || !choice || saving || unavailable || sessionBusy) return;
+    if (!selection || !choice || saving || sourcesLoading || unavailable || sessionBusy) return;
     setSaving(true);
     setError(undefined);
     try {
@@ -155,7 +156,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
         sourceId: selection.sourceId,
         routeId: selection.routeId,
         revision: selection.revision,
-        ...(selection.credentialId ? { credentialId: selection.credentialId } : {}),
+        credentialId: selection.credentialId ?? choice.credential.id,
         agent: activeEngine,
         ...(effectiveEffort ? { effort: effectiveEffort } : {}),
       });
@@ -177,6 +178,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
 
   const openDialog = () => {
     initializedForOpen.current = false;
+    setSelection(undefined);
     setError(undefined);
     setNotice(undefined);
     setTargetAgent(currentEngine);
@@ -199,7 +201,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
     </Button>
     {notice && <span className="sr-only" role="status">{notice}</span>}
     <Dialog open={open} onOpenChange={(next) => { if (!saving) setOpen(next); }}>
-      <DialogContent className="session-model-dialog sm:max-w-xl" showCloseButton={!saving} closeLabel={t("关闭", "Close")} aria-busy={sourceState.loading || saving}>
+      <DialogContent className="session-model-dialog sm:max-w-xl" showCloseButton={!saving} closeLabel={t("关闭", "Close")} aria-busy={sourcesLoading || saving}>
         <DialogHeader>
           <DialogTitle>{t("切换模型源 / 模型", "Switch model source / model")}</DialogTitle>
           <DialogDescription>
@@ -211,7 +213,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
         <div className="grid gap-3">
           <SourceSelector
             sources={sourceState.sources}
-            loading={sourceState.loading}
+            loading={sourcesLoading}
             error={sourceState.error}
             value={selection}
             effort={engineSupportsEffort ? effort : undefined}
@@ -226,7 +228,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
               <NativeSelect
                 id="session-source-engine"
                 value={activeEngine}
-                disabled={saving || sourceState.loading}
+                disabled={saving || sourcesLoading}
                 aria-label={t("执行引擎", "Execution engine")}
                 onChange={(event) => setTargetAgent(normalizeEngine(event.target.value))}
               >
@@ -264,7 +266,7 @@ export function ApiModelSourceSwitcher({ session, account, triggerSize = "sm" }:
           <Button variant="outline" disabled={saving} onClick={() => setOpen(false)}>
             {t("取消", "Cancel")}
           </Button>
-          <Button disabled={saving || sourceState.loading || !choice || !selection || unavailable || sessionBusy} onClick={() => void apply()}>
+          <Button disabled={saving || sourcesLoading || !choice || !selection || unavailable || sessionBusy} onClick={() => void apply()}>
             {saving
               ? t("正在切换…", "Switching…")
               : isPty

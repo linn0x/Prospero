@@ -24,7 +24,7 @@ import { LegacyOrchestrationProjection } from "./legacy-orchestration-projection
 import { sessionInfoFromControl } from "./session-control";
 import { StateStore } from "./state-store";
 import { RemoteHostStore } from "./remote-host-store";
-import { modelSourceRequest, modelSourceResult } from "../shared/model-sources";
+import { modelSourceRequest, modelSourceResult, sessionModelSourceSwitchRequest } from "../shared/model-sources";
 import { botActionRequest, botActionResult } from "../shared/bots";
 import { RemoteShellManager } from "./remote-shell-manager";
 import { TerminalStreamBridge } from "./terminal-stream-bridge";
@@ -1575,25 +1575,10 @@ function installIpc(): void {
   });
   ipcMain.handle("session:model-source:set", (_event, rawId: unknown, rawInput: unknown) => {
     const sessionId = requireId(rawId, "会话");
-    const input = requireObject(rawInput);
-    const sourceId = requireId(input["sourceId"], "模型源");
-    const routeId = requireId(input["routeId"], "模型路由");
-    const revision = typeof input["revision"] === "number" && Number.isInteger(input["revision"]) && input["revision"] > 0 ? input["revision"] : undefined;
-    if (revision === undefined) throw new Error("模型源版本无效");
-    const agent = input["agent"];
-    if (agent !== undefined && agent !== "claude" && agent !== "codex" && agent !== "opencode" && agent !== "pi" && agent !== "agy") {
-      throw new Error("执行引擎无效");
-    }
-    const effort = input["effort"] === undefined ? undefined : requireSelection(input["effort"], "推理强度", 80);
+    const body = sessionModelSourceSwitchRequest(rawInput);
     return runtime.request(`/_prospero/control/session/${encodeURIComponent(sessionId)}/model-source`, {
       method: "POST",
-      body: {
-        sourceId,
-        routeId,
-        revision,
-        ...(agent ? { agent } : {}),
-        ...(effort ? { effort } : {}),
-      },
+      body,
     });
   });
   ipcMain.handle("orchestration:action", async (_event, rawMethod: unknown, rawParams: unknown) => {

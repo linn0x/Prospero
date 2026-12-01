@@ -183,4 +183,71 @@ describe("Rust desktop control routes", () => {
       { type: "agent.account.config.get", requestId: "req-2", accountId: "native-claude" },
     ]);
   });
+
+  it("forwards credentialId when switching session model source and refreshes accounts", async () => {
+    const switchCalls: unknown[] = [];
+    const refreshedAccounts: unknown[] = [];
+    const nextAccounts = [{ id: "acct-cred-b", agent: "claude", modelSource: { sourceId: "src-1", routeId: "route-1", revision: 2, credentialId: "cred-b" } }];
+    const client = {
+      switchAgentModelSource: async (sessionId: string, input: unknown) => {
+        switchCalls.push({ sessionId, input });
+        return {
+          accountId: "acct-cred-b",
+          agent: "claude",
+          engine: "claude",
+          previousEngine: "claude",
+          currentModel: "claude-route-1",
+          currentEffort: "high",
+          sourceId: "src-1",
+          routeId: "route-1",
+          sourceName: "Gateway A",
+          routeName: "Claude Route 1",
+          credentialId: "cred-b",
+          credentialName: "Account B",
+          handoffMode: "native",
+        };
+      },
+      listAccounts: async () => ({ accounts: nextAccounts }),
+    };
+    const store = {
+      backend: "api",
+      setManagedState: () => undefined,
+      setApiState: () => undefined,
+      setAccounts: (accounts: unknown) => refreshedAccounts.push(accounts),
+    } as unknown as StateStore;
+    const runtime = new RustRuntime(store, "/opt/prosperod-rs", "/tmp/prospero-rust/daemon");
+    (runtime as unknown as { connection: unknown }).connection = { client, pid: 10, baseUrl: "http://127.0.0.1:7423" };
+    (runtime as unknown as { refresh: () => Promise<void> }).refresh = async () => undefined;
+
+    await expect(runtime.request("/_prospero/control/session/sess-pty-1/model-source", {
+      method: "POST",
+      body: {
+        sourceId: "src-1",
+        routeId: "route-1",
+        revision: 2,
+        credentialId: "cred-b",
+        agent: "claude",
+        effort: "high",
+      },
+    })).resolves.toMatchObject({
+      accountId: "acct-cred-b",
+      credentialId: "cred-b",
+      credentialName: "Account B",
+    });
+
+    expect(switchCalls).toEqual([
+      {
+        sessionId: "sess-pty-1",
+        input: {
+          sourceId: "src-1",
+          routeId: "route-1",
+          revision: 2,
+          credentialId: "cred-b",
+          agent: "claude",
+          effort: "high",
+        },
+      },
+    ]);
+    expect(refreshedAccounts).toEqual([nextAccounts]);
+  });
 });
