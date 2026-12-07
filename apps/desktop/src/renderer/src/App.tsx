@@ -57,7 +57,6 @@ import {
   SquareTerminal,
   Trash2,
   WifiOff,
-  Workflow,
   X,
 } from "lucide-react";
 import type {
@@ -303,11 +302,6 @@ const SourceSelector = lazy(() =>
     default: module.SourceSelector,
   })),
 );
-const OrchestrationPane = lazy(() =>
-  import("./OrchestrationPane").then((module) => ({
-    default: module.OrchestrationPane,
-  })),
-);
 const AccountsPane = lazy(() =>
   import("./accounts/AccountsPane").then((module) => ({
     default: module.AccountsPane,
@@ -348,7 +342,6 @@ type View =
   | "remote"
   | "mobile"
   | "workspaces"
-  | "runs"
   | "providers"
   | "skills"
   | "diagnostics"
@@ -357,7 +350,6 @@ const views = new Set<View>([
   "remote",
   "mobile",
   "workspaces",
-  "runs",
   "providers",
   "skills",
   "diagnostics",
@@ -367,7 +359,7 @@ const views = new Set<View>([
 function readStoredView(): View {
   try {
     const value = localStorage.getItem(ACTIVE_VIEW_STORAGE_KEY) as string | null;
-    if (!value || ["overview", "inbox", "files", "search", "git"].includes(value)) return "workspaces";
+    if (!value || ["overview", "inbox", "files", "search", "git", "runs"].includes(value)) return "workspaces";
     return views.has(value as View) ? (value as View) : "workspaces";
   } catch {
     return "workspaces";
@@ -382,11 +374,6 @@ function readStoredActiveSession(): string | undefined {
   }
 }
 type NavItem = { id: View; label: string; icon: ComponentType };
-
-const primaryNav: NavItem[] = [
-  { id: "workspaces", label: "Workspaces", icon: FolderKanban },
-  { id: "runs", label: "Runs", icon: Workflow },
-];
 
 const resourceNav: NavItem[] = [
   { id: "remote", label: "Remote computers", icon: Monitor },
@@ -415,13 +402,6 @@ function getViewCopy(
         description: t(
           "项目、会话与持久工作上下文",
           "Projects, sessions, and persistent work context",
-        ),
-      },
-      runs: {
-        title: t("任务编排", "Task orchestration"),
-        description: t(
-          "看板、依赖图与执行时间线",
-          "Board, dependency graph, and execution timeline",
         ),
       },
       providers: {
@@ -777,7 +757,6 @@ const ShellSidebar = memo(function ShellSidebar({
   onConfigureBotSession: _onConfigureBotSession,
   onView,
   onOpenSession,
-  onOpenRuns,
   onNewSession,
   onTogglePin,
   onToggleArchive,
@@ -815,7 +794,6 @@ const ShellSidebar = memo(function ShellSidebar({
   onConfigureBotSession?: (() => void) | undefined;
   onView: (view: View) => void;
   onOpenSession: (id: string, session?: SessionInfo) => void;
-  onOpenRuns: (runId?: string, taskId?: string) => void;
   onNewSession: (project?: string) => void;
   onTogglePin: (id: string) => void;
   onToggleArchive: (id: string) => void;
@@ -1773,15 +1751,8 @@ const ShellSidebar = memo(function ShellSidebar({
           </div>
         ) : (
         <>
-        <nav className="sidebar-nav-fixed" aria-label={t("主导航", "Main navigation")}>
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu className="sidebar-primary-grid">{renderNav(primaryNav)}</SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        </nav>
         <div className="sidebar-workspace-scroll" role="region" aria-label={t("工作区与会话", "Workspaces and sessions")}>
-        {(attention.total > 0 || !snapshot.daemon.running) && <>
+        {((attention.approvalSessions.length + attention.questionSessions.length) > 0 || !snapshot.daemon.running) && <>
           <SidebarSeparator className="sidebar-detail-section" />
           <Collapsible
             open={attentionOpen}
@@ -1791,7 +1762,7 @@ const ShellSidebar = memo(function ShellSidebar({
             <SidebarGroup className="workspace-sidebar-group">
               <SidebarGroupLabel render={<CollapsibleTrigger />}>
                 <span>{t("待处理", "Needs attention")}</span>
-                <span className="sidebar-attention-count">{!snapshot.daemon.running ? Math.max(1, attention.total) : attention.total}</span>
+                <span className="sidebar-attention-count">{attention.approvalSessions.length + attention.questionSessions.length + (!snapshot.daemon.running ? 1 : 0)}</span>
                 <ChevronRight className="workspace-group-chevron" />
               </SidebarGroupLabel>
               <CollapsibleContent>
@@ -1838,44 +1809,6 @@ const ShellSidebar = memo(function ShellSidebar({
                         </SidebarMenuButton>
                       </SidebarMenuItem>
                     ))}
-                    {attention.gates.slice(0, 3).map((gate) => {
-                      const ctx = attention.context(gate);
-                      const label = ctx.title || text(gate["question"], t("任务需要确认", "Gate pending"));
-                      return (
-                        <SidebarMenuItem key={`attn-gate:${text(gate["id"])}`}>
-                          <SidebarMenuButton
-                            className="sidebar-attention-row"
-                            tooltip={label}
-                            onClick={() => {
-                              onOpenRuns(text(gate["runId"]), text(gate["taskId"]) || undefined);
-                              closeMobileSidebar();
-                            }}
-                          >
-                            <ListChecks className="tone-warning" />
-                            <span className="truncate">{label}</span>
-                            <span className="sidebar-attention-badge">Gate</span>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      );
-                    })}
-                    {attention.tasks.slice(0, 3).map((task) => {
-                      const label = text(task["title"], t("任务失败", "Task failed"));
-                      return (
-                        <SidebarMenuItem key={`attn-task:${text(task["id"])}`}>
-                          <SidebarMenuButton
-                            className="sidebar-attention-row"
-                            tooltip={`${label} · ${status(text(task["status"]))}`}
-                            onClick={() => {
-                              onOpenRuns(text(task["runId"]), text(task["id"]));
-                              closeMobileSidebar();
-                            }}
-                          >
-                            <CircleAlert className="tone-danger" />
-                            <span className="truncate">{label}</span>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      );
-                    })}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </CollapsibleContent>
@@ -3011,13 +2944,13 @@ function CommandDialog({
     snapshot.unreadSessionIds,
   ]);
   const actions = [
-    ...primaryNav.map((item) => ({
-      key: `view:${item.id}`,
-      label: t(`打开${navLabel(item.id, t)}`, `Open ${navLabel(item.id, t)}`),
+    {
+      key: "view:workspaces",
+      label: t(`打开${navLabel("workspaces", t)}`, `Open ${navLabel("workspaces", t)}`),
       detail: t("导航", "Navigation"),
-      icon: item.icon,
-      run: () => onView(item.id),
-    })),
+      icon: FolderKanban,
+      run: () => onView("workspaces"),
+    },
     ...resourceNav.map((item) => ({
       key: `view:${item.id}`,
       label: t(`打开${navLabel(item.id, t)}`, `Open ${navLabel(item.id, t)}`),
@@ -3316,8 +3249,6 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     setPendingSessionDraft(undefined);
     setNewSessionOpen(true);
   }, [pendingSessionDraft, readyAccountCount, snapshot.accounts.length]);
-  const [runTargetId, setRunTargetId] = useState<string>();
-  const [taskTargetId, setTaskTargetId] = useState<string>();
   const [editingProject, setEditingProject] = useState<string>();
   const [editingSession, setEditingSession] = useState<string>();
   const [sessionActionError, setSessionActionError] = useState<string>();
@@ -3612,18 +3543,8 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     if (snapshotRef.current.unreadSessionIds.includes(id))
       void window.prospero.setSessionUnread(id, false);
   }, [persistWorkspaceTabs, sessionSnapshot.daemon.sessions]);
-  const openRun = useCallback((runId?: string, taskId?: string): void => {
-    setRunTargetId(runId);
-    setTaskTargetId(taskId);
-    setView("runs");
-  }, []);
   const selectView = useCallback((next: View): void => {
     if (next !== "workspaces") setActiveRemoteId(undefined);
-    if (next === "runs") {
-      setShellMode("workspace");
-      setRunTargetId(undefined);
-      setTaskTargetId(undefined);
-    }
     void remote.refresh();
     setView(next);
   }, [remote.refresh]);
@@ -4069,11 +3990,10 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
       `Unable to duplicate the session: ${reportError(reason)}`,
     )));
   }, [openSession, t]);
-  const navigation = useNavigationHistory({ view, activeId: view === "workspaces" && !activeRemoteId ? activeId : undefined, activeRemoteId, runTargetId: view === "runs" ? runTargetId : undefined, taskTargetId: view === "runs" ? taskTargetId : undefined }, (destination) => {
+  const navigation = useNavigationHistory({ view, activeId: view === "workspaces" && !activeRemoteId ? activeId : undefined, activeRemoteId }, (destination) => {
     setView(destination.view); setActiveRemoteId(destination.activeRemoteId);
     if (destination.view === "workspaces") setActiveId(destination.activeId);
     if (destination.activeId) { setActiveId(destination.activeId); }
-    setRunTargetId(destination.runTargetId); setTaskTargetId(destination.taskTargetId);
   });
   useEffect(() => {
     const navigate = (event: KeyboardEvent): void => { if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return; if (event.key === "ArrowLeft" && navigation.canBack) { event.preventDefault(); navigation.back(); } if (event.key === "ArrowRight" && navigation.canForward) { event.preventDefault(); navigation.forward(); } };
@@ -4123,7 +4043,6 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
         onConfigureBotSession={configureBotSession}
         onView={selectView}
         onOpenSession={openSession}
-        onOpenRuns={openRun}
         onNewSession={openNewSession}
         onTogglePin={togglePin}
         onToggleArchive={toggleArchive}
@@ -4185,14 +4104,6 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
                   onBotsUpdated={botsState.applyBots}
                 />
               ) : activeRemote ? <RemoteWorkspacePane key={activeRemote.id} workspace={activeRemote} settings={sessionSnapshot.settings} focus={focus} onToggleFocus={() => setFocus(current => !current)} newSessionRequest={remoteSessionRequest} /> : activeRemoteId && !remote.ready ? <div className="boot-screen"><p role={remote.error ? "alert" : "status"}>{remote.error ?? t("正在恢复远程工作区…", "Restoring remote workspace…")}</p>{remote.error && <Button onClick={() => void remote.refresh()}>{t("重试", "Retry")}</Button>}</div> : null
-            ) : view === "runs" ? (
-              <OrchestrationPane
-                snapshot={sessionSnapshot}
-                onOpenSession={openSession}
-                onNewSession={openNewSession}
-                initialRunId={runTargetId}
-                initialTaskId={taskTargetId}
-              />
             ) : view === "providers" ? (
               <AccountsPane snapshot={sessionSnapshot} onOpenSession={openSession} onUseModelSource={selection => { setInitialSessionDraft(undefined); setNewSessionProject(undefined); setNewSessionSource(selection); setCreateTab("session"); setNewSessionOpen(true); }} />
             ) : view === "skills" ? (
@@ -4220,7 +4131,6 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
                 onActivate={activateWorkspaceSession}
                 onClose={closeSession}
                 onNewSession={openNewSession}
-                onOpenRun={openRun}
                 onTogglePin={togglePin}
                 onToggleFocus={toggleWorkspaceFocus}
                 onAddWorkspace={openAddWorkspace}

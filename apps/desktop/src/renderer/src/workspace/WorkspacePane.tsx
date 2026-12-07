@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, CircleAlert, Columns2, Files, Folder, FolderPlus, ListChecks, MessageSquare, Plus, WifiOff, X } from "lucide-react";
+import { ArrowRight, Columns2, Files, Folder, FolderPlus, ListChecks, MessageSquare, Plus, WifiOff, X } from "lucide-react";
 import type { DesktopSnapshot, NativeTerminalState, SessionInfo } from "../../../shared/types";
 import { attentionSummary, pendingRequests } from "../attention/attention-state";
 import { Button } from "../components/ui/button";
@@ -39,17 +39,16 @@ function WorkspaceEmptyWorkbench({
   snapshot,
   onActivate,
   onNewSession,
-  onOpenRun,
   onAddWorkspace,
 }: {
   snapshot: DesktopSnapshot;
   onActivate: (id: string) => void;
   onNewSession: (project?: string) => void;
-  onOpenRun: (runId?: string) => void;
   onAddWorkspace: () => void;
 }) {
   const { t, status } = useLocale();
   const attention = useMemo(() => attentionSummary(snapshot), [snapshot]);
+  const attentionCount = attention.approvalSessions.length + attention.questionSessions.length + (!snapshot.daemon.running ? 1 : 0);
   const nonBotSessions = useMemo(
     () => snapshot.daemon.sessions.filter((item) => !isProsperoBotSession(item) && !item.archived && !snapshot.archivedSessionIds.includes(item.id)),
     [snapshot.archivedSessionIds, snapshot.daemon.sessions],
@@ -94,11 +93,11 @@ function WorkspaceEmptyWorkbench({
           </div>
         </header>
 
-        {(attention.total > 0 || !snapshot.daemon.running) && (
+        {((attention.approvalSessions.length + attention.questionSessions.length) > 0 || !snapshot.daemon.running) && (
           <section className="workbench-section" aria-label={t("待处理事项", "Needs attention")}>
             <div className="workbench-section-head">
               <span>{t("待处理", "Needs attention")}</span>
-              <span>{!snapshot.daemon.running ? Math.max(1, attention.total) : attention.total}</span>
+              <span>{attentionCount}</span>
             </div>
             <div className="workbench-list">
               {!snapshot.daemon.running && (
@@ -129,24 +128,6 @@ function WorkspaceEmptyWorkbench({
                   <strong className="truncate">{sessionLabel(item)}</strong>
                   <span className="workbench-tag">{t(`${pendingRequests(item, "questions")} 个回复`, `${pendingRequests(item, "questions")} reply`)}</span>
                   <span className="workbench-path">{shortPath(item.cwd)}</span>
-                  <ArrowRight className="workbench-arrow" />
-                </button>
-              ))}
-              {attention.gates.slice(0, 2).map((gate) => (
-                <button type="button" key={`wb-gate:${text(gate["id"])}`} className="workbench-row" onClick={() => onOpenRun(text(gate["runId"]))}>
-                  <ListChecks className="workbench-row-icon tone-warning" />
-                  <strong className="truncate">{attention.context(gate).title || text(gate["question"], t("任务需要确认", "Gate pending"))}</strong>
-                  <span className="workbench-tag">Gate</span>
-                  <span className="workbench-path">{attention.context(gate).project}</span>
-                  <ArrowRight className="workbench-arrow" />
-                </button>
-              ))}
-              {attention.tasks.slice(0, 2).map((task) => (
-                <button type="button" key={`wb-task:${text(task["id"])}`} className="workbench-row" onClick={() => onOpenRun(text(task["runId"]))}>
-                  <CircleAlert className="workbench-row-icon tone-danger" />
-                  <strong className="truncate">{text(task["title"], t("任务失败", "Task failed"))}</strong>
-                  <span className="workbench-tag">{status(text(task["status"]))}</span>
-                  <span className="workbench-path">{attention.context(task).project}</span>
                   <ArrowRight className="workbench-arrow" />
                 </button>
               ))}
@@ -245,8 +226,8 @@ function WorkspaceEmptyWorkbench({
   );
 }
 
-function WorkspaceSession({ session, snapshot, focus, onOpenRun, onOpenSession, onSwitchBotSession, onToggleFocus, onMissingSession, onNativeFocus, empty, onSplit, active = true, focused = true, primary = true, split = false, topbarActionsHost }: { onSplit?: (() => void) | undefined; active?: boolean; focused?: boolean; primary?: boolean; split?: boolean; topbarActionsHost?: HTMLDivElement | null | undefined; session: SessionInfo | undefined; empty?: ReactNode; snapshot: DesktopSnapshot; focus: boolean; onOpenRun: (id?: string) => void; onOpenSession?: (id: string) => void; onSwitchBotSession?: ((session: SessionInfo) => void) | undefined; onToggleFocus: () => void; onMissingSession: (id: string) => void; onNativeFocus?: (id: string) => void }) {
-  const { t } = useLocale();
+function WorkspaceSession({ session, snapshot, focus, onOpenSession, onSwitchBotSession, onToggleFocus, onMissingSession, onNativeFocus, empty, onSplit, active = true, focused = true, primary = true, split = false, topbarActionsHost }: { onSplit?: (() => void) | undefined; active?: boolean; focused?: boolean; primary?: boolean; split?: boolean; topbarActionsHost?: HTMLDivElement | null | undefined; session: SessionInfo | undefined; empty?: ReactNode; snapshot: DesktopSnapshot; focus: boolean; onOpenSession?: (id: string) => void; onSwitchBotSession?: ((session: SessionInfo) => void) | undefined; onToggleFocus: () => void; onMissingSession: (id: string) => void; onNativeFocus?: (id: string) => void }) {
+  const { t, status } = useLocale();
   const host = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
   const [width, setWidth] = useState(() => readDockPreferences().width);
@@ -464,7 +445,7 @@ function WorkspaceSession({ session, snapshot, focus, onOpenRun, onOpenSession, 
         {toolbar}
         {focus && session?.kind === "pty" && !nativeAvailable && <div className="workspace-focus-controls"><TerminalMouseToggle sessionId={session.id} localSelection={localSelection} onChange={setLocalSelection} /></div>}
         <Suspense fallback={<div className="dock-empty" role="status">{t("正在加载会话…", "Loading session…")}</div>}>
-          {!session ? empty : session.kind === "pty" ? nativeTerminal ? <NativeTerminalPane localSelection={localSelection} key={`${session.id}:${session.nativeSession?.runtimeId ?? "legacy"}`} session={session} fontFamily={snapshot.settings.terminalFontFamily} fontSize={snapshot.settings.terminalFontSize} active={active} focused={focused} onMissingSession={onMissingSession} onToggleFocus={onToggleFocus} onNativeFocus={onNativeFocus ?? (() => undefined)} onNativeAvailabilityChange={updateNativeAvailability} onNativeStateChange={updateNativeState} /> : <TerminalPane localSelection={localSelection} key={`${session.id}:${session.nativeSession?.runtimeId ?? "legacy"}`} session={session} fontFamily={snapshot.settings.terminalFontFamily} fontSize={snapshot.settings.terminalFontSize} active={active} focused={focused} onMissingSession={onMissingSession} /> : <ChatPane key={`${session.id}:${session.nativeSession?.runtimeId ?? "legacy"}`} session={session} account={account} snapshot={snapshot} onOpenSession={onOpenSession} onSwitchBotSession={onSwitchBotSession} trajectoryHost={trajectory ? trajectoryHost : null} onOpenGoal={text(dispatch?.["runId"]) ? () => onOpenRun(text(dispatch?.["runId"])) : undefined} onMissingSession={onMissingSession} />}
+          {!session ? empty : session.kind === "pty" ? nativeTerminal ? <NativeTerminalPane localSelection={localSelection} key={`${session.id}:${session.nativeSession?.runtimeId ?? "legacy"}`} session={session} fontFamily={snapshot.settings.terminalFontFamily} fontSize={snapshot.settings.terminalFontSize} active={active} focused={focused} onMissingSession={onMissingSession} onToggleFocus={onToggleFocus} onNativeFocus={onNativeFocus ?? (() => undefined)} onNativeAvailabilityChange={updateNativeAvailability} onNativeStateChange={updateNativeState} /> : <TerminalPane localSelection={localSelection} key={`${session.id}:${session.nativeSession?.runtimeId ?? "legacy"}`} session={session} fontFamily={snapshot.settings.terminalFontFamily} fontSize={snapshot.settings.terminalFontSize} active={active} focused={focused} onMissingSession={onMissingSession} /> : <ChatPane key={`${session.id}:${session.nativeSession?.runtimeId ?? "legacy"}`} session={session} account={account} snapshot={snapshot} onOpenSession={onOpenSession} onSwitchBotSession={onSwitchBotSession} trajectoryHost={trajectory ? trajectoryHost : null} onMissingSession={onMissingSession} />}
         </Suspense>
       </main>
       {visible && !overlay && <>
@@ -533,7 +514,6 @@ type WorkspacePaneProps = {
   onSwitchBotSession?: ((session: SessionInfo) => void) | undefined;
   onClose: (id: string) => void;
   onNewSession: (project?: string) => void;
-  onOpenRun: (id?: string) => void;
   onTogglePin: (id: string) => void;
   onToggleFocus: () => void;
   onAddWorkspace: () => void;
@@ -541,8 +521,8 @@ type WorkspacePaneProps = {
   focus: boolean;
 };
 
-export const WorkspacePane = memo(function WorkspacePane({ active = true, snapshot, activeId, openIds, topbarActionsHost, onActivate, onSwitchBotSession, onNewSession, onOpenRun, onToggleFocus, onAddWorkspace, onMissingSession, onFocusedSessionChange, focus }: WorkspacePaneProps) {
-  const { t } = useLocale();
+export const WorkspacePane = memo(function WorkspacePane({ active = true, snapshot, activeId, openIds, topbarActionsHost, onActivate, onSwitchBotSession, onNewSession, onToggleFocus, onAddWorkspace, onMissingSession, onFocusedSessionChange, focus }: WorkspacePaneProps) {
+  const { t, status } = useLocale();
   const session = snapshot.daemon.sessions.find(item => item.id === activeId);
   const [splitLayout, dispatchSplitLayout] = useReducer(reduceSplitLayout, activeId, initialSplitLayoutState);
   const { focusedId, ratio, stacked } = splitLayout;
@@ -621,7 +601,7 @@ export const WorkspacePane = memo(function WorkspacePane({ active = true, snapsh
         const visible = active && (primary || item.id === splitSession?.id);
         const isFocused = splitSession ? focusedId === item.id : primary;
         return <div key={item.id} className="workspace-session-slot" data-position={primary ? "primary" : "secondary"} data-focused={isFocused || undefined} inert={!visible} aria-hidden={!visible} style={visible ? undefined : { position: "absolute", inset: 0, visibility: "hidden", pointerEvents: "none" }} onPointerDownCapture={() => visible && focusSession(item.id)} onFocusCapture={() => visible && focusSession(item.id)}>
-          <WorkspaceSession onSplit={primary && !splitSession && candidates.length > 0 ? () => dispatchSplitLayout({ type: "open_split", splitId: candidates[0]?.id }) : undefined} session={item} active={visible} focused={isFocused} primary={primary} split={Boolean(splitSession)} topbarActionsHost={topbarActionsHost} snapshot={snapshot} focus={focus} onOpenRun={onOpenRun} onOpenSession={onActivate} onSwitchBotSession={onSwitchBotSession} onToggleFocus={onToggleFocus} onMissingSession={onMissingSession} onNativeFocus={focusSession} />
+          <WorkspaceSession onSplit={primary && !splitSession && candidates.length > 0 ? () => dispatchSplitLayout({ type: "open_split", splitId: candidates[0]?.id }) : undefined} session={item} active={visible} focused={isFocused} primary={primary} split={Boolean(splitSession)} topbarActionsHost={topbarActionsHost} snapshot={snapshot} focus={focus} onOpenSession={onActivate} onSwitchBotSession={onSwitchBotSession} onToggleFocus={onToggleFocus} onMissingSession={onMissingSession} onNativeFocus={focusSession} />
         </div>;
       })}
       {splitSession && <div ref={splitResizerRef} className="workspace-split-resizer" role="separator" aria-orientation={stacked ? "horizontal" : "vertical"} aria-label={t("调整分屏大小", "Resize split view")} aria-valuemin={SPLIT_RATIO_MIN} aria-valuemax={SPLIT_RATIO_MAX} aria-valuenow={Math.round(ratio)} tabIndex={0} onDoubleClick={() => dispatchSplitLayout({ type: "set_ratio", ratio: SPLIT_RATIO_DEFAULT })} onPointerDown={event => {
@@ -661,8 +641,8 @@ export const WorkspacePane = memo(function WorkspacePane({ active = true, snapsh
         const next = event.key === "Home" ? SPLIT_RATIO_MIN : event.key === "End" ? SPLIT_RATIO_MAX : ["ArrowLeft", "ArrowUp"].includes(event.key) ? ratio - 5 : ["ArrowRight", "ArrowDown"].includes(event.key) ? ratio + 5 : undefined;
         if (next !== undefined) { event.preventDefault(); dispatchSplitLayout({ type: "set_ratio", ratio: next }); }
       }} />}
-      {session?.kind !== "pty" && <div className="workspace-session-slot" data-position="primary" data-focused={primaryNonPtyFocused || undefined} onPointerDownCapture={() => active && session && focusSession(session.id)} onFocusCapture={() => active && session && focusSession(session.id)}><WorkspaceSession key={session?.id ?? "empty"} onSplit={session && !splitSession && candidates.length > 0 ? () => dispatchSplitLayout({ type: "open_split", splitId: candidates[0]?.id }) : undefined} active={active} focused={primaryNonPtyFocused} primary={true} split={Boolean(splitSession)} topbarActionsHost={topbarActionsHost} snapshot={snapshot} session={session} focus={focus} onOpenRun={onOpenRun} onOpenSession={onActivate} onSwitchBotSession={onSwitchBotSession} onToggleFocus={onToggleFocus} onMissingSession={onMissingSession} empty={<WorkspaceEmptyWorkbench snapshot={snapshot} onActivate={onActivate} onNewSession={onNewSession} onOpenRun={onOpenRun} onAddWorkspace={onAddWorkspace} />} /></div>}
-      {splitSession && splitSession.kind !== "pty" && <div key={splitSession.id} className="workspace-session-slot" data-position="secondary" data-focused={focusedId === splitSession.id || undefined} inert={!active} aria-hidden={!active} onPointerDownCapture={() => active && focusSession(splitSession.id)} onFocusCapture={() => active && focusSession(splitSession.id)}><WorkspaceSession session={splitSession} active={active} focused={focusedId === splitSession.id} primary={false} split={Boolean(splitSession)} topbarActionsHost={topbarActionsHost} snapshot={snapshot} focus={focus} onOpenRun={onOpenRun} onOpenSession={onActivate} onSwitchBotSession={onSwitchBotSession} onToggleFocus={onToggleFocus} onMissingSession={onMissingSession} /></div>}
+      {session?.kind !== "pty" && <div className="workspace-session-slot" data-position="primary" data-focused={primaryNonPtyFocused || undefined} onPointerDownCapture={() => active && session && focusSession(session.id)} onFocusCapture={() => active && session && focusSession(session.id)}><WorkspaceSession key={session?.id ?? "empty"} onSplit={session && !splitSession && candidates.length > 0 ? () => dispatchSplitLayout({ type: "open_split", splitId: candidates[0]?.id }) : undefined} active={active} focused={primaryNonPtyFocused} primary={true} split={Boolean(splitSession)} topbarActionsHost={topbarActionsHost} snapshot={snapshot} session={session} focus={focus} onOpenSession={onActivate} onSwitchBotSession={onSwitchBotSession} onToggleFocus={onToggleFocus} onMissingSession={onMissingSession} empty={<WorkspaceEmptyWorkbench snapshot={snapshot} onActivate={onActivate} onNewSession={onNewSession} onAddWorkspace={onAddWorkspace} />} /></div>}
+      {splitSession && splitSession.kind !== "pty" && <div key={splitSession.id} className="workspace-session-slot" data-position="secondary" data-focused={focusedId === splitSession.id || undefined} inert={!active} aria-hidden={!active} onPointerDownCapture={() => active && focusSession(splitSession.id)} onFocusCapture={() => active && focusSession(splitSession.id)}><WorkspaceSession session={splitSession} active={active} focused={focusedId === splitSession.id} primary={false} split={Boolean(splitSession)} topbarActionsHost={topbarActionsHost} snapshot={snapshot} focus={focus} onOpenSession={onActivate} onSwitchBotSession={onSwitchBotSession} onToggleFocus={onToggleFocus} onMissingSession={onMissingSession} /></div>}
     </div>
   </div>;
 }, (previous, next) => {
@@ -677,7 +657,6 @@ export const WorkspacePane = memo(function WorkspacePane({ active = true, snapsh
     && previous.onSwitchBotSession === next.onSwitchBotSession
     && previous.onClose === next.onClose
     && previous.onNewSession === next.onNewSession
-    && previous.onOpenRun === next.onOpenRun
     && previous.onTogglePin === next.onTogglePin
     && previous.onToggleFocus === next.onToggleFocus
     && previous.onAddWorkspace === next.onAddWorkspace

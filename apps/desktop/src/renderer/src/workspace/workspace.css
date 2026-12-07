@@ -1,41 +1,45 @@
-.local-workspace-container { display: flex; height: 100%; min-width: 0; min-height: 0; flex-direction: column; }
+.local-workspace-container { display: flex; height: 100%; min-width: 0; min-height: 0; flex-direction: column; gap: 8px; padding: 8px; background: transparent; }
 .local-workspace-container > .workspace-view { flex: 1; min-height: 0; height: auto; }
 .workspace-topbar {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  height: 34px;
-  padding: 3px 8px;
+  gap: 8px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0;
   overflow: hidden;
-  background: color-mix(in srgb, var(--surface-0) 88%, var(--background));
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: transparent;
+  border-bottom: 0;
   -webkit-app-region: drag;
   container: workspace-topbar / inline-size;
 }
 .topbar-workspace-tabs {
   display: flex;
   flex: none;
-  min-height: 34px;
-  height: 34px;
+  min-height: 32px;
+  height: 32px;
   flex-direction: row;
   align-items: center;
   gap: 4px;
   overflow: hidden;
-  padding: 3px 8px;
+  padding: 2px 4px;
   -webkit-app-region: drag;
 }
 .workspace-topbar > .topbar-workspace-tabs {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 0;
-  height: 100%;
-  padding: 0;
-  background: transparent;
-  border-bottom: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 2px 5px;
+  border-radius: var(--md-shape-pill);
+  background: var(--glass-capsule-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-specular);
 }
-.topbar-workspace-tabs .workspace-tab { flex: 1 1 184px; height: 26px; min-width: 112px; max-width: 220px; border-radius: var(--ui-radius-control); }
+.topbar-workspace-tabs .workspace-tab { flex: 1 1 184px; height: 26px; min-width: 112px; max-width: 220px; border-radius: var(--md-shape-pill); }
 .topbar-workspace-tabs .workspace-tabs { padding: 0; gap: 3px; }
 .topbar-workspace-tabs .workspace-tab-main { min-width: 0; }
 .topbar-workspace-tabs .workspace-tab-main span { color: inherit; }
@@ -46,8 +50,15 @@
   flex: none;
   align-items: center;
   gap: 2px;
-  padding-left: 6px;
-  border-left: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  height: 32px;
+  padding: 2px 4px;
+  border-left: 0;
+  border-radius: var(--md-shape-pill);
+  background: var(--glass-capsule-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-specular);
   -webkit-app-region: no-drag;
 }
 .workspace-topbar-actions-host:empty { display: none; }
@@ -101,10 +112,16 @@
 .session-toolbar.is-topbar .pane-toolbar-actions > [data-slot="button"] {
   min-width: 26px;
   height: 26px;
-  padding-inline: 7px;
-  border-radius: var(--ui-radius-control, 6px);
+  padding-inline: 8px;
+  border-radius: var(--md-shape-pill);
   color: var(--muted-foreground);
   font-weight: 400;
+}
+.session-toolbar.is-topbar .pane-toolbar-actions > [data-slot="button"][aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--glass-pill-active);
+  border-color: transparent;
+  box-shadow: var(--glass-specular);
 }
 .session-toolbar.is-topbar .pane-toolbar-actions > [data-slot="button"].size-6 {
   width: 26px;
@@ -129,8 +146,8 @@
 .project-workspace-topbar-actions > [data-slot="button"] {
   min-width: 26px;
   height: 26px;
-  padding-inline: 7px;
-  border-radius: var(--ui-radius-control, 6px);
+  padding-inline: 8px;
+  border-radius: var(--md-shape-pill);
   color: var(--muted-foreground);
   font-size: var(--ui-text-caption);
   font-weight: 400;
@@ -138,8 +155,9 @@
 .project-workspace-topbar-actions > [data-slot="button"]:hover { color: var(--foreground); }
 .project-workspace-topbar-actions > [data-slot="button"][aria-pressed="true"] {
   color: var(--foreground);
-  background: var(--surface-raised);
-  border-color: color-mix(in srgb, var(--foreground) 10%, var(--border));
+  background: var(--glass-pill-active);
+  border-color: transparent;
+  box-shadow: var(--glass-specular);
 }
 @container workspace-topbar (max-width: 680px) {
   .session-toolbar-action-label,
@@ -152,24 +170,42 @@
 .session-toolbar .session-model-chip { width: auto !important; max-width: 190px; height: 24px; min-height: 24px; padding-inline: 8px; gap: 4px; font-size: var(--ui-text-caption); }
 .session-model-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-model-chip svg { flex: none; width: 12px; }
-.workspace-grid { display: grid; flex: 1; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
-.workspace-grid.has-dock { grid-template-columns: minmax(420px, 1fr) 1px var(--context-dock-width, 560px); }
-.workspace-primary { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; background: var(--background); }
+.workspace-grid { display: grid; flex: 1; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr); overflow: hidden; background: transparent; }
+.workspace-grid.has-dock { grid-template-columns: minmax(420px, 1fr) 8px var(--context-dock-width, 460px); }
+.workspace-primary {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--md-shape-island);
+  background: var(--glass-sheet-bg);
+  box-shadow: var(--glass-specular), var(--glass-shadow-sheet);
+}
 .workspace-primary > * { min-height: 0; }
 .workspace-primary > :is(.chat-pane, .terminal-shell) { flex: 1; height: auto; }
 .workspace-primary { container: workspace-primary / inline-size; }
-.workspace-primary > .session-toolbar, .project-workspace-toolbar { min-height: 30px; height: 30px; padding: 2px 10px; background: var(--background); }
+.workspace-primary > .session-toolbar, .project-workspace-toolbar { min-height: 32px; height: 32px; padding: 2px 12px; background: transparent; border-bottom: 1px solid var(--glass-hairline); }
 .project-workspace-toolbar [data-slot="native-select"] { height: 24px; font-size: var(--ui-text-caption); }
 .project-workspace-toolbar .pane-toolbar-actions > [data-slot="button"] { height: 24px; min-width: 24px; padding-inline: 6px; font-size: var(--ui-text-caption); }
 .workspace-dock-host, .workspace-dock-slot { display: flex; flex: 1; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; }
-.workspace-dock-aside { min-width: 0; min-height: 0; overflow: hidden; background: var(--surface); }
+.workspace-dock-aside {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--md-shape-island);
+  background: var(--glass-dock-bg);
+  box-shadow: var(--glass-specular), var(--glass-shadow-sheet);
+}
 .context-dock { display: flex; height: 100%; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
-.context-dock-resizer { position: relative; width: 1px; cursor: col-resize; touch-action: none; outline-offset: -2px; background: var(--border); z-index: 2; }
-.context-dock-resizer::before { content: ""; position: absolute; inset: 0 -4px; }
-.context-dock-resizer::after { content: ""; position: absolute; width: 1px; inset-block: 0; left: 0; background: var(--border); transform-origin: center; transition: background-color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); pointer-events: none; }
-.context-dock-resizer:hover::after, .context-dock-resizer:focus-visible::after, [data-dock-resizing] .context-dock-resizer::after { transform: scaleX(2); background: color-mix(in srgb, var(--primary) 60%, transparent); }
+.context-dock-resizer { position: relative; width: 8px; cursor: col-resize; touch-action: none; outline-offset: -2px; background: transparent; z-index: 2; }
+.context-dock-resizer::before { content: ""; position: absolute; inset: 0 -2px; }
+.context-dock-resizer::after { content: ""; position: absolute; width: 3px; height: 32px; top: calc(50% - 16px); left: 2.5px; border-radius: 9999px; background: var(--border-strong); opacity: 0; transform-origin: center; transition: background-color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out); pointer-events: none; }
+.context-dock-resizer:hover::after, .context-dock-resizer:focus-visible::after, [data-dock-resizing] .context-dock-resizer::after { opacity: 1; background: color-mix(in srgb, var(--primary) 65%, transparent); }
 [data-dock-resizing] { cursor: col-resize; user-select: none; }
-.context-dock-tabbar { display: flex; height: 30px; min-height: 30px; min-width: 0; align-items: center; gap: 4px; padding: 2px 8px; border-bottom: 1px solid var(--border); background: var(--background); }
+.context-dock-tabbar { display: flex; height: 36px; min-height: 36px; min-width: 0; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--glass-hairline); background: transparent; }
 .context-tabstrip { flex: 1; min-width: 0; }
 .context-dock-tabs { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .context-document-tabs, .project-preview-tabs.is-embedded { display: contents; }
@@ -179,10 +215,10 @@
 .context-dock-tabs:has(.project-preview-tab) .context-dock-tab:is([data-tool="files"], [data-tool="search"], [data-tool="diff"]) button[role="tab"] span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .context-dock-tabs:has(.project-preview-tab) .context-dock-tab:is([data-tool="files"], [data-tool="search"], [data-tool="diff"]) .context-tab-close { display: none; }
 .context-dock-tabbar > [data-slot="button"] { flex: none; height: 24px; }
-.context-dock-tab { display: flex; align-items: center; color: var(--muted-foreground); border-radius: var(--ui-radius-control); }
+.context-dock-tab { display: flex; align-items: center; color: var(--muted-foreground); border-radius: var(--md-shape-pill); }
 .context-tabstrip .context-dock-tab { flex-basis: 140px; min-width: 82px; max-width: 190px; height: 24px; }
-.context-dock-tab[data-active] { background: var(--surface-sunken); color: var(--foreground); }
-.context-dock-tab:hover { background: var(--surface-raised); }
+.context-dock-tab[data-active] { background: var(--glass-pill-active); box-shadow: var(--glass-specular); color: var(--foreground); }
+.context-dock-tab:hover { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
 .context-dock-tab button { display: flex; height: 24px; min-width: 0; align-items: center; justify-content: flex-start; gap: 6px; padding: 0 7px; border: 0; background: transparent; font-size: var(--ui-text-caption); white-space: nowrap; }
 .context-dock-tab button[role="tab"] span { overflow: hidden; text-overflow: ellipsis; }
 .context-dock-tab button svg { width: 14px; height: 14px; flex: none; }

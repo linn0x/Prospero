@@ -10,7 +10,7 @@ const tokens = readFileSync(resolve(root, "design-system/tokens.css"), "utf8").r
 const styles = readFileSync(resolve(root, "styles.css"), "utf8").replaceAll("\r\n", "\n");
 const declarations = (source: string) => Object.fromEntries([...source.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((match) => [match[1]!, match[2]!.trim()]));
 const light = declarations(tokens.slice(0, tokens.indexOf(":root.dark")));
-const dark = { ...light, ...declarations(tokens.slice(tokens.indexOf(":root.dark"))) };
+const dark = { ...light, ...declarations(tokens.slice(tokens.indexOf(":root.dark"), tokens.indexOf(":root[data-platform"))) };
 function value(theme: Record<string, string>, key: string): string {
   let result = theme[key]!;
   for (let step = 0; step < 20 && result.includes("var("); step += 1) result = result.replace(/var\((--[a-z0-9-]+)\)/g, (_match, property: string) => theme[property]!);
@@ -30,8 +30,8 @@ describe("desktop design tokens", () => {
     }
   });
   it.each([
-    ["light", light, { "--bg": "#ffffff", "--surface": "#fafafa", "--surface-raised": "#ffffff", "--surface-sunken": "#f0f0f2", "--text": "#242528", "--border": "#e0e1e5", "--primary": "#315bd6", "--muted": "#62656c", "--success": "#318f73", "--warning": "#a96919", "--danger": "#c7484f" }],
-    ["dark", dark, { "--bg": "#191a1d", "--surface": "#202125", "--surface-raised": "#292b30", "--surface-sunken": "#151619", "--text": "#ececef", "--border": "#35373e", "--primary": "#8ba9ff", "--muted": "#acafb8", "--success": "#58b99a", "--warning": "#f0b45a", "--danger": "#e16767" }],
+    ["light", light, { "--bg": "#ffffff", "--surface": "#f7f9fc", "--surface-raised": "#ffffff", "--surface-sunken": "#eef1f6", "--text": "#141820", "--border": "#dce2ec", "--primary": "#2d5bd0", "--muted": "#525b6b", "--success": "#16794c", "--warning": "#9a5d0e", "--danger": "#c03535" }],
+    ["dark", dark, { "--bg": "#16181e", "--surface": "#1b1e25", "--surface-raised": "#242834", "--surface-sunken": "#12141a", "--text": "#eceef3", "--border": "#2b2f3b", "--primary": "#8eaeff", "--muted": "#9aa2b1", "--success": "#5fd19a", "--warning": "#f0b45a", "--danger": "#f08080" }],
   ] as const)("shares the neutral %s desktop palette", (_name, theme, expected) => {
     for (const [key, expectedValue] of Object.entries(expected)) expect(value(theme, key)).toBe(expectedValue);
     expect(value(theme, "--foreground")).toBe(value(theme, "--text"));
@@ -44,8 +44,11 @@ describe("desktop design tokens", () => {
     expect(styles).toContain('@import "./design-system/tokens.css"');
     expect(styles).not.toMatch(/--bg:\s*#/);
     expect(tokens).toContain(':root.dark,\n:root[data-theme="dark"]');
-    expect(value(dark, "--card")).toBe("#202125");
-    expect(value(light, "--card")).toBe("#fafafa");
+    expect(tokens).toContain('[data-tint="mist"]');
+    expect(tokens).toContain('[data-tint="quartz"]');
+    expect(tokens).toContain('[data-material="solid"]');
+    expect(value(dark, "--card")).toBe("#1b1e25");
+    expect(value(light, "--card")).toBe("#f7f9fc");
     expect(value(dark, "--overlay-glass")).toContain("86%, transparent");
     expect(value(light, "--overlay-glass")).toContain("84%, transparent");
   });

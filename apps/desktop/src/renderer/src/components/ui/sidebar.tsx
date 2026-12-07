@@ -91,11 +91,14 @@ function SidebarProvider({
   const isMobile = useIsMobile()
   const [openMobile, setOpenMobile] = React.useState(false)
   const [width, setWidth] = React.useState(readSidebarWidth)
+  const persistedWidth = React.useRef(width)
   const wrapperRef = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
+    if (width === persistedWidth.current) return
     // Pointer resizing commits once on release; keyboard repeats share one save.
     const timer = window.setTimeout(() => {
+      persistedWidth.current = width
       try { localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(width)) } catch { /* Keep the in-memory preference. */ }
     }, 180)
     return () => window.clearTimeout(timer)

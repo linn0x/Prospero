@@ -3,6 +3,7 @@ import { useConversationFont } from "../chat/use-conversation-font";
 import { DEFAULT_CONVERSATION_FONT_SIZE } from "../chat/display";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DesktopIcon } from "../design-system/icons";
+import { useDesktopAppearance, type DesktopTint } from "../design-system/appearance";
 import type { DesktopSettings, DesktopSnapshot } from "../../../shared/types";
 import { reportError, text } from "../state";
 import { useLocale } from "../locale";
@@ -29,6 +30,7 @@ export function SettingsPane({ snapshot }: { snapshot: DesktopSnapshot; onOpenAc
   }, reportError));
   const settings = snapshot.settings;
   const [conversationSize, setConversationSize] = useConversationFont();
+  const { tint, material, setTint, setMaterial } = useDesktopAppearance();
   const isWindows = window.prospero.platform === "win32";
   const [interfaces, setInterfaces] = useState<Array<{ label: string; address: string }>>([]);
   const interfacesLoaded = useRef(false);
@@ -159,6 +161,16 @@ export function SettingsPane({ snapshot }: { snapshot: DesktopSnapshot; onOpenAc
       {category.id === "appearance" && <SettingsSection id="appearance" title={t("外观", "Appearance")} description={t("调整主题与阅读体验。", "Adjust your theme and reading experience.")}>
         <SettingRow id="desktop-theme" title={t("主题", "Theme")} description={t("立即应用于侧栏、面板和窗口。", "Applies immediately to the sidebar, panels, and window.")} {...rowFeedback("desktop-theme")}>
           <select id="desktop-theme" value={settings.theme} disabled={busy("desktop-theme")} aria-describedby={description("desktop-theme")} onChange={(event) => { void update("desktop-theme", { theme: event.target.value as DesktopSettings["theme"] }); }}><option value="system">{t("跟随系统", "System")}</option><option value="light">{t("浅色", "Light")}</option><option value="dark">{t("深色", "Dark")}</option></select>
+        </SettingRow>
+        <SettingRow id="desktop-tint" title={t("色调", "Optical tint")} description={t("切换 Material Design 3 玻璃底色与主题强调色。", "Choose the Material Design 3 glass backdrop tint and accent.")}>
+          <select id="desktop-tint" value={tint} aria-describedby="desktop-tint-description" onChange={(event) => setTint(event.target.value as DesktopTint)}>
+            <option value="crystal">{t("纯净冰透", "Crystal")}</option>
+            <option value="mist">{t("薄雾靛蓝", "Mist Indigo")}</option>
+            <option value="quartz">{t("暖石英", "Warm Quartz")}</option>
+          </select>
+        </SettingRow>
+        <SettingRow id="desktop-material" title={t("Liquid Glass 悬浮玻璃", "Liquid Glass surfaces")} description={t("开启半透明毛玻璃岛屿与高光棱线；关闭后切换为纯色 M3 哑光。", "Enable frosted floating glass islands; turn off for matte M3 surfaces.")}>
+          <input id="desktop-material" type="checkbox" role="switch" checked={material === "glass"} aria-describedby="desktop-material-description" onChange={(event) => setMaterial(event.target.checked ? "glass" : "solid")} />
         </SettingRow>
         <SettingRow id="ui-font-family" title={t("界面字体", "Interface font")} description={t("留空使用系统默认，回车或失焦后保存。", "Leave empty for system default. Saves on Enter or blur.")} {...rowFeedback("ui-font-family")}>
           <input id="ui-font-family" type="text" value={uiFontFamily} placeholder={t("系统默认", "System default")} disabled={busy("ui-font-family")} aria-describedby={description("ui-font-family")} onChange={(event) => { uiFontFamilyDirty.current = true; setUiFontFamily(event.target.value); }} onBlur={saveUiFontFamily} onKeyDown={(event) => { if (event.key === "Enter") saveUiFontFamily(); }} />

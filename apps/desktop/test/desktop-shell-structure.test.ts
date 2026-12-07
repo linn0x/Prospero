@@ -53,8 +53,11 @@ describe("desktop shell structure", () => {
     expect(app).toContain('className="sidebar-header-toggle"');
     expect(app).toContain("onOpenSession(id, session);");
     expect(app).toContain("onOpenSession={openSession}");
+    expect(app).toContain('className="shell-mode-switch"');
+    expect(app).not.toContain("<OrchestrationPane");
+    expect(app).not.toContain('view === "runs"');
     expect(styles).not.toContain('.prospero-sidebar:not([data-collapsible="icon"])');
-    expect(styles).toContain('[data-slot="sidebar"]:not([data-collapsible="icon"]) .sidebar-primary-grid');
+    expect(styles).toContain('.prospero-sidebar [data-slot="sidebar-inner"]');
     expect(styles).toContain('[data-slot="sidebar"]:not([data-collapsible="icon"]) .sidebar-resource-dock');
     expect(styles).toContain('[data-collapsible="icon"] .prospero-sidebar .sidebar-resource-dock');
   });
