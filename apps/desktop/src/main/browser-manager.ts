@@ -417,8 +417,13 @@ export class BrowserManager {
 
   private syncMountedView(): void {
     const win = this.getWindow();
-    if (!win || win.isDestroyed()) return;
-    const zoom = win.webContents.getZoomFactor() || 1;
+    if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed?.()) return;
+    let zoom = 1;
+    try {
+      zoom = win.webContents.getZoomFactor() || 1;
+    } catch {
+      return;
+    }
     const active = this.activeTab();
     const shouldShow = Boolean(
       active &&
@@ -437,11 +442,16 @@ export class BrowserManager {
           }
           this.mountedTabId = undefined;
         }
-        tab.view.setVisible(false);
+        try {
+          tab.view.setVisible(false);
+        } catch {
+          /* Ignore if view was destroyed. */
+        }
       }
     }
 
     if (active && shouldShow) {
+      if (active.view.webContents?.isDestroyed()) return;
       if (this.mountedTabId !== active.id) {
         try {
           win.contentView.addChildView(active.view);

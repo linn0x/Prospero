@@ -126,6 +126,7 @@ function createFakeWindow() {
     children,
     isDestroyed: () => false,
     webContents: {
+      isDestroyed: () => false,
       getZoomFactor: () => 1,
     },
     contentView: {
@@ -258,5 +259,26 @@ describe("BrowserManager", () => {
     // destroy() must settle pending handoff cleanly instead of leaving the promise dangling.
     manager.destroy();
     await expect(handoffPromise).rejects.toThrow(/已关闭/);
+  });
+
+  it("does not throw when setBounds runs after window webContents is destroyed", async () => {
+    let destroyed = false;
+    const win = createFakeWindow();
+    win.webContents.isDestroyed = () => destroyed;
+    win.webContents.getZoomFactor = () => {
+      if (destroyed) throw new TypeError("Object has been destroyed");
+      return 1;
+    };
+    const manager = new BrowserManager(
+      () => win as unknown as Electron.BrowserWindow,
+      () => undefined,
+    );
+    managers.push(manager);
+
+    await manager.newTab();
+    manager.setBounds({ x: 10, y: 20, width: 400, height: 300, visible: true });
+
+    destroyed = true;
+    expect(() => manager.setBounds({ x: 0, y: 0, width: 0, height: 0, visible: false })).not.toThrow();
   });
 });
