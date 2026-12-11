@@ -664,17 +664,88 @@ impl Terminals {
 
     async fn persist_activity(&self, id: &str, terminal: &Handle) -> Result<()> {
         let mut published: Option<Option<i64>> = None;
+        let mut native_title_done = false;
+        let mut first_seen_native_at: Option<tokio::time::Instant> = None;
+        let mut last_native_title_check: Option<tokio::time::Instant> = None;
+        let mut resolved_config_dir: Option<Option<PathBuf>> = None;
         loop {
             if terminal.hosted() && self.0.closed.load(Ordering::Acquire) {
                 return Ok(());
             }
-            match self.sync_native_binding(id).await {
-                Ok(_) => {}
+            let head = match self.sync_native_binding(id).await {
+                Ok(head) => head,
                 Err(error) if retryable_database_pressure(&error) => {
                     tokio::time::sleep(Duration::from_millis(25)).await;
                     continue;
                 }
                 Err(error) => return Err(error),
+            };
+            let mut codex_grace_remaining = None;
+            if !native_title_done {
+                if head.agent == crate::protocol::AgentKind::Shell
+                    || !crate::auto_title::is_default_session_title(&head)
+                {
+                    native_title_done = true;
+                } else if let Some(native_id) = head
+                    .native_session
+                    .as_ref()
+                    .and_then(|native| native.native_id.as_deref())
+                    .map(str::to_owned)
+                {
+                    let first_seen =
+                        *first_seen_native_at.get_or_insert_with(tokio::time::Instant::now);
+                    if head.agent == crate::protocol::AgentKind::Codex {
+                        codex_grace_remaining =
+                            Duration::from_secs(5).checked_sub(first_seen.elapsed());
+                    }
+                    if codex_grace_remaining.is_none()
+                        && last_native_title_check
+                            .is_none_or(|last| last.elapsed() >= Duration::from_secs(3))
+                    {
+                        last_native_title_check = Some(tokio::time::Instant::now());
+                        if resolved_config_dir.is_none() {
+                            resolved_config_dir = Some(
+                                self.resolve_native_title_config_dir(
+                                    head.agent,
+                                    head.account_id.clone(),
+                                )
+                                .await,
+                            );
+                        }
+                        let config_dir = resolved_config_dir.as_ref().and_then(|v| v.clone());
+                        let agent = head.agent;
+                        if let Ok(Some(candidate)) = tokio::task::spawn_blocking(move || {
+                            crate::auto_title::lookup_native_session_title(
+                                agent,
+                                &native_id,
+                                config_dir.as_deref(),
+                            )
+                        })
+                        .await
+                        {
+                            let sid = id.to_owned();
+                            match self
+                                .0
+                                .database
+                                .call_background("terminal.auto_title", move |store| {
+                                    store.try_auto_title_session(&sid, candidate)
+                                })
+                                .await
+                            {
+                                Ok(true) => {
+                                    self.0
+                                        .changed
+                                        .send_modify(|seq| *seq = seq.wrapping_add(1));
+                                    native_title_done = true;
+                                }
+                                Ok(false) => {
+                                    native_title_done = true;
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                    }
+                }
             }
             let activity = terminal.activity().await?;
             if published != Some(activity.busy_since) {
@@ -702,7 +773,7 @@ impl Terminals {
             if activity.exited {
                 return Ok(());
             }
-            let timeout = activity
+            let mut timeout = activity
                 .last_activity_at
                 .map(|last| {
                     let now = crate::database::now();
@@ -713,11 +784,74 @@ impl Terminals {
                     )
                 })
                 .unwrap_or_else(|| Duration::from_secs(60));
+            if !native_title_done
+                && let Some(remaining) = codex_grace_remaining
+            {
+                timeout = timeout.min(remaining.max(Duration::from_millis(200)));
+            }
             terminal.wait_activity(activity.version, timeout).await;
         }
     }
 
+    async fn resolve_native_title_config_dir(
+        &self,
+        agent: crate::protocol::AgentKind,
+        account_id: Option<String>,
+    ) -> Option<PathBuf> {
+        match agent {
+            crate::protocol::AgentKind::Claude => {
+                let (environment, _, _, _, _) = self
+                    .resolve_claude_terminal_account(account_id)
+                    .await
+                    .ok()?;
+                environment
+                    .iter()
+                    .find(|(key, _)| key == "CLAUDE_CONFIG_DIR")
+                    .map(|(_, value)| PathBuf::from(value))
+                    .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from))
+                    .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
+            }
+            crate::protocol::AgentKind::Codex => {
+                let (environment, _, _) =
+                    self.resolve_codex_terminal_account(account_id).await.ok()?;
+                environment
+                    .iter()
+                    .find(|(key, _)| key == "CODEX_HOME")
+                    .map(|(_, value)| PathBuf::from(value))
+                    .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
+                    .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
+            }
+            crate::protocol::AgentKind::Pi => {
+                let (environment, _, _) =
+                    self.resolve_pi_terminal_account(account_id).await.ok()?;
+                Some(crate::agent::pi::pi_agent_dir(&environment))
+            }
+            _ => None,
+        }
+    }
+
     async fn persist_live(&self, id: &str, terminal: &Handle) -> Result<()> {
+        let head_info = {
+            let sid = id.to_owned();
+            self.0
+                .database
+                .call_background("terminal.auto_title_head", move |store| store.session(&sid))
+                .await
+                .ok()
+        };
+        let title_agent = head_info
+            .as_ref()
+            .map(|h| h.agent)
+            .unwrap_or(crate::protocol::AgentKind::Shell);
+        let title_workspace = head_info
+            .as_ref()
+            .map(|h| h.workspace.clone())
+            .unwrap_or_default();
+        let mut auto_title_done = title_agent == crate::protocol::AgentKind::Shell
+            || !head_info
+                .as_ref()
+                .is_some_and(crate::auto_title::is_default_session_title);
+        let mut osc_scanner = crate::auto_title::OscTitleScanner::default();
         let mut seq = self.checkpoint_cursor(id).await?;
         let mut catching_up = false;
         let mut replay_warning = false;
@@ -833,12 +967,29 @@ impl Terminals {
             }
             let more = archive.latest_seq > next;
             let had_snapshot = archive.snapshot.is_some();
-            let id = id.to_owned();
+            let mut osc_candidate = None;
+            if !auto_title_done {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                for event in &archive.events {
+                    if let crate::protocol::TerminalEvent::Output { data_b64 } = event
+                        && let Ok(bytes) = STANDARD.decode(data_b64)
+                        && let Some(raw_title) = osc_scanner.feed(&bytes)
+                        && let Some(sanitized) = crate::auto_title::sanitize_osc_title(
+                            &raw_title,
+                            title_agent,
+                            &title_workspace,
+                        )
+                    {
+                        osc_candidate = Some(sanitized);
+                    }
+                }
+            }
+            let checkpoint_id = id.to_owned();
             match self
                 .0
                 .database
                 .call_background("terminal.checkpoint", move |store| {
-                    store.checkpoint_terminal(&id, archive)
+                    store.checkpoint_terminal(&checkpoint_id, archive)
                 })
                 .await
             {
@@ -849,6 +1000,30 @@ impl Terminals {
                     self.0
                         .changed
                         .send_modify(|value| *value = value.wrapping_add(1));
+                    if !auto_title_done
+                        && let Some(candidate) = osc_candidate
+                    {
+                        let sid = id.to_owned();
+                        match self
+                            .0
+                            .database
+                            .call_background("terminal.auto_title", move |store| {
+                                store.try_auto_title_session(&sid, candidate)
+                            })
+                            .await
+                        {
+                            Ok(true) => {
+                                self.0
+                                    .changed
+                                    .send_modify(|value| *value = value.wrapping_add(1));
+                                auto_title_done = true;
+                            }
+                            Ok(false) => {
+                                auto_title_done = true;
+                            }
+                            Err(_) => {}
+                        }
+                    }
                 }
                 Err(error) if retryable_database_pressure(&error) => {
                     catching_up = true;

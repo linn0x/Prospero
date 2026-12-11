@@ -3023,6 +3023,22 @@ impl Agents {
                 })
                 .await?
         };
+        if cross_model_claim_id.is_none()
+            && let Some(candidate) = crate::auto_title::derive_prompt_title(&text)
+        {
+            let sid = id.to_owned();
+            if self
+                .0
+                .database
+                .call_background("session.auto_title", move |store| {
+                    store.try_auto_title_session(&sid, candidate)
+                })
+                .await
+                .unwrap_or(false)
+            {
+                self.0.changed.send_modify(|seq| *seq = seq.wrapping_add(1));
+            }
+        }
         let workspace = {
             let id = id.to_owned();
             self.0

@@ -651,6 +651,27 @@ impl Store {
         self.update_session_with(id, update, |_| Ok(()))
     }
 
+    pub(crate) fn try_auto_title_session(&mut self, id: &str, candidate: String) -> Result<bool> {
+        let head = self.session(id)?;
+        if head.agent == AgentKind::Shell || !crate::auto_title::is_default_session_title(&head) {
+            return Ok(false);
+        }
+        let candidate = candidate.trim().to_owned();
+        if candidate.is_empty() || candidate == head.title {
+            return Ok(false);
+        }
+        self.update_session(
+            id,
+            UpdateSession {
+                revision: head.revision,
+                title: Some(candidate),
+                lifecycle: None,
+                status: None,
+            },
+        )?;
+        Ok(true)
+    }
+
     pub(crate) fn set_session_busy_since(
         &mut self,
         id: &str,
