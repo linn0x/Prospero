@@ -18,14 +18,30 @@ const details = spawnSync("codesign", ["-dv", app], { encoding: "utf8" });
 if (details.status !== 0 || !details.stderr.includes("Signature=adhoc")) {
   throw new Error("Only ad-hoc signed local bundles may be finalized");
 }
+const RUNTIME_BINARY_IDENTIFIERS = {
+  "prosperod-rs": "ai.prospero.daemon.rust",
+  "prospero": "ai.prospero.cli",
+  "prospero-execution-host": "ai.prospero.execution-host",
+  "prospero-budget-host": "ai.prospero.budget-host",
+};
+
 const runtime = path.join(app, "Contents/Resources/runtime");
+const entitlementsPath = path.join(desktop, "assets/entitlements.mac.plist");
+for (const [binaryName, stableIdentifier] of Object.entries(RUNTIME_BINARY_IDENTIFIERS)) {
+  const binaryPath = path.join(runtime, binaryName);
+  if (!existsSync(binaryPath)) continue;
+  execFileSync("codesign", [
+    "--force", "--sign", "-", "--identifier", stableIdentifier,
+    "--options", "runtime", "--entitlements", entitlementsPath, binaryPath,
+  ], { stdio: "inherit" });
+}
 const manifestPath = path.join(runtime, "runtime-manifest.json");
 const previous = JSON.parse(readFileSync(manifestPath, "utf8"));
 const manifest = runtimeManifest(runtime, previous.platform, previous.architecture);
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-// Re-sign only the outer bundle; nested runtime signatures must remain intact.
+// Re-sign only the outer bundle; nested runtime signatures and identifiers must remain intact.
 execFileSync("codesign", ["--force", "--sign", "-", "--options", "runtime",
-  "--entitlements", path.join(desktop, "assets/entitlements.mac.plist"), app], { stdio: "inherit" });
+  "--entitlements", entitlementsPath, app], { stdio: "inherit" });
 execFileSync("codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" });
 verifyRuntimeManifest(runtime);
 console.log(JSON.stringify({ ok: true, app, runtimeManifestVerified: true }));

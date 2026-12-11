@@ -19,10 +19,12 @@ data_dir="$HOME/Library/Application Support/Prospero Rust/daemon"
 legacy_home="$HOME/.prospero"
 binary="$runtime_root/prosperod-rs"
 node="$runtime_root/node/node"
+node_explicit=0
 port="7424"
 bind="0.0.0.0"
 log_dir="$HOME/Library/Logs/Prospero"
 path_value="$runtime_root:$runtime_root/node:${PATH:-/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
+path_explicit=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -30,14 +32,32 @@ while [ "$#" -gt 0 ]; do
     --data-dir) data_dir="$2"; shift 2 ;;
     --legacy-home) legacy_home="$2"; shift 2 ;;
     --binary) binary="$2"; shift 2 ;;
-    --node) node="$2"; shift 2 ;;
+    --node) node="$2"; node_explicit=1; shift 2 ;;
     --port) port="$2"; shift 2 ;;
     --bind) bind="$2"; shift 2 ;;
     --log-dir) log_dir="$2"; shift 2 ;;
-    --path) path_value="$2"; shift 2 ;;
+    --path) path_value="$2"; path_explicit=1; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 1 ;;
   esac
 done
+
+if [ "$path_explicit" -eq 0 ]; then
+  user_shell="${SHELL:-/bin/zsh}"
+  captured_path="$("$user_shell" -lc 'printf %s "$PATH"' 2>/dev/null || true)"
+  raw_path="$runtime_root:$runtime_root/node:${captured_path:-}:${PATH:-}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  path_value="$(printf '%s' "$raw_path" | awk -v RS=':' '!seen[$0]++ && length($0) { out = (out ? out ":" : "") $0 } END { print out }')"
+fi
+
+if [ "$node_explicit" -eq 0 ] && [ ! -x "$node" ]; then
+  user_shell="${SHELL:-/bin/zsh}"
+  resolved_node="$(PATH="$path_value" command -v node 2>/dev/null || true)"
+  if [ -z "$resolved_node" ]; then
+    resolved_node="$("$user_shell" -lc 'command -v node 2>/dev/null || true' 2>/dev/null || true)"
+  fi
+  if [ -n "$resolved_node" ] && [ -x "$resolved_node" ]; then
+    node="$resolved_node"
+  fi
+fi
 
 xml_escape() {
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'
@@ -50,6 +70,8 @@ emit_plist() {
     printf '%s\n' '<dict>'
     printf '%s\n' '  <key>Label</key>'
     printf '  <string>%s</string>\n' "$(xml_escape "$label")"
+    printf '%s\n' '  <key>AssociatedBundleIdentifiers</key>'
+    printf '%s\n' '  <string>ai.prospero.desktop</string>'
     printf '%s\n' '  <key>ProgramArguments</key>'
     printf '%s\n' '  <array>'
     for item in "$binary" start --home "$data_dir" --port "$port" --bind "$bind"; do

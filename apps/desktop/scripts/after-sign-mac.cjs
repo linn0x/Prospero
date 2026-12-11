@@ -4,6 +4,13 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
+const RUNTIME_BINARY_IDENTIFIERS = {
+  "prosperod-rs": "ai.prospero.daemon.rust",
+  "prospero": "ai.prospero.cli",
+  "prospero-execution-host": "ai.prospero.execution-host",
+  "prospero-budget-host": "ai.prospero.budget-host",
+};
+
 function resolveOuterSigningIdentity(appPath) {
   const details = spawnSync("codesign", ["-dvv", appPath], { encoding: "utf8" });
   if (details.status !== 0) {
@@ -55,18 +62,41 @@ module.exports = async function afterSignMac(context) {
     pathToFileURL(path.join(__dirname, "runtime-manifest.mjs")).href
   );
 
+  const configuredEntitlements = context.packager.platformSpecificBuildOptions?.entitlements;
+  const entitlementsPath = configuredEntitlements
+    ? path.resolve(context.packager.projectDir, configuredEntitlements)
+    : path.join(context.packager.projectDir, "assets", "entitlements.mac.plist");
+
+  let reSignedRuntime = false;
+  for (const [binaryName, stableIdentifier] of Object.entries(RUNTIME_BINARY_IDENTIFIERS)) {
+    const binaryPath = path.join(runtimeDir, binaryName);
+    if (!existsSync(binaryPath)) {
+      continue;
+    }
+    const signArgs = [
+      "--force",
+      "--sign",
+      identity,
+      "--identifier",
+      stableIdentifier,
+      "--options",
+      "runtime",
+    ];
+    if (!isAdhoc) {
+      signArgs.push("--timestamp");
+    }
+    signArgs.push("--entitlements", entitlementsPath, binaryPath);
+    execFileSync("codesign", signArgs, { stdio: "inherit" });
+    reSignedRuntime = true;
+  }
+
   const previous = JSON.parse(readFileSync(manifestPath, "utf8"));
   const manifest = runtimeManifest(runtimeDir, previous.platform, previous.architecture);
 
-  if (JSON.stringify(previous.files) !== JSON.stringify(manifest.files)) {
+  if (reSignedRuntime || JSON.stringify(previous.files) !== JSON.stringify(manifest.files)) {
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-    const configuredEntitlements = context.packager.platformSpecificBuildOptions?.entitlements;
-    const entitlementsPath = configuredEntitlements
-      ? path.resolve(context.packager.projectDir, configuredEntitlements)
-      : path.join(context.packager.projectDir, "assets", "entitlements.mac.plist");
-
-    // Re-sign only the outer bundle so nested runtime binary hashes stay unchanged.
+    // Re-sign only the outer bundle so nested runtime binary hashes and identifiers stay unchanged.
     const args = ["--force", "--sign", identity, "--options", "runtime"];
     if (!isAdhoc) {
       args.push("--timestamp");

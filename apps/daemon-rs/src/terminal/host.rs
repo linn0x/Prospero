@@ -54,6 +54,8 @@ struct MuxInfo {
     token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     executable: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    responsible_pid: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,6 +107,44 @@ fn set_private_dir_permissions(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn proc_pidpath(
+        pid: libc::c_int,
+        buffer: *mut libc::c_void,
+        buffersize: u32,
+    ) -> libc::c_int;
+}
+
+fn is_mux_responsible_pid_valid(responsible_pid: Option<u32>) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(pid) = responsible_pid.filter(|&pid| pid > 0 && pid <= i32::MAX as u32) else {
+            return false;
+        };
+        let mut buffer = [0u8; 4096];
+        let length = unsafe {
+            proc_pidpath(
+                pid as libc::c_int,
+                buffer.as_mut_ptr().cast::<libc::c_void>(),
+                buffer.len() as u32,
+            )
+        };
+        if length <= 0 || (length as usize) > buffer.len() {
+            return false;
+        }
+        let Ok(path) = std::str::from_utf8(&buffer[..length as usize]) else {
+            return false;
+        };
+        !path.is_empty() && std::path::Path::new(path).exists()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = responsible_pid;
+        true
+    }
+}
+
 fn same_executable(left: &std::path::Path, right: &std::path::Path) -> bool {
     match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
         (Ok(a), Ok(b)) => a == b,
@@ -133,6 +173,9 @@ async fn read_healthy_mux(
         .as_deref()
         .is_some_and(|exe| same_executable(exe, expected_executable))
     {
+        return None;
+    }
+    if !is_mux_responsible_pid_valid(info.responsible_pid) {
         return None;
     }
     let url = url::Url::parse(&info.base_url).ok()?;
@@ -166,6 +209,7 @@ fn spawn_mux_process(
     command
         .args(["terminal-mux-host", "--directory"])
         .arg(mux_dir)
+        .env("PROSPERO_MUX_PARENT_PID", std::process::id().to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -522,6 +566,13 @@ impl Host {
         };
         let default_mux_dir = data_dir.join("terminal-mux-host");
         let pin_data_dir = data_dir.clone();
+        #[cfg(target_os = "macos")]
+        let versioned_mux_dir = data_dir.join(format!(
+            "terminal-mux-host-{}-{}",
+            &expected_hash[..16],
+            std::process::id()
+        ));
+        #[cfg(not(target_os = "macos"))]
         let versioned_mux_dir =
             data_dir.join(format!("terminal-mux-host-{}", &expected_hash[..16]));
         let (executable, mux_dir, _spawn_lock, launch) = tokio::task::spawn_blocking(
@@ -533,10 +584,11 @@ impl Host {
                 if owner_alive(&default_mux_dir).unwrap_or(false)
                     && let Ok(bytes) = std::fs::read(default_mux_dir.join("mux.json"))
                     && let Ok(info) = serde_json::from_slice::<MuxInfo>(&bytes)
-                    && !info
+                    && (!info
                         .executable
                         .as_deref()
                         .is_some_and(|running_exe| same_executable(running_exe, &executable))
+                        || !is_mux_responsible_pid_valid(info.responsible_pid))
                 {
                     selected_mux_dir = versioned_mux_dir;
                 }
@@ -1355,6 +1407,10 @@ pub fn run_mux(directory: &std::path::Path) -> Result<()> {
                 shutting_down: AtomicBool::new(false),
                 idle_notify: tokio::sync::Notify::new(),
             });
+            let responsible_pid = std::env::var("PROSPERO_MUX_PARENT_PID")
+                .ok()
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|&pid| pid > 0);
             crate::pairing::write_private_json(
                 &mux_dir,
                 "mux.json",
@@ -1364,6 +1420,7 @@ pub fn run_mux(directory: &std::path::Path) -> Result<()> {
                     base_url,
                     token: mux_token.value().to_owned(),
                     executable: std::env::current_exe().ok(),
+                    responsible_pid,
                 },
             )?;
 
@@ -2483,5 +2540,17 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(status.success());
+    }
+
+    #[test]
+    fn mux_responsible_pid_validation_checks_live_executable_on_macos() {
+        assert!(is_mux_responsible_pid_valid(Some(std::process::id())));
+        #[cfg(target_os = "macos")]
+        {
+            assert!(!is_mux_responsible_pid_valid(None));
+            assert!(!is_mux_responsible_pid_valid(Some(0)));
+            assert!(!is_mux_responsible_pid_valid(Some(u32::MAX)));
+            assert!(!is_mux_responsible_pid_valid(Some(999_999)));
+        }
     }
 }

@@ -182,6 +182,10 @@
       "entitlementsInherit": "assets/entitlements.mac.plist",
       "extendInfo": {
         "NSLocalNetworkUsageDescription": "Prospero 在本地网络上广播与接受来自你手机的直连,用于远程控制 code agent 会话。",
+        "NSAppleEventsUsageDescription": "Prospero 及其托管的终端与 Code Agent 需要发送 Apple Events 以执行系统自动化操作。",
+        "NSDownloadsFolderUsageDescription": "Prospero 及其托管的终端与 Code Agent 需要访问下载文件夹中的文件。",
+        "NSDesktopFolderUsageDescription": "Prospero 及其托管的终端与 Code Agent 需要访问桌面文件夹中的文件。",
+        "NSDocumentsFolderUsageDescription": "Prospero 及其托管的终端与 Code Agent 需要访问文稿文件夹中的文件。",
         "NSBonjourServices": [
           "_prospero._tcp"
         ],

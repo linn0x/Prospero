@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RustProcess } from "../src/main/rust-process";
+import { parseDarwinFirstTxtPath, RustProcess } from "../src/main/rust-process";
 
 const fsMocks = vi.hoisted(() => ({
   readFileCallsForBinary: 0,
@@ -91,5 +91,20 @@ describe("RustProcess binary SHA-256 digest cache", () => {
     expect(fsMocks.readFileCallsForBinary).toBe(2);
     await processHost.completeDeferredUpgrade();
     expect(fsMocks.readFileCallsForBinary).toBe(2);
+  });
+
+  it("extracts the first mapped executable path from macOS lsof -Fn output", () => {
+    const lsofOutput = [
+      "p6899",
+      "ftxt",
+      "n/Applications/Prospero.app.old/Contents/Resources/runtime/prosperod-rs",
+      "ftxt",
+      "n/Users/example/Library/Application Support/Prospero Rust/daemon/prospero.sqlite-shm",
+      "",
+    ].join("\n");
+    expect(parseDarwinFirstTxtPath(lsofOutput)).toBe(
+      "/Applications/Prospero.app.old/Contents/Resources/runtime/prosperod-rs",
+    );
+    expect(parseDarwinFirstTxtPath("p6899\n")).toBeUndefined();
   });
 });

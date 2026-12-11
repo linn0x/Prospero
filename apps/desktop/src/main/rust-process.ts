@@ -1,8 +1,25 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, openSync, closeSync, fstatSync, readFileSync, statSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, resolve } from "node:path";
+import { constants, existsSync, openSync, closeSync, fstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, resolve } from "node:path";
 import { RustClient } from "./rust-client";
+
+export function parseDarwinFirstTxtPath(lsofOutput: string): string | undefined {
+  let sawTxt = false;
+  for (const rawLine of lsofOutput.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    if (!line) continue;
+    if (line === "ftxt") {
+      sawTxt = true;
+      continue;
+    }
+    if (sawTxt) {
+      if (line.startsWith("n") && line.length > 1) return line.slice(1);
+      if (line.startsWith("f")) sawTxt = false;
+    }
+  }
+  return undefined;
+}
 
 export type RustConnection = {
   client: RustClient;
@@ -75,6 +92,26 @@ export class RustProcess {
     }
   }
 
+  private isRunningBinaryStale(pid: number): boolean {
+    if (process.platform !== "darwin" || !Number.isInteger(pid) || pid <= 0) return false;
+    try {
+      const output = execFileSync("lsof", ["-n", "-P", "-a", "-p", String(pid), "-d", "txt", "-Fn"], {
+        encoding: "utf8",
+        timeout: 1500,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const execPath = parseDarwinFirstTxtPath(output);
+      if (!execPath) return false;
+      if (!existsSync(execPath)) return true;
+      if (basename(execPath) === basename(this.binary) && existsSync(this.binary)) {
+        return realpathSync(execPath) !== realpathSync(this.binary);
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   get managed(): boolean { return Boolean(this.child && this.child.exitCode === null && this.child.signalCode === null); }
   get upgradePending(): boolean { return this.connection?.upgradeDeferred === true && this.connection.upgradeBlocked !== true; }
 
@@ -90,7 +127,9 @@ export class RustProcess {
     try {
       const health = await connection.client.health(AbortSignal.timeout(timeoutMs));
       if (health.apiVersion !== 1 || health.backend !== "rust") return undefined;
-      if (!this.expectedBuildId || health.buildId === this.expectedBuildId) return this.accept(connection, health.buildId);
+      const needsUpgrade = Boolean(this.expectedBuildId && health.buildId !== this.expectedBuildId)
+        || this.isRunningBinaryStale(connection.pid);
+      if (!needsUpgrade) return this.accept(connection, health.buildId);
       if (health.activeRuntimeSessions !== 0) return this.accept(connection, health.buildId, true);
       try { await connection.client.shutdown(AbortSignal.timeout(700), health.buildId); } catch { return this.accept(connection, health.buildId, true, true); }
       return await this.waitForReplacement(connection.pid, Math.max(timeoutMs, 20_000));
@@ -218,7 +257,9 @@ export class RustProcess {
         const connection = this.readConnectionFile();
         const health = await connection.client.health(AbortSignal.timeout(1000));
         if (health.apiVersion !== 1 || health.backend !== "rust") continue;
-        if (!this.expectedBuildId || health.buildId === this.expectedBuildId) return this.accept(connection, health.buildId);
+        const needsUpgrade = Boolean(this.expectedBuildId && health.buildId !== this.expectedBuildId)
+          || this.isRunningBinaryStale(connection.pid);
+        if (!needsUpgrade) return this.accept(connection, health.buildId);
         if (connection.pid !== previousPid) return this.accept(connection, health.buildId, true, true);
       } catch {}
     }
@@ -233,7 +274,8 @@ export class RustProcess {
     if (!connection?.upgradeDeferred || !this.expectedBuildId) return connection;
     try {
       const health = await connection.client.health(AbortSignal.timeout(1000));
-      if (health.buildId === this.expectedBuildId) return this.accept(connection, health.buildId);
+      const needsUpgrade = health.buildId !== this.expectedBuildId || this.isRunningBinaryStale(connection.pid);
+      if (!needsUpgrade) return this.accept(connection, health.buildId);
       if (health.activeRuntimeSessions !== 0) return connection;
       await connection.client.shutdown(AbortSignal.timeout(700), health.buildId);
       return await this.waitForReplacement(connection.pid, timeoutMs);

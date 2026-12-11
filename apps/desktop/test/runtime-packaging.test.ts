@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,7 +42,24 @@ describe("runtime packaging guard", () => {
       expect(source).toContain("<plist");
       expect(source).toContain("com.apple.security.cs.allow-jit");
       expect(source).toContain("com.apple.security.cs.disable-library-validation");
+      expect(source).toContain("com.apple.security.automation.apple-events");
     }
+    expect(build.mac.extendInfo.NSAppleEventsUsageDescription).toBeTruthy();
+    expect(build.mac.extendInfo.NSDownloadsFolderUsageDescription).toBeTruthy();
+  });
+
+  it("configures stable identifiers for nested runtime binaries and AssociatedBundleIdentifiers in LaunchAgents", () => {
+    const root = join(import.meta.dirname, "..");
+    const afterSign = readFileSync(join(root, "scripts", "after-sign-mac.cjs"), "utf8");
+    expect(afterSign).toContain("ai.prospero.daemon.rust");
+
+    const shPlist = execFileSync("sh", [join(root, "scripts", "install-rust-daemon-launchagent.sh"), "print-plist"], { encoding: "utf8" });
+    expect(shPlist).toContain("<key>AssociatedBundleIdentifiers</key>");
+    expect(shPlist).toContain("<string>ai.prospero.desktop</string>");
+
+    const mjsPlist = execFileSync(process.execPath, [join(root, "scripts", "install-rust-daemon-launchagent.mjs"), "print-plist"], { encoding: "utf8" });
+    expect(mjsPlist).toContain("<key>AssociatedBundleIdentifiers</key>");
+    expect(mjsPlist).toContain("<string>ai.prospero.desktop</string>");
   });
 
   it("configures afterSign manifest finalization and DMG signing", () => {

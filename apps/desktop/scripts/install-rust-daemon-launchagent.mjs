@@ -19,7 +19,8 @@ const plist = path.join(launchAgents, `${label}.plist`);
 const dataDir = path.resolve(valueArg("--data-dir") ?? path.join(homedir(), "Library", "Application Support", "Prospero Rust", "daemon"));
 const legacyHome = path.resolve(valueArg("--legacy-home") ?? path.join(homedir(), ".prospero"));
 const binary = path.resolve(valueArg("--binary") ?? path.join(runtimeRoot, "prosperod-rs"));
-const node = path.resolve(valueArg("--node") ?? path.join(runtimeRoot, "node", "node"));
+const bundledNode = path.resolve(runtimeRoot, "node", "node");
+const node = path.resolve(valueArg("--node") ?? (existsSync(bundledNode) ? bundledNode : process.execPath));
 const port = valueArg("--port") ?? "7424";
 const bind = valueArg("--bind") ?? "0.0.0.0";
 const logDir = path.resolve(valueArg("--log-dir") ?? path.join(homedir(), "Library", "Logs", "Prospero"));
@@ -75,6 +76,8 @@ function plistBody() {
 <dict>
   <key>Label</key>
   <string>${xml(label)}</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <string>ai.prospero.desktop</string>
   <key>ProgramArguments</key>
   <array>
 ${programArguments.map((item) => `    <string>${xml(item)}</string>`).join("\n")}
