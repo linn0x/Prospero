@@ -39,7 +39,7 @@ interface Props {
    */
   layoutKey?: string;
   /** 洪峰时的渲染帧率与吞吐;Release 构建里 console 是哑的,只能走 UI */
-  onPerf?: (p: { fps: number; kb: number; renderer: string }) => void;
+  onPerf?: (p: { fps: number; kb: number; renderer: string; echo?: number }) => void;
   /** 断线后的 shell 字节不能安全补发，WebView 必须被冻结。 */
   inputEnabled?: boolean;
   sessionEnded?: boolean;
@@ -87,6 +87,7 @@ interface BridgeUp {
   yRatio?: number;
   fps?: number;
   kb?: number;
+  echo?: number;
   size?: number;
 }
 
@@ -429,7 +430,12 @@ const TerminalInner = forwardRef<TerminalHandle, Props>(function Terminal(
           break;
         case "perf":
           if (activeRef.current && typeof msg.fps === "number" && typeof msg.kb === "number") {
-            onPerf?.({ fps: msg.fps, kb: msg.kb, renderer: msg.renderer ?? "?" });
+            onPerf?.({
+              fps: msg.fps,
+              kb: msg.kb,
+              renderer: msg.renderer ?? "?",
+              ...(typeof msg.echo === "number" ? { echo: msg.echo } : {}),
+            });
           }
           break;
       }

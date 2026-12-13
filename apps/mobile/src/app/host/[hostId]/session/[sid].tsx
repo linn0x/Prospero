@@ -1889,7 +1889,7 @@ export default function SessionScreen() {
                 onRetryConnection={terminalEnded || terminalClose.closing ? undefined : retryTerminalConnection}
                 {...(perfHud ? { onPerf: setTerminalPerf } : {})}
               />
-              {perfHud && <PerfHud perf={terminalPerf} />}
+              {perfHud && <PerfHud perf={terminalPerf} rttMs={runtime?.rttMs ?? null} path={runtime?.activePath ?? null} />}
               {immersiveTerminal && <View style={[styles.terminalFullscreenControls, { top: Platform.OS === "ios" ? Math.max(0, insets.top - 44) : Math.max(8, insets.top) }]}>
                 <Pressable accessibilityRole="button" accessibilityLabel={terminalToolsVisible ? "隐藏终端工具" : "显示终端工具"}
                   accessibilityState={{ expanded: terminalToolsVisible }} onPress={() => setTerminalToolsVisible((value) => !value)} style={styles.terminalFullscreenButton}>

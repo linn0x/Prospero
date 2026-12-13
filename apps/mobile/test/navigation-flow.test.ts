@@ -10,9 +10,18 @@ const hostScreen = read("app", "host", "[hostId]", "index.tsx");
 const homeScreen = read("app", "index.tsx");
 
 describe("首页动线", () => {
-  it("提供工作与 Bot 模式切换，并将次级工具收进更多功能菜单", () => {
-    expect(homeScreen).toContain('accessibilityLabel="工作模式"');
-    expect(homeScreen).toContain('accessibilityLabel="Bot 模式"');
+  it("提供助理与编码双模式切换，次级工具收进更多功能菜单", () => {
+    const modeSwitch = read("components", "ModeSwitch.tsx");
+    expect(homeScreen).toContain("<ModeSwitch");
+    expect(modeSwitch).toContain('accessibilityLabel="助理模式"');
+    expect(modeSwitch).toContain('accessibilityLabel="编码模式"');
+    expect(homeScreen).toContain('testID="code-mode-tabs"');
+    expect(homeScreen).toContain("<MobileThemeContext.Provider value={assistantTheme}>");
+    // 助理模式的首页是 Bot 列表，点进去是对话，任务与记忆从资料页进入，没有底部页签。
+    const workbench = read("components", "MobileBotWorkbench.tsx");
+    expect(workbench).toContain("<BotListPage");
+    expect(workbench).toContain("<BotProfilePage");
+    expect(workbench).not.toContain("ModeTabBar");
     expect(homeScreen).toContain("<MobileBotWorkbench");
     expect(homeScreen).toContain('accessibilityLabel="更多功能"');
     expect(homeScreen).toContain("`/host/${effectiveSelectedHostId}/accounts`");

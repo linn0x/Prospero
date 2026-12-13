@@ -12,16 +12,23 @@ import {
   splitBotMemoryItems,
   type BotOneShotDelayId,
 } from "@prospero/protocol";
+import { agentForSourceRoute } from "./session-model-sources";
 import type {
   AgentKind,
   BotMemoryCategory,
   BotMemoryItem,
+  BotProactiveNotice,
   BotTask,
   BotThread,
   BotUpsertInput,
+  CodeAgentKind,
+  ModelSource,
+  ModelSourceRoute,
   PublicBot,
   SessionStatus,
 } from "@prospero/protocol";
+
+const CODE_AGENTS: readonly CodeAgentKind[] = ["claude", "codex", "opencode", "pi", "agy"];
 
 export function mobileBotWorkingStatus(
   status: SessionStatus | undefined,
@@ -222,4 +229,148 @@ export function buildMobileBotUpdateInput(
       adminUsers: bot.feishu.adminUsers,
     },
   };
+}
+
+export interface MobileBotToday {
+  /** 今天之内到点、还没执行的一次性提醒，按时间升序。 */
+  reminders: BotTask[];
+  /** 最近的任务结果通知，未读在前，再按时间倒序。 */
+  results: BotProactiveNotice[];
+  /** 最近更新过的分支话题（派出去的活），按更新时间倒序。 */
+  dispatched: BotThread[];
+}
+
+const TODAY_RESULT_WINDOW_MS = 48 * 60 * 60_000;
+const TODAY_DISPATCH_WINDOW_MS = 24 * 60 * 60_000;
+
+/** 「今天」页只读已有的 Bot 快照，不需要守护进程提供新接口。 */
+export function buildMobileBotToday(
+  bot: Pick<PublicBot, "tasks" | "notices" | "threads">,
+  now = Date.now(),
+): MobileBotToday {
+  const endOfDay = new Date(now);
+  endOfDay.setHours(23, 59, 59, 999);
+  const reminders = bot.tasks
+    .filter((task) => {
+      if (task.kind !== "one_shot" || task.status !== "enabled") return false;
+      const due = task.nextRunAt ?? task.runAt;
+      return typeof due === "number" && due <= endOfDay.getTime();
+    })
+    .sort((a, b) => (a.nextRunAt ?? a.runAt ?? 0) - (b.nextRunAt ?? b.runAt ?? 0));
+  const results = bot.notices
+    .filter((notice) => !notice.read || now - notice.createdAt <= TODAY_RESULT_WINDOW_MS)
+    .sort((a, b) => {
+      if (a.read !== b.read) return a.read ? 1 : -1;
+      return b.createdAt - a.createdAt;
+    })
+    .slice(0, 6);
+  const dispatched = bot.threads
+    .filter(
+      (thread) =>
+        !thread.isPrimary &&
+        thread.channel === "desktop" &&
+        now - thread.updatedAt <= TODAY_DISPATCH_WINDOW_MS,
+    )
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 4);
+  return { reminders, results, dispatched };
+}
+
+export function mobileBotGreeting(now = Date.now()): string {
+  const hour = new Date(now).getHours();
+  if (hour < 5) return "夜深了";
+  if (hour < 11) return "早上好";
+  if (hour < 13) return "中午好";
+  if (hour < 18) return "下午好";
+  return "晚上好";
+}
+
+export function formatMobileClock(ts: number): string {
+  const date = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** 今天的显示时刻，昨天及更早的带上日期，避免把旧结果看成今天的。 */
+export function formatMobileDayClock(ts: number, now = Date.now()): string {
+  const date = new Date(ts);
+  const today = new Date(now);
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (ts >= startOfToday) return formatMobileClock(ts);
+  if (ts >= startOfToday - 24 * 60 * 60_000) return "昨天";
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+
+/** 一条可以交给 Bot 用的模型源路由，以及会运行它的 Harness。 */
+export interface MobileBotSourceOption {
+  source: ModelSource;
+  route: ModelSourceRoute;
+  agent: CodeAgentKind;
+  current: boolean;
+}
+
+/** 列出 Bot 可用的模型源路由：只取已启用、支持工具调用的路由，并按当前 Harness 选出能跑它的引擎。 */
+export function listMobileBotSourceOptions(
+  sources: readonly ModelSource[],
+  bot: Pick<PublicBot, "agent" | "sourceBinding">,
+): MobileBotSourceOption[] {
+  const preferred = (CODE_AGENTS as readonly string[]).includes(bot.agent)
+    ? (bot.agent as CodeAgentKind)
+    : "codex";
+  const options: MobileBotSourceOption[] = [];
+  for (const source of sources) {
+    if (!source.enabled) continue;
+    for (const route of source.routes) {
+      if (!route.enabled || route.modelCapabilities?.tools === false) continue;
+      options.push({
+        source,
+        route,
+        agent: agentForSourceRoute(route, preferred),
+        current:
+          bot.sourceBinding?.sourceId === source.id && bot.sourceBinding?.routeId === route.id,
+      });
+    }
+  }
+  return options;
+}
+
+/** 把 Bot 切到一条模型源路由时提交的更新。绑定账号由电脑端的 bind 返回。 */
+export function buildMobileBotSourceUpdateInput(
+  bot: PublicBot,
+  option: Pick<MobileBotSourceOption, "source" | "route" | "agent">,
+  boundAccountId: string,
+): BotUpsertInput {
+  return {
+    ...buildMobileBotUpdateInput(bot, {
+      agent: option.agent,
+      model: option.route.model,
+      effort:
+        option.route.protocol === "openai_chat_completions"
+          ? null
+          : (option.route.defaultEffort ?? null),
+    }),
+    accountId: boundAccountId,
+    sourceBinding: {
+      sourceId: option.source.id,
+      routeId: option.route.id,
+      boundAccountId,
+    },
+  };
+}
+
+/** 把 Bot 切回某个 Harness 的订阅账号：清掉模型源绑定、模型和推理强度。 */
+export function buildMobileBotHarnessUpdateInput(bot: PublicBot, agent: AgentKind): BotUpsertInput {
+  return {
+    ...buildMobileBotUpdateInput(bot, { agent, model: null, effort: null }),
+    accountId: null,
+    sourceBinding: null,
+  };
+}
+
+/** Bot 当前运行方式的一行说明：Harness 名，走模型源时再带上模型名。 */
+export function mobileBotHarnessLabel(bot: Pick<PublicBot, "agent" | "model" | "sourceBinding">): string {
+  const harness = MOBILE_BOT_AGENTS.find((item) => item.id === bot.agent)?.label ?? bot.agent;
+  if (!bot.sourceBinding) return harness;
+  return bot.model ? `${harness} · ${bot.model.split("/").at(-1)}` : `${harness} · API 模型源`;
 }

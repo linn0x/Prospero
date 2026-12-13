@@ -96,7 +96,8 @@
           "androidSpeechServicePackages": ["com.google.android.as"]
         }
       ],
-      "./plugins/with-foldable-support"
+      "./plugins/with-foldable-support",
+      "./plugins/with-ios-scene-lifecycle"
     ],
     "experiments": {
       "typedRoutes": false,

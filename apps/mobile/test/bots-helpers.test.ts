@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { BotThread, PublicBot } from "@prospero/protocol";
 import {
   buildMobileBotCreateInput,
+  buildMobileBotHarnessUpdateInput,
+  buildMobileBotSourceUpdateInput,
+  buildMobileBotToday,
+  listMobileBotSourceOptions,
+  mobileBotHarnessLabel,
   buildMobileBotUpdateInput,
   computeOneShotTimestamp,
   filterMobileMemoryItems,
@@ -414,5 +419,147 @@ describe("mobile bot helpers", () => {
       await Promise.resolve();
     });
     expect(latest.bots.map((b) => b.name)).toEqual(["Host2 Bot"]);
+  });
+});
+
+describe("mobile bot today page", () => {
+  const now = new Date(2026, 11, 13, 9, 41).getTime();
+  const task = (patch: Record<string, unknown>) =>
+    ({ id: "t", botId: "master", name: "n", kind: "one_shot", status: "enabled", ...patch }) as never;
+  const notice = (patch: Record<string, unknown>) =>
+    ({ id: "n", botId: "master", threadId: "th", title: "t", summary: "s", read: true, createdAt: now, ...patch }) as never;
+  const thread = (patch: Record<string, unknown>) =>
+    ({ id: "th", isPrimary: false, channel: "desktop", updatedAt: now, ...patch }) as never;
+
+  it("only surfaces today's pending one-shot reminders, soonest first", () => {
+    const today = buildMobileBotToday(
+      {
+        tasks: [
+          task({ id: "late", runAt: now + 5 * 3_600_000 }),
+          task({ id: "soon", nextRunAt: now + 600_000 }),
+          task({ id: "tomorrow", runAt: now + 30 * 3_600_000 }),
+          task({ id: "cron", kind: "cron", nextRunAt: now + 600_000 }),
+          task({ id: "done", status: "completed", runAt: now + 600_000 }),
+        ],
+        notices: [],
+        threads: [],
+      },
+      now,
+    );
+    expect(today.reminders.map((item) => item.id)).toEqual(["soon", "late"]);
+  });
+
+  it("puts unread results first and drops read ones older than two days", () => {
+    const today = buildMobileBotToday(
+      {
+        tasks: [],
+        notices: [
+          notice({ id: "read-new", createdAt: now - 3_600_000 }),
+          notice({ id: "read-old", createdAt: now - 72 * 3_600_000 }),
+          notice({ id: "unread-old", read: false, createdAt: now - 72 * 3_600_000 }),
+        ],
+        threads: [],
+      },
+      now,
+    );
+    expect(today.results.map((item) => item.id)).toEqual(["unread-old", "read-new"]);
+  });
+
+  it("lists recently active side chats as dispatched work, excluding primary and Feishu threads", () => {
+    const today = buildMobileBotToday(
+      {
+        tasks: [],
+        notices: [],
+        threads: [
+          thread({ id: "primary", isPrimary: true }),
+          thread({ id: "feishu", channel: "feishu_group" }),
+          thread({ id: "stale", updatedAt: now - 48 * 3_600_000 }),
+          thread({ id: "fresh", updatedAt: now - 60_000 }),
+        ],
+      },
+      now,
+    );
+    expect(today.dispatched.map((item) => item.id)).toEqual(["fresh"]);
+  });
+});
+
+describe("Bot 的 Harness 与模型源", () => {
+  const bot = {
+    id: "master",
+    name: "Prospero",
+    avatar: "⚡",
+    description: "",
+    systemPrompt: "",
+    agent: "codex",
+    accountId: null,
+    model: "gpt-x",
+    effort: "high",
+    sourceBinding: null,
+    customWorkspace: null,
+    allowCrossWorkspace: false,
+    autoMemory: true,
+    proactiveNotifications: true,
+    feishu: { enabled: false, domain: "feishu", appId: "", adminUsers: [] },
+  } as unknown as PublicBot;
+  const route = (id: string, protocol: string, extra: object = {}) => ({
+    id,
+    name: id,
+    model: `vendor/${id}`,
+    protocol,
+    enabled: true,
+    credentialId: "c1",
+    ...extra,
+  });
+  const sources = [
+    {
+      id: "s1",
+      name: "自建",
+      revision: 3,
+      enabled: true,
+      routes: [
+        route("sonnet", "anthropic", { defaultEffort: "medium" }),
+        route("chat", "openai_chat_completions", { defaultEffort: "low" }),
+        route("off", "anthropic", { enabled: false }),
+        route("notools", "anthropic", { modelCapabilities: { tools: false } }),
+      ],
+    },
+    { id: "s2", name: "停用", revision: 1, enabled: false, routes: [route("x", "anthropic")] },
+  ] as never;
+
+  it("只列出已启用且支持工具的路由，并选出能运行它的 Harness", () => {
+    const options = listMobileBotSourceOptions(sources, bot);
+    expect(options.map((item) => [item.route.id, item.agent, item.current])).toEqual([
+      ["sonnet", "claude", false],
+      ["chat", "codex", false],
+    ]);
+    const bound = { ...bot, sourceBinding: { sourceId: "s1", routeId: "chat", boundAccountId: "a" } };
+    expect(listMobileBotSourceOptions(sources, bound).map((item) => item.current)).toEqual([false, true]);
+  });
+
+  it("切到模型源时带上绑定账号、模型和路由，切回 Harness 时全部清掉", () => {
+    const [sonnet, chat] = listMobileBotSourceOptions(sources, bot);
+    const input = buildMobileBotSourceUpdateInput(bot, sonnet!, "acct-1");
+    expect(input).toMatchObject({
+      agent: "claude",
+      accountId: "acct-1",
+      model: "vendor/sonnet",
+      effort: "medium",
+      sourceBinding: { sourceId: "s1", routeId: "sonnet", boundAccountId: "acct-1" },
+    });
+    // Chat Completions 路由不带推理强度。
+    expect(buildMobileBotSourceUpdateInput(bot, chat!, "acct-2").effort).toBeNull();
+
+    const bound = { ...bot, accountId: "acct-1", sourceBinding: input.sourceBinding } as PublicBot;
+    expect(buildMobileBotHarnessUpdateInput(bound, "codex")).toMatchObject({
+      agent: "codex",
+      accountId: null,
+      model: null,
+      effort: null,
+      sourceBinding: null,
+    });
+    expect(mobileBotHarnessLabel(bot)).toBe("Codex");
+    expect(mobileBotHarnessLabel({ agent: "claude", model: "vendor/sonnet", sourceBinding: input.sourceBinding })).toBe(
+      "Claude Code · sonnet",
+    );
   });
 });

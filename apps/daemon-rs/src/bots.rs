@@ -32,6 +32,9 @@ use crate::error::{Error, Result};
 use crate::protocol::{AgentKind, SessionHead, SessionKind};
 use crate::worker::Database;
 
+/// Title of a Bot's persistent main chat; also marks former primaries after a harness switch.
+const PRIMARY_THREAD_TITLE: &str = "主对话";
+
 struct Inner {
     directory: PathBuf,
     database: Database,
@@ -597,6 +600,9 @@ impl BotsSupervisor {
         input: BotUpsertInput,
     ) -> Result<(PublicBot, Vec<PublicBot>)> {
         validate_bot_id(bot_id)?;
+        let agent_changed;
+        let account_changed;
+        let previous_account;
         let updated = {
             let mut guard = self.0.state.lock().await;
             let index = guard
@@ -607,6 +613,17 @@ impl BotsSupervisor {
                 .ok_or(Error::NotFound)?;
             let existing = guard.registry.bots[index].clone();
             let validated = validate_upsert_input(input, Some(&existing.feishu))?;
+            // Only Bots that already have a main chat need it rotated; others get one lazily.
+            let has_primary = guard
+                .threads
+                .get(bot_id)
+                .is_some_and(|file| file.threads.iter().any(|thread| thread.is_primary));
+            agent_changed = has_primary && existing.agent != validated.agent;
+            // Same harness on another account or model source: the session keeps the
+            // account it was created with, so the main chat has to move as well.
+            account_changed =
+                has_primary && !agent_changed && existing.account_id != validated.account_id;
+            previous_account = existing.account_id.clone();
             let old_custom = existing.custom_workspace.clone();
             let next = StoredBot {
                 id: existing.id.clone(),
@@ -637,10 +654,25 @@ impl BotsSupervisor {
             record_admin_mutation(&mut guard, bot_id, None);
             guard.registry.bots[index] = next.clone();
             save_registry(&self.0.directory, &guard.registry)?;
+            if account_changed && let Some(file) = guard.threads.get_mut(bot_id) {
+                for thread in &mut file.threads {
+                    thread.is_primary = false;
+                }
+                save_threads(&self.0.directory, bot_id, file)?;
+            }
             next
         };
 
         self.reconcile_worker(&updated, false).await;
+        if agent_changed || account_changed {
+            // A session is bound to one harness for life. Rotate the primary thread now so
+            // the next message already runs on the new harness; the old thread stays as a
+            // side chat and is promoted back if the user switches to its harness again.
+            let left_account = if account_changed { previous_account } else { None };
+            if let Err(error) = self.rotate_primary_thread(bot_id, left_account).await {
+                eprintln!("failed to rotate primary thread after harness change for bot {bot_id}: {error}");
+            }
+        }
         self.notify();
         let bots = self.list_public().await;
         let bot = bots
@@ -1006,19 +1038,36 @@ impl BotsSupervisor {
     }
 
     async fn ensure_primary_thread(&self, bot_id: &str) -> Result<(BotThread, Vec<PublicBot>)> {
+        self.rotate_primary_thread(bot_id, None).await
+    }
+
+    /// Finds or creates the Bot's main chat. `left_account` is the account the Bot was
+    /// just moved off: chats that ran on it are not resumed as the main chat.
+    async fn rotate_primary_thread(
+        &self,
+        bot_id: &str,
+        left_account: Option<String>,
+    ) -> Result<(BotThread, Vec<PublicBot>)> {
         validate_bot_id(bot_id)?;
         let lock = self.thread_create_lock(bot_id).await;
         let _primary_guard = lock.lock().await;
-        let candidate_threads: Vec<BotThread> = {
+        let (bot_agent, bot_account, candidate_threads): (AgentKind, Option<String>, Vec<BotThread>) = {
             let guard = self.0.state.lock().await;
-            if !guard.registry.bots.iter().any(|b| b.id == bot_id) {
-                return Err(Error::NotFound);
-            }
-            guard
-                .threads
-                .get(bot_id)
-                .map(|file| file.threads.clone())
-                .unwrap_or_default()
+            let bot = guard
+                .registry
+                .bots
+                .iter()
+                .find(|b| b.id == bot_id)
+                .ok_or(Error::NotFound)?;
+            (
+                bot.agent,
+                bot.account_id.clone(),
+                guard
+                    .threads
+                    .get(bot_id)
+                    .map(|file| file.threads.clone())
+                    .unwrap_or_default(),
+            )
         };
 
         let mut valid_primary: Option<BotThread> = None;
@@ -1031,7 +1080,8 @@ impl BotsSupervisor {
                     store.session(&sid)
                 })
                 .await
-                .is_ok()
+                // The primary thread must run on the Bot's current harness.
+                .is_ok_and(|head| head.agent == bot_agent)
             {
                 valid_primary = Some(thr.clone());
                 break;
@@ -1046,7 +1096,9 @@ impl BotsSupervisor {
             .into_iter()
             .filter(|t| t.channel == BotThreadChannel::Desktop)
             .collect();
-        desktop_candidates.sort_by_key(|b| std::cmp::Reverse(b.updated_at));
+        // Former primary threads first, so switching back to a harness resumes its main chat.
+        desktop_candidates
+            .sort_by_key(|b| (b.title != PRIMARY_THREAD_TITLE, std::cmp::Reverse(b.updated_at)));
         for thr in desktop_candidates {
             let sid = thr.session_id.clone();
             if self
@@ -1056,7 +1108,17 @@ impl BotsSupervisor {
                     store.session(&sid)
                 })
                 .await
-                .is_ok()
+                // Only resume a former main chat that ran on the same harness and account.
+                // A Bot without an explicit account runs on the harness default, which the
+                // session records under its resolved id, so there we only rule out the
+                // account that was just left.
+                .is_ok_and(|head| {
+                    head.agent == bot_agent
+                        && match &bot_account {
+                            Some(account) => head.account_id.as_ref() == Some(account),
+                            None => left_account.is_none() || head.account_id != left_account,
+                        }
+                })
             {
                 let (promoted, bots) = {
                     let mut guard = self.0.state.lock().await;
@@ -1082,7 +1144,7 @@ impl BotsSupervisor {
         }
 
         let (mut created, _) = self
-            .create_thread(bot_id, Some("主对话"), BotThreadChannel::Desktop, None)
+            .create_thread(bot_id, Some(PRIMARY_THREAD_TITLE), BotThreadChannel::Desktop, None)
             .await?;
         let (thread, bots) = {
             let mut guard = self.0.state.lock().await;
@@ -5282,6 +5344,99 @@ mod tests {
                 .contains("管理员最新修订")
         );
         assert_eq!(fs::read(&claude_md).unwrap(), orig_claude);
+
+        agents.shutdown().await.unwrap();
+        db.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn switching_harness_rotates_primary_thread_and_switching_back_restores_it() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().to_path_buf()).await.unwrap();
+        let agents = Agents::new(db.clone());
+        let supervisor = BotsSupervisor::new(db.clone(), agents.clone());
+
+        let ensure = |id: &'static str| BotActionRequest {
+            kind: "bot.action".into(),
+            request_id: id.into(),
+            action: BotAction::ThreadEnsurePrimary {
+                bot_id: MASTER_BOT_ID.into(),
+            },
+        };
+        let first = supervisor.handle_action(ensure("r-1")).await.unwrap();
+        let original = first.thread.unwrap();
+        let master = first
+            .bots
+            .unwrap()
+            .into_iter()
+            .find(|bot| bot.id == MASTER_BOT_ID)
+            .unwrap();
+        let original_agent = master.agent;
+        let other_agent = if original_agent == AgentKind::Codex {
+            AgentKind::Claude
+        } else {
+            AgentKind::Codex
+        };
+        let update = |id: &'static str, agent: AgentKind| BotActionRequest {
+            kind: "bot.action".into(),
+            request_id: id.into(),
+            action: BotAction::Update {
+                bot_id: MASTER_BOT_ID.into(),
+                input: BotUpsertInput {
+                    name: master.name.clone(),
+                    avatar: master.avatar.clone(),
+                    description: master.description.clone(),
+                    system_prompt: master.system_prompt.clone(),
+                    agent,
+                    account_id: None,
+                    model: None,
+                    effort: None,
+                    source_binding: None,
+                    custom_workspace: None,
+                    allow_cross_workspace: master.allow_cross_workspace,
+                    auto_memory: master.auto_memory,
+                    proactive_notifications: master.proactive_notifications,
+                    feishu: None,
+                },
+            },
+        };
+
+        // Switching harness gives the Bot a fresh primary thread on the new harness and
+        // keeps the old conversation as a side chat.
+        let switched = supervisor
+            .handle_action(update("r-2", other_agent))
+            .await
+            .unwrap()
+            .bot
+            .unwrap();
+        assert_eq!(switched.agent, other_agent);
+        let primaries: Vec<_> = switched.threads.iter().filter(|t| t.is_primary).collect();
+        assert_eq!(primaries.len(), 1);
+        assert_ne!(primaries[0].id, original.id);
+        let new_sid = primaries[0].session_id.clone();
+        let head = db
+            .read("test.session", move |store| store.session(&new_sid))
+            .await
+            .unwrap();
+        assert_eq!(head.agent, other_agent);
+        assert!(
+            switched
+                .threads
+                .iter()
+                .any(|t| t.id == original.id && !t.is_primary)
+        );
+
+        // Switching back resumes the original main chat instead of creating a third one.
+        let restored = supervisor
+            .handle_action(update("r-3", original_agent))
+            .await
+            .unwrap()
+            .bot
+            .unwrap();
+        let primaries: Vec<_> = restored.threads.iter().filter(|t| t.is_primary).collect();
+        assert_eq!(primaries.len(), 1);
+        assert_eq!(primaries[0].id, original.id);
+        assert_eq!(restored.threads.len(), 2);
 
         agents.shutdown().await.unwrap();
         db.shutdown().await.unwrap();

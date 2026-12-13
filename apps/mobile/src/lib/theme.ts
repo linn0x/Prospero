@@ -57,6 +57,54 @@ export const lightColor: { [Key in keyof typeof darkColor]: string } = {
 };
 
 export type ThemePalette = { [Key in keyof typeof darkColor]: string };
+
+/**
+ * iOS 调色板贴近系统分组界面：纯黑 / 浅灰底、系统灰阶层级和系统蓝。
+ * Android 继续使用上面那套带蓝调的品牌色（原生资源由 with-theme-colors 插件同步）。
+ */
+export const iosDarkColor: ThemePalette = {
+  bg: "#000000",
+  surface: "#1C1C1E",
+  surfaceRaised: "#2C2C2E",
+  pressed: "#3A3A3C",
+  border: "#38383A",
+  text: "#FFFFFF",
+  textDim: "#AEAEB2",
+  textFaint: "#8E8E93",
+  accent: "#0A84FF",
+  accentDim: "#0B3A70",
+  onAccent: "#FFFFFF",
+  success: "#30D158",
+  warn: "#FF9F0A",
+  danger: "#FF453A",
+  successBg: "#0F2E18",
+  warnBg: "#33230A",
+  dangerBg: "#3A1512",
+  accentBg: "#0B2440",
+};
+
+export const iosLightColor: ThemePalette = {
+  bg: "#F2F2F7",
+  surface: "#FFFFFF",
+  surfaceRaised: "#EDEDF2",
+  pressed: "#D9D9DE",
+  border: "#D8D8DC",
+  text: "#000000",
+  textDim: "#55555A",
+  textFaint: "#6E6E73",
+  accent: "#007AFF",
+  accentDim: "#CFE4FF",
+  onAccent: "#FFFFFF",
+  success: "#248A3D",
+  warn: "#B25000",
+  danger: "#D70015",
+  successBg: "#E4F6E8",
+  warnBg: "#FFF1DE",
+  dangerBg: "#FFE9E7",
+  accentBg: "#EAF3FF",
+};
+
+const isIOS = Platform?.OS === "ios";
 export type ThemeScheme = "light" | "dark";
 export type ThemeMode = ThemeScheme | "system";
 export type MobileTheme = { scheme: ThemeScheme; palette: ThemePalette };
@@ -122,7 +170,7 @@ const androidResource: Record<keyof ThemePalette, string> = {
 
 function adaptiveColor(name: keyof ThemePalette): string {
   if (Platform?.OS === "ios") {
-    return DynamicColorIOS({ light: lightColor[name], dark: darkColor[name] }) as unknown as string;
+    return DynamicColorIOS({ light: iosLightColor[name], dark: iosDarkColor[name] }) as unknown as string;
   }
   if (Platform?.OS === "android") {
     return PlatformColor(`@color/${androidResource[name]}`) as unknown as string;
@@ -153,6 +201,7 @@ export const color: ThemePalette = {
 };
 
 export function paletteForScheme(scheme: ThemeScheme): ThemePalette {
+  if (isIOS) return scheme === "light" ? iosLightColor : iosDarkColor;
   return scheme === "light" ? lightColor : darkColor;
 }
 

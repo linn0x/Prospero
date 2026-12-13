@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { HomeDashboard } from "@/components/HomeDashboard";
 import { MobileBotWorkbench } from "@/components/MobileBotWorkbench";
+import { ModeSwitch } from "@/components/ModeSwitch";
+import { ModeTabBar, type ModeTabItem } from "@/components/ModeTabBar";
 import { toast } from "@/components/Toast";
 import { Icon } from "@/components/Icon";
 import { Sheet, SheetAction } from "@/components/Sheet";
@@ -35,11 +37,27 @@ import { getDeviceKeys, getHosts, removeHost, type StoredHost } from "@/lib/host
 import { clearSessionPreferences } from "@/lib/session-preferences";
 import { useApp } from "@/lib/store";
 import { useOrchestrationSnapshot } from "@/lib/use-orchestration-snapshot";
-import { font, radius, space, useMobileTheme, type ThemePalette } from "@/lib/theme";
+import { assistantPalette, type HomeMode } from "@/lib/mode-theme";
+import {
+  font,
+  MobileThemeContext,
+  radius,
+  space,
+  useMobileTheme,
+  type MobileTheme,
+  type ThemePalette,
+} from "@/lib/theme";
+
+type CodeTab = "sessions" | "terminals" | "orchestration" | "create";
 
 export default function HostsScreen() {
-  const { palette } = useMobileTheme();
+  const { palette, scheme } = useMobileTheme();
   const styles = useMemo(() => createStyles(palette), [palette]);
+  // 助理模式换一套暖色强调色；编码模式沿用主题蓝。
+  const assistantTheme = useMemo<MobileTheme>(
+    () => ({ scheme, palette: assistantPalette(palette, scheme) }),
+    [palette, scheme],
+  );
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const adaptiveLayout = useAdaptiveLayout();
@@ -51,7 +69,7 @@ export default function HostsScreen() {
   });
   const [hosts, setLocal] = useState<StoredHost[]>([]);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
-  const [homeMode, setHomeMode] = useState<"work" | "bot">("work");
+  const [homeMode, setHomeMode] = useState<HomeMode>("work");
   const [botUnreadCount, setBotUnreadCount] = useState(0);
   const [devicePickerOpen, setDevicePickerOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -75,7 +93,7 @@ export default function HostsScreen() {
       cancelled = true;
     };
   }, []);
-  const switchHomeMode = useCallback((mode: "work" | "bot"): void => {
+  const switchHomeMode = useCallback((mode: HomeMode): void => {
     setHomeMode(mode);
     void AsyncStorage.setItem("prospero.homeMode", mode).catch(() => undefined);
   }, []);
@@ -202,6 +220,29 @@ export default function HostsScreen() {
     }
   };
 
+  const codeTabs = useMemo<ModeTabItem<CodeTab>[]>(
+    () => [
+      { key: "sessions", label: "会话", icon: "square.stack.3d.up" },
+      { key: "terminals", label: "终端", icon: "terminal", dot: activeTerminalCount > 0 },
+      { key: "orchestration", label: "编排", icon: "point.3.connected.trianglepath.dotted" },
+      { key: "create", label: "新建", icon: "plus", accessibilityLabel: "新建会话" },
+    ],
+    [activeTerminalCount],
+  );
+  const onSelectCodeTab = (key: CodeTab): void => {
+    if (effectiveSelectedHostId === null) return;
+    if (key === "terminals") {
+      openTerminal();
+    } else if (key === "orchestration") {
+      router.push(`/host/${effectiveSelectedHostId}/orchestration`);
+    } else if (key === "create") {
+      router.push({
+        pathname: "/host/[hostId]",
+        params: { hostId: effectiveSelectedHostId, quickCreate: "conversation" },
+      });
+    }
+  };
+
   const onSelectHost = useCallback((hostId: string): void => {
     setSelectedHostId(hostId);
     setDevicePickerOpen(false);
@@ -242,13 +283,29 @@ export default function HostsScreen() {
           ...(selectedHost
             ? {
                 headerTitle: () => (
+                  <ModeSwitch
+                    mode={homeMode}
+                    assistantUnread={botUnreadCount > 0}
+                    onChange={switchHomeMode}
+                  />
+                ),
+              }
+            : {}),
+          headerRight: () => (
+            <View style={styles.headerActions}>
+              {effectiveSelectedHostId !== null && selectedHost ? (
+                <>
                   <Pressable
                     testID={`home-device-card-${selectedHost.id}`}
                     accessibilityRole="button"
                     accessibilityState={{ expanded: devicePickerOpen }}
                     accessibilityLabel={`选择电脑，当前为 ${selectedHost.name}，${hostBadgeLabel}`}
                     accessibilityHint="切换或管理已配对电脑"
-                    onPress={onToggleDevicePicker}
+                    onPress={() => {
+                      // 设备列表属于编码首页；从助理模式点开时先切过去。
+                      if (homeMode !== "work") switchHomeMode("work");
+                      onToggleDevicePicker();
+                    }}
                     style={({ pressed }) => [styles.hostPill, pressed && styles.headerButtonPressed]}
                   >
                     <View style={[styles.hostPillDot, { backgroundColor: hostDotColor }]} />
@@ -258,34 +315,7 @@ export default function HostsScreen() {
                     <Text style={styles.hostPillMeta} numberOfLines={1}>
                       {hostBadgeLabel}
                     </Text>
-                    <Icon name="chevron.down" size={11} color={palette.textFaint} />
                   </Pressable>
-                ),
-              }
-            : {}),
-          headerRight: () => (
-            <View style={styles.headerActions}>
-              {effectiveSelectedHostId !== null ? (
-                <>
-                  {homeMode === "work" && (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="新建会话"
-                      accessibilityHint="在当前电脑新建对话或终端会话"
-                      onPress={() =>
-                        router.push({
-                          pathname: "/host/[hostId]",
-                          params: { hostId: effectiveSelectedHostId, quickCreate: "conversation" },
-                        })
-                      }
-                      style={({ pressed }) => [
-                        styles.headerPrimaryButton,
-                        pressed && styles.ctaPressed,
-                      ]}
-                    >
-                      <Icon name="plus" size={16} color={palette.bg} weight="semibold" />
-                    </Pressable>
-                  )}
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="更多功能"
@@ -294,7 +324,6 @@ export default function HostsScreen() {
                     style={({ pressed }) => [styles.headerButton, pressed && styles.headerButtonPressed]}
                   >
                     <Icon name="ellipsis.circle" size={18} color={palette.text} />
-                    {activeTerminalCount > 0 && <View style={styles.headerLiveDot} />}
                   </Pressable>
                 </>
               ) : (
@@ -312,47 +341,6 @@ export default function HostsScreen() {
           ),
         }}
       />
-      {hosts.length > 0 && effectiveSelectedHostId !== null && (
-        <View style={styles.modeBarWrap}>
-          <View style={styles.modeTrack} accessibilityRole="tablist">
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: homeMode === "work" }}
-              accessibilityLabel="工作模式"
-              onPress={() => switchHomeMode("work")}
-              style={({ pressed }) => [
-                styles.modeTab,
-                homeMode === "work" && styles.modeTabActive,
-                pressed && styles.modeTabPressed,
-              ]}
-            >
-              <Text
-                style={[styles.modeTabText, homeMode === "work" && styles.modeTabTextActive]}
-              >
-                工作
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: homeMode === "bot" }}
-              accessibilityLabel="Bot 模式"
-              onPress={() => switchHomeMode("bot")}
-              style={({ pressed }) => [
-                styles.modeTab,
-                homeMode === "bot" && styles.modeTabActive,
-                pressed && styles.modeTabPressed,
-              ]}
-            >
-              <Text
-                style={[styles.modeTabText, homeMode === "bot" && styles.modeTabTextActive]}
-              >
-                ⚡ Bot
-              </Text>
-              {botUnreadCount > 0 && <View style={styles.modeUnreadDot} />}
-            </Pressable>
-          </View>
-        </View>
-      )}
       {hosts.length === 0 ? (
         <ScrollView
           testID="hosts-empty-state-scroll"
@@ -385,11 +373,13 @@ export default function HostsScreen() {
           </View>
         </ScrollView>
       ) : homeMode === "bot" && effectiveSelectedHostId !== null ? (
-        <MobileBotWorkbench
-          hostId={effectiveSelectedHostId}
-          embedded
-          onBotUnreadChange={setBotUnreadCount}
-        />
+        <MobileThemeContext.Provider value={assistantTheme}>
+          <MobileBotWorkbench
+            hostId={effectiveSelectedHostId}
+            embedded
+            onBotUnreadChange={setBotUnreadCount}
+          />
+        </MobileThemeContext.Provider>
       ) : (
         <HomeDashboard
           hosts={hosts}
@@ -397,7 +387,7 @@ export default function HostsScreen() {
           selectedHostId={effectiveSelectedHostId}
           connection={selectedConnection}
           devicePickerOpen={devicePickerOpen}
-          bottomInset={insets.bottom}
+          bottomInset={effectiveSelectedHostId !== null ? 0 : insets.bottom}
           onToggleDevicePicker={onToggleDevicePicker}
           onCloseDevicePicker={closeDevicePicker}
           managedWorkspacePaths={managedWorkspacePaths}
@@ -436,6 +426,14 @@ export default function HostsScreen() {
           }
           homeSettings={homeSettings}
           onChangeHomeSettings={onChangeHomeSettings}
+        />
+      )}
+      {hosts.length > 0 && homeMode === "work" && effectiveSelectedHostId !== null && (
+        <ModeTabBar
+          testID="code-mode-tabs"
+          items={codeTabs}
+          activeKey="sessions"
+          onSelect={onSelectCodeTab}
         />
       )}
       <Sheet
@@ -516,19 +514,16 @@ function createStyles(palette: ThemePalette) {
   return StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   hostPill: {
-    height: 30,
-    maxWidth: 230,
+    height: 32,
+    maxWidth: 150,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 9,
-    borderRadius: 8,
-    backgroundColor: palette.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
+    paddingHorizontal: 8,
+    borderRadius: radius.pill,
   },
   hostPillDot: { width: 6.5, height: 6.5, borderRadius: 3.5, flexShrink: 0 },
-  hostPillName: { color: palette.text, fontSize: 13, fontWeight: "600", letterSpacing: -0.2, flexShrink: 1 },
+  hostPillName: { color: palette.text, fontSize: 15, flexShrink: 1 },
   hostPillMeta: {
     color: palette.textFaint,
     fontSize: 11,
@@ -536,14 +531,6 @@ function createStyles(palette: ThemePalette) {
     flexShrink: 0,
   },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 4 },
-  headerPrimaryButton: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: palette.text,
-  },
   headerButton: {
     width: 30,
     height: 30,
@@ -551,17 +538,6 @@ function createStyles(palette: ThemePalette) {
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "transparent",
-  },
-  headerLiveDot: {
-    position: "absolute",
-    top: 4,
-    right: 4,
-    width: 6.5,
-    height: 6.5,
-    borderRadius: 3.5,
-    backgroundColor: palette.success,
-    borderWidth: 1.5,
-    borderColor: palette.bg,
   },
   headerButtonPressed: { backgroundColor: palette.pressed },
   emptyScroll: { flex: 1 },
@@ -589,41 +565,5 @@ function createStyles(palette: ThemePalette) {
   },
   ctaPressed: { opacity: 0.84 },
   ctaText: { color: palette.bg, fontSize: 15, fontWeight: "700", textAlign: "center" },
-  modeBarWrap: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: palette.border,
-    backgroundColor: palette.bg,
-  },
-  modeTrack: {
-    flexDirection: "row",
-    padding: 2.5,
-    borderRadius: radius.pill,
-    backgroundColor: palette.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
-  },
-  modeTab: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-  },
-  modeTabActive: {
-    backgroundColor: palette.surfaceRaised,
-  },
-  modeTabPressed: { opacity: 0.72 },
-  modeTabText: { color: palette.textDim, fontSize: 13, fontWeight: "600" },
-  modeTabTextActive: { color: palette.text, fontWeight: "700" },
-  modeUnreadDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: palette.danger,
-  },
   });
 }

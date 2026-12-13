@@ -1,15 +1,26 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
-import type { AgentKind, BotAction, BotActionResult, PublicBot, S2CMessage } from "@prospero/protocol";
+import type {
+  AgentKind,
+  BotAction,
+  BotActionResult,
+  ModelSource,
+  PublicBot,
+  S2CMessage,
+} from "@prospero/protocol";
 import { Icon } from "@/components/Icon";
 import { SheetAction } from "@/components/Sheet";
 import { toast } from "@/components/Toast";
 import {
   buildMobileBotCreateInput,
+  buildMobileBotHarnessUpdateInput,
+  buildMobileBotSourceUpdateInput,
   buildMobileBotUpdateInput,
+  listMobileBotSourceOptions,
   MOBILE_AVATAR_PRESETS,
   MOBILE_BOT_AGENTS,
   MOBILE_ROLE_PRESETS,
+  type MobileBotSourceOption,
 } from "@/lib/bot-helpers";
 import type { BotWorkbenchStyles } from "./styles";
 
@@ -19,6 +30,7 @@ export type BotEditorSheetRoute =
   | { kind: "bots" }
   | { kind: "capabilities" }
   | { kind: "botEditor"; editingBotId: string | null }
+  | { kind: "harness" }
   | { kind: "models" };
 
 export function BotEditorSheet({
@@ -35,6 +47,11 @@ export function BotEditorSheet({
   runAction,
   onSelectBot,
   onSelectSessionModel,
+  onHarnessChanged,
+  modelSources,
+  modelSourcesLoading,
+  modelSourcesError,
+  onBindModelSource,
   onNavigate,
   onBackToMenu,
   onClose,
@@ -52,6 +69,13 @@ export function BotEditorSheet({
   runAction: (action: BotAction) => Promise<BotActionResult>;
   onSelectBot: (botId: string) => void;
   onSelectSessionModel: (model: RuntimeAgentModel, effort?: string) => Promise<void>;
+  /** 切换成功后电脑端会换一条主对话，调用方据此丢掉旧的话题选择。 */
+  onHarnessChanged?: (botId: string) => void;
+  modelSources?: readonly ModelSource[];
+  modelSourcesLoading?: boolean;
+  modelSourcesError?: string | null;
+  /** 让电脑端把这条模型源路由绑定成账号，返回绑定的账号 ID。 */
+  onBindModelSource?: (option: MobileBotSourceOption) => Promise<string>;
   onNavigate: (next: BotEditorSheetRoute) => void;
   onBackToMenu: () => void;
   onClose: () => void;
@@ -181,6 +205,103 @@ export function BotEditorSheet({
       },
     ]);
   };
+
+  if (route.kind === "harness" && activeBot) {
+    const sourceOptions = listMobileBotSourceOptions(modelSources ?? [], activeBot);
+    const onSource = Boolean(activeBot.sourceBinding);
+    const finish = (work: Promise<unknown>, done: string, failed: string) => {
+      setBotSaving(true);
+      void work
+        .then(() => {
+          onHarnessChanged?.(activeBot.id);
+          toast(done);
+          onClose();
+        })
+        .catch((err) => toast(err instanceof Error ? err.message : failed))
+        .finally(() => setBotSaving(false));
+    };
+    return (
+      <>
+        <Pressable onPress={onBackToMenu} style={styles.backRow}>
+          <Icon name="chevron.left" size={14} color={accentColor} />
+          <Text style={styles.backRowText}>返回菜单</Text>
+        </Pressable>
+        <Text style={styles.sheetSectionLabel}>Harness（订阅账号）</Text>
+        {MOBILE_BOT_AGENTS.map((agent) => {
+          const current = agent.id === activeBot.agent && !onSource;
+          return (
+            <SheetAction
+              key={agent.id}
+              label={`${current ? "✓ " : ""}${agent.label}`}
+              detail={current ? "当前使用" : "用这个 Harness 的订阅账号和默认模型"}
+              symbol="command"
+              disabled={botSaving}
+              onPress={() => {
+                if (current) {
+                  onClose();
+                  return;
+                }
+                finish(
+                  runAction({
+                    kind: "update",
+                    botId: activeBot.id,
+                    // 模型、推理强度和模型源绑定都属于旧配置，切换时一并清空。
+                    input: buildMobileBotHarnessUpdateInput(activeBot, agent.id),
+                  }),
+                  `已切换到 ${agent.label}`,
+                  "切换 Harness 失败",
+                );
+              }}
+            />
+          );
+        })}
+        <Text style={styles.sheetSectionLabel}>API 模型源</Text>
+        {modelSourcesLoading ? (
+          <ActivityIndicator color={accentColor} style={{ marginVertical: 14 }} />
+        ) : modelSourcesError ? (
+          <Text style={styles.sheetHint}>{modelSourcesError}</Text>
+        ) : sourceOptions.length === 0 ? (
+          <Text style={styles.sheetHint}>
+            电脑上还没有可用的模型源。在电脑端「账号与模型源」里添加并启用模型后，这里就能选。
+          </Text>
+        ) : (
+          sourceOptions.map((option) => {
+            const harness =
+              MOBILE_BOT_AGENTS.find((item) => item.id === option.agent)?.label ?? option.agent;
+            return (
+              <SheetAction
+                key={`${option.source.id}:${option.route.id}`}
+                label={`${option.current ? "✓ " : ""}${option.source.name} · ${option.route.name}`}
+                detail={option.current ? `当前使用 · 由 ${harness} 运行` : `${option.route.model} · 由 ${harness} 运行`}
+                symbol="point.3.connected.trianglepath.dotted"
+                disabled={botSaving || !onBindModelSource}
+                onPress={() => {
+                  if (option.current || !onBindModelSource) {
+                    onClose();
+                    return;
+                  }
+                  finish(
+                    onBindModelSource(option).then((accountId) =>
+                      runAction({
+                        kind: "update",
+                        botId: activeBot.id,
+                        input: buildMobileBotSourceUpdateInput(activeBot, option, accountId),
+                      }),
+                    ),
+                    `已切换到 ${option.source.name} · ${option.route.name}`,
+                    "切换模型源失败",
+                  );
+                }}
+              />
+            );
+          })
+        )}
+        <Text style={styles.sheetHint}>
+          切换后会开一条新的主对话，记忆与任务保留；旧对话留在分支话题里。
+        </Text>
+      </>
+    );
+  }
 
   if (route.kind === "bots") {
     return (

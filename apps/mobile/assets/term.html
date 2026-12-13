@@ -40,7 +40,8 @@
     flex-direction: column;
     justify-content: flex-end;
   }
-  #term > .xterm { flex: none; }
+  /* 滚动时屏幕层会按不足一行的余量做位移，超出终端区域的部分裁掉。 */
+  #term > .xterm { flex: none; overflow: hidden; }
   .xterm .xterm-viewport {
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch;
@@ -194,7 +195,8 @@
     customGlyphs: true,
     drawBoldTextInBrightColors: true,
     rescaleOverlappingGlyphs: true,
-    smoothScrollDuration: 40,
+    // 触摸滚动每帧都会调一次滚动；带动画的话每一步都要追 40ms，手指一快就拖着走。
+    smoothScrollDuration: 0,
     fastScrollSensitivity: 5,
     macOptionIsMeta: true,
     macOptionClickForcesSelection: true,
@@ -405,6 +407,7 @@
   term.onData((d) => {
     if (replaying) return;
     if (capturedPaste !== null) { capturedPaste += d; return; }
+    if (perfEnabled && echoStart === 0) echoStart = performance.now();
     post({ kind: "input", data: bytesToB64(te.encode(d)) });
   });
 
@@ -464,6 +467,9 @@
 
   // 性能打点(W4 spike):有输出流量的秒窗上报 fps 与吞吐
   let perfBytes = 0;
+  // 按键回显耗时：从按键上行到下一块输出画完。取秒窗内最慢的一次。
+  let echoStart = 0;
+  let echoWorst = 0;
   let perfFrames = 0;
   let perfLast = performance.now();
   // Older desktop/Swift bridges keep their existing behavior until they send activity.
@@ -483,8 +489,10 @@
             fps: Math.round((perfFrames * 1000) / (now - perfLast)),
             kb: Math.round(perfBytes / 1024),
             renderer,
+            echo: echoWorst > 0 ? Math.round(echoWorst) : undefined,
           });
         }
+        echoWorst = 0;
         perfFrames = 0;
         perfBytes = 0;
         perfLast = now;
@@ -510,13 +518,37 @@
         } finally { capturedPaste = null; }
         continue;
       }
-      const bytes = action.text !== undefined ? action.text : b64ToBytes(action.dataB64);
+      let bytes = action.text !== undefined ? action.text : b64ToBytes(action.dataB64);
+      // 积压时把后面连续的普通输出并成一次写入：xterm 每次写入都要排一轮解析和重画，
+      // 洪峰下逐块写等于让画面追着每一小块跑。快照、回放、尺寸变化仍然各自单独处理。
+      if (action.text === undefined && !action.snapshot && !action.replay) {
+        let extra = null;
+        let total = bytes.length;
+        while (terminalQueue.length && total < 262144) {
+          const next = terminalQueue[0];
+          if (next.dataB64 === undefined || next.snapshot || next.replay || next.kind || next.type === "resize") break;
+          terminalQueue.shift();
+          const more = b64ToBytes(next.dataB64);
+          (extra || (extra = [bytes])).push(more);
+          total += more.length;
+        }
+        if (extra) {
+          const merged = new Uint8Array(total);
+          let offset = 0;
+          for (const part of extra) { merged.set(part, offset); offset += part.length; }
+          bytes = merged;
+        }
+      }
       terminalWriting = true;
       if (action.replay) replaying = true;
       perfBytes += bytes.length;
       term.write(bytes, () => {
         terminalWriting = false;
         if (action.snapshot || action.replay) { replaying = false; refitIfDrifted(); }
+        else if (echoStart !== 0) {
+          echoWorst = Math.max(echoWorst, performance.now() - echoStart);
+          echoStart = 0;
+        }
         flushTerminalQueue();
       });
       return;
@@ -771,6 +803,37 @@
       if (inertia !== null) cancelAnimationFrame(inertia);
       inertia = null;
     };
+    // 滚动只能按整行走。把不足一行的余量用位移画出来，画面才跟着手指连续移动，
+    // 而不是攒够一行才跳一下。只用于普通缓冲区；全屏 TUI 由应用自己重画。
+    const screenEl = () => term.element && term.element.querySelector(".xterm-screen");
+    let offsetShown = false;
+    function showOffset(px, settle) {
+      const target = screenEl();
+      if (!target) return;
+      if (px === 0 && !offsetShown) return;
+      target.style.transition = settle ? "transform 90ms ease-out" : "";
+      target.style.transform = px === 0 ? "" : `translate3d(0, ${px}px, 0)`;
+      offsetShown = px !== 0;
+    }
+    const pixelSmooth = () =>
+      term.buffer.active.type === "normal" && term.modes.mouseTrackingMode === "none";
+    function settleOffset() {
+      if (!pixelSmooth()) { showOffset(0, false); return; }
+      const h = cellHeight();
+      // 停下时靠到最近的整行，再把剩下的位移平滑归零。
+      if (Math.abs(acc) > h / 2) {
+        const line = acc > 0 ? 1 : -1;
+        const before = term.buffer.active.viewportY;
+        scrollLines(line, 0, 0);
+        if (term.buffer.active.viewportY !== before) {
+          acc -= line * h;
+          showOffset(-acc, false);
+          void (screenEl() && screenEl().offsetHeight);
+        }
+      }
+      acc = 0;
+      showOffset(0, true);
+    }
     function scrollLines(lines, x, y) {
       if (lines === 0) return;
       if (term.modes.mouseTrackingMode !== "none" || term.buffer.active.type === "alternate") {
@@ -801,15 +864,25 @@
         acc -= lines * h;
         scrollLines(lines, x, y);
       }
+      if (pixelSmooth()) {
+        // 已经到顶或到底时没有内容可露出来，余量清零，避免画面被拉出一条空白。
+        const buf = term.buffer.active;
+        if ((acc < 0 && buf.viewportY <= 0) || (acc > 0 && buf.viewportY >= buf.baseY)) acc = 0;
+        showOffset(-acc, false);
+      } else {
+        showOffset(0, false);
+      }
     }
     // 按触点跟踪：屏幕上搭着一根不动的手指(横屏握持的拇指)时，另一根手指
     // 照样能滚。谁先在竖直方向上动起来就跟谁。
     const starts = new Map();
     let trackId = null;
     el.addEventListener("touchstart", (e) => {
+      const wasCoasting = inertia !== null;
       stopInertia();
       for (const t of e.changedTouches) starts.set(t.identifier, { x: t.clientX, y: t.clientY });
-      if (!dragging) { acc = 0; velocity = 0; }
+      // 惯性滑动中按住：保留当前的余量位移，画面停在原地不跳。
+      if (!dragging) { velocity = 0; if (!wasCoasting) { acc = 0; showOffset(0, false); } }
     }, { passive: true });
     el.addEventListener("touchmove", (e) => {
       if (pinchActive) { dragging = false; trackId = null; return; }
@@ -843,7 +916,11 @@
         starts.delete(t.identifier);
         if (t.identifier === trackId) ended = t;
       }
-      if (!dragging || !ended) return;
+      if (!dragging || !ended) {
+        // 惯性中按住又原地抬手：没有后续滚动来收尾，这里把余量位移归位。
+        if (!dragging && e.touches.length === 0 && offsetShown) settleOffset();
+        return;
+      }
       dragging = false; trackId = null;
       const x = ended.clientX, y = ended.clientY;
       // 停顿后再抬手不算甩动；备用缓冲区无鼠标模式时不加惯性，避免误滚过多
@@ -851,13 +928,17 @@
         (term.buffer.active.type === "alternate" && term.modes.mouseTrackingMode === "none") ||
         performance.now() - lastT > 80 ||
         Math.abs(velocity) < 0.3
-      ) return;
+      ) { settleOffset(); return; }
       let prev = performance.now();
       const step = (now) => {
         const dt = Math.min(32, now - prev);
         prev = now;
-        velocity *= Math.pow(0.995, dt);
-        if (Math.abs(velocity) < 0.05) { inertia = null; return; }
+        // 与系统滚动视图的减速率一致（每毫秒 0.998），甩一下能滑出合理的距离。
+        velocity *= Math.pow(0.998, dt);
+        const buf = term.buffer.active;
+        const atEdge = pixelSmooth() &&
+          ((velocity > 0 && buf.viewportY <= 0) || (velocity < 0 && buf.viewportY >= buf.baseY));
+        if (Math.abs(velocity) < 0.05 || atEdge) { inertia = null; settleOffset(); return; }
         consume(velocity * dt, x, y);
         inertia = requestAnimationFrame(step);
       };
@@ -866,6 +947,7 @@
     el.addEventListener("touchcancel", (e) => {
       for (const t of e.changedTouches) starts.delete(t.identifier);
       dragging = false; trackId = null;
+      settleOffset();
     }, { passive: true });
   })();
 

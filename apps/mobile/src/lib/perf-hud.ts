@@ -15,6 +15,8 @@ export interface TerminalPerf {
   kb: number;
   /** xterm 实际启用的渲染器;webgl 会静默降级成 canvas 或 dom */
   renderer: string;
+  /** 该秒窗内最慢的一次按键回显(毫秒):从按键上行到对应输出画完;没按键时为空 */
+  echo?: number;
 }
 
 export async function getPerfHudEnabled(): Promise<boolean> {
@@ -37,6 +39,12 @@ export async function setPerfHudEnabled(enabled: boolean): Promise<void> {
 export function fpsTone(fps: number): "good" | "warn" | "bad" {
   if (fps >= 50) return "good";
   return fps >= 40 ? "warn" : "bad";
+}
+
+/** 往返延迟配色:100ms 以内打字基本无感,250ms 以上明显拖手。 */
+export function latencyTone(ms: number): "good" | "warn" | "bad" {
+  if (ms <= 100) return "good";
+  return ms <= 250 ? "warn" : "bad";
 }
 
 /** webgl 之外都是降级路径,值得直接标出来。 */

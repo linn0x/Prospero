@@ -35,6 +35,7 @@ export function BotMemorySheet({
   runAction,
   onNavigate,
   onBackToMenu,
+  menuBackLabel = "返回菜单",
 }: {
   bot: PublicBot;
   route: MemorySheetRoute;
@@ -45,6 +46,8 @@ export function BotMemorySheet({
   runAction: (action: BotAction) => Promise<BotActionResult>;
   onNavigate: (next: MemorySheetRoute) => void;
   onBackToMenu: () => void;
+  /** 作为独立页面内嵌在资料页下时，返回入口的文案。 */
+  menuBackLabel?: string;
 }) {
   const [memCategory, setMemCategory] = useState<BotMemoryCategory>("preference");
   const [memFilter, setMemFilter] = useState<"all" | BotMemoryCategory>("all");
@@ -243,7 +246,7 @@ export function BotMemorySheet({
         <View style={styles.sheetNavRow}>
           <Pressable onPress={onBackToMenu} style={styles.backRow}>
             <Icon name="chevron.left" size={14} color={accentColor} />
-            <Text style={styles.backRowText}>返回菜单</Text>
+            <Text style={styles.backRowText}>{menuBackLabel}</Text>
           </Pressable>
           <View style={styles.sheetRightGroup}>
             <Pressable onPress={() => void openMarkdownMemory()} style={styles.ghostBtn}>

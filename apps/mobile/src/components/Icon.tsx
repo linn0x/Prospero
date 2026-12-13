@@ -59,7 +59,15 @@ export type IconName =
   | "pin.fill"
   | "folder.badge.plus"
   | "tray.fill"
-  | "arrow.up.arrow.down";
+  | "arrow.up.arrow.down"
+  | "sun.max.fill"
+  | "checklist"
+  | "brain.head.profile"
+  | "circle"
+  | "bubble.left.fill"
+  | "sparkles"
+  | "macbook"
+  | "chevron.up.chevron.down";
 
 const FALLBACK: Record<IconName, string> = {
   magnifyingglass: "🔍",
@@ -108,6 +116,14 @@ const FALLBACK: Record<IconName, string> = {
   "folder.badge.plus": "＋",
   "tray.fill": "📥",
   "arrow.up.arrow.down": "⇅",
+  "sun.max.fill": "☀",
+  "checklist": "☑",
+  "brain.head.profile": "❖",
+  "circle": "○",
+  "bubble.left.fill": "💬",
+  "sparkles": "✦",
+  "macbook": "⌨",
+  "chevron.up.chevron.down": "⇅",
 };
 
 type MaterialIconName = ComponentProps<typeof MaterialIcons>["name"];
@@ -159,6 +175,14 @@ const ANDROID_ICON: Record<IconName, MaterialIconName> = {
   "folder.badge.plus": "create-new-folder",
   "tray.fill": "inbox",
   "arrow.up.arrow.down": "swap-vert",
+  "sun.max.fill": "wb-sunny",
+  "checklist": "checklist",
+  "brain.head.profile": "psychology",
+  "circle": "radio-button-unchecked",
+  "bubble.left.fill": "chat-bubble",
+  "sparkles": "auto-awesome",
+  "macbook": "laptop-mac",
+  "chevron.up.chevron.down": "unfold-more",
 };
 
 export function Icon({

@@ -66,6 +66,7 @@ export function BotTasksSheet({
   runAction,
   onNavigate,
   onBackToMenu,
+  menuBackLabel = "返回菜单",
   onClose,
 }: {
   bot: PublicBot;
@@ -76,6 +77,8 @@ export function BotTasksSheet({
   runAction: (action: BotAction) => Promise<BotActionResult>;
   onNavigate: (next: TaskSheetRoute) => void;
   onBackToMenu: () => void;
+  /** 作为独立页面内嵌在资料页下时，返回入口的文案。 */
+  menuBackLabel?: string;
   onClose: () => void;
 }) {
   const [taskName, setTaskName] = useState("");
@@ -192,7 +195,7 @@ export function BotTasksSheet({
         <View style={styles.sheetNavRow}>
           <Pressable onPress={onBackToMenu} style={styles.backRow}>
             <Icon name="chevron.left" size={14} color={accentColor} />
-            <Text style={styles.backRowText}>返回菜单</Text>
+            <Text style={styles.backRowText}>{menuBackLabel}</Text>
           </Pressable>
           <Pressable onPress={() => openTaskEditor()} style={styles.primaryBtn}>
             <Text style={styles.primaryBtnText}>+ 新建任务</Text>

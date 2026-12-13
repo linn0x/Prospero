@@ -5,7 +5,7 @@
  */
 import { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { fpsTone, rendererTone, type TerminalPerf } from "@/lib/perf-hud";
+import { fpsTone, latencyTone, rendererTone, type TerminalPerf } from "@/lib/perf-hud";
 import { MONOSPACE_FONT, color, radius } from "@/lib/theme";
 
 const TONE: Record<"good" | "warn" | "bad", string> = {
@@ -14,9 +14,25 @@ const TONE: Record<"good" | "warn" | "bad", string> = {
   bad: color.danger,
 };
 
-export const PerfHud = memo(function PerfHud({ perf }: { perf: TerminalPerf | null }) {
+export const PerfHud = memo(function PerfHud({
+  perf,
+  rttMs = null,
+  path = null,
+}: {
+  perf: TerminalPerf | null;
+  /** 手机到电脑的往返延迟;打字卡通常卡在这里而不是渲染。 */
+  rttMs?: number | null;
+  path?: "direct" | "relay" | null;
+}) {
   return (
     <View style={styles.root} pointerEvents="none" accessibilityLabel="终端性能读数">
+      {path !== null && <Text style={styles.value}>{path === "direct" ? "直连" : "中继"}</Text>}
+      {rttMs !== null && (
+        <Text style={[styles.value, { color: TONE[latencyTone(rttMs)] }]}>往返 {rttMs}ms</Text>
+      )}
+      {perf?.echo !== undefined && (
+        <Text style={[styles.value, { color: TONE[latencyTone(perf.echo)] }]}>回显 {perf.echo}ms</Text>
+      )}
       {perf === null ? (
         <Text style={styles.waiting}>等待终端输出…</Text>
       ) : (
@@ -40,6 +56,9 @@ const styles = StyleSheet.create({
     top: 8,
     right: 8,
     flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    maxWidth: "92%",
     gap: 10,
     paddingHorizontal: 10,
     paddingVertical: 5,

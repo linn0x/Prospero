@@ -157,7 +157,7 @@ describe("home dashboard", () => {
     expect(dashboard).toContain('label="账号与模型源"');
     expect(dashboard).toContain('accessibilityLabel="在当前工作区打开终端"');
     expect(home).toContain("styles.hostPill");
-    expect(home).toContain('accessibilityLabel="新建会话"');
+    expect(home).toContain('accessibilityLabel: "新建会话"');
   });
 
   it("底部弹层由原生可见性负责关闭，不依赖可能中断的动画回调", () => {
