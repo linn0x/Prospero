@@ -153,6 +153,25 @@ impl BotsSupervisor {
                 self.reconcile_worker(&bot, false).await;
             }
         }
+        // Sessions do not survive a daemon restart. Bring every Bot's main chat back now,
+        // otherwise the first message after an update goes to an archived session.
+        let supervisor = self.clone();
+        tokio::spawn(async move {
+            let with_primary: Vec<String> = {
+                let guard = supervisor.0.state.lock().await;
+                guard
+                    .threads
+                    .iter()
+                    .filter(|(_, file)| file.threads.iter().any(|thread| thread.is_primary))
+                    .map(|(bot_id, _)| bot_id.clone())
+                    .collect()
+            };
+            for bot_id in with_primary {
+                if let Err(error) = supervisor.ensure_primary_thread(&bot_id).await {
+                    eprintln!("failed to restore main chat for bot {bot_id}: {error}");
+                }
+            }
+        });
         let supervisor = self.clone();
         let mut stop_rx = self.0.scheduler_stop.subscribe();
         tokio::spawn(async move {
@@ -1041,6 +1060,32 @@ impl BotsSupervisor {
         self.rotate_primary_thread(bot_id, None).await
     }
 
+    /// Whether a thread's session can take messages as the Bot's main chat. A daemon
+    /// restart archives every structured session it finds; such a session is brought
+    /// back here so the conversation continues instead of silently refusing messages.
+    async fn thread_session_usable(
+        &self,
+        session_id: &str,
+        matches: impl FnOnce(&SessionHead) -> bool,
+    ) -> bool {
+        let sid = session_id.to_owned();
+        let Ok(head) = self
+            .0
+            .database
+            .read("bots.primary_session_check", move |store| store.session(&sid))
+            .await
+        else {
+            return false;
+        };
+        if !matches(&head) {
+            return false;
+        }
+        if head.lifecycle != crate::protocol::SessionLifecycle::Archived {
+            return true;
+        }
+        self.0.agents.resume(session_id).await.is_ok()
+    }
+
     /// Finds or creates the Bot's main chat. `left_account` is the account the Bot was
     /// just moved off: chats that ran on it are not resumed as the main chat.
     async fn rotate_primary_thread(
@@ -1073,16 +1118,15 @@ impl BotsSupervisor {
         let mut valid_primary: Option<BotThread> = None;
         for thr in candidate_threads.iter().filter(|t| t.is_primary) {
             let sid = thr.session_id.clone();
-            if self
-                .0
-                .database
-                .read("bots.primary_session_check", move |store| {
-                    store.session(&sid)
-                })
-                .await
-                // The primary thread must run on the Bot's current harness.
-                .is_ok_and(|head| head.agent == bot_agent)
-            {
+            // The primary thread must run on the Bot's current harness, and on its account
+            // when one is set explicitly.
+            let matches = |head: &SessionHead| {
+                head.agent == bot_agent
+                    && bot_account
+                        .as_ref()
+                        .is_none_or(|account| head.account_id.as_ref() == Some(account))
+            };
+            if self.thread_session_usable(&sid, matches).await {
                 valid_primary = Some(thr.clone());
                 break;
             }
@@ -1101,25 +1145,18 @@ impl BotsSupervisor {
             .sort_by_key(|b| (b.title != PRIMARY_THREAD_TITLE, std::cmp::Reverse(b.updated_at)));
         for thr in desktop_candidates {
             let sid = thr.session_id.clone();
-            if self
-                .0
-                .database
-                .read("bots.primary_promote_check", move |store| {
-                    store.session(&sid)
-                })
-                .await
-                // Only resume a former main chat that ran on the same harness and account.
-                // A Bot without an explicit account runs on the harness default, which the
-                // session records under its resolved id, so there we only rule out the
-                // account that was just left.
-                .is_ok_and(|head| {
-                    head.agent == bot_agent
-                        && match &bot_account {
-                            Some(account) => head.account_id.as_ref() == Some(account),
-                            None => left_account.is_none() || head.account_id != left_account,
-                        }
-                })
-            {
+            // Only resume a former main chat that ran on the same harness and account.
+            // A Bot without an explicit account runs on the harness default, which the
+            // session records under its resolved id, so there we only rule out the
+            // account that was just left.
+            let matches = |head: &SessionHead| {
+                head.agent == bot_agent
+                    && match &bot_account {
+                        Some(account) => head.account_id.as_ref() == Some(account),
+                        None => left_account.is_none() || head.account_id != left_account,
+                    }
+            };
+            if self.thread_session_usable(&sid, matches).await {
                 let (promoted, bots) = {
                     let mut guard = self.0.state.lock().await;
                     let file = guard.threads.entry(bot_id.to_owned()).or_default();
@@ -5437,6 +5474,64 @@ mod tests {
         assert_eq!(primaries.len(), 1);
         assert_eq!(primaries[0].id, original.id);
         assert_eq!(restored.threads.len(), 2);
+
+        agents.shutdown().await.unwrap();
+        db.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn main_chat_archived_by_a_daemon_restart_is_resumed() {
+        let dir = tempdir().unwrap();
+        let ensure = |id: &'static str| BotActionRequest {
+            kind: "bot.action".into(),
+            request_id: id.into(),
+            action: BotAction::ThreadEnsurePrimary {
+                bot_id: MASTER_BOT_ID.into(),
+            },
+        };
+        let original = {
+            let db = Database::open(dir.path().to_path_buf()).await.unwrap();
+            let agents = Agents::new(db.clone());
+            let supervisor = BotsSupervisor::new(db.clone(), agents.clone());
+            let thread = supervisor
+                .handle_action(ensure("r-1"))
+                .await
+                .unwrap()
+                .thread
+                .unwrap();
+            agents.shutdown().await.unwrap();
+            db.shutdown().await.unwrap();
+            thread
+        };
+
+        // A new daemon process archives the structured sessions the old one left behind.
+        let db = Database::open(dir.path().to_path_buf()).await.unwrap();
+        let agents = Agents::new(db.clone());
+        agents.recover().await.unwrap();
+        let sid = original.session_id.clone();
+        let archived = db
+            .read("test.session", move |store| store.session(&sid))
+            .await
+            .unwrap();
+        assert_eq!(
+            archived.lifecycle,
+            crate::protocol::SessionLifecycle::Archived
+        );
+
+        let supervisor = BotsSupervisor::new(db.clone(), agents.clone());
+        let restored = supervisor
+            .handle_action(ensure("r-2"))
+            .await
+            .unwrap()
+            .thread
+            .unwrap();
+        assert_eq!(restored.id, original.id);
+        let sid = original.session_id.clone();
+        let head = db
+            .read("test.session", move |store| store.session(&sid))
+            .await
+            .unwrap();
+        assert_eq!(head.lifecycle, crate::protocol::SessionLifecycle::Active);
 
         agents.shutdown().await.unwrap();
         db.shutdown().await.unwrap();
