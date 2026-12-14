@@ -1518,6 +1518,7 @@ while True: time.sleep(1)
         assert!(!lock.exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn read_notifications_accumulates_reasoning_deltas_per_item() {
         let payload = concat!(

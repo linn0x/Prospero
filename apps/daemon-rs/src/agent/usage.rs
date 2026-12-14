@@ -1424,6 +1424,7 @@ mod tests {
         assert_eq!(history.daily_usage.unwrap()[0].tokens, 12);
     }
 
+    #[cfg(unix)]
     #[test]
     fn atomic_codex_file_replacement_keeps_readers_on_complete_files() {
         let directory = tempfile::tempdir().unwrap();

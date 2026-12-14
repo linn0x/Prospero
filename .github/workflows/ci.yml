@@ -30,7 +30,7 @@ jobs:
             artifact: windows-arm64
           - os: macos-15-intel
             artifact: mac-x64
-          - os: macos-14
+          - os: macos-latest
             artifact: mac-arm64
     steps:
       - uses: actions/checkout@v6

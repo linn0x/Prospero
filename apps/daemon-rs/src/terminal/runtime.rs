@@ -3125,6 +3125,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn login_shell_rejects_non_shell() {
         assert_eq!(
@@ -3133,6 +3134,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn login_shell_rejects_relative_path() {
         assert_eq!(

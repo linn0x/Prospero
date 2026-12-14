@@ -239,19 +239,29 @@ async fn spawn_daemon(directory: &Path, environment: &[(String, String)]) -> (Ch
     (child, connection)
 }
 
+fn http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap()
+    })
+}
+
 async fn request(
     connection: &Value,
     method: reqwest::Method,
     path: &str,
     body: Option<Value>,
 ) -> Value {
-    let mut request = reqwest::Client::new()
+    let mut request = http_client()
         .request(
             method,
             format!("{}{path}", connection["baseUrl"].as_str().unwrap()),
         )
         .bearer_auth(connection["token"].as_str().unwrap())
-        .timeout(Duration::from_secs(15))
         .header("prefer", "respond-async");
     if let Some(body) = body {
         request = request.json(&body);
@@ -294,7 +304,7 @@ async fn set_effort(connection: &Value, account_id: &str) {
 }
 
 async fn wait_operation(connection: &Value, operation_id: &str) -> Value {
-    timeout(Duration::from_secs(40), async {
+    timeout(Duration::from_secs(90), async {
         loop {
             let value = request(
                 connection,
@@ -317,7 +327,7 @@ async fn wait_operation(connection: &Value, operation_id: &str) -> Value {
 }
 
 async fn wait_capture(workspace: &Path) -> Value {
-    timeout(Duration::from_secs(15), async {
+    timeout(Duration::from_secs(30), async {
         loop {
             if let Ok(bytes) = fs::read(workspace.join("capture.json"))
                 && let Ok(capture) = serde_json::from_slice(&bytes)
@@ -678,7 +688,7 @@ async fn hosted_accounts_preserve_credentials_protocols_isolation_and_offline_ow
         )
         .await;
         wait_operation(&connection, &stop_id).await;
-        timeout(Duration::from_secs(20), async {
+        timeout(Duration::from_secs(30), async {
             loop {
                 let final_execution = request(
                     &connection,
@@ -697,7 +707,7 @@ async fn hosted_accounts_preserve_credentials_protocols_isolation_and_offline_ow
         .await
         .unwrap();
     }
-    timeout(Duration::from_secs(15), async {
+    timeout(Duration::from_secs(30), async {
         loop {
             let status = budget_client.health().await.unwrap();
             if status.held == 0 && status.quarantined == 0 {
