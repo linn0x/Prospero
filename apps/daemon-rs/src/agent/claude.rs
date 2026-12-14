@@ -138,12 +138,11 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
 const CLAUDE_CATALOG_TTL: Duration = Duration::from_secs(1800);
 const CLAUDE_CATALOG_FAILURE_TTL: Duration = Duration::from_secs(20);
 
-fn claude_catalog_cache() -> &'static std::sync::Mutex<
-    HashMap<String, (std::time::Instant, Vec<crate::agent::LaunchModelInfo>)>,
-> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<HashMap<String, (std::time::Instant, Vec<crate::agent::LaunchModelInfo>)>>,
-    > = std::sync::OnceLock::new();
+type ClaudeCatalogCache =
+    std::sync::Mutex<HashMap<String, (std::time::Instant, Vec<crate::agent::LaunchModelInfo>)>>;
+
+fn claude_catalog_cache() -> &'static ClaudeCatalogCache {
+    static CACHE: std::sync::OnceLock<ClaudeCatalogCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
@@ -611,7 +610,9 @@ mod tests {
         let (frame, _) = writer_rx.try_recv().unwrap();
         let reply: Value = serde_json::from_str(&frame).unwrap();
         assert_eq!(
-            reply.pointer("/response/response/behavior").and_then(Value::as_str),
+            reply
+                .pointer("/response/response/behavior")
+                .and_then(Value::as_str),
             Some("deny")
         );
         assert!(
@@ -828,10 +829,10 @@ fn fork_or_migrate_session_file(
                     relocated_cwd = Some(cwd.to_owned());
                 }
             }
-            Some("user" | "assistant" | "attachment" | "system" | "progress") => {
-                if row.get("isSidechain").and_then(Value::as_bool) != Some(true) {
-                    all_rows.push(row);
-                }
+            Some("user" | "assistant" | "attachment" | "system" | "progress")
+                if row.get("isSidechain").and_then(Value::as_bool) != Some(true) =>
+            {
+                all_rows.push(row);
             }
             _ => {}
         }

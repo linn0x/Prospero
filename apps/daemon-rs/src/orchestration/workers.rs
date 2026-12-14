@@ -156,19 +156,18 @@ pub(super) async fn launch_worker_start(
                         ));
                     }
                 }
-            } else if input.agent == crate::protocol::AgentKind::Agy {
-                if record.agent != crate::protocol::AgentKind::Agy
+            } else if input.agent == crate::protocol::AgentKind::Agy
+                && (record.agent != crate::protocol::AgentKind::Agy
                     || record
                         .api_profile
                         .as_ref()
                         .map(|profile| profile.protocol())
-                        != Some("openai_chat_completions")
-                {
-                    return Err(Error::Invalid(
-                        "Antigravity worker 仅支持 OpenAI Chat Completions API Profile 或本机订阅"
-                            .into(),
-                    ));
-                }
+                        != Some("openai_chat_completions"))
+            {
+                return Err(Error::Invalid(
+                    "Antigravity worker 仅支持 OpenAI Chat Completions API Profile 或本机订阅"
+                        .into(),
+                ));
             }
             Some(record.id)
         }

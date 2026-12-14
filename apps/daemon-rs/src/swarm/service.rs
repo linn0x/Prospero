@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use tokio::sync::{Mutex, watch};
 
-use crate::accounts::{AccountStatus, NATIVE_AGY_ID, NATIVE_CLAUDE_ID, NATIVE_PI_ID, list_accounts};
+use crate::accounts::{
+    AccountStatus, NATIVE_AGY_ID, NATIVE_CLAUDE_ID, NATIVE_PI_ID, list_accounts,
+};
 use crate::agent::{Agents, CreateAgentSession, NATIVE_CODEX_ID};
 use crate::database::{label, now, validate_id, validate_text};
 use crate::error::{Error, Result};
@@ -80,7 +82,9 @@ impl SwarmSupervisor {
         if let Ok(sessions) = self
             .0
             .database
-            .read("swarm.startup", |store| store.list_active_swarm_member_sessions())
+            .read("swarm.startup", |store| {
+                store.list_active_swarm_member_sessions()
+            })
             .await
         {
             for (session_id, swarm_id, member_name) in sessions {
@@ -184,7 +188,10 @@ impl SwarmSupervisor {
                     ..SwarmActionResult::ok()
                 })
             }
-            SwarmAction::Get { swarm_id, since_seq } => {
+            SwarmAction::Get {
+                swarm_id,
+                since_seq,
+            } => {
                 let detail = self.get_detail(&swarm_id, since_seq).await?;
                 Ok(SwarmActionResult {
                     swarm: Some(detail),
@@ -306,12 +313,8 @@ impl SwarmSupervisor {
                     .0
                     .database
                     .read("swarm.read", move |store| {
-                        let posts = store.read_swarm_posts(
-                            &id,
-                            channel.as_deref(),
-                            since_seq,
-                            limit,
-                        )?;
+                        let posts =
+                            store.read_swarm_posts(&id, channel.as_deref(), since_seq, limit)?;
                         let channels = store.list_swarm_channels(&id)?;
                         Ok((posts, channels))
                     })
@@ -364,7 +367,10 @@ impl SwarmSupervisor {
                 channel,
                 topic,
                 name,
-            } => self.manage_channel(swarm_id, op, channel, topic, name).await,
+            } => {
+                self.manage_channel(swarm_id, op, channel, topic, name)
+                    .await
+            }
             SwarmAction::Archive { swarm_id } => self.archive_swarm(swarm_id).await,
             SwarmAction::Delete { swarm_id } => self.delete_swarm(swarm_id).await,
         }
@@ -487,7 +493,9 @@ impl SwarmSupervisor {
         }
         let ws_raw = workspace.trim().to_owned();
         if ws_raw.is_empty() || !Path::new(&ws_raw).is_absolute() {
-            return Err(Error::Invalid("swarm workspace must be an absolute path".into()));
+            return Err(Error::Invalid(
+                "swarm workspace must be an absolute path".into(),
+            ));
         }
         let canonical_ws = tokio::task::spawn_blocking(move || std::fs::canonicalize(ws_raw))
             .await
@@ -710,7 +718,9 @@ impl SwarmSupervisor {
 
         let detail = self.get_detail(&swarm_id, None).await?;
         if detail.swarm.status == SwarmStatus::Archived {
-            return Err(Error::Invalid("cannot add members to an archived swarm".into()));
+            return Err(Error::Invalid(
+                "cannot add members to an archived swarm".into(),
+            ));
         }
         for (member_name, _, _) in &shards {
             if member_name.len() > 64 {
@@ -725,11 +735,7 @@ impl SwarmSupervisor {
             }
         }
         for ch in &target_channels {
-            if !detail
-                .channels
-                .iter()
-                .any(|c| c.name == *ch && !c.archived)
-            {
+            if !detail.channels.iter().any(|c| c.name == *ch && !c.archived) {
                 return Err(Error::Invalid(format!(
                     "channel #{ch} does not exist or is archived"
                 )));
@@ -800,16 +806,16 @@ impl SwarmSupervisor {
         let swarm_goal = detail.swarm.goal.clone();
 
         for (member_name, group_name, shard_brief) in shards {
-            let (workspace_path, worktree_asset_id, effective_ws_mode) =
-                match workspace_mode {
-                    SwarmWorkspaceMode::Inherit => {
-                        (base_workspace.clone(), None, SwarmWorkspaceMode::Inherit)
-                    }
-                    SwarmWorkspaceMode::Share | SwarmWorkspaceMode::Branch => {
-                        let ws_clone = base_workspace.clone();
-                        let mname = member_name.clone();
-                        let swm_id = swarm_id.clone();
-                        let git_prep = tokio::task::spawn_blocking(move || -> Result<Option<(String, String, String)>> {
+            let (workspace_path, worktree_asset_id, effective_ws_mode) = match workspace_mode {
+                SwarmWorkspaceMode::Inherit => {
+                    (base_workspace.clone(), None, SwarmWorkspaceMode::Inherit)
+                }
+                SwarmWorkspaceMode::Share | SwarmWorkspaceMode::Branch => {
+                    let ws_clone = base_workspace.clone();
+                    let mname = member_name.clone();
+                    let swm_id = swarm_id.clone();
+                    let git_prep = tokio::task::spawn_blocking(
+                        move || -> Result<Option<(String, String, String)>> {
                             let Some(repo) = repo_root(Path::new(&ws_clone))? else {
                                 return Ok(None);
                             };
@@ -833,36 +839,37 @@ impl SwarmSupervisor {
                                 .to_string_lossy()
                                 .into_owned();
                             Ok(Some((canonical_repo, canonical_path, branch)))
-                        })
-                        .await
-                        .map_err(|_| Error::Closed)??;
+                        },
+                    )
+                    .await
+                    .map_err(|_| Error::Closed)??;
 
-                        if let Some((repo, wt_path, branch)) = git_prep {
-                            let swm_id = swarm_id.clone();
-                            let mname = member_name.clone();
-                            let asset = self
-                                .0
-                                .database
-                                .call_control("swarm.register_worktree", move |store| {
-                                    store.register_swarm_worktree_asset(
-                                        &swm_id,
-                                        &mname,
-                                        &repo,
-                                        &wt_path,
-                                        Some(&branch),
-                                    )
-                                })
-                                .await?;
-                            (asset.path, Some(asset.id), workspace_mode)
-                        } else {
-                            warnings.push(format!(
+                    if let Some((repo, wt_path, branch)) = git_prep {
+                        let swm_id = swarm_id.clone();
+                        let mname = member_name.clone();
+                        let asset = self
+                            .0
+                            .database
+                            .call_control("swarm.register_worktree", move |store| {
+                                store.register_swarm_worktree_asset(
+                                    &swm_id,
+                                    &mname,
+                                    &repo,
+                                    &wt_path,
+                                    Some(&branch),
+                                )
+                            })
+                            .await?;
+                        (asset.path, Some(asset.id), workspace_mode)
+                    } else {
+                        warnings.push(format!(
                                 "Workspace '{}' is not a git repository; '{}' fell back to inherited workspace.",
                                 base_workspace, member_name
                             ));
-                            (base_workspace.clone(), None, SwarmWorkspaceMode::Inherit)
-                        }
+                        (base_workspace.clone(), None, SwarmWorkspaceMode::Inherit)
                     }
-                };
+                }
+            };
 
             // Create or fork agent session
             let mut handoff_summary: Option<String> = None;
@@ -877,20 +884,20 @@ impl SwarmSupervisor {
                         target_agent,
                         AgentKind::Codex | AgentKind::Claude | AgentKind::Pi
                     );
-                if can_native_fork {
-                    if let Ok(forked) = self.0.agents.fork_chat(&src.session_id).await {
-                        if let Some(ref m) = resolved_model
-                            && (Some(m.as_str()) != src.model.as_deref()
-                                || resolved_effort != src.effort)
-                        {
-                            let _ = self
-                                .0
-                                .agents
-                                .set_model(&forked.id, m.clone(), resolved_effort.clone())
-                                .await;
-                        }
-                        created_session_id = Some(forked.id);
+                if can_native_fork
+                    && let Ok(forked) = self.0.agents.fork_chat(&src.session_id).await
+                {
+                    if let Some(ref m) = resolved_model
+                        && (Some(m.as_str()) != src.model.as_deref()
+                            || resolved_effort != src.effort)
+                    {
+                        let _ = self
+                            .0
+                            .agents
+                            .set_model(&forked.id, m.clone(), resolved_effort.clone())
+                            .await;
                     }
+                    created_session_id = Some(forked.id);
                 }
                 if created_session_id.is_none() {
                     let src_sid = src.session_id.clone();
@@ -992,7 +999,13 @@ impl SwarmSupervisor {
                     let author = added_by.clone();
                     let body = brief_body.clone();
                     move |store| {
-                        store.insert_swarm_post(&swm_id, "main", &author, SwarmPostKind::Brief, &body)
+                        store.insert_swarm_post(
+                            &swm_id,
+                            "main",
+                            &author,
+                            SwarmPostKind::Brief,
+                            &body,
+                        )
                     }
                 })
                 .await?;
@@ -1109,10 +1122,7 @@ impl SwarmSupervisor {
                         .await;
                 }
                 Err(error) => {
-                    warnings.push(format!(
-                        "Failed to wake @{}: {}",
-                        member.name, error
-                    ));
+                    warnings.push(format!("Failed to wake @{}: {}", member.name, error));
                 }
             }
         }
@@ -1178,11 +1188,9 @@ impl SwarmSupervisor {
                                 resume: None,
                             })
                             .await?;
-                        self.0.agents.set_swarm_environment(
-                            &head.id,
-                            swarm_id,
-                            &member.name,
-                        );
+                        self.0
+                            .agents
+                            .set_swarm_environment(&head.id, swarm_id, &member.name);
                         let swm_id = swarm_id.to_owned();
                         let mname = member.name.clone();
                         let new_sid = head.id.clone();
@@ -1203,10 +1211,7 @@ impl SwarmSupervisor {
                                 )
                             })
                             .await?;
-                        self.0
-                            .agents
-                            .send(&head.id, digest, None, Vec::new())
-                            .await
+                        self.0.agents.send(&head.id, digest, None, Vec::new()).await
                     }
                     Err(error) => Err(error),
                 }
@@ -1215,6 +1220,7 @@ impl SwarmSupervisor {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn switch_member_model(
         &self,
         swarm_id: String,
@@ -1248,7 +1254,9 @@ impl SwarmSupervisor {
             })
             .await?;
         if member.killed_at.is_some() {
-            return Err(Error::Invalid("cannot switch model on a killed member".into()));
+            return Err(Error::Invalid(
+                "cannot switch model on a killed member".into(),
+            ));
         }
 
         let current_agent = parse_agent_kind(&member.agent)?;
@@ -1412,7 +1420,7 @@ impl SwarmSupervisor {
                 move |store| store.swarm_member(&swm_id, &mname)
             })
             .await?;
-        let digest = format_board_digest(&swarm_id, &member_name, &[post.clone()]);
+        let digest = format_board_digest(&swarm_id, &member_name, std::slice::from_ref(&post));
         match self
             .deliver_to_member(&swarm_id, &updated_member, digest)
             .await
@@ -1512,13 +1520,12 @@ impl SwarmSupervisor {
             }
             killed_names.push(member.name.clone());
 
-            if let Some(asset_id) = &member.worktree_asset_id {
-                if let Some(warn) = self
+            if let Some(asset_id) = &member.worktree_asset_id
+                && let Some(warn) = self
                     .cleanup_member_worktree(asset_id, force_cleanup_worktree)
                     .await?
-                {
-                    warnings.push(format!("{}: {}", member.name, warn));
-                }
+            {
+                warnings.push(format!("{}: {}", member.name, warn));
             }
         }
 
@@ -1549,16 +1556,14 @@ impl SwarmSupervisor {
         })
     }
 
-    async fn cleanup_member_worktree(
-        &self,
-        asset_id: &str,
-        force: bool,
-    ) -> Result<Option<String>> {
+    async fn cleanup_member_worktree(&self, asset_id: &str, force: bool) -> Result<Option<String>> {
         let aid = asset_id.to_owned();
         let asset = self
             .0
             .database
-            .read("swarm.worktree_asset", move |store| store.worktree_asset(&aid))
+            .read("swarm.worktree_asset", move |store| {
+                store.worktree_asset(&aid)
+            })
             .await?;
         if asset.state == WorktreeAssetState::Cleaned || asset.cleanup.is_some() {
             return Ok(None);
@@ -1622,9 +1627,7 @@ impl SwarmSupervisor {
         }
 
         let repo_path = resolved.repo.unwrap_or_else(|| asset.repo.clone());
-        let wt_path = resolved
-            .worktree_path
-            .unwrap_or_else(|| asset.path.clone());
+        let wt_path = resolved.worktree_path.unwrap_or_else(|| asset.path.clone());
         let remove_res = tokio::task::spawn_blocking(move || {
             remove_worktree(Path::new(&repo_path), Path::new(&wt_path), force)
         })
@@ -1691,8 +1694,8 @@ impl SwarmSupervisor {
                 })
             }
             SwarmChannelOp::Create => {
-                let ch = channel
-                    .ok_or_else(|| Error::Invalid("channel name is required".into()))?;
+                let ch =
+                    channel.ok_or_else(|| Error::Invalid("channel name is required".into()))?;
                 let topic = topic.unwrap_or_default();
                 let created_by = name.unwrap_or_else(|| "coordinator".into());
                 let lock = self.swarm_lock(&swarm_id).await;
@@ -1714,8 +1717,8 @@ impl SwarmSupervisor {
                 })
             }
             SwarmChannelOp::Subscribe => {
-                let ch = channel
-                    .ok_or_else(|| Error::Invalid("channel name is required".into()))?;
+                let ch =
+                    channel.ok_or_else(|| Error::Invalid("channel name is required".into()))?;
                 let member_name = name.unwrap_or_else(|| "coordinator".into());
                 let lock = self.swarm_lock(&swarm_id).await;
                 let _guard = lock.lock().await;
@@ -1737,8 +1740,8 @@ impl SwarmSupervisor {
                 })
             }
             SwarmChannelOp::Unsubscribe => {
-                let ch = channel
-                    .ok_or_else(|| Error::Invalid("channel name is required".into()))?;
+                let ch =
+                    channel.ok_or_else(|| Error::Invalid("channel name is required".into()))?;
                 let member_name = name.unwrap_or_else(|| "coordinator".into());
                 let lock = self.swarm_lock(&swarm_id).await;
                 let _guard = lock.lock().await;
@@ -1760,8 +1763,8 @@ impl SwarmSupervisor {
                 })
             }
             SwarmChannelOp::Archive => {
-                let ch = channel
-                    .ok_or_else(|| Error::Invalid("channel name is required".into()))?;
+                let ch =
+                    channel.ok_or_else(|| Error::Invalid("channel name is required".into()))?;
                 let lock = self.swarm_lock(&swarm_id).await;
                 let _guard = lock.lock().await;
                 let swm_id = swarm_id.clone();
@@ -1838,10 +1841,10 @@ impl SwarmSupervisor {
                 let _ = self.0.agents.close(&member.session_id).await;
                 self.0.agents.clear_swarm_environment(&member.session_id);
             }
-            if let Some(asset_id) = &member.worktree_asset_id {
-                if let Ok(Some(warn)) = self.cleanup_member_worktree(asset_id, false).await {
-                    warnings.push(format!("{}: {}", member.name, warn));
-                }
+            if let Some(asset_id) = &member.worktree_asset_id
+                && let Ok(Some(warn)) = self.cleanup_member_worktree(asset_id, false).await
+            {
+                warnings.push(format!("{}: {}", member.name, warn));
             }
         }
 
@@ -1944,7 +1947,8 @@ impl SwarmSupervisor {
                         agent: agent_str,
                         account_id: Some(acc.id),
                         account_name: Some(acc.name),
-                        available: acc.status == AccountStatus::SignedIn || !catalog.models.is_empty(),
+                        available: acc.status == AccountStatus::SignedIn
+                            || !catalog.models.is_empty(),
                         models: catalog
                             .models
                             .into_iter()

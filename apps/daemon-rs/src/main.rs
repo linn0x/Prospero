@@ -125,7 +125,7 @@ enum Command {
     },
     Revoke {
         name: Option<String>,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         id: Option<String>,
         #[arg(long = "data-dir", hide = true)]
         data_dir: Option<PathBuf>,

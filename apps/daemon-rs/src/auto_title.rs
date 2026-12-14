@@ -32,8 +32,7 @@ fn is_known_agent_label(value: &str) -> bool {
 fn workspace_basename(workspace: &str) -> &str {
     workspace
         .split(['/', '\\'])
-        .filter(|segment| !segment.is_empty())
-        .next_back()
+        .rfind(|segment| !segment.is_empty())
         .unwrap_or("")
 }
 
@@ -46,9 +45,7 @@ fn strip_copy_suffix(value: &str) -> &str {
     }
     if trimmed.len() >= 5 {
         let split_at = trimmed.len() - 5;
-        if trimmed.is_char_boundary(split_at)
-            && trimmed[split_at..].eq_ignore_ascii_case(" copy")
-        {
+        if trimmed.is_char_boundary(split_at) && trimmed[split_at..].eq_ignore_ascii_case(" copy") {
             return trimmed[..split_at].trim_end();
         }
     }
@@ -803,7 +800,9 @@ pub(crate) fn lookup_native_session_title(
 mod tests {
     use super::*;
     use crate::database::Store;
-    use crate::protocol::{CreateSession, SessionKind, SessionLifecycle, SessionStatus, UpdateSession};
+    use crate::protocol::{
+        CreateSession, SessionKind, SessionLifecycle, SessionStatus, UpdateSession,
+    };
     use tempfile::TempDir;
 
     fn sample_head(agent: AgentKind, title: &str, workspace: &str) -> SessionHead {
@@ -919,12 +918,8 @@ mod tests {
         assert_eq!(scanner.feed(b"\x1b]11;rgb:1a1a/1b1b/2626\x1b\\"), None);
 
         assert_eq!(
-            sanitize_osc_title(
-                "⠸ 修复终端权限配置 | tmp",
-                AgentKind::Codex,
-                "/private/tmp"
-            )
-            .as_deref(),
+            sanitize_osc_title("⠸ 修复终端权限配置 | tmp", AgentKind::Codex, "/private/tmp")
+                .as_deref(),
             Some("修复终端权限配置")
         );
         assert_eq!(
@@ -966,7 +961,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            lookup_native_session_title(AgentKind::Claude, "c1", Some(claude_dir.path())).as_deref(),
+            lookup_native_session_title(AgentKind::Claude, "c1", Some(claude_dir.path()))
+                .as_deref(),
             Some("构建脚本修复")
         );
 
@@ -978,7 +974,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            lookup_native_session_title(AgentKind::Claude, "c2", Some(claude_dir.path())).as_deref(),
+            lookup_native_session_title(AgentKind::Claude, "c2", Some(claude_dir.path()))
+                .as_deref(),
             Some("分析 daemon 内存占用")
         );
 
@@ -1029,11 +1026,19 @@ mod tests {
                 workspace: "/private/tmp".into(),
             })
             .unwrap();
-        assert!(store.try_auto_title_session(&pty.id, "修复登录回调".into()).unwrap());
+        assert!(
+            store
+                .try_auto_title_session(&pty.id, "修复登录回调".into())
+                .unwrap()
+        );
         let updated = store.session(&pty.id).unwrap();
         assert_eq!(updated.title, "修复登录回调");
         // Second auto-title must not overwrite an already customized title.
-        assert!(!store.try_auto_title_session(&pty.id, "另一个标题".into()).unwrap());
+        assert!(
+            !store
+                .try_auto_title_session(&pty.id, "另一个标题".into())
+                .unwrap()
+        );
 
         let manual = store
             .create_session(CreateSession {
@@ -1054,7 +1059,11 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(!store.try_auto_title_session(&manual.id, "自动标题".into()).unwrap());
+        assert!(
+            !store
+                .try_auto_title_session(&manual.id, "自动标题".into())
+                .unwrap()
+        );
         assert_eq!(store.session(&manual.id).unwrap().title, "用户手动改的名字");
 
         let shell = store
@@ -1065,7 +1074,11 @@ mod tests {
                 workspace: "/private/tmp".into(),
             })
             .unwrap();
-        assert!(!store.try_auto_title_session(&shell.id, "ls -la".into()).unwrap());
+        assert!(
+            !store
+                .try_auto_title_session(&shell.id, "ls -la".into())
+                .unwrap()
+        );
         assert_eq!(store.session(&shell.id).unwrap().title, "Terminal");
     }
 }

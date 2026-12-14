@@ -306,10 +306,7 @@ fn tokenize_safe_posix(input: &str) -> Option<Vec<Token>> {
     if trimmed.is_empty() || trimmed.len() > MAX_COMMAND_BYTES {
         return None;
     }
-    if trimmed
-        .chars()
-        .any(|c| c == '\n' || c == '\r' || c == '\0')
-    {
+    if trimmed.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
         return None;
     }
 
@@ -366,8 +363,7 @@ fn tokenize_safe_posix(input: &str) -> Option<Vec<Token>> {
                     let mut stripped = false;
                     for redirect in ["2>/dev/null", "2>&1"] {
                         if let Some(after) = rest.strip_prefix(redirect)
-                            && (after.is_empty()
-                                || after.starts_with([' ', '\t', '|', '&']))
+                            && (after.is_empty() || after.starts_with([' ', '\t', '|', '&']))
                         {
                             i += redirect.chars().count();
                             stripped = true;
@@ -561,9 +557,7 @@ fn is_safe_readonly_stage(tokens: &[String], cwd: &Path, workspace: &Path) -> bo
         "pwd" | "uname" | "whoami" | "id" | "hostname" | "date" | "uptime" | "true" | "false"
         | "echo" | "printf" | "tr" => {
             if matches!(cmd, "pwd" | "uname" | "whoami" | "id" | "hostname") {
-                return args
-                    .iter()
-                    .all(|a| !a.contains('/') && !a.contains(".."));
+                return args.iter().all(|a| !a.contains('/') && !a.contains(".."));
             }
             true
         }
@@ -573,8 +567,8 @@ fn is_safe_readonly_stage(tokens: &[String], cwd: &Path, workspace: &Path) -> bo
                     .iter()
                     .all(|a| !a.contains('/') && !a.contains("..") && !a.starts_with('~'))
         }
-        "ls" | "cat" | "wc" | "file" | "stat" | "diff" | "cmp" | "nl" | "tac" | "rev"
-        | "uniq" | "comm" | "md5" | "md5sum" | "shasum" | "sha256sum" | "cksum" | "realpath"
+        "ls" | "cat" | "wc" | "file" | "stat" | "diff" | "cmp" | "nl" | "tac" | "rev" | "uniq"
+        | "comm" | "md5" | "md5sum" | "shasum" | "sha256sum" | "cksum" | "realpath"
         | "readlink" | "dirname" | "basename" => check_simple_path_args(args, cwd, workspace, true),
         "du" | "tree" => {
             // Disallow `-L` symlink following flag on recursive traversers.
@@ -763,7 +757,10 @@ fn check_sort(args: &[String], cwd: &Path, workspace: &Path) -> bool {
             {
                 return false;
             }
-            if matches!(arg.as_str(), "-k" | "-t" | "-S" | "--key" | "--field-separator") {
+            if matches!(
+                arg.as_str(),
+                "-k" | "-t" | "-S" | "--key" | "--field-separator"
+            ) {
                 if args.get(i + 1).is_none() {
                     return false;
                 }
@@ -813,11 +810,7 @@ fn check_grep_like(cmd: &str, args: &[String], cwd: &Path, workspace: &Path) -> 
             {
                 return false;
             }
-            if cmd == "rg"
-                && arg.len() > 1
-                && !arg.starts_with("--")
-                && arg[1..].contains('L')
-            {
+            if cmd == "rg" && arg.len() > 1 && !arg.starts_with("--") && arg[1..].contains('L') {
                 return false;
             }
             if arg == "-f" || arg == "--file" || arg == "--ignore-file" {
@@ -1095,7 +1088,10 @@ fn is_simple_sed_print_expr(expr: &str) -> bool {
     let Some(addr) = expr.strip_suffix('p') else {
         return false;
     };
-    !addr.is_empty() && addr.bytes().all(|b| b.is_ascii_digit() || b == b',' || b == b'$')
+    !addr.is_empty()
+        && addr
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b',' || b == b'$')
 }
 
 fn check_jq(args: &[String], cwd: &Path, workspace: &Path) -> bool {
@@ -1156,7 +1152,12 @@ fn check_ps(args: &[String]) -> bool {
         if !arg.starts_with('-') && arg.contains('e') {
             return false;
         }
-        if arg.starts_with('-') && !arg.starts_with("--") && arg != "-e" && arg != "-ef" && arg[1..].contains('e') {
+        if arg.starts_with('-')
+            && !arg.starts_with("--")
+            && arg != "-e"
+            && arg != "-ef"
+            && arg[1..].contains('e')
+        {
             return false;
         }
     }
@@ -1203,8 +1204,8 @@ fn check_git(args: &[String], cwd: &Path, workspace: &Path) -> bool {
     match subcmd.as_str() {
         "status" | "diff" | "log" | "show" | "blame" | "shortlog" | "describe" | "rev-parse"
         | "rev-list" | "ls-files" | "ls-tree" | "cat-file" | "merge-base" | "name-rev"
-        | "count-objects" | "grep" | "diff-tree" | "diff-index" | "diff-files"
-        | "for-each-ref" | "show-ref" => check_git_readonly_args(subcmd, rest, &current_dir, workspace),
+        | "count-objects" | "grep" | "diff-tree" | "diff-index" | "diff-files" | "for-each-ref"
+        | "show-ref" => check_git_readonly_args(subcmd, rest, &current_dir, workspace),
         "symbolic-ref" => {
             let mut count = 0;
             for arg in rest {
@@ -1303,20 +1304,16 @@ fn check_git(args: &[String], cwd: &Path, workspace: &Path) -> bool {
                     && matches!(rest[0].as_str(), "show" | "get-url")
                     && !rest[1].starts_with('-'))
         }
-        "stash" => rest
-            .first()
-            .is_some_and(|first| matches!(first.as_str(), "list" | "show"))
-            && check_git_readonly_args("stash", &rest[1..], &current_dir, workspace),
+        "stash" => {
+            rest.first()
+                .is_some_and(|first| matches!(first.as_str(), "list" | "show"))
+                && check_git_readonly_args("stash", &rest[1..], &current_dir, workspace)
+        }
         _ => false,
     }
 }
 
-fn check_git_readonly_args(
-    subcmd: &str,
-    args: &[String],
-    cwd: &Path,
-    workspace: &Path,
-) -> bool {
+fn check_git_readonly_args(subcmd: &str, args: &[String], cwd: &Path, workspace: &Path) -> bool {
     let mut after_double_dash = false;
     let mut i = 0;
     while i < args.len() {
@@ -1361,10 +1358,10 @@ fn check_git_readonly_args(
         {
             return false;
         }
-        if after_double_dash || looks_like_path_or_sensitive(arg) {
-            if !is_safe_workspace_path(arg, cwd, workspace) {
-                return false;
-            }
+        if (after_double_dash || looks_like_path_or_sensitive(arg))
+            && !is_safe_workspace_path(arg, cwd, workspace)
+        {
+            return false;
         }
         i += 1;
     }
@@ -1401,10 +1398,10 @@ fn is_safe_workspace_path(raw: &str, cwd: &Path, workspace: &Path) -> bool {
     if !lexical.starts_with(workspace) || is_sensitive_path(&lexical) {
         return false;
     }
-    if let Some(canon) = canonicalize_existing_prefix(&joined) {
-        if !canon.starts_with(workspace) || is_sensitive_path(&canon) {
-            return false;
-        }
+    if let Some(canon) = canonicalize_existing_prefix(&joined)
+        && (!canon.starts_with(workspace) || is_sensitive_path(&canon))
+    {
+        return false;
     }
     true
 }
@@ -1551,7 +1548,8 @@ mod tests {
             RiskDecision::AutoAllow(_)
         ));
 
-        let glob_target = classify_claude("Glob", &json!({ "path": ws.clone(), "pattern": "**/*.rs" }));
+        let glob_target =
+            classify_claude("Glob", &json!({ "path": ws.clone(), "pattern": "**/*.rs" }));
         assert!(matches!(
             classify("Glob", &glob_target, &ws),
             RiskDecision::AutoAllow(_)
@@ -1591,7 +1589,10 @@ mod tests {
         ] {
             let target = classify_claude("Read", &json!({ "file_path": path }));
             assert!(
-                matches!(classify("Read", &target, &ws), RiskDecision::RequireApproval(_)),
+                matches!(
+                    classify("Read", &target, &ws),
+                    RiskDecision::RequireApproval(_)
+                ),
                 "expected RequireApproval for {path}"
             );
         }

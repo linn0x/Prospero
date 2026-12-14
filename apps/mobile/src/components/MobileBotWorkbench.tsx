@@ -103,7 +103,9 @@ export function MobileBotWorkbench({
   const ensuredPrimaryRef = useRef<Set<string>>(new Set());
 
   // Reset per-host workbench state whenever active host changes.
-  useEffect(() => {
+  const [prevHostId, setPrevHostId] = useState(hostId);
+  if (prevHostId !== hostId) {
+    setPrevHostId(hostId);
     setSelectedBotId("master");
     setSelectedThreadsByBot({});
     setActiveSheet(null);
@@ -115,6 +117,8 @@ export function MobileBotWorkbench({
     setActiveModelId(undefined);
     setActiveEffort(undefined);
     setModelOptions([]);
+  }
+  useEffect(() => {
     ensuredPrimaryRef.current.clear();
   }, [hostId]);
 
@@ -144,11 +148,14 @@ export function MobileBotWorkbench({
   }, [activeBot, selectedThreadsByBot]);
 
   // Clear stale session model selection when switching bot or thread.
-  useEffect(() => {
+  const modelScopeKey = `${activeBot?.id ?? ""}:${activeThread?.id ?? ""}`;
+  const [prevModelScopeKey, setPrevModelScopeKey] = useState(modelScopeKey);
+  if (prevModelScopeKey !== modelScopeKey) {
+    setPrevModelScopeKey(modelScopeKey);
     setActiveModelId(undefined);
     setActiveEffort(undefined);
     setModelOptions([]);
-  }, [activeBot?.id, activeThread?.id]);
+  }
 
   // Clear ensure-primary lock once threads exist so future resets can re-ensure cleanly.
   useEffect(() => {
@@ -160,8 +167,9 @@ export function MobileBotWorkbench({
   // Ensure Primary Thread on entering a Bot without threads.
   useEffect(() => {
     if (!activeBot || activeThread || !conn || runtime.status !== "connected") return;
-    if (ensuredPrimaryRef.current.has(activeBot.id)) return;
-    ensuredPrimaryRef.current.add(activeBot.id);
+    const ensured = ensuredPrimaryRef.current;
+    if (ensured.has(activeBot.id)) return;
+    ensured.add(activeBot.id);
     let cancelled = false;
     let settled = false;
     void runAction({ kind: "thread.ensure_primary", botId: activeBot.id })
@@ -173,12 +181,12 @@ export function MobileBotWorkbench({
       })
       .catch(() => {
         settled = true;
-        ensuredPrimaryRef.current.delete(activeBot.id);
+        ensured.delete(activeBot.id);
       });
     return () => {
       cancelled = true;
       if (!settled) {
-        ensuredPrimaryRef.current.delete(activeBot.id);
+        ensured.delete(activeBot.id);
       }
     };
   }, [activeBot, activeThread, conn, runAction, runtime.status]);

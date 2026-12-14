@@ -589,13 +589,25 @@ impl Harness {
     }
 
     async fn create_codex(&self) -> prosperod_rs::protocol::SessionHead {
+        self.create_codex_with_policy(None).await
+    }
+
+    async fn create_codex_strict(&self) -> prosperod_rs::protocol::SessionHead {
+        self.create_codex_with_policy(Some(prosperod_rs::protocol::TerminalApprovalPolicy::Strict))
+            .await
+    }
+
+    async fn create_codex_with_policy(
+        &self,
+        approval_policy: Option<prosperod_rs::protocol::TerminalApprovalPolicy>,
+    ) -> prosperod_rs::protocol::SessionHead {
         self.agents
             .create(CreateAgentSession {
                 agent: prosperod_rs::protocol::AgentKind::Codex,
                 title: "Codex test".into(),
                 workspace: self.workspace.path().to_str().unwrap().into(),
                 auto_approve: false,
-                approval_policy: None,
+                approval_policy,
                 mode: Some("plan".into()),
                 model: Some("gpt-test".into()),
                 effort: Some("high".into()),
@@ -1365,12 +1377,12 @@ async fn codex_api_profile_passes_provider_args_and_secret_environment() {
             .any(|arg| arg == "model_providers.prospero.requires_openai_auth=false")
     );
     assert!(argv.iter().any(|arg| arg == "model_context_window=12345"));
-    assert!(
-        !argv
-            .iter()
-            .any(|arg| arg.as_str().is_some_and(|s| s.starts_with("default_subagent_model=")
-                || s.starts_with("model_supports_reasoning_summaries=")))
-    );
+    assert!(!argv.iter().any(|arg| {
+        arg.as_str().is_some_and(|s| {
+            s.starts_with("default_subagent_model=")
+                || s.starts_with("model_supports_reasoning_summaries=")
+        })
+    }));
     assert!(
         argv.iter()
             .any(|arg| arg == "model_reasoning_summary=\"none\"")
@@ -1393,7 +1405,7 @@ async fn codex_permission_roundtrip_responds_to_app_server() {
     unsafe {
         std::env::set_var("PROSPERO_CODEX_BIN", &cli);
     }
-    let head = harness.create_codex().await;
+    let head = harness.create_codex_strict().await;
     harness
         .agents
         .send(&head.id, "needs approval".into(), None, Vec::new())
@@ -1668,7 +1680,7 @@ async fn codex_legacy_approval_uses_call_id_and_review_decision_shape() {
     unsafe {
         std::env::set_var("PROSPERO_CODEX_BIN", &cli);
     }
-    let head = harness.create_codex().await;
+    let head = harness.create_codex_strict().await;
     harness
         .agents
         .send(&head.id, "legacy approval".into(), None, Vec::new())

@@ -30,10 +30,7 @@ mod tests {
                     Screenshot: /tmp/ui-dark.png | Dark mode swarm board\n\
                     - Screenshot: `/tmp/ui-light.png` | Light mode overview";
         let mentions = parse_mentions(text);
-        assert_eq!(
-            mentions,
-            vec!["reviewer", "worker-1", "#frontend", "all"]
-        );
+        assert_eq!(mentions, vec!["reviewer", "worker-1", "#frontend", "all"]);
 
         let shots = extract_screenshots(text);
         assert_eq!(shots.len(), 2);
@@ -50,10 +47,7 @@ mod tests {
             detect_post_kind("[status] Running tests"),
             SwarmPostKind::Status
         );
-        assert_eq!(
-            detect_post_kind("@worker check #4"),
-            SwarmPostKind::Post
-        );
+        assert_eq!(detect_post_kind("@worker check #4"), SwarmPostKind::Post);
     }
 
     #[test]
@@ -469,7 +463,12 @@ mod tests {
             .await;
         assert!(added.ok);
         // Non-git workspace cleanly falls back to inherited workspace with a warning
-        assert!(added.warning.as_deref().is_some_and(|w| w.contains("not a git repository")));
+        assert!(
+            added
+                .warning
+                .as_deref()
+                .is_some_and(|w| w.contains("not a git repository"))
+        );
         let reviewer = &added.members.unwrap()[0];
         assert_eq!(reviewer.workspace_mode, SwarmWorkspaceMode::Inherit);
         assert_eq!(

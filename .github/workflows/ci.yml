@@ -34,7 +34,7 @@ jobs:
             artifact: mac-arm64
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: dtolnay/rust-toolchain@1.95.0
         with:
           components: clippy,rustfmt
       - uses: Swatinem/rust-cache@v2
@@ -99,7 +99,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck -w @prospero/desktop
       - run: npm run build -w @prospero/desktop
-      - uses: dtolnay/rust-toolchain@1.88.0
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+      - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
       - name: Build bundled Rust daemon and CLI
         run: cargo build --release -p prosperod-rs --bins --locked
@@ -121,12 +123,14 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run typecheck -w @prospero/desktop
-      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
       - name: Build bundled Rust daemon and CLI
         run: cargo build --release -p prosperod-rs --bins --locked
       - name: Build the sandboxed Electron workbench and self-contained x64 package
         run: ./apps/desktop/scripts/package.ps1 -Architecture x64
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       - name: Start packaged UI and its bundled daemon
         run: |
           $smokeHome = Join-Path $env:RUNNER_TEMP 'prospero-windows-electron-smoke'

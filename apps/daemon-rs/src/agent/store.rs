@@ -1555,7 +1555,9 @@ impl Store {
         let agent_label = crate::database::label(agent)?;
         let head = self.session(id)?;
         let run = self.agent_run(id)?;
-        if head.kind != SessionKind::Structured || !run.active || self.agent_execution_unknown(id)?
+        if head.kind != SessionKind::Structured
+            || !run.active
+            || self.agent_execution_unknown(id)?
         {
             return Err(Error::Conflict);
         }

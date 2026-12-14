@@ -10,23 +10,21 @@ import {
   formatBotScheduleSummary,
   parseFeishuPromptHeader,
   splitBotMemoryItems,
+  type AgentKind,
+  type BotMemoryCategory,
+  type BotMemoryItem,
   type BotOneShotDelayId,
+  type BotProactiveNotice,
+  type BotTask,
+  type BotThread,
+  type BotUpsertInput,
+  type CodeAgentKind,
+  type ModelSource,
+  type ModelSourceRoute,
+  type PublicBot,
+  type SessionStatus,
 } from "@prospero/protocol";
 import { agentForSourceRoute } from "./session-model-sources";
-import type {
-  AgentKind,
-  BotMemoryCategory,
-  BotMemoryItem,
-  BotProactiveNotice,
-  BotTask,
-  BotThread,
-  BotUpsertInput,
-  CodeAgentKind,
-  ModelSource,
-  ModelSourceRoute,
-  PublicBot,
-  SessionStatus,
-} from "@prospero/protocol";
 
 const CODE_AGENTS: readonly CodeAgentKind[] = ["claude", "codex", "opencode", "pi", "agy"];
 

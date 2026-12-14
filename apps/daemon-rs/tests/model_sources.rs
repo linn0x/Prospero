@@ -849,7 +849,13 @@ async fn source_supports_binding_multiple_credentials_on_single_route() {
         .unwrap(),
     )
     .unwrap();
-    assert!(registry_json["credentials"].as_array().unwrap().iter().any(|row| {
-        row["id"] == cred_b_id && row["secret"] == "sk-glm-account-b-0123456789"
-    }));
+    assert!(
+        registry_json["credentials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| {
+                row["id"] == cred_b_id && row["secret"] == "sk-glm-account-b-0123456789"
+            })
+    );
 }

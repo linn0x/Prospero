@@ -3,6 +3,8 @@ import type { BotAction, BotActionResult, PublicBot } from "@prospero/protocol";
 import type { HostConnection } from "./connection";
 import type { ConnStatus } from "./store";
 
+const EMPTY_BOTS: PublicBot[] = [];
+
 export function useMobileBots(
   conn: HostConnection | null,
   status: ConnStatus,
@@ -41,29 +43,27 @@ export function useMobileBots(
     generationRef.current += 1;
     const gen = generationRef.current;
     if (!supported || !conn) {
-      setBots([]);
-      setError(null);
-      setLoading(false);
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    void conn
-      .botAction({ kind: "list" })
-      .then((res) => {
+    void (async () => {
+      await Promise.resolve();
+      if (cancelled || gen !== generationRef.current) return;
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await conn.botAction({ kind: "list" });
         if (cancelled || gen !== generationRef.current) return;
         if (res.bots) setBots(res.bots);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (cancelled || gen !== generationRef.current) return;
         setError(err instanceof Error ? err.message : "加载个人 Bot 失败");
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled && gen === generationRef.current) {
           setLoading(false);
         }
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -95,9 +95,9 @@ export function useMobileBots(
 
   return {
     supported,
-    bots,
-    loading,
-    error,
+    bots: supported ? bots : EMPTY_BOTS,
+    loading: supported ? loading : false,
+    error: supported ? error : null,
     refresh,
     runAction,
   };

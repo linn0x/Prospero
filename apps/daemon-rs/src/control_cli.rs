@@ -289,7 +289,11 @@ fn ensure_action_ok(value: Value, default_code: &str, default_message: &str) -> 
     if value.get("ok") == Some(&Value::Bool(false)) {
         let error_obj = value.get("error");
         let message = error_obj
-            .and_then(|err| err.get("message").and_then(Value::as_str).or_else(|| err.as_str()))
+            .and_then(|err| {
+                err.get("message")
+                    .and_then(Value::as_str)
+                    .or_else(|| err.as_str())
+            })
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .unwrap_or(default_message);
@@ -1147,21 +1151,9 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
             let path = build_swarm_get_path(&params, env_swarm_id.as_deref())?;
             client.get(&path).await
         }
-        "swarm.create"
-        | "swarm.title"
-        | "swarm.overview_set"
-        | "swarm.overview"
-        | "swarm.add"
-        | "swarm.post"
-        | "swarm.read"
-        | "swarm.status"
-        | "swarm.models"
-        | "swarm.model"
-        | "swarm.kill"
-        | "swarm.channel"
-        | "swarm.archive"
-        | "swarm.delete"
-        | "swarm.action" => {
+        "swarm.create" | "swarm.title" | "swarm.overview_set" | "swarm.overview" | "swarm.add"
+        | "swarm.post" | "swarm.read" | "swarm.status" | "swarm.models" | "swarm.model"
+        | "swarm.kill" | "swarm.channel" | "swarm.archive" | "swarm.delete" | "swarm.action" => {
             let env_swarm_id = env_non_empty("PROSPERO_SWARM_ID");
             let env_swarm_member = env_non_empty("PROSPERO_SWARM_MEMBER");
             let body = build_swarm_action_payload(
@@ -1875,16 +1867,20 @@ fn normalize_swarm_overview(value: Option<&Value>) -> Result<Value> {
                 let goal = match thread.get("goal") {
                     None | Some(Value::Null) => String::new(),
                     Some(Value::String(text)) => text.clone(),
-                    _ => return Err(Error::Invalid("overview.threads[].goal 必须为字符串".into())),
+                    _ => {
+                        return Err(Error::Invalid(
+                            "overview.threads[].goal 必须为字符串".into(),
+                        ));
+                    }
                 };
                 let thread_tasks = match thread.get("tasks") {
                     None | Some(Value::Null) => Vec::new(),
                     Some(Value::Array(arr)) => arr
                         .iter()
                         .map(|t| {
-                            t.as_str()
-                                .map(str::to_owned)
-                                .ok_or_else(|| Error::Invalid("overview.threads[].tasks 必须为字符串数组".into()))
+                            t.as_str().map(str::to_owned).ok_or_else(|| {
+                                Error::Invalid("overview.threads[].tasks 必须为字符串数组".into())
+                            })
                         })
                         .collect::<Result<Vec<_>>>()?,
                     _ => return Err(Error::Invalid("overview.threads[].tasks 必须为数组".into())),
@@ -2307,19 +2303,21 @@ mod operation_wait_tests {
         .unwrap_err();
         assert!(err.to_string().contains("无权操作"));
 
-        assert_eq!(timeout_for("bot.dispatch", &json!({})), Duration::from_secs(300));
-        assert_eq!(timeout_for("bot.task.run", &json!({})), Duration::from_secs(300));
+        assert_eq!(
+            timeout_for("bot.dispatch", &json!({})),
+            Duration::from_secs(300)
+        );
+        assert_eq!(
+            timeout_for("bot.task.run", &json!({})),
+            Duration::from_secs(300)
+        );
     }
 }
 
 #[cfg(test)]
 mod swarm_tests {
     use super::*;
-    use axum::{
-        Json, Router,
-        extract::Query,
-        routing::get,
-    };
+    use axum::{Json, Router, extract::Query, routing::get};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
@@ -2676,8 +2674,8 @@ mod swarm_tests {
             Some("daemon-cli"),
         )
         .unwrap();
-        let res = ensure_swarm_action_ok(client.post("/v1/swarms", post_payload).await.unwrap())
-            .unwrap();
+        let res =
+            ensure_swarm_action_ok(client.post("/v1/swarms", post_payload).await.unwrap()).unwrap();
         assert_eq!(res["ok"], true);
 
         let del_payload =

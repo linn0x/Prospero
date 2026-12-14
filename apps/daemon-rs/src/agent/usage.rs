@@ -372,6 +372,7 @@ impl CodexRpc {
 }
 
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)]
 enum CachedCodexUsage {
     Ok(Option<UsageReport>),
     Timeout,
@@ -967,11 +968,9 @@ fn codex_models_from_response(value: &Value, models: &mut Vec<crate::agent::Laun
 
 fn codex_models_from_cache_file(path: &Path) -> Option<Vec<crate::agent::LaunchModelInfo>> {
     type CacheKey = (PathBuf, u128, u64);
-    static MODEL_FILE_CACHE: std::sync::OnceLock<
-        std::sync::Mutex<
-            std::collections::HashMap<PathBuf, (u128, u64, Vec<crate::agent::LaunchModelInfo>)>,
-        >,
-    > = std::sync::OnceLock::new();
+    type ModelCacheEntry = (u128, u64, Vec<crate::agent::LaunchModelInfo>);
+    type ModelFileCache = std::sync::Mutex<std::collections::HashMap<PathBuf, ModelCacheEntry>>;
+    static MODEL_FILE_CACHE: std::sync::OnceLock<ModelFileCache> = std::sync::OnceLock::new();
 
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta

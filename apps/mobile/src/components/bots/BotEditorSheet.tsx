@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import type {
   AgentKind,
@@ -90,30 +90,39 @@ export function BotEditorSheet({
   const [botSaving, setBotSaving] = useState(false);
 
   const editingId = route.kind === "botEditor" ? route.editingBotId : undefined;
-  useEffect(() => {
-    if (route.kind !== "botEditor") return;
-    if (editingId) {
-      const target = bots.find((b) => b.id === editingId);
-      if (target) {
-        setBotName(target.name);
-        setBotAvatar(target.avatar);
-        setBotDesc(target.description);
-        setBotPrompt(target.systemPrompt);
-        setBotAgent(target.agent);
-        setBotModel(target.model ?? "");
-        setBotCrossWs(target.allowCrossWorkspace);
+  const editingTarget = editingId ? bots.find((b) => b.id === editingId) : undefined;
+  const editorSyncKey =
+    route.kind === "botEditor"
+      ? editingId
+        ? `${editingId}:${editingTarget?.updatedAt ?? ""}`
+        : "__new__"
+      : null;
+  const [prevEditorSyncKey, setPrevEditorSyncKey] = useState<string | null>(null);
+  if (prevEditorSyncKey !== editorSyncKey) {
+    setPrevEditorSyncKey(editorSyncKey);
+    if (route.kind === "botEditor") {
+      if (editingId) {
+        if (editingTarget) {
+          setBotName(editingTarget.name);
+          setBotAvatar(editingTarget.avatar);
+          setBotDesc(editingTarget.description);
+          setBotPrompt(editingTarget.systemPrompt);
+          setBotAgent(editingTarget.agent);
+          setBotModel(editingTarget.model ?? "");
+          setBotCrossWs(editingTarget.allowCrossWorkspace);
+        }
+      } else {
+        const preset = MOBILE_ROLE_PRESETS[0]!;
+        setBotName("");
+        setBotAvatar(preset.avatar);
+        setBotDesc(preset.description);
+        setBotPrompt(preset.systemPrompt);
+        setBotAgent("codex");
+        setBotModel("");
+        setBotCrossWs(preset.allowCrossWorkspace);
       }
-    } else {
-      const preset = MOBILE_ROLE_PRESETS[0]!;
-      setBotName("");
-      setBotAvatar(preset.avatar);
-      setBotDesc(preset.description);
-      setBotPrompt(preset.systemPrompt);
-      setBotAgent("codex");
-      setBotModel("");
-      setBotCrossWs(preset.allowCrossWorkspace);
     }
-  }, [bots, editingId, route.kind]);
+  }
 
   const toggleCapability = async (
     key: "autoMemory" | "proactiveNotifications" | "allowCrossWorkspace",

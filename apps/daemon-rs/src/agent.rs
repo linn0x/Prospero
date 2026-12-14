@@ -202,14 +202,19 @@ impl CrossModelChildStatus {
     }
 
     pub const fn can_transition_to(self, next: Self) -> bool {
-        match (self, next) {
-            (Self::Starting, Self::Running | Self::Completed | Self::Failed | Self::Stopped) => {
-                true
-            }
-            (Self::Running, Self::Completed | Self::Failed | Self::Stopped) => true,
-            (Self::Completed | Self::Failed | Self::Stopped, Self::Starting) => true,
-            _ => false,
-        }
+        matches!(
+            (self, next),
+            (
+                Self::Starting,
+                Self::Running | Self::Completed | Self::Failed | Self::Stopped
+            ) | (
+                Self::Running,
+                Self::Completed | Self::Failed | Self::Stopped
+            ) | (
+                Self::Completed | Self::Failed | Self::Stopped,
+                Self::Starting
+            )
+        )
     }
 }
 

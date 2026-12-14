@@ -274,9 +274,13 @@ impl Store {
             .prepare_cached("SELECT cols,rows FROM terminal_runs WHERE session_id=?")?
             .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?;
-        Ok(row.map_or(TerminalSize { cols: 120, rows: 36 }, |(cols, rows)| {
-            TerminalSize { cols, rows }
-        }))
+        Ok(row.map_or(
+            TerminalSize {
+                cols: 120,
+                rows: 36,
+            },
+            |(cols, rows)| TerminalSize { cols, rows },
+        ))
     }
 
     pub(crate) fn prune_terminal_storage(&mut self) -> Result<usize> {

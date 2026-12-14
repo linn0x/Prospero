@@ -36,6 +36,7 @@ pub fn coordinator_instructions(
     lines.join("\n")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn worker_instructions(
     swarm_id: &str,
     member_name: &str,
@@ -80,20 +81,14 @@ pub fn worker_instructions(
     ];
     if let Some(summary) = handoff_summary.map(str::trim).filter(|s| !s.is_empty()) {
         lines.push(String::new());
-        lines.push(format!(
-            "Inherited context from forked member:\n{summary}"
-        ));
+        lines.push(format!("Inherited context from forked member:\n{summary}"));
     }
     lines.push(String::new());
     lines.push(format!("Your assignment:\n{brief}"));
     lines.join("\n")
 }
 
-pub fn format_board_digest(
-    swarm_id: &str,
-    member_name: &str,
-    posts: &[SwarmPost],
-) -> String {
+pub fn format_board_digest(swarm_id: &str, member_name: &str, posts: &[SwarmPost]) -> String {
     let mut out = vec![format!(
         "[swarm:{swarm_id}] New board activity for @{member_name} ({} post{}):",
         posts.len(),
@@ -111,8 +106,7 @@ pub fn format_board_digest(
     }
     out.push(String::new());
     out.push(
-        "Reply on the board with `prospero swarm post --text \"@<target> ...\"` when ready."
-            .into(),
+        "Reply on the board with `prospero swarm post --text \"@<target> ...\"` when ready.".into(),
     );
     out.join("\n")
 }

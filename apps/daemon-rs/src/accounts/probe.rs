@@ -296,12 +296,11 @@ fn can_cache_runtime_probe() -> bool {
         && std::env::var_os("PROSPERO_AGY_BIN").is_none()
 }
 
-fn runtime_availability_cache() -> &'static std::sync::Mutex<
-    std::collections::HashMap<(String, String), (std::time::Instant, bool)>,
-> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<(String, String), (std::time::Instant, bool)>>,
-    > = std::sync::OnceLock::new();
+type RuntimeAvailabilityCache =
+    std::sync::Mutex<std::collections::HashMap<(String, String), (std::time::Instant, bool)>>;
+
+fn runtime_availability_cache() -> &'static RuntimeAvailabilityCache {
+    static CACHE: std::sync::OnceLock<RuntimeAvailabilityCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 

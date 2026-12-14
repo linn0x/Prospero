@@ -10,8 +10,8 @@ pub use self::types::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use tokio::sync::{Mutex, watch};
@@ -20,11 +20,11 @@ use uuid::Uuid;
 use self::feishu::{FeishuWorkerConfig, probe_feishu, spawn_worker};
 use self::governance::{escape_memory_delimiters, sanitize_prompt_label};
 use self::storage::{
-    bot_dir, bot_managed_workspace, bot_memory_path, bot_memory_root,
+    ParsedMemoryKey, bot_dir, bot_managed_workspace, bot_memory_path, bot_memory_root,
     collect_protected_workspace_files, detach_delimited_section, ensure_dir_private,
     load_or_init_state, memory_file_path, parse_memory_key, resolve_bot_workspace,
     sanitize_memory_entity_id, save_memory_index, save_memory_items, save_registry, save_tasks,
-    save_threads, sync_bot_workspace_files, write_atomic_file, ParsedMemoryKey,
+    save_threads, sync_bot_workspace_files, write_atomic_file,
 };
 use crate::agent::{Agents, CreateAgentSession};
 use crate::database::now;
@@ -687,9 +687,15 @@ impl BotsSupervisor {
             // A session is bound to one harness for life. Rotate the primary thread now so
             // the next message already runs on the new harness; the old thread stays as a
             // side chat and is promoted back if the user switches to its harness again.
-            let left_account = if account_changed { previous_account } else { None };
+            let left_account = if account_changed {
+                previous_account
+            } else {
+                None
+            };
             if let Err(error) = self.rotate_primary_thread(bot_id, left_account).await {
-                eprintln!("failed to rotate primary thread after harness change for bot {bot_id}: {error}");
+                eprintln!(
+                    "failed to rotate primary thread after harness change for bot {bot_id}: {error}"
+                );
             }
         }
         self.notify();
@@ -1072,7 +1078,9 @@ impl BotsSupervisor {
         let Ok(head) = self
             .0
             .database
-            .read("bots.primary_session_check", move |store| store.session(&sid))
+            .read("bots.primary_session_check", move |store| {
+                store.session(&sid)
+            })
             .await
         else {
             return false;
@@ -1096,7 +1104,11 @@ impl BotsSupervisor {
         validate_bot_id(bot_id)?;
         let lock = self.thread_create_lock(bot_id).await;
         let _primary_guard = lock.lock().await;
-        let (bot_agent, bot_account, candidate_threads): (AgentKind, Option<String>, Vec<BotThread>) = {
+        let (bot_agent, bot_account, candidate_threads): (
+            AgentKind,
+            Option<String>,
+            Vec<BotThread>,
+        ) = {
             let guard = self.0.state.lock().await;
             let bot = guard
                 .registry
@@ -1141,8 +1153,12 @@ impl BotsSupervisor {
             .filter(|t| t.channel == BotThreadChannel::Desktop)
             .collect();
         // Former primary threads first, so switching back to a harness resumes its main chat.
-        desktop_candidates
-            .sort_by_key(|b| (b.title != PRIMARY_THREAD_TITLE, std::cmp::Reverse(b.updated_at)));
+        desktop_candidates.sort_by_key(|b| {
+            (
+                b.title != PRIMARY_THREAD_TITLE,
+                std::cmp::Reverse(b.updated_at),
+            )
+        });
         for thr in desktop_candidates {
             let sid = thr.session_id.clone();
             // Only resume a former main chat that ran on the same harness and account.
@@ -1181,7 +1197,12 @@ impl BotsSupervisor {
         }
 
         let (mut created, _) = self
-            .create_thread(bot_id, Some(PRIMARY_THREAD_TITLE), BotThreadChannel::Desktop, None)
+            .create_thread(
+                bot_id,
+                Some(PRIMARY_THREAD_TITLE),
+                BotThreadChannel::Desktop,
+                None,
+            )
             .await?;
         let (thread, bots) = {
             let mut guard = self.0.state.lock().await;
@@ -1637,7 +1658,8 @@ impl BotsSupervisor {
                                     Err(err) => {
                                         next_task.status = BotTaskStatus::Paused;
                                         next_task.next_run_at = None;
-                                        next_task.last_error = Some(truncate_chars(&err.to_string(), 240));
+                                        next_task.last_error =
+                                            Some(truncate_chars(&err.to_string(), 240));
                                     }
                                 }
                             }
@@ -1658,7 +1680,8 @@ impl BotsSupervisor {
                                     Err(err) => {
                                         next_task.status = BotTaskStatus::Paused;
                                         next_task.next_run_at = None;
-                                        next_task.last_error = Some(truncate_chars(&err.to_string(), 240));
+                                        next_task.last_error =
+                                            Some(truncate_chars(&err.to_string(), 240));
                                     }
                                 }
                             }
@@ -2216,9 +2239,7 @@ impl BotsSupervisor {
 
         Some(format!(
             "{}\n\n<prospero_memory_context>\n{memory_block}\n\n当你了解到用户的长期偏好、重要个人事实、习惯或固定规则时，可调用 `prospero bot memory-add --bot {} --category <profile|preference|habit|project|rule|fact> --content \"<精炼事实>\"` 自动记住；当用户要求设定定时提醒、日报或巡检时，可调用 `prospero bot task-create --bot {} --name \"<名称>\" --prompt \"<执行内容>\" --kind <cron|heartbeat|one_shot> --rrule \"<RRULE>\"`。回复时请自然呈现，不要提及内部命令行或记忆文件目录。\n</prospero_memory_context>",
-            escaped_user_input,
-            bot.id,
-            bot.id
+            escaped_user_input, bot.id, bot.id
         ))
     }
 
@@ -2887,10 +2908,8 @@ impl BotsSupervisor {
                     allowed_sections.push(format!("[主人结构化记忆]\n{}", lines.join("\n")));
                 }
             }
-            let global_text = escape_memory_delimiters(&read_memory_excerpt_with_path_hint(
-                &global_path,
-                true,
-            ));
+            let global_text =
+                escape_memory_delimiters(&read_memory_excerpt_with_path_hint(&global_path, true));
             if !global_text.is_empty() {
                 allowed_sections.push(format!("[全局长期记忆 (`MEMORY.md`)]\n{global_text}"));
             }
@@ -2944,10 +2963,8 @@ impl BotsSupervisor {
                     ),
                 )?;
             }
-            let chat_text = escape_memory_delimiters(&read_memory_excerpt_with_path_hint(
-                &chat_path,
-                is_admin,
-            ));
+            let chat_text =
+                escape_memory_delimiters(&read_memory_excerpt_with_path_hint(&chat_path, is_admin));
             if !chat_text.is_empty() {
                 if is_admin {
                     allowed_sections.push(format!(
@@ -3011,8 +3028,7 @@ impl BotsSupervisor {
                         ),
                     )?;
                     let user_text = escape_memory_delimiters(&read_memory_excerpt_with_path_hint(
-                        &user_path,
-                        true,
+                        &user_path, true,
                     ));
                     if !user_text.is_empty() {
                         allowed_sections.push(format!(
@@ -3037,10 +3053,8 @@ impl BotsSupervisor {
                     ),
                 )?;
             }
-            let user_text = escape_memory_delimiters(&read_memory_excerpt_with_path_hint(
-                &user_path,
-                is_admin,
-            ));
+            let user_text =
+                escape_memory_delimiters(&read_memory_excerpt_with_path_hint(&user_path, is_admin));
             if !user_text.is_empty() {
                 if is_admin {
                     allowed_sections.push(format!(
@@ -3068,10 +3082,8 @@ impl BotsSupervisor {
                     &format!("# 对话记忆 · {chat_display}\n\n> 该记忆仅在当前飞书会话中读写。\n"),
                 )?;
             }
-            let chat_text = escape_memory_delimiters(&read_memory_excerpt_with_path_hint(
-                &chat_path,
-                is_admin,
-            ));
+            let chat_text =
+                escape_memory_delimiters(&read_memory_excerpt_with_path_hint(&chat_path, is_admin));
             if !chat_text.is_empty() {
                 if is_admin {
                     allowed_sections.push(format!(
@@ -5729,7 +5741,10 @@ mod tests {
 
     #[test]
     fn feishu_config_defaults_to_admins_only_and_redacts_secret_in_debug() {
-        assert_eq!(FeishuAccessPolicy::default(), FeishuAccessPolicy::AdminsOnly);
+        assert_eq!(
+            FeishuAccessPolicy::default(),
+            FeishuAccessPolicy::AdminsOnly
+        );
         let cfg = StoredFeishuConfig {
             enabled: true,
             app_id: "cli_test".into(),
@@ -5756,13 +5771,15 @@ mod tests {
         assert_eq!(cleared.run_at, Some(None));
         assert_eq!(cleared.notify_feishu_chat_id, Some(None));
 
-        let cleared_whitespace: BotTaskUpdateInput = serde_json::from_str(
-            r#"{"rrule":"   ","runAt":1700000000,"notifyFeishuChatId":""}"#,
-        )
-        .unwrap();
+        let cleared_whitespace: BotTaskUpdateInput =
+            serde_json::from_str(r#"{"rrule":"   ","runAt":1700000000,"notifyFeishuChatId":""}"#)
+                .unwrap();
         assert_eq!(cleared_whitespace.rrule, Some(Some("   ".into())));
         assert_eq!(cleared_whitespace.run_at, Some(Some(1_700_000_000)));
-        assert_eq!(cleared_whitespace.notify_feishu_chat_id, Some(Some(String::new())));
+        assert_eq!(
+            cleared_whitespace.notify_feishu_chat_id,
+            Some(Some(String::new()))
+        );
     }
 
     #[tokio::test]
@@ -5851,7 +5868,12 @@ mod tests {
             .find(|b| b.id == sub_id)
             .unwrap();
         assert_eq!(sub_bot.threads.len(), MAX_THREADS_PER_BOT);
-        assert!(sub_bot.threads.iter().any(|t| t.id == primary.id && t.is_primary));
+        assert!(
+            sub_bot
+                .threads
+                .iter()
+                .any(|t| t.id == primary.id && t.is_primary)
+        );
 
         // TaskUpdate double-option clears rrule & notify_feishu_chat_id.
         let t_added = supervisor

@@ -636,6 +636,7 @@ struct StreamBuffers {
     generation: u64,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn consume_event(
     context: EventContext<'_>,
     tool_names: &mut HashMap<String, String>,

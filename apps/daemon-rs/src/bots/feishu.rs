@@ -292,7 +292,9 @@ impl FeishuApiClient {
             let token_expired =
                 status == reqwest::StatusCode::UNAUTHORIZED || matches!(code, 99991663 | 99991664);
             if token_expired && attempt == 0 {
-                eprintln!("[prospero][feishu] token expired (status={status}, code={code}), refreshing");
+                eprintln!(
+                    "[prospero][feishu] token expired (status={status}, code={code}), refreshing"
+                );
                 self.invalidate_token().await;
                 continue;
             }
@@ -1030,8 +1032,16 @@ fn extract_post_content(value: &Value) -> (String, Vec<String>) {
                         }
                     }
                     "a" => {
-                        let text = item.get("text").and_then(Value::as_str).unwrap_or("").trim();
-                        let href = item.get("href").and_then(Value::as_str).unwrap_or("").trim();
+                        let text = item
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
+                        let href = item
+                            .get("href")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
                         if !href.is_empty() && !text.is_empty() && text != href {
                             line.push_str(&format!("[{text}]({href})"));
                         } else if !text.is_empty() {
@@ -1679,7 +1689,10 @@ async fn run_worker(
     ) {
         Ok(client) => client,
         Err(error) => {
-            eprintln!("[prospero][feishu][bot={}] init error: {error}", config.bot_id);
+            eprintln!(
+                "[prospero][feishu][bot={}] init error: {error}",
+                config.bot_id
+            );
             supervisor
                 .update_feishu_status_checked(
                     &config.bot_id,
@@ -1827,7 +1840,10 @@ async fn run_worker(
         let connected_at = now();
         let mut last_event_at: Option<i64> = None;
         let mut last_rx_at = Instant::now();
-        eprintln!("[prospero][feishu][bot={}] WebSocket connected", config.bot_id);
+        eprintln!(
+            "[prospero][feishu][bot={}] WebSocket connected",
+            config.bot_id
+        );
         supervisor
             .update_feishu_status_checked(
                 &config.bot_id,
@@ -2075,7 +2091,9 @@ fn reconnect_delay(
     reconnect_nonce: Option<u64>,
 ) -> Duration {
     let base_secs = if attempt == 0 {
-        server_interval_secs.filter(|s| *s > 0 && *s <= 30).unwrap_or(2)
+        server_interval_secs
+            .filter(|s| *s > 0 && *s <= 30)
+            .unwrap_or(2)
     } else {
         2u64.saturating_pow(attempt.min(5)).clamp(2, 60)
     };
@@ -2795,7 +2813,8 @@ async fn stream_turn_to_feishu(
                 break;
             }
 
-            let effective_throttle = STREAM_THROTTLE * 2u32.saturating_pow(consecutive_failures.min(3));
+            let effective_throttle =
+                STREAM_THROTTLE * 2u32.saturating_pow(consecutive_failures.min(3));
             if streaming_card
                 && let Some(reply_id) = card_message_id.as_deref()
                 && body != last_pushed_content
@@ -3262,8 +3281,9 @@ mod tests {
             }
         }))
         .unwrap();
-        let parsed = parse_receive_event_with_name(&post_payload, Some("ou_bot"), Some("ProsperoBot"))
-            .unwrap();
+        let parsed =
+            parse_receive_event_with_name(&post_payload, Some("ou_bot"), Some("ProsperoBot"))
+                .unwrap();
         assert!(parsed.mentioned_bot);
         assert!(!parsed.is_unsupported_media);
         assert!(parsed.text.contains("[设计文档](https://example.com/doc)"));

@@ -1886,8 +1886,10 @@ where
     let (relay_sink, relay_stream) = relay.split();
     let (local_sink, local_stream) = local.split();
 
-    let (to_local_tx, to_local_rx) = tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
-    let (to_relay_tx, to_relay_rx) = tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
+    let (to_local_tx, to_local_rx) =
+        tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
+    let (to_relay_tx, to_relay_rx) =
+        tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
     let relay_flush = Arc::new(tokio::sync::Notify::new());
     let local_flush = Arc::new(tokio::sync::Notify::new());
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);

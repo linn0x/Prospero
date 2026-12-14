@@ -57,6 +57,10 @@ export type TaskSheetRoute =
   | { kind: "taskAction"; taskId: string }
   | { kind: "taskEditor"; editingTaskId: string | null };
 
+function computePresetRunAt(offsetMs: number): number {
+  return Date.now() + offsetMs;
+}
+
 export function BotTasksSheet({
   bot,
   route,
@@ -137,7 +141,7 @@ export function BotTasksSheet({
     const runAt =
       kind === "one_shot"
         ? preset?.offsetMs
-          ? Date.now() + preset.offsetMs
+          ? computePresetRunAt(preset.offsetMs)
           : resolveOneShotTaskRunAt(existingTask, taskOneShotPreset, taskOneShotTouched)
         : null;
     const notifyFeishuChatId = taskFeishuChatId.trim() || null;

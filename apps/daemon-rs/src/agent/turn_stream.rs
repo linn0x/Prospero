@@ -245,6 +245,7 @@ impl TurnStreamStateMachine {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn finish_tool_call(
         &mut self,
         call_id: &str,

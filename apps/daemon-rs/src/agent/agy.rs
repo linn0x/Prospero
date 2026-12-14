@@ -197,9 +197,7 @@ fn slugify_token(text: &str) -> String {
         if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.') {
             slug.push(ch);
             prev_dash = false;
-        } else if (ch == '-'
-            || ch.is_whitespace()
-            || matches!(ch, '·' | '/' | ':' | '(' | ')'))
+        } else if (ch == '-' || ch.is_whitespace() || matches!(ch, '·' | '/' | ':' | '(' | ')'))
             && !prev_dash
             && !slug.is_empty()
         {
@@ -294,11 +292,13 @@ fn find_catalog_entry<'a>(
         })
 }
 
+type ResolvedCliModel = (Option<String>, Option<String>, Vec<String>);
+
 pub(crate) fn resolve_cli_model_and_effort_with_catalog(
     model: Option<&str>,
     effort: Option<&str>,
     catalog: &[LaunchModelInfo],
-) -> (Option<String>, Option<String>, Vec<String>) {
+) -> ResolvedCliModel {
     resolve_cli_model_and_effort_with_catalog_match(model, effort, catalog).1
 }
 
@@ -306,7 +306,7 @@ fn resolve_cli_model_and_effort_with_catalog_match(
     model: Option<&str>,
     effort: Option<&str>,
     catalog: &[LaunchModelInfo],
-) -> (bool, (Option<String>, Option<String>, Vec<String>)) {
+) -> (bool, ResolvedCliModel) {
     let clean_model = model.map(str::trim).filter(|s| !s.is_empty());
     let clean_effort = effort.map(str::trim).filter(|s| !s.is_empty());
 
@@ -502,11 +502,9 @@ pub(crate) async fn resolve_cli_model_and_effort_async(
             .is_some_and(|(updated_at, _)| updated_at.elapsed() >= NEGATIVE_REFRESH_COOLDOWN)
     });
     if can_refresh {
-        let _ = wait_for_catalog_refresh(
-            COLD_CATALOG_WAIT_TIMEOUT,
-            Some(NEGATIVE_REFRESH_COOLDOWN),
-        )
-        .await;
+        let _ =
+            wait_for_catalog_refresh(COLD_CATALOG_WAIT_TIMEOUT, Some(NEGATIVE_REFRESH_COOLDOWN))
+                .await;
         return resolve_cli_model_and_effort_with_catalog(
             model,
             effort,
@@ -729,7 +727,9 @@ pub(crate) fn parse_models_output(output: &str) -> Vec<LaunchModelInfo> {
                 expanded.push(LaunchModelInfo {
                     id: orch_id.to_owned(),
                     label: format!("Orchestrator · {planner_label}"),
-                    description: Some("Orchestrator 规划模型 · 执行由 Gemini 4 Hydrogen 完成".into()),
+                    description: Some(
+                        "Orchestrator 规划模型 · 执行由 Gemini 4 Hydrogen 完成".into(),
+                    ),
                     supported_efforts,
                     default_effort,
                     is_default: false,
@@ -760,7 +760,10 @@ pub(crate) fn parse_models_output(output: &str) -> Vec<LaunchModelInfo> {
     }
     if let Some(neon) = models.iter_mut().find(|model| model.id == "gemini-4-neon") {
         neon.is_default = true;
-    } else if let Some(carbon) = models.iter_mut().find(|model| model.id == "gemini-4-carbon") {
+    } else if let Some(carbon) = models
+        .iter_mut()
+        .find(|model| model.id == "gemini-4-carbon")
+    {
         carbon.is_default = true;
     } else if let Some(first) = models.first_mut() {
         first.is_default = true;
@@ -919,7 +922,9 @@ pub(super) async fn spawn_turn(
         let dir = std::env::temp_dir().join(format!("prospero-agy-att-{}", uuid::Uuid::new_v4()));
         if tokio::fs::create_dir_all(&dir).await.is_ok() {
             for (idx, attachment) in attachments.iter().enumerate() {
-                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(attachment.data_b64.trim()) {
+                if let Ok(bytes) =
+                    base64::engine::general_purpose::STANDARD.decode(attachment.data_b64.trim())
+                {
                     let ext = match attachment.mime_type.as_str() {
                         "image/png" => "png",
                         "image/gif" => "gif",
@@ -995,7 +1000,9 @@ pub(super) async fn spawn_turn(
         Ok(child) => child,
         Err(err) => {
             cleanup_temp_dir(temp_dir.as_deref()).await;
-            return Err(Error::Invalid(format!("无法启动 Antigravity CLI (agy): {err}")));
+            return Err(Error::Invalid(format!(
+                "无法启动 Antigravity CLI (agy): {err}"
+            )));
         }
     };
     let mut guard = match ChildGuard::new(child) {
@@ -1928,7 +1935,9 @@ Usage: agy --model <id> [prompt]
         ];
         let with_text = build_prompt_with_attachments("What is in these screenshots?", &paths);
         assert!(with_text.starts_with("What is in these screenshots?"));
-        assert!(with_text.contains("[Attached image files — inspect with read_file before answering]"));
+        assert!(
+            with_text.contains("[Attached image files — inspect with read_file before answering]")
+        );
         assert!(with_text.contains("- /tmp/prospero-agy-att-1/image-1.png"));
         assert!(with_text.contains("- /tmp/prospero-agy-att-1/image-2.jpg"));
 

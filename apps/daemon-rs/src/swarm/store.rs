@@ -14,14 +14,15 @@ pub fn normalize_channel_name(raw: &str) -> Result<String> {
     let trimmed = raw.trim().trim_start_matches('#').to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.len() > 64
-        || !trimmed.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        || !trimmed
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
         || !trimmed
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
     {
-        return Err(Error::Invalid(format!(
-            "invalid swarm channel name: {raw}"
-        )));
+        return Err(Error::Invalid(format!("invalid swarm channel name: {raw}")));
     }
     Ok(trimmed)
 }
@@ -30,14 +31,15 @@ pub fn normalize_member_name(raw: &str, allow_reserved_coordinator: bool) -> Res
     let trimmed = raw.trim().trim_start_matches('@').to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.len() > 64
-        || !trimmed.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        || !trimmed
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
         || !trimmed
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
     {
-        return Err(Error::Invalid(format!(
-            "invalid swarm member name: {raw}"
-        )));
+        return Err(Error::Invalid(format!("invalid swarm member name: {raw}")));
     }
     if trimmed == "all" || trimmed == "user" || trimmed == "system" {
         return Err(Error::Invalid(format!(
@@ -58,14 +60,15 @@ pub fn normalize_author_name(raw: &str) -> Result<String> {
     let trimmed = raw.trim().trim_start_matches('@').to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.len() > 64
-        || !trimmed.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        || !trimmed
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
         || !trimmed
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
     {
-        return Err(Error::Invalid(format!(
-            "invalid swarm post author: {raw}"
-        )));
+        return Err(Error::Invalid(format!("invalid swarm post author: {raw}")));
     }
     Ok(trimmed)
 }
@@ -210,7 +213,9 @@ pub fn member_matches_post(member: &SwarmMember, post: &SwarmPost) -> bool {
             return true;
         }
     }
-    if post.author == "user" && post.mentions.is_empty() && member.role == SwarmMemberRole::Coordinator
+    if post.author == "user"
+        && post.mentions.is_empty()
+        && member.role == SwarmMemberRole::Coordinator
     {
         return true;
     }
@@ -348,42 +353,42 @@ impl Store {
                 let ws_mode_raw: String = row.get(10)?;
                 let channels_json: String = row.get(13)?;
                 let state_raw: String = row.get(14)?;
-                Ok((
-                    SwarmMember {
-                        swarm_id: row.get(0)?,
-                        name: row.get(1)?,
-                        role: SwarmMemberRole::from_db(&role_raw)
-                            .unwrap_or(SwarmMemberRole::Worker),
-                        added_by: row.get(3)?,
-                        group_name: row.get(4)?,
-                        session_id: row.get(5)?,
-                        agent: row.get(6)?,
-                        account_id: row.get(7)?,
-                        model: row.get(8)?,
-                        effort: row.get(9)?,
-                        workspace_mode: SwarmWorkspaceMode::from_db(&ws_mode_raw)
-                            .unwrap_or(SwarmWorkspaceMode::Inherit),
-                        workspace_path: row.get(11)?,
-                        worktree_asset_id: row.get(12)?,
-                        channels: serde_json::from_str(&channels_json)
-                            .unwrap_or_else(|_| vec!["main".into()]),
-                        state: SwarmMemberState::from_db(&state_raw)
-                            .unwrap_or(SwarmMemberState::Waiting),
-                        last_seen_seq: row.get(15)?,
-                        pending_permissions: None,
-                        pending_questions: None,
-                        created_at: row.get(16)?,
-                        updated_at: row.get(17)?,
-                        killed_at: row.get(18)?,
-                    },
-                ))
+                Ok((SwarmMember {
+                    swarm_id: row.get(0)?,
+                    name: row.get(1)?,
+                    role: SwarmMemberRole::from_db(&role_raw).unwrap_or(SwarmMemberRole::Worker),
+                    added_by: row.get(3)?,
+                    group_name: row.get(4)?,
+                    session_id: row.get(5)?,
+                    agent: row.get(6)?,
+                    account_id: row.get(7)?,
+                    model: row.get(8)?,
+                    effort: row.get(9)?,
+                    workspace_mode: SwarmWorkspaceMode::from_db(&ws_mode_raw)
+                        .unwrap_or(SwarmWorkspaceMode::Inherit),
+                    workspace_path: row.get(11)?,
+                    worktree_asset_id: row.get(12)?,
+                    channels: serde_json::from_str(&channels_json)
+                        .unwrap_or_else(|_| vec!["main".into()]),
+                    state: SwarmMemberState::from_db(&state_raw)
+                        .unwrap_or(SwarmMemberState::Waiting),
+                    last_seen_seq: row.get(15)?,
+                    pending_permissions: None,
+                    pending_questions: None,
+                    created_at: row.get(16)?,
+                    updated_at: row.get(17)?,
+                    killed_at: row.get(18)?,
+                },))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
         let mut members = Vec::with_capacity(raw_rows.len());
         for (mut member,) in raw_rows {
-            let (live_state, perms, quests) =
-                self.resolve_live_member_status(&member.session_id, member.state, member.killed_at)?;
+            let (live_state, perms, quests) = self.resolve_live_member_status(
+                &member.session_id,
+                member.state,
+                member.killed_at,
+            )?;
             member.state = live_state;
             member.pending_permissions = perms;
             member.pending_questions = quests;
@@ -928,7 +933,8 @@ impl Store {
         let author = normalize_author_name(author)?;
         let timestamp = now();
         let tx = self.connection.transaction()?;
-        let post = Self::insert_post_in_tx(&tx, swarm_id, &channel, &author, kind, body, timestamp)?;
+        let post =
+            Self::insert_post_in_tx(&tx, swarm_id, &channel, &author, kind, body, timestamp)?;
         tx.commit()?;
         Ok(post)
     }
@@ -1056,9 +1062,7 @@ impl Store {
             |r| r.get(0),
         )?;
         if dup > 0 {
-            return Err(Error::Invalid(format!(
-                "channel #{channel} already exists"
-            )));
+            return Err(Error::Invalid(format!("channel #{channel} already exists")));
         }
         self.connection.execute(
             "INSERT INTO swarm_channels (swarm_id,name,topic,created_by,archived,created_at) \

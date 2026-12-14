@@ -733,9 +733,7 @@ impl Terminals {
                                 .await
                             {
                                 Ok(true) => {
-                                    self.0
-                                        .changed
-                                        .send_modify(|seq| *seq = seq.wrapping_add(1));
+                                    self.0.changed.send_modify(|seq| *seq = seq.wrapping_add(1));
                                     native_title_done = true;
                                 }
                                 Ok(false) => {
@@ -784,9 +782,7 @@ impl Terminals {
                     )
                 })
                 .unwrap_or_else(|| Duration::from_secs(60));
-            if !native_title_done
-                && let Some(remaining) = codex_grace_remaining
-            {
+            if !native_title_done && let Some(remaining) = codex_grace_remaining {
                 timeout = timeout.min(remaining.max(Duration::from_millis(200)));
             }
             terminal.wait_activity(activity.version, timeout).await;
@@ -1000,9 +996,7 @@ impl Terminals {
                     self.0
                         .changed
                         .send_modify(|value| *value = value.wrapping_add(1));
-                    if !auto_title_done
-                        && let Some(candidate) = osc_candidate
-                    {
+                    if !auto_title_done && let Some(candidate) = osc_candidate {
                         let sid = id.to_owned();
                         match self
                             .0
@@ -1253,10 +1247,12 @@ impl Terminals {
             )
             .await
             .map(Handle::Hosted),
-            None => tokio::task::spawn_blocking(move || super::native::spawn_at(command, size, base_seq))
-                .await
-                .map_err(|_| Error::Closed)?
-                .map(Handle::Local),
+            None => tokio::task::spawn_blocking(move || {
+                super::native::spawn_at(command, size, base_seq)
+            })
+            .await
+            .map_err(|_| Error::Closed)?
+            .map(Handle::Local),
         };
         let terminal = match child {
             Ok(terminal) => terminal,
@@ -2690,9 +2686,9 @@ impl Terminals {
                     }
                 };
                 let record = store.managed_snapshot_row(&data, &account_id)?;
-                let target_profile = record.api_profile.ok_or_else(|| {
-                    Error::Invalid("目标模型源未绑定有效的 API Profile".into())
-                })?;
+                let target_profile = record
+                    .api_profile
+                    .ok_or_else(|| Error::Invalid("目标模型源未绑定有效的 API Profile".into()))?;
                 Ok((
                     account_id,
                     target_agent,

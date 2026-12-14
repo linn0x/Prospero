@@ -423,7 +423,10 @@ async fn switches_same_engine_and_cross_engine_model_sources_in_session() {
     assert_eq!(switched_same["handoffMode"].as_str(), Some("native"));
     assert_eq!(switched_same["previousEngine"].as_str(), Some("claude"));
     assert_eq!(switched_same["engine"].as_str(), Some("claude"));
-    assert_eq!(switched_same["currentModel"].as_str(), Some("claude-route-2"));
+    assert_eq!(
+        switched_same["currentModel"].as_str(),
+        Some("claude-route-2")
+    );
     assert_eq!(switched_same["currentEffort"].as_str(), Some("medium"));
     let account_2 = switched_same["accountId"].as_str().unwrap().to_owned();
     assert_ne!(account_2, account_1);
@@ -445,14 +448,14 @@ async fn switches_same_engine_and_cross_engine_model_sources_in_session() {
     assert_eq!(second_call["model"].as_str(), Some("claude-route-2"));
     let second_config_dir = second_call["config_dir"].as_str().unwrap();
     assert!(second_config_dir.contains(&account_2));
-    let migrated_files: Vec<_> = std::fs::read_dir(std::path::Path::new(second_config_dir).join("projects"))
-        .unwrap()
-        .flatten()
-        .collect();
-    let migrated_jsonl = std::fs::read_to_string(
-        migrated_files[0].path().join(format!("{resumed_id}.jsonl")),
-    )
-    .unwrap();
+    let migrated_files: Vec<_> =
+        std::fs::read_dir(std::path::Path::new(second_config_dir).join("projects"))
+            .unwrap()
+            .flatten()
+            .collect();
+    let migrated_jsonl =
+        std::fs::read_to_string(migrated_files[0].path().join(format!("{resumed_id}.jsonl")))
+            .unwrap();
     assert!(migrated_jsonl.contains("Initial question"));
     assert!(!migrated_jsonl.contains("sig_foreign_secret"));
 
@@ -469,8 +472,15 @@ async fn switches_same_engine_and_cross_engine_model_sources_in_session() {
             }),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "cross switch failed: {switched_cross}");
-    assert_eq!(switched_cross["handoffMode"].as_str(), Some("timeline_handoff"));
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "cross switch failed: {switched_cross}"
+    );
+    assert_eq!(
+        switched_cross["handoffMode"].as_str(),
+        Some("timeline_handoff")
+    );
     assert_eq!(switched_cross["previousEngine"].as_str(), Some("claude"));
     assert_eq!(switched_cross["engine"].as_str(), Some("codex"));
     assert_eq!(switched_cross["currentModel"].as_str(), Some("gpt-codex-1"));
@@ -517,7 +527,13 @@ async fn switches_same_engine_and_cross_engine_model_sources_in_session() {
         .iter()
         .find(|item| {
             item.turn_id == "turn3"
-                && matches!(item.body, TimelineBody::Message { role: MessageRole::User, .. })
+                && matches!(
+                    item.body,
+                    TimelineBody::Message {
+                        role: MessageRole::User,
+                        ..
+                    }
+                )
         })
         .unwrap();
     assert_eq!(user_turn3.preview, "Continue in Codex");
@@ -535,7 +551,10 @@ async fn switches_same_engine_and_cross_engine_model_sources_in_session() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "pi switch failed: {switched_pi}");
-    assert_eq!(switched_pi["handoffMode"].as_str(), Some("timeline_handoff"));
+    assert_eq!(
+        switched_pi["handoffMode"].as_str(),
+        Some("timeline_handoff")
+    );
     assert_eq!(switched_pi["engine"].as_str(), Some("pi"));
     let mode = h.api.agents.mode(&session_id).await.unwrap();
     assert_eq!(mode, PermissionMode::Default);
@@ -752,11 +771,18 @@ async fn switches_pty_model_source_same_engine_and_cross_engine() {
         {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "claude pty did not start");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "claude pty did not start"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let first_call: Value = serde_json::from_str(
-        std::fs::read_to_string(&claude_log).unwrap().lines().next().unwrap(),
+        std::fs::read_to_string(&claude_log)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(first_call["model"].as_str(), Some("claude-pty-1"));
@@ -861,16 +887,21 @@ async fn switches_pty_model_source_same_engine_and_cross_engine() {
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if std::fs::read_to_string(&claude_log)
-            .is_ok_and(|content| content.lines().count() >= 2)
-        {
+        if std::fs::read_to_string(&claude_log).is_ok_and(|content| content.lines().count() >= 2) {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "restarted claude pty did not start");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "restarted claude pty did not start"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let second_call: Value = serde_json::from_str(
-        std::fs::read_to_string(&claude_log).unwrap().lines().nth(1).unwrap(),
+        std::fs::read_to_string(&claude_log)
+            .unwrap()
+            .lines()
+            .nth(1)
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(second_call["model"].as_str(), Some("claude-pty-2"));
@@ -904,7 +935,10 @@ async fn switches_pty_model_source_same_engine_and_cross_engine() {
     assert_eq!(switched_cross["handoffMode"].as_str(), Some("fresh"));
     assert_eq!(switched_cross["previousEngine"].as_str(), Some("claude"));
     assert_eq!(switched_cross["engine"].as_str(), Some("codex"));
-    assert_eq!(switched_cross["currentModel"].as_str(), Some("gpt-codex-pty"));
+    assert_eq!(
+        switched_cross["currentModel"].as_str(),
+        Some("gpt-codex-pty")
+    );
     assert_eq!(switched_cross["currentEffort"].as_str(), Some("high"));
 
     let codex_log = h.workspace.path().join("codex-pty-calls.log");
@@ -915,16 +949,25 @@ async fn switches_pty_model_source_same_engine_and_cross_engine() {
         {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "codex pty did not start");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "codex pty did not start"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let codex_call: Value = serde_json::from_str(
-        std::fs::read_to_string(&codex_log).unwrap().lines().next().unwrap(),
+        std::fs::read_to_string(&codex_log)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(codex_call["env_model"].as_str(), Some("gpt-codex-pty"));
 
-    let _ = h.post(&format!("/v1/terminals/{session_id}/close"), json!({})).await;
+    let _ = h
+        .post(&format!("/v1/terminals/{session_id}/close"), json!({}))
+        .await;
 }
 
 #[tokio::test]
@@ -1048,7 +1091,10 @@ async fn switches_credential_only_on_same_route_for_structured_and_pty() {
     assert_eq!(status, StatusCode::OK, "{switched_chat}");
     let account_b = switched_chat["accountId"].as_str().unwrap().to_owned();
     assert_ne!(account_a, account_b);
-    assert_eq!(switched_chat["credentialId"].as_str(), Some(cred_b_id.as_str()));
+    assert_eq!(
+        switched_chat["credentialId"].as_str(),
+        Some(cred_b_id.as_str())
+    );
     assert_eq!(switched_chat["credentialName"].as_str(), Some("Account B"));
     assert_eq!(switched_chat["handoffMode"].as_str(), Some("native"));
 
@@ -1063,7 +1109,12 @@ async fn switches_credential_only_on_same_route_for_structured_and_pty() {
 
     let calls_log = std::fs::read_to_string(h.workspace.path().join("claude-calls.log")).unwrap();
     let second_call: Value = serde_json::from_str(calls_log.lines().nth(1).unwrap()).unwrap();
-    assert!(second_call["config_dir"].as_str().unwrap().contains(&account_b));
+    assert!(
+        second_call["config_dir"]
+            .as_str()
+            .unwrap()
+            .contains(&account_b)
+    );
     assert_eq!(second_call["model"].as_str(), Some("glm-5.4"));
 
     // Switch back to Account A explicitly.
@@ -1080,8 +1131,14 @@ async fn switches_credential_only_on_same_route_for_structured_and_pty() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{switched_back}");
-    assert_eq!(switched_back["accountId"].as_str(), Some(account_a.as_str()));
-    assert_eq!(switched_back["credentialId"].as_str(), Some(cred_a_id.as_str()));
+    assert_eq!(
+        switched_back["accountId"].as_str(),
+        Some(account_a.as_str())
+    );
+    assert_eq!(
+        switched_back["credentialId"].as_str(),
+        Some(cred_a_id.as_str())
+    );
     assert_eq!(switched_back["credentialName"].as_str(), Some("Account A"));
 
     // 2. PTY session starts on Account A and switches credential only to Account B.
@@ -1127,24 +1184,39 @@ async fn switches_credential_only_on_same_route_for_structured_and_pty() {
         .await;
     assert_eq!(status, StatusCode::OK, "{switched_pty}");
     assert_eq!(switched_pty["accountId"].as_str(), Some(account_b.as_str()));
-    assert_eq!(switched_pty["credentialId"].as_str(), Some(cred_b_id.as_str()));
+    assert_eq!(
+        switched_pty["credentialId"].as_str(),
+        Some(cred_b_id.as_str())
+    );
     assert_eq!(switched_pty["credentialName"].as_str(), Some("Account B"));
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if std::fs::read_to_string(&pty_log)
-            .is_ok_and(|content| content.lines().count() >= 2)
-        {
+        if std::fs::read_to_string(&pty_log).is_ok_and(|content| content.lines().count() >= 2) {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "pty did not restart with cred B");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "pty did not restart with cred B"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let pty_second: Value = serde_json::from_str(
-        std::fs::read_to_string(&pty_log).unwrap().lines().nth(1).unwrap(),
+        std::fs::read_to_string(&pty_log)
+            .unwrap()
+            .lines()
+            .nth(1)
+            .unwrap(),
     )
     .unwrap();
-    assert!(pty_second["config_dir"].as_str().unwrap().contains(&account_b));
+    assert!(
+        pty_second["config_dir"]
+            .as_str()
+            .unwrap()
+            .contains(&account_b)
+    );
 
-    let _ = h.post(&format!("/v1/terminals/{pty_id}/close"), json!({})).await;
+    let _ = h
+        .post(&format!("/v1/terminals/{pty_id}/close"), json!({}))
+        .await;
 }

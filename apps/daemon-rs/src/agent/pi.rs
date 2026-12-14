@@ -770,16 +770,15 @@ pub(super) async fn spawn_turn(
                         break;
                     }
                 }
-                "message_start" => {
+                "message_start"
                     if frame
                         .get("message")
                         .and_then(|m| m.get("role"))
                         .and_then(Value::as_str)
                         == Some("assistant")
-                        && !accumulated_text.is_empty()
-                    {
-                        needs_paragraph_break = true;
-                    }
+                        && !accumulated_text.is_empty() =>
+                {
+                    needs_paragraph_break = true;
                 }
                 "message_update" => {
                     if let Some(evt) = frame.get("assistantMessageEvent") {
@@ -1016,7 +1015,8 @@ pub(super) async fn spawn_turn(
                                         request_id: safe_id(&req_id, "pi-perm"),
                                         tool: summarize(title, 128),
                                         summary: summarize(message, 2000),
-                                        target: super::approval::PermissionTarget::MutatingOrUnknown,
+                                        target:
+                                            super::approval::PermissionTarget::MutatingOrUnknown,
                                         reply,
                                     })
                                     .await;
@@ -1329,7 +1329,8 @@ mod tests {
             "PI_CODING_AGENT_DIR".into(),
             dst_dir.to_string_lossy().into_owned(),
         )];
-        let migrated_id = migrate_session_file(&src_env, &dst_env, "/repo/new", &source_id).unwrap();
+        let migrated_id =
+            migrate_session_file(&src_env, &dst_env, "/repo/new", &source_id).unwrap();
         assert_ne!(migrated_id, source_id);
         let found = find_session_file(&dst_env, &migrated_id).unwrap();
         assert!(found.starts_with(dst_dir.join("sessions").join("project-a")));

@@ -109,11 +109,7 @@ fn set_private_dir_permissions(path: &std::path::Path) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
-    fn proc_pidpath(
-        pid: libc::c_int,
-        buffer: *mut libc::c_void,
-        buffersize: u32,
-    ) -> libc::c_int;
+    fn proc_pidpath(pid: libc::c_int, buffer: *mut libc::c_void, buffersize: u32) -> libc::c_int;
 }
 
 fn is_mux_responsible_pid_valid(responsible_pid: Option<u32>) -> bool {

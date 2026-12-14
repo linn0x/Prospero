@@ -609,7 +609,10 @@ impl Api {
             .route("/v1/accounts", post(accounts_route))
             .route("/v1/model-sources", post(model_sources_route))
             .route("/v1/bots", get(bots_list_route).post(bots_action_route))
-            .route("/v1/swarms", get(swarms_list_route).post(swarms_action_route))
+            .route(
+                "/v1/swarms",
+                get(swarms_list_route).post(swarms_action_route),
+            )
             .route("/v1/swarms/{id}", get(swarms_get_route))
             .route("/v1/launch/models", get(launch_models))
             .route("/v1/sessions/summary", get(summary))
@@ -971,8 +974,10 @@ async fn authorize(State(api): State<Api>, request: Request, next: Next) -> Resp
         .into_response();
     };
     let request_timeout = if request.method() == axum::http::Method::POST
-        && (matches!(path, "/v1/terminals" | "/v1/agent-sessions" | "/v1/bots" | "/v1/swarms")
-            || path.starts_with("/v1/agent-sessions/")
+        && (matches!(
+            path,
+            "/v1/terminals" | "/v1/agent-sessions" | "/v1/bots" | "/v1/swarms"
+        ) || path.starts_with("/v1/agent-sessions/")
             || path.ends_with("/archive")
             || path.ends_with("/resume")
             || path == "/v1/workers/start"
@@ -2018,10 +2023,7 @@ async fn remote_swarm_control(
             }
     );
     if !read_only && (!device.allow_shell || !device.can_orchestrate()) {
-        let failure = SwarmActionResult::failure(
-            "forbidden",
-            "这台设备没有 Swarm 管理或执行权限",
-        );
+        let failure = SwarmActionResult::failure("forbidden", "这台设备没有 Swarm 管理或执行权限");
         return send_http_json_response(socket, channel, Json(failure).into_response()).await;
     }
     let result = api.swarm.handle_action(action).await;
@@ -5911,7 +5913,9 @@ struct SwarmDetailQuery {
     since_seq: Option<i64>,
 }
 
-async fn swarms_list_route(State(api): State<Api>) -> std::result::Result<Json<SwarmListResponse>, ApiError> {
+async fn swarms_list_route(
+    State(api): State<Api>,
+) -> std::result::Result<Json<SwarmListResponse>, ApiError> {
     let swarms = api.swarm.list_summaries().await.map_err(ApiError)?;
     Ok(Json(SwarmListResponse { swarms }))
 }
@@ -10758,7 +10762,9 @@ mod swarm_http_tests {
             .await
             .unwrap();
         assert_eq!(health_resp.status(), StatusCode::OK);
-        let health_bytes = to_bytes(health_resp.into_body(), 1024 * 1024).await.unwrap();
+        let health_bytes = to_bytes(health_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
         let health_json: JsonValue = serde_json::from_slice(&health_bytes).unwrap();
         assert!(
             health_json["capabilities"]
@@ -10801,10 +10807,15 @@ mod swarm_http_tests {
             .await
             .unwrap();
         assert_eq!(create_resp.status(), StatusCode::OK);
-        let create_bytes = to_bytes(create_resp.into_body(), 1024 * 1024).await.unwrap();
+        let create_bytes = to_bytes(create_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
         let create_json: JsonValue = serde_json::from_slice(&create_bytes).unwrap();
         assert_eq!(create_json["ok"], true);
-        let swarm_id = create_json["swarm"]["swarm"]["id"].as_str().unwrap().to_owned();
+        let swarm_id = create_json["swarm"]["swarm"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
 
         // GET /v1/swarms
         let list_resp = app

@@ -1811,10 +1811,9 @@ fn print(value: Value) {
 fn swarm_request(command: SwarmCommand) -> prosperod_rs::error::Result<(&'static str, Value)> {
     Ok(match command {
         SwarmCommand::List => ("swarm.list", json!({})),
-        SwarmCommand::Get { swarm, since } => (
-            "swarm.get",
-            json!({ "swarmId": swarm, "sinceSeq": since }),
-        ),
+        SwarmCommand::Get { swarm, since } => {
+            ("swarm.get", json!({ "swarmId": swarm, "sinceSeq": since }))
+        }
         SwarmCommand::Create {
             title,
             goal,
@@ -1872,7 +1871,8 @@ fn swarm_request(command: SwarmCommand) -> prosperod_rs::error::Result<(&'static
                 && thread.is_empty()
             {
                 return Err(prosperod_rs::error::Error::Invalid(
-                    "请至少提供 --json、--file、--goal-title、--goal-line、--task 或 --thread".into(),
+                    "请至少提供 --json、--file、--goal-title、--goal-line、--task 或 --thread"
+                        .into(),
                 ));
             }
             let mut overview = if let Some(path) = file {
@@ -2273,13 +2273,55 @@ mod swarm_cli_tests {
         for argv in [
             vec!["prospero", "swarm", "list"],
             vec!["prospero", "swarm", "get", "--since", "4"],
-            vec!["prospero", "swarm", "create", "--title", "S1", "--goal", "G1", "--workspace", "."],
+            vec![
+                "prospero",
+                "swarm",
+                "create",
+                "--title",
+                "S1",
+                "--goal",
+                "G1",
+                "--workspace",
+                ".",
+            ],
             vec!["prospero", "swarm", "title", "--title", "S2"],
-            vec!["prospero", "swarm", "read", "--channel", "main", "--since", "2", "--limit", "10"],
+            vec![
+                "prospero",
+                "swarm",
+                "read",
+                "--channel",
+                "main",
+                "--since",
+                "2",
+                "--limit",
+                "10",
+            ],
             vec!["prospero", "swarm", "status"],
             vec!["prospero", "swarm", "models"],
-            vec!["prospero", "swarm", "model", "--name", "w1", "--model", "claude-opus-4-6", "--effort", "max", "--reason", "quota"],
-            vec!["prospero", "swarm", "channel", "--op", "create", "--channel", "ops", "--topic", "Ops"],
+            vec![
+                "prospero",
+                "swarm",
+                "model",
+                "--name",
+                "w1",
+                "--model",
+                "claude-opus-4-6",
+                "--effort",
+                "max",
+                "--reason",
+                "quota",
+            ],
+            vec![
+                "prospero",
+                "swarm",
+                "channel",
+                "--op",
+                "create",
+                "--channel",
+                "ops",
+                "--topic",
+                "Ops",
+            ],
             vec!["prospero", "swarm", "archive"],
             vec!["prospero", "swarm", "delete"],
         ] {

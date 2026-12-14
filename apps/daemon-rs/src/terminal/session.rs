@@ -52,11 +52,7 @@ pub fn validate_native_id(id: &str) -> Result<()> {
 }
 
 impl Store {
-    pub fn set_native_session(
-        &mut self,
-        id: &str,
-        native: NativeSession,
-    ) -> Result<SessionHead> {
+    pub fn set_native_session(&mut self, id: &str, native: NativeSession) -> Result<SessionHead> {
         validate_id(id)?;
         validate_id(&native.runtime_id)?;
         let head = self.session(id)?;

@@ -838,9 +838,7 @@ impl Agents {
             non_interactive_question_sessions: std::sync::Mutex::new(
                 std::collections::HashSet::new(),
             ),
-            control_restricted_sessions: std::sync::Mutex::new(
-                std::collections::HashSet::new(),
-            ),
+            control_restricted_sessions: std::sync::Mutex::new(std::collections::HashSet::new()),
         }))
     }
 
@@ -979,12 +977,11 @@ impl Agents {
     /// intact for summary/diff inspection and `follow_up_cross_model_child`.
     async fn deactivate_settled_cross_model_child(&self, child_session_id: &str) {
         let entry = self.session_entry(child_session_id).await.ok();
-        if let Some(entry) = entry.as_ref() {
-            if entry.execution_unknown.load(Ordering::Acquire)
-                || entry.handle.lock().await.is_some()
-            {
-                return;
-            }
+        if let Some(entry) = entry.as_ref()
+            && (entry.execution_unknown.load(Ordering::Acquire)
+                || entry.handle.lock().await.is_some())
+        {
+            return;
         }
         let cid = child_session_id.to_owned();
         let deactivated = self
@@ -1930,7 +1927,8 @@ impl Agents {
             api_profile: Self::account_api_profile(&self.0.database, run.account_id.clone())
                 .await?,
             agent_preset: run.agent_preset.clone(),
-            disable_interactive_questions: self.is_interactive_questions_disabled(source, &head.workspace),
+            disable_interactive_questions: self
+                .is_interactive_questions_disabled(source, &head.workspace),
         };
         let forked_id = if run.agent == AgentKind::Claude {
             super::claude::fork_session(&head.workspace, native_id, &options).await?
@@ -5896,9 +5894,9 @@ impl Agents {
                     }
                 };
                 let record = store.managed_snapshot_row(&data, &account_id)?;
-                let target_profile = record.api_profile.ok_or_else(|| {
-                    Error::Invalid("目标模型源未绑定有效的 API Profile".into())
-                })?;
+                let target_profile = record
+                    .api_profile
+                    .ok_or_else(|| Error::Invalid("目标模型源未绑定有效的 API Profile".into()))?;
                 Ok((
                     account_id,
                     target_agent,
@@ -5924,8 +5922,10 @@ impl Agents {
             )
         };
         let target_mode = if run.mode == PermissionMode::Plan
-            && matches!(new_engine, AgentKind::Opencode | AgentKind::Pi | AgentKind::Agy)
-        {
+            && matches!(
+                new_engine,
+                AgentKind::Opencode | AgentKind::Pi | AgentKind::Agy
+            ) {
             PermissionMode::Default
         } else {
             run.mode
@@ -5990,9 +5990,7 @@ impl Agents {
                         let workspace = head.workspace.clone();
                         let old_id = old_native_id.to_owned();
                         if let Ok(Ok(new_id)) = tokio::task::spawn_blocking(move || {
-                            super::pi::migrate_session_file(
-                                &old_env, &new_env, &workspace, &old_id,
-                            )
+                            super::pi::migrate_session_file(&old_env, &new_env, &workspace, &old_id)
                         })
                         .await
                         {
@@ -7551,12 +7549,11 @@ mod persistence_tests {
             })
             .await
             .unwrap();
-        assert_eq!(
+        assert!(
             tokio::time::timeout(Duration::from_secs(3), std_read_rx)
                 .await
                 .unwrap()
-                .unwrap(),
-            true
+                .unwrap()
         );
 
         // 2. Still in Standard mode, an `Edit` permission pauses in WaitingPermission.
@@ -7620,7 +7617,7 @@ mod persistence_tests {
             .set_approval_policy(&head.id, ApprovalPolicy::Standard)
             .await
             .unwrap();
-        assert_eq!(strict_read_rx.await.unwrap(), true);
+        assert!(strict_read_rx.await.unwrap());
         assert!(handle.replies.lock().await.contains_key("perm-std-edit"));
         let after_standard = database
             .read("test.after_standard", {
@@ -7639,7 +7636,7 @@ mod persistence_tests {
             .set_approval_policy(&head.id, ApprovalPolicy::Auto)
             .await
             .unwrap();
-        assert_eq!(std_edit_rx.await.unwrap(), true);
+        assert!(std_edit_rx.await.unwrap());
         assert!(handle.replies.lock().await.is_empty());
         let after_auto = database
             .read("test.after_auto", {
