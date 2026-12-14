@@ -1,4 +1,4 @@
-.local-workspace-container { display: flex; height: 100%; min-width: 0; min-height: 0; flex-direction: column; gap: 8px; padding: 8px; background: transparent; }
+.local-workspace-container { display: flex; height: 100%; min-width: 0; min-height: 0; flex-direction: column; gap: 6px; padding: 6px 8px 8px; background: transparent; }
 .local-workspace-container > .workspace-view,
 .local-workspace-container > .workspace-pane-host,
 .local-workspace-container > .workspace-swarm-host { flex: 1; min-height: 0; height: auto; }
@@ -10,9 +10,9 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  height: 36px;
-  padding: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 2px;
   overflow: hidden;
   background: transparent;
   border-bottom: 0;
@@ -22,29 +22,29 @@
 .topbar-workspace-tabs {
   display: flex;
   flex: none;
-  min-height: 32px;
-  height: 32px;
+  min-height: 30px;
+  height: 30px;
   flex-direction: row;
   align-items: center;
   gap: 4px;
   overflow: hidden;
-  padding: 2px 4px;
+  padding: 0;
   -webkit-app-region: drag;
 }
 .workspace-topbar > .topbar-workspace-tabs {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 32px;
-  height: 32px;
-  padding: 2px 5px;
-  border-radius: var(--md-shape-pill);
-  background: var(--glass-capsule-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--glass-specular);
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  box-shadow: none;
 }
-.topbar-workspace-tabs .workspace-tab { flex: 1 1 184px; height: 26px; min-width: 112px; max-width: 220px; border-radius: var(--md-shape-pill); }
+.topbar-workspace-tabs .workspace-tab { flex: 0 1 auto; width: auto; height: 28px; min-width: 0; max-width: 196px; border-radius: 7px; }
 .topbar-workspace-tabs .workspace-tabs { padding: 0; gap: 3px; }
 .topbar-workspace-tabs .workspace-tab-main { min-width: 0; }
 .topbar-workspace-tabs .workspace-tab-main span { color: inherit; }
@@ -54,16 +54,16 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
-  height: 32px;
-  padding: 2px 4px;
+  gap: 4px;
+  height: 30px;
+  padding: 0;
   border-left: 0;
-  border-radius: var(--md-shape-pill);
-  background: var(--glass-capsule-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--glass-specular);
+  border-radius: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  box-shadow: none;
   -webkit-app-region: no-drag;
 }
 .workspace-topbar-actions-host:empty { display: none; }
@@ -118,15 +118,15 @@
   min-width: 26px;
   height: 26px;
   padding-inline: 8px;
-  border-radius: var(--md-shape-pill);
+  border-radius: 7px;
   color: var(--muted-foreground);
   font-weight: 400;
 }
 .session-toolbar.is-topbar .pane-toolbar-actions > [data-slot="button"][aria-pressed="true"] {
   color: var(--foreground);
-  background: var(--glass-pill-active);
-  border-color: transparent;
-  box-shadow: var(--glass-specular);
+  background: var(--surface-raised);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 68%, transparent);
+  box-shadow: none;
 }
 .session-toolbar.is-topbar .pane-toolbar-actions > [data-slot="button"].size-6 {
   width: 26px;
@@ -152,7 +152,7 @@
   min-width: 26px;
   height: 26px;
   padding-inline: 8px;
-  border-radius: var(--md-shape-pill);
+  border-radius: 7px;
   color: var(--muted-foreground);
   font-size: var(--ui-text-caption);
   font-weight: 400;
@@ -160,9 +160,9 @@
 .project-workspace-topbar-actions > [data-slot="button"]:hover { color: var(--foreground); }
 .project-workspace-topbar-actions > [data-slot="button"][aria-pressed="true"] {
   color: var(--foreground);
-  background: var(--glass-pill-active);
-  border-color: transparent;
-  box-shadow: var(--glass-specular);
+  background: var(--surface-raised);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 68%, transparent);
+  box-shadow: none;
 }
 @container workspace-topbar (max-width: 680px) {
   .session-toolbar-action-label,
@@ -220,17 +220,17 @@
 .context-dock-tabs:has(.project-preview-tab) .context-dock-tab:is([data-tool="files"], [data-tool="search"], [data-tool="diff"]) button[role="tab"] span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .context-dock-tabs:has(.project-preview-tab) .context-dock-tab:is([data-tool="files"], [data-tool="search"], [data-tool="diff"]) .context-tab-close { display: none; }
 .context-dock-tabbar > [data-slot="button"] { flex: none; height: 24px; }
-.context-dock-tab { display: flex; align-items: center; color: var(--muted-foreground); border-radius: var(--md-shape-pill); }
-.context-tabstrip .context-dock-tab { flex-basis: 140px; min-width: 82px; max-width: 190px; height: 24px; }
-.context-dock-tab[data-active] { background: var(--glass-pill-active); box-shadow: var(--glass-specular); color: var(--foreground); }
-.context-dock-tab:hover { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
-.context-dock-tab button { display: flex; height: 24px; min-width: 0; align-items: center; justify-content: flex-start; gap: 6px; padding: 0 7px; border: 0; background: transparent; font-size: var(--ui-text-caption); white-space: nowrap; }
+.context-dock-tab { display: flex; align-items: center; color: var(--muted-foreground); border-radius: 7px; border: 1px solid transparent; transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
+.context-tabstrip .context-dock-tab { flex: 0 1 auto; width: auto; min-width: 0; max-width: 160px; height: 26px; }
+.context-dock-tab[data-active] { background: var(--surface-raised); border-color: color-mix(in srgb, var(--border-strong) 68%, transparent); box-shadow: none; color: var(--foreground); font-weight: 500; }
+.context-dock-tab:hover { background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--foreground); }
+.context-dock-tab button { display: flex; height: 24px; min-width: 0; align-items: center; justify-content: flex-start; gap: 5px; padding: 0 7px; border: 0; background: transparent; font-size: var(--ui-text-caption); white-space: nowrap; }
 .context-dock-tab button[role="tab"] span { overflow: hidden; text-overflow: ellipsis; }
-.context-dock-tab button svg { width: 14px; height: 14px; flex: none; }
+.context-dock-tab button svg { width: 13.5px; height: 13.5px; flex: none; }
 .context-dock-tabs:has(.project-preview-tab) .context-dock-tab:is([data-tool="files"], [data-tool="search"], [data-tool="diff"]) button[role="tab"] { justify-content: center; }
-.context-dock-tab .context-tab-close { width: 20px; padding: 0; opacity: .6; }
-.context-dock-tab .context-tab-close { flex: none; justify-content: center; margin-right: 3px; }
-.context-dock-tab .context-tab-close:hover, .context-dock-tab .context-tab-close:focus-visible { opacity: 1; }
+.context-dock-tab .context-tab-close { width: 18px; height: 18px; padding: 0; border-radius: 5px; opacity: 0; flex: none; justify-content: center; margin-right: 3px; transition: opacity var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out); }
+.context-dock-tab:is([data-active], :hover, :focus-within) .context-tab-close { opacity: .68; }
+.context-dock-tab .context-tab-close:hover, .context-dock-tab .context-tab-close:focus-visible { opacity: 1; background: color-mix(in srgb, var(--foreground) 10%, transparent); }
 .context-dock-tab button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: var(--ui-radius-control); }
 .context-dock-panel { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; outline-offset: -2px; }
 .context-dock-panel[hidden] { display: none; }

@@ -289,8 +289,8 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: var(--md-shape-pill, 9999px);
+  padding: 2px;
+  border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   background: var(--surface-sunken);
 }
@@ -299,9 +299,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 11px;
-  border-radius: var(--md-shape-pill, 9999px);
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted-foreground);
@@ -320,10 +320,10 @@
 }
 
 .swarm-view-tab[data-active="true"] {
-  background: var(--glass-pill-active, var(--surface-raised));
+  background: var(--surface-raised);
   color: var(--foreground);
   font-weight: 600;
-  box-shadow: var(--glass-specular, none), 0 1px 3px rgb(0 0 0 / 0.1);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 }
 
 .swarm-header-actions {
