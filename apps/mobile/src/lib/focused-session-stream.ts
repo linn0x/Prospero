@@ -69,7 +69,10 @@ export function subscribeFocusedChat(options: {
   const attach = () => {
     if (!active) return;
     flush();
-    conn.attach(sid, cursor.current || undefined);
+    // A view that holds nothing yet needs a snapshot even if the connection
+    // already attached this session for an earlier, now unmounted view.
+    if (cursor.current > 0) conn.attach(sid, cursor.current);
+    else conn.attach(sid, undefined, { force: true });
   };
   const offConnected = conn.events.on("connected", attach);
   if (conn.isConnected) attach();

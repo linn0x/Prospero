@@ -56,7 +56,7 @@ describe("focused session stream lifecycle", () => {
     expect(events).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
     const stop = subscribeFocusedChat(options);
-    expect(conn.attach.mock.calls).toEqual([["a", undefined], ["a", 1]]);
+    expect(conn.attach.mock.calls).toEqual([["a", undefined, { force: true }], ["a", 1]]);
     conn.events.emit("agentEvent", event("a", 1));
     conn.events.emit("agentEvent", event("a", 2));
     vi.advanceTimersByTime(32);
