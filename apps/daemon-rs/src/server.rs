@@ -1833,7 +1833,7 @@ async fn route_remote_ws_message(
             }
             let sid = require_str(&message, "sid")?;
             let data_b64 = require_str(&message, "dataB64")?.to_owned();
-            api.terminals.input(sid, TerminalInput { data_b64 }).await
+            api.terminals.remote_input(sid, TerminalInput { data_b64 }).await
         }
         "term.resize" => {
             if !device.allow_shell {
@@ -1847,9 +1847,17 @@ async fn route_remote_ws_message(
             let sid = require_str(&message, "sid")?;
             let cols = require_u16(&message, "cols")?;
             let rows = require_u16(&message, "rows")?;
-            api.terminals
+            // The desktop pane that holds the controller lease owns the PTY
+            // geometry. A phone that cannot resize keeps rendering at that
+            // size; reporting it as an error would toast on every layout pass.
+            match api
+                .terminals
                 .resize(sid, crate::terminal::validate_size(TerminalSize { cols, rows })?)
                 .await
+            {
+                Err(Error::Conflict) => Ok(()),
+                other => other,
+            }
         }
         "term.ack" => {
             let sid = require_str(&message, "sid")?;

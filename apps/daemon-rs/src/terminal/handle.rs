@@ -99,6 +99,15 @@ impl Handle {
             Self::Hosted(h) => h.post("input", &i).await,
         }
     }
+    /// Input from a paired remote device. The stream controller lease only
+    /// arbitrates between desktop panes; a phone has no way to acquire it, so
+    /// its keystrokes are delivered like tmux would deliver a second client's.
+    pub async fn remote_input(&self, i: TerminalInput) -> Result<()> {
+        match self {
+            Self::Local(t) => t.system_input(i).await,
+            Self::Hosted(h) => h.input(i).await,
+        }
+    }
     pub async fn resize(&self, s: TerminalSize) -> Result<()> {
         match self {
             Self::Local(t) => t.resize(s).await,

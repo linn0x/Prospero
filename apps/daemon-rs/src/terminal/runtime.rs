@@ -1385,6 +1385,9 @@ impl Terminals {
     pub async fn input(&self, id: &str, input: TerminalInput) -> Result<()> {
         self.terminal(id)?.input(input).await
     }
+    pub async fn remote_input(&self, id: &str, input: TerminalInput) -> Result<()> {
+        self.terminal(id)?.remote_input(input).await
+    }
     pub async fn resize(&self, id: &str, size: TerminalSize) -> Result<()> {
         self.terminal(id)?.resize(size).await
     }
