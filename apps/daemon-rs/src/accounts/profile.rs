@@ -550,8 +550,6 @@ pub(crate) fn codex_app_server_args(profile: &ApiProfile) -> Vec<String> {
         "-c".into(),
         format!("model={}", toml_string(model)),
         "-c".into(),
-        format!("default_subagent_model={}", toml_string(model)),
-        "-c".into(),
         format!(
             "model_providers.prospero.name={}",
             toml_string("Prospero external API")
@@ -605,15 +603,14 @@ pub(crate) fn codex_app_server_args(profile: &ApiProfile) -> Vec<String> {
         args.push("-c".into());
         args.push(format!("model_context_window={context}"));
     }
-    if let Some(caps) = profile.model_capabilities.as_ref()
-        && let Some(reasoning) = caps.reasoning
+    if profile
+        .model_capabilities
+        .as_ref()
+        .and_then(|caps| caps.reasoning)
+        == Some(false)
     {
         args.push("-c".into());
-        args.push(format!("model_supports_reasoning_summaries={reasoning}"));
-        if !reasoning {
-            args.push("-c".into());
-            args.push("model_reasoning_summary=\"none\"".into());
-        }
+        args.push("model_reasoning_summary=\"none\"".into());
     }
     args
 }
@@ -1214,6 +1211,26 @@ mod tests {
         assert_eq!(
             claude_json["customApiKeyResponses"]["approved"],
             serde_json::json!(["7890abcdef1234567890"])
+        );
+
+        let codex_args = codex_app_server_args(&codex_profile(
+            "glm-5.4",
+            Some(ModelCapabilities {
+                context_window: Some(200_000),
+                reasoning: Some(false),
+                ..ModelCapabilities::default()
+            }),
+        ));
+        assert!(
+            !codex_args
+                .iter()
+                .any(|arg| arg.starts_with("default_subagent_model=")
+                    || arg.starts_with("model_supports_reasoning_summaries="))
+        );
+        assert!(
+            codex_args
+                .iter()
+                .any(|arg| arg == "model_reasoning_summary=\"none\"")
         );
     }
 }

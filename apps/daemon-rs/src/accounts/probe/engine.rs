@@ -628,7 +628,6 @@ async fn run_cli(c: Arc<Context>, root: &Path, base: &str) -> ProbeResult<(Strin
             .and_then(|caps| caps.reasoning)
             == Some(false)
         {
-            config["model_supports_reasoning_summaries"] = json!(false);
             config["model_reasoning_summary"] = json!("none");
         }
 

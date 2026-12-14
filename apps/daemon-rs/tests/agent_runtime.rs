@@ -1366,8 +1366,10 @@ async fn codex_api_profile_passes_provider_args_and_secret_environment() {
     );
     assert!(argv.iter().any(|arg| arg == "model_context_window=12345"));
     assert!(
-        argv.iter()
-            .any(|arg| arg == "model_supports_reasoning_summaries=false")
+        !argv
+            .iter()
+            .any(|arg| arg.as_str().is_some_and(|s| s.starts_with("default_subagent_model=")
+                || s.starts_with("model_supports_reasoning_summaries=")))
     );
     assert!(
         argv.iter()
