@@ -65,6 +65,7 @@ import type {
   SessionCreateInput,
   SessionInfo,
   SessionPage,
+  SwarmSummary,
   UsageAccount,
   RemoteWorkspace,
 } from "../../shared/types";
@@ -217,7 +218,9 @@ import { cn } from "@/lib/utils";
 import "./styles.css";
 import "./workspace/workspace.css";
 import "./bots/bots.css";
+import "./swarm/swarm.css";
 import { useBots, runBotAction } from "./bots/use-bots";
+import { useSwarms, runSwarmAction } from "./swarm/use-swarms";
 import { rememberedLaunchAgent, rememberedLaunchKind, rememberLaunch } from "./workspace/session-launch-preferences";
 import { RemoteWorkspaceList } from "./remote-workspaces/RemoteWorkspaceList";
 import { useRemoteWorkspaces } from "./remote-workspaces/use-remote-workspaces";
@@ -247,7 +250,9 @@ type ShellMode = "workspace" | "bots";
 
 function readStoredShellMode(): ShellMode {
   try {
-    return localStorage.getItem(SHELL_MODE_STORAGE_KEY) === "bots" ? "bots" : "workspace";
+    const stored = localStorage.getItem(SHELL_MODE_STORAGE_KEY);
+    if (stored === "bots") return "bots";
+    return "workspace";
   } catch {
     return "workspace";
   }
@@ -328,6 +333,16 @@ const SkillsPane = lazy(() =>
 const BotsModePane = lazy(() =>
   import("./bots/BotsModePane").then((module) => ({
     default: module.BotsModePane,
+  })),
+);
+const SwarmModePane = lazy(() =>
+  import("./swarm/SwarmModePane").then((module) => ({
+    default: module.SwarmModePane,
+  })),
+);
+const NewSwarmDialog = lazy(() =>
+  import("./swarm/NewSwarmDialog").then((module) => ({
+    default: module.NewSwarmDialog,
   })),
 );
 import type { BotEditorSection } from "./bots/BotEditorDialog";
@@ -739,11 +754,32 @@ function DaemonAgentsCard({
   );
 }
 
+function projectForWorkspacePath(projects: readonly string[], targetPath: string): string | undefined {
+  const normalizedTarget = targetPath.toLocaleLowerCase();
+  let match: string | undefined;
+  for (const project of projects) {
+    const normalized = project.toLocaleLowerCase();
+    if (
+      (normalizedTarget === normalized ||
+        normalizedTarget.startsWith(`${normalized}\\`) ||
+        normalizedTarget.startsWith(`${normalized}/`)) &&
+      (!match || project.length > match.length)
+    ) {
+      match = project;
+    }
+  }
+  return match;
+}
+
 const ShellSidebar = memo(function ShellSidebar({
   snapshot,
   view,
   shellMode = "workspace",
   onShellModeChange,
+  swarms = [],
+  selectedSwarmId,
+  onSelectSwarm,
+  onOpenNewSwarm,
   bots = [],
   selectedBotId,
   onSelectBot,
@@ -781,6 +817,10 @@ const ShellSidebar = memo(function ShellSidebar({
   view: View;
   shellMode?: ShellMode;
   onShellModeChange?: (mode: ShellMode) => void;
+  swarms?: SwarmSummary[];
+  selectedSwarmId?: string | undefined;
+  onSelectSwarm?: (swarmId: string) => void;
+  onOpenNewSwarm?: (workspace?: string) => void;
   bots?: PublicBot[];
   selectedBotId?: string | undefined;
   onSelectBot?: (botId: string) => void;
@@ -836,8 +876,58 @@ const ShellSidebar = memo(function ShellSidebar({
     closeMobileSidebar();
   }, [closeMobileSidebar, onAddWorkspace]);
   const [attentionOpen, setAttentionOpen] = useState(true);
+  const [swarmsOpen, setSwarmsOpen] = useState(true);
   const [workspaceOpen, setWorkspaceOpen] = useState(true);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [swarmArchiveOpen, setSwarmArchiveOpen] = useState(false);
+  const activeSwarms = useMemo(() => swarms.filter((item) => item.status === "active"), [swarms]);
+  const archivedSwarms = useMemo(() => swarms.filter((item) => item.status !== "active"), [swarms]);
+  const renderSwarmSidebarItem = (item: SwarmSummary, archived: boolean): ReactNode => {
+    const isSelected = view === "workspaces" && selectedSwarmId === item.id;
+    const wsName = item.workspace.split(/[\\/]/).filter(Boolean).at(-1) || item.workspace;
+    return (
+      <SidebarMenuItem key={item.id}>
+        <SidebarMenuButton
+          size="lg"
+          className="swarm-sidebar-button"
+          isActive={isSelected}
+          tooltip={archived ? `${item.title} · ${item.status}` : `${item.title} · ${item.workspace}`}
+          onClick={() => {
+            onSelectSwarm?.(item.id);
+            closeMobileSidebar();
+          }}
+        >
+          <span className="swarm-sidebar-row">
+            <span className="swarm-sidebar-icon" aria-hidden="true">
+              {archived ? <Archive className="size-3.5" /> : <Boxes className="size-4" />}
+            </span>
+            <span className="swarm-sidebar-copy">
+              <span className="swarm-sidebar-title-line">
+                <span className="truncate font-medium">{item.title}</span>
+              </span>
+              <span className="swarm-sidebar-meta">
+                <span className="truncate">{wsName}</span>
+                {archived ? (
+                  <span className="text-[10px]">{item.status}</span>
+                ) : (
+                  <span className="swarm-sidebar-badges">
+                    <span className="swarm-sidebar-badge" data-kind={item.workingCount > 0 ? "working" : undefined}>
+                      <span className="swarm-sidebar-dot" data-state="working" />
+                      {item.workingCount}
+                    </span>
+                    <span className="swarm-sidebar-badge">
+                      <span className="swarm-sidebar-dot" data-state="waiting" />
+                      {item.waitingCount}
+                    </span>
+                  </span>
+                )}
+              </span>
+            </span>
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    );
+  };
   const attention = useMemo(() => attentionSummary(snapshot), [snapshot]);
   const managedLayout = useMemo(
     () => groupManagedWorkspaces(snapshot.projects, snapshot.orchestration),
@@ -1330,11 +1420,15 @@ const ShellSidebar = memo(function ShellSidebar({
       24,
     );
     const renderSession = (session: SessionInfo): ReactNode => isProsperoBotSession(session) ? null : <WorkspaceSessionRow
-      key={session.id} session={session} active={view === "workspaces" && activeId === session.id}
+      key={session.id} session={session} active={view === "workspaces" && !selectedSwarmId && activeId === session.id}
       unread={snapshot.unreadSessionIds.includes(session.id)} archived={Boolean(session.archived) || snapshot.archivedSessionIds.includes(session.id)}
       onToggleArchive={onToggleArchive} pinned={snapshot.pinnedSessionIds.includes(session.id)} onOpenSession={selectSession}
       onTogglePin={onTogglePin} onRenameSession={onRenameSession} onDuplicateSession={onDuplicateSession} onForkSession={onForkSession} onSetUnread={onSetUnread}
     />;
+    const projectSwarms = activeSwarms.filter((item) => {
+      const root = projectForWorkspacePath(snapshot.projects, item.workspace) ?? item.workspace;
+      return root.toLocaleLowerCase() === project.toLocaleLowerCase();
+    });
     return (
       <Collapsible
         key={project}
@@ -1401,6 +1495,10 @@ const ShellSidebar = memo(function ShellSidebar({
                 <Plus />
                 {t("新建会话", "New session")}
               </ContextMenuItem>
+              <ContextMenuItem onClick={() => { onOpenNewSwarm?.(project); closeMobileSidebar(); }}>
+                <Boxes />
+                {t("新建 Swarm", "New Swarm")}
+              </ContextMenuItem>
               <ContextMenuItem onClick={() => void window.prospero.revealPath(project)}>
                 <FolderOpen />
                 {isMac ? t("在访达中显示", "Reveal in Finder") : t("在资源管理器中打开", "Open in Explorer")}
@@ -1429,6 +1527,29 @@ const ShellSidebar = memo(function ShellSidebar({
           </ContextMenu>
           <CollapsibleContent>
             <SidebarMenuSub>
+              {projectSwarms.map((item) => {
+                const isSwarmSelected = view === "workspaces" && selectedSwarmId === item.id;
+                return (
+                  <SidebarMenuSubItem key={`project-swarm:${item.id}`}>
+                    <SidebarMenuSubButton
+                      isActive={isSwarmSelected}
+                      className="workspace-project-swarm-row"
+                      title={`${item.title} · Swarm (${item.workspace})`}
+                      onClick={() => {
+                        onSelectSwarm?.(item.id);
+                        closeMobileSidebar();
+                      }}
+                    >
+                      <Boxes className="size-3.5 shrink-0" />
+                      <span className="truncate">{item.title}</span>
+                      <span className="workspace-project-swarm-badge">
+                        <span className="swarm-sidebar-dot" data-state={item.workingCount > 0 ? "working" : "waiting"} />
+                        {item.workingCount > 0 ? item.workingCount : item.waitingCount}
+                      </span>
+                    </SidebarMenuSubButton>
+                  </SidebarMenuSubItem>
+                );
+              })}
               {workspacePaging ? <Suspense fallback={null}><WorkspaceHistory workspace={project} name={name} enabled={projectOpen && workspaceOpen && snapshot.daemon.running}
                 revision={snapshot.daemon.workspaceCounts?.[project] ? `${snapshot.daemon.pid}:${snapshot.daemon.workspaceCounts[project].revision}` : snapshot.daemon.metadataRevision} preview={matchingSessions} activeId={activeId} pinned={snapshot.pinnedSessionIds}
                 unread={snapshot.unreadSessionIds} archived={snapshot.archivedSessionIds} query={normalizedSessionQuery} onTotal={updateWorkspaceTotal} renderRow={renderSession}
@@ -1525,11 +1646,44 @@ const ShellSidebar = memo(function ShellSidebar({
       collapsible="icon"
       className="prospero-sidebar"
       mobileTitle={t("侧边栏", "Sidebar")}
-      mobileDescription={shellMode === "bots" ? t("Bot 团队与对话话题", "Bots and conversation threads") : t("主导航、工作区与会话", "Main navigation, workspaces, and sessions")}
+      mobileDescription={
+        shellMode === "bots"
+          ? t("Bot 团队与对话话题", "Bots and conversation threads")
+          : t("主导航、工作区与会话", "Main navigation, workspaces, and sessions")
+      }
     >
       {(isMac || focus) && <SidebarHeader className="sidebar-shell-header">
         {isMac && <>
-        <Button className="sidebar-new-session" variant="ghost" size="icon-sm" aria-label={shellMode === "bots" ? t("新建话题", "New thread") : t("新建会话", "New session")} title={shellMode === "bots" ? t("新建话题", "New thread") : t("新建会话", "New session")} onClick={() => { if (shellMode === "bots") { onNewBotThread?.(); closeMobileSidebar(); } else { newSession(); } }}><Plus /><span className="sidebar-new-session-label">{shellMode === "bots" ? t("新话题", "New thread") : t("新建会话", "New session")}</span></Button>
+        <Button
+          className="sidebar-new-session"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={
+            shellMode === "bots"
+              ? t("新建话题", "New thread")
+              : t("新建会话", "New session")
+          }
+          title={
+            shellMode === "bots"
+              ? t("新建话题", "New thread")
+              : t("新建会话", "New session")
+          }
+          onClick={() => {
+            if (shellMode === "bots") {
+              onNewBotThread?.();
+              closeMobileSidebar();
+            } else {
+              newSession();
+            }
+          }}
+        >
+          <Plus />
+          <span className="sidebar-new-session-label">
+            {shellMode === "bots"
+              ? t("新话题", "New thread")
+              : t("新建会话", "New session")}
+          </span>
+        </Button>
         <SidebarTrigger
           className="sidebar-header-toggle"
           aria-label={open || isMobile ? t("收起侧边栏", "Collapse sidebar") : t("展开侧边栏", "Expand sidebar")}
@@ -1571,7 +1725,7 @@ const ShellSidebar = memo(function ShellSidebar({
               }}
             >
               <Bot />
-              <span>{t("Bot 模式", "Bots")}</span>
+              <span>{t("Bot", "Bots")}</span>
             </button>
           </div>
         )}
@@ -1878,6 +2032,78 @@ const ShellSidebar = memo(function ShellSidebar({
             </SidebarGroupContent>
           </SidebarGroup>
         </>}
+        <SidebarSeparator className="sidebar-detail-section" />
+        <Collapsible
+          open={swarmsOpen}
+          onOpenChange={setSwarmsOpen}
+          className="group/swarms sidebar-detail-section"
+        >
+          <SidebarGroup className="workspace-sidebar-group" data-testid="sidebar-swarms-group">
+            <SidebarGroupLabel render={<CollapsibleTrigger />}>
+              <span>{t("Swarm 协同", "Swarms")}</span>
+              {activeSwarms.length > 0 && (
+                <span className="workspace-session-count">
+                  {activeSwarms.length}
+                </span>
+              )}
+              <ChevronRight className="workspace-group-chevron" />
+            </SidebarGroupLabel>
+            <SidebarGroupAction
+              aria-label={t("新建 Swarm", "New Swarm")}
+              title={t("新建 Swarm", "New Swarm")}
+              onClick={() => {
+                onOpenNewSwarm?.();
+                closeMobileSidebar();
+              }}
+            >
+              <Plus />
+            </SidebarGroupAction>
+            <CollapsibleContent>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {activeSwarms.map((item) => renderSwarmSidebarItem(item, false))}
+                  {activeSwarms.length === 0 && (
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        onClick={() => {
+                          onOpenNewSwarm?.();
+                          closeMobileSidebar();
+                        }}
+                      >
+                        <Plus />
+                        <span>{t("新建 Swarm", "New Swarm")}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
+                </SidebarMenu>
+                {archivedSwarms.length > 0 && (
+                  <Collapsible
+                    open={swarmArchiveOpen}
+                    onOpenChange={setSwarmArchiveOpen}
+                    className="group/swarm-archive mt-1"
+                  >
+                    <SidebarGroup className="workspace-sidebar-group p-0">
+                      <SidebarGroupLabel render={<CollapsibleTrigger />}>
+                        <span>{t("已完成 / 归档", "Completed / Archived")}</span>
+                        <span className="workspace-session-count">
+                          {archivedSwarms.length}
+                        </span>
+                        <ChevronRight className="workspace-group-chevron" />
+                      </SidebarGroupLabel>
+                      <CollapsibleContent>
+                        <SidebarGroupContent>
+                          <SidebarMenu>
+                            {archivedSwarms.map((item) => renderSwarmSidebarItem(item, true))}
+                          </SidebarMenu>
+                        </SidebarGroupContent>
+                      </CollapsibleContent>
+                    </SidebarGroup>
+                  </Collapsible>
+                )}
+              </SidebarGroupContent>
+            </CollapsibleContent>
+          </SidebarGroup>
+        </Collapsible>
         <SidebarSeparator className="sidebar-detail-section" />
         <Collapsible
           open={workspaceOpen}
@@ -2374,10 +2600,12 @@ function NewSessionDialog({
   initialTab,
   initialDraft,
   onConfigureAccounts,
+  onSwitchToSwarm,
   botMode = false,
 }: {
   initialDraft: SessionCreateDraft | undefined;
   onConfigureAccounts: (draft: SessionCreateDraft) => void;
+  onSwitchToSwarm?: (workspace?: string) => void;
   initialTab: "session" | "workspace";
   snapshot: DesktopSnapshot;
   project: string | undefined;
@@ -2606,6 +2834,23 @@ function NewSessionDialog({
           <TabsList variant="line" aria-label={t("创建类型", "Create type")}>
             <TabsTrigger value="session" disabled={busy || choosingWorkspace}><MessageSquare />{t("新增会话", "New session")}</TabsTrigger>
             <TabsTrigger value="workspace" disabled={busy || choosingWorkspace}><FolderPlus />{t("新增工作区", "New workspace")}</TabsTrigger>
+            {!botMode && onSwitchToSwarm && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="ml-auto h-7 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                disabled={busy || choosingWorkspace}
+                onClick={() => {
+                  const selectedWorkspacePath = remoteId ? undefined : input.cwd || undefined;
+                  onOpenChange(false);
+                  onSwitchToSwarm(selectedWorkspacePath);
+                }}
+              >
+                <Boxes className="size-3.5" />
+                <span>{t("新建 Swarm", "New Swarm")}</span>
+              </Button>
+            )}
           </TabsList>
           <TabsContent value="session" keepMounted className="create-dialog-panel">
         {error && (
@@ -2907,6 +3152,7 @@ function CommandDialog({
   onView,
   onOpenSession,
   onNewSession,
+  onNewSwarm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -2915,6 +3161,7 @@ function CommandDialog({
   onView: (view: View) => void;
   onOpenSession: (id: string) => void;
   onNewSession: (project?: string) => void;
+  onNewSwarm: () => void;
 }) {
   const { status, t } = useLocale();
   const [query, setQuery] = useState("");
@@ -2971,6 +3218,13 @@ function CommandDialog({
       detail: t("动作", "Action"),
       icon: Plus,
       run: onNewSession,
+    },
+    {
+      key: "action:new-swarm",
+      label: t("新建 Swarm (/swarm)", "New Swarm (/swarm)"),
+      detail: t("Swarm 协同", "Swarm"),
+      icon: Boxes,
+      run: onNewSwarm,
     },
   ];
   const quick = [
@@ -3175,6 +3429,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
   const activeRemote = remote.workspaces.find(workspace => workspace.id === activeRemoteId);
   const openRemoteWorkspace = useCallback((workspace: RemoteWorkspace, newSession = false) => {
     remote.upsert(workspace);
+    setSelectedSwarmId(undefined);
     setRemoteSessionRequest(request => activeRemoteId === workspace.id ? request + (newSession ? 1 : 0) : newSession ? 1 : 0);
     setActiveRemoteId(workspace.id);
     setView("workspaces");
@@ -3523,6 +3778,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
   }, []);
   const openSession = useCallback((id: string, session?: SessionInfo, options: { openTab?: boolean } = {}): void => {
     setActiveRemoteId(undefined);
+    setSelectedSwarmId(undefined);
     if (session && typeof session.id === "string" && session.id) {
       setHydratedSessions((current) =>
         upsertHydratedSession(current, session, HYDRATED_SESSION_CACHE_LIMIT),
@@ -3593,11 +3849,18 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
   }, []);
   const [selectedBotId, setSelectedBotId] = useState<string>("master");
   const [selectedThreadsByBot, setSelectedThreadsByBot] = useState<Record<string, string>>({});
+  const [selectedSwarmId, setSelectedSwarmId] = useState<string | undefined>(undefined);
+  const [newSwarmOpen, setNewSwarmOpen] = useState(false);
+  const [newSwarmWorkspace, setNewSwarmWorkspace] = useState<string | undefined>(undefined);
   const [botEditorState, setBotEditorState] = useState<{
     open: boolean;
     bot?: PublicBot | undefined;
     section?: BotEditorSection | undefined;
   }>({ open: false });
+  const swarmsSupported =
+    snapshot.daemon.running &&
+    snapshot.daemon.capabilities?.includes("swarm.v1") === true &&
+    typeof window.prospero?.swarmAction === "function";
   const botsSupported =
     snapshot.daemon.running &&
     snapshot.daemon.capabilities?.includes("bots.v1") === true &&
@@ -3662,6 +3925,27 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     setNewSessionOpen(true);
   }, [activeId, activeRemoteId, sessionSnapshot]);
   const botsState = useBots(botsSupported, botSessionSignature);
+  const swarmsState = useSwarms(swarmsSupported, { active: shellMode === "workspace" && view === "workspaces" });
+  const activeSwarmId = useMemo(
+    () =>
+      selectedSwarmId && swarmsState.swarms.some((item) => item.id === selectedSwarmId)
+        ? selectedSwarmId
+        : undefined,
+    [selectedSwarmId, swarmsState.swarms],
+  );
+  const selectSwarm = useCallback((swarmId: string): void => {
+    setSelectedSwarmId(swarmId);
+    setShellMode("workspace");
+    setView("workspaces");
+    setActiveRemoteId(undefined);
+  }, []);
+  const openNewSwarm = useCallback((workspace?: string): void => {
+    setShellMode("workspace");
+    setView("workspaces");
+    setActiveRemoteId(undefined);
+    setNewSwarmWorkspace(workspace);
+    setNewSwarmOpen(true);
+  }, []);
   useEffect(() => {
     botThreadSessionIdsRef.current = new Set(
       botsState.bots.flatMap((bot) => bot.threads.map((thread) => thread.sessionId)),
@@ -3713,17 +3997,20 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
   }, [selectedBot, selectedThreadsByBot]);
   const handleShellModeChange = useCallback((mode: ShellMode): void => {
     setShellMode(mode);
+    if (mode === "bots") setSelectedSwarmId(undefined);
     setView("workspaces");
     setActiveRemoteId(undefined);
   }, []);
   const selectBot = useCallback((botId: string): void => {
     setSelectedBotId(botId);
+    setSelectedSwarmId(undefined);
     setShellMode("bots");
     setView("workspaces");
     setActiveRemoteId(undefined);
   }, []);
   const selectBotThread = useCallback((botId: string, threadId: string): void => {
     setSelectedBotId(botId);
+    setSelectedSwarmId(undefined);
     setSelectedThreadsByBot((current) => ({ ...current, [botId]: threadId }));
     setShellMode("bots");
     setView("workspaces");
@@ -4030,13 +4317,17 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
         view={view}
         shellMode={shellMode}
         onShellModeChange={handleShellModeChange}
+        swarms={swarmsState.swarms}
+        selectedSwarmId={activeSwarmId}
+        onSelectSwarm={selectSwarm}
+        onOpenNewSwarm={openNewSwarm}
         bots={botsState.bots}
         selectedBotId={selectedBot?.id}
         onSelectBot={selectBot}
         onNewBotThread={createBotThread}
         onOpenNewBot={() => setBotEditorState({ open: true })}
         onEditBot={(targetBot) => setBotEditorState({ open: true, bot: targetBot })}
-        activeId={activeRemoteId ? undefined : activeId}
+        activeId={activeRemoteId || activeSwarmId ? undefined : activeId}
         botSession={botSession}
         botBusy={botCreating}
         onOpenBotSession={openBotSession}
@@ -4120,24 +4411,48 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
               <span>{t("正在加载工作区…", "Loading workspace…")}</span>
             </div>
           ) : null}><div className="local-workspace-container" inert={!localWorkspaceVisible} aria-hidden={!localWorkspaceVisible} style={{ position: "absolute", inset: 0, visibility: localWorkspaceVisible ? "visible" : "hidden" }}>
-              {!workspaceFocus && (validOpenIds.length > 0 || Boolean(botSession) || localWorkspaceVisible) && <WorkspaceTabs snapshot={sessionSnapshot} openIds={openIds} activeId={activeId} botSession={botSession} botBusy={botCreating} actionsContainer={topbarActionsContainer} onSelectBot={openBotSession} onActivate={activateWorkspaceTab} onClose={closeSession} onTogglePin={togglePin} onReorder={reorderWorkspaceTabs} onNewSession={openNewSession} />}
-              <WorkspacePane
-                active={localWorkspaceVisible}
-                focus={focus}
-                snapshot={sessionSnapshot}
-                activeId={activeId}
-                openIds={validOpenIds}
-                topbarActionsHost={topbarActionsContainer}
-                onActivate={activateWorkspaceSession}
-                onClose={closeSession}
-                onNewSession={openNewSession}
-                onTogglePin={togglePin}
-                onToggleFocus={toggleWorkspaceFocus}
-                onAddWorkspace={openAddWorkspace}
-                onMissingSession={forgetMissingSession}
-                onFocusedSessionChange={setFocusedSessionId}
-                onSwitchBotSession={switchBotSession}
-              /></div></Suspense>}
+              {!workspaceFocus && (validOpenIds.length > 0 || Boolean(botSession) || localWorkspaceVisible) && <WorkspaceTabs snapshot={sessionSnapshot} openIds={openIds} activeId={activeId} botSession={botSession} botBusy={botCreating} actionsContainer={topbarActionsContainer} swarms={swarmsSupported ? swarmsState.swarms : undefined} activeSwarmId={activeSwarmId} onSelectBot={openBotSession} onSelectSwarm={selectSwarm} onCloseSwarm={(id) => { if (activeSwarmId === id) setSelectedSwarmId(undefined); }} onActivate={activateWorkspaceTab} onClose={closeSession} onTogglePin={togglePin} onReorder={reorderWorkspaceTabs} onNewSession={openNewSession} onNewSwarm={swarmsSupported ? openNewSwarm : undefined} />}
+              {activeSwarmId && (
+                <div id="workspace-swarm-panel" role="tabpanel" className="workspace-swarm-host">
+                  <Suspense fallback={
+                    <div className="boot-screen" role="status" aria-live="polite">
+                      <Spinner />
+                      <span>{t("正在加载 Swarm…", "Loading Swarm…")}</span>
+                    </div>
+                  }>
+                    <SwarmModePane
+                      swarmId={activeSwarmId}
+                      swarms={swarmsState.swarms}
+                      snapshot={sessionSnapshot}
+                      supported={swarmsSupported}
+                      onSelectSwarm={setSelectedSwarmId}
+                      onOpenNewSwarm={() => openNewSwarm()}
+                      onSwarmsUpdated={swarmsState.applySwarms}
+                      onOpenFullSession={(sessionId, session) => openSession(sessionId, session, { openTab: true })}
+                      onBackToSessions={() => setSelectedSwarmId(undefined)}
+                    />
+                  </Suspense>
+                </div>
+              )}
+              <div className="workspace-pane-host" style={activeSwarmId ? { display: "none" } : undefined}>
+                <WorkspacePane
+                  active={localWorkspaceVisible && !activeSwarmId}
+                  focus={focus}
+                  snapshot={sessionSnapshot}
+                  activeId={activeId}
+                  openIds={validOpenIds}
+                  topbarActionsHost={topbarActionsContainer}
+                  onActivate={activateWorkspaceSession}
+                  onClose={closeSession}
+                  onNewSession={openNewSession}
+                  onTogglePin={togglePin}
+                  onToggleFocus={toggleWorkspaceFocus}
+                  onAddWorkspace={openAddWorkspace}
+                  onMissingSession={forgetMissingSession}
+                  onFocusedSessionChange={setFocusedSessionId}
+                  onSwitchBotSession={switchBotSession}
+                />
+              </div></div></Suspense>}
         </div>
       </SidebarInset>
       {archiveBinding && <Suspense fallback={null}><NativeSessionBindingDialog session={archiveBinding.session} archived={archiveBinding.archived} onClose={() => setArchiveBinding(undefined)} onDone={() => {
@@ -4172,6 +4487,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
             setNewSessionOpen(false);
             selectView("providers");
           }}
+          onSwitchToSwarm={(workspace) => openNewSwarm(workspace)}
           initialSource={newSessionSource}
           botMode={newSessionBotMode}
         />
@@ -4227,6 +4543,35 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
           />
         </Suspense>
       )}
+      {newSwarmOpen && (
+        <Suspense fallback={null}>
+          <NewSwarmDialog
+            open
+            snapshot={sessionSnapshot}
+            initialWorkspace={newSwarmWorkspace}
+            onOpenChange={(next) => {
+              setNewSwarmOpen(next);
+              if (!next) setNewSwarmWorkspace(undefined);
+            }}
+            onCreateSwarm={async (input) => {
+              const res = await runSwarmAction(input);
+              if (res.swarms) {
+                swarmsState.applySwarms(res.swarms);
+              } else if (res.swarm?.swarm) {
+                swarmsState.applySwarms([
+                  res.swarm.swarm,
+                  ...swarmsState.swarms.filter((item) => item.id !== res.swarm!.swarm.id),
+                ]);
+              } else {
+                void swarmsState.refresh();
+              }
+              if (res.swarm?.swarm.id) {
+                selectSwarm(res.swarm.swarm.id);
+              }
+            }}
+          />
+        </Suspense>
+      )}
       {launcher && (
         <CommandDialog
           open
@@ -4238,6 +4583,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
           onView={selectView}
           onOpenSession={openSession}
           onNewSession={openNewSession}
+          onNewSwarm={() => openNewSwarm()}
         />
       )}
     </SidebarProvider>

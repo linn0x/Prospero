@@ -110,6 +110,13 @@ const api: DesktopApi = {
     ipcRenderer.on("bots:changed", wrapped);
     return () => ipcRenderer.removeListener("bots:changed", wrapped);
   },
+  swarmAction: action => ipcRenderer.invoke("swarm:action", action),
+  onSwarmsChanged: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, event: Parameters<typeof listener>[0]) => listener(event);
+    ipcRenderer.on("swarm:changed", wrapped);
+    return () => ipcRenderer.removeListener("swarm:changed", wrapped);
+  },
+  readSwarmScreenshot: (path, swarmId) => ipcRenderer.invoke("swarm:screenshot", path, swarmId),
   platform: process.platform,
   listNetworkInterfaces: () => ipcRenderer.invoke("network:interfaces"),
   openWindowMenu: (request) => ipcRenderer.invoke("window:menu", request),

@@ -1,10 +1,10 @@
 import { windowMenuRequest } from "../shared/window-menu";
 import { popupWindowMenu } from "./window-menu";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { networkInterfaces } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { extname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, Tray } from "electron";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
@@ -26,6 +26,14 @@ import { StateStore } from "./state-store";
 import { RemoteHostStore } from "./remote-host-store";
 import { modelSourceRequest, modelSourceResult, sessionModelSourceSwitchRequest } from "../shared/model-sources";
 import { botActionRequest, botActionResult } from "../shared/bots";
+import {
+  isSwarmMutationAction,
+  swarmActionRequest,
+  swarmActionResult,
+  type SwarmAction,
+  type SwarmChangedEvent,
+  type SwarmScreenshotReadResult,
+} from "../shared/swarm";
 import { RemoteShellManager } from "./remote-shell-manager";
 import { TerminalStreamBridge } from "./terminal-stream-bridge";
 import { NativeGhosttyManager } from "./native-ghostty";
@@ -1679,6 +1687,153 @@ function installIpc(): void {
       return result;
     } catch {
       return failed("network", "Bot 服务请求失败，请确认 daemon 正在运行后重试 / Bot request failed; ensure daemon is running and retry");
+    }
+  });
+  ipcMain.handle("swarm:action", async (event, raw: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return { ok: false, error: { code: "forbidden", message: "无效的窗口 / Invalid window" } };
+    }
+    let action: SwarmAction;
+    try {
+      action = swarmActionRequest(raw);
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: "invalid_request",
+          message: error instanceof Error ? error.message : "Swarm 请求无效 / Invalid swarm request",
+        },
+      };
+    }
+    if (!store.snapshot().daemon.capabilities?.includes("swarm.v1")) {
+      return {
+        ok: false,
+        error: {
+          code: "unsupported",
+          message: "请更新 daemon 后使用 Swarm 模式 / Update the daemon to use Swarm mode",
+        },
+      };
+    }
+    try {
+      const timeoutMs =
+        action.kind === "create" || action.kind === "add" || action.kind === "model" || action.kind === "kill"
+          ? 180_000
+          : 45_000;
+      const result = swarmActionResult(
+        await runtime.request("/_prospero/control/swarms", {
+          method: "POST",
+          body: action as unknown as JsonObject,
+          timeoutMs,
+          acceptJsonError: true,
+        }),
+      );
+      if (result.ok && isSwarmMutationAction(action)) {
+        const swarmId = "swarmId" in action ? action.swarmId : result.swarm?.swarm.id;
+        sendToMainWindow("swarm:changed", {
+          kind: action.kind,
+          ...(swarmId ? { swarmId } : {}),
+          ...(result.swarms ? { swarms: result.swarms } : {}),
+          ...(result.swarm ? { swarm: result.swarm } : {}),
+        } satisfies SwarmChangedEvent);
+      }
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: "network",
+          message:
+            error instanceof Error && error.message.trim()
+              ? error.message
+              : "Swarm 服务请求失败，请确认 daemon 正在运行后重试 / Swarm request failed; ensure daemon is running and retry",
+        },
+      };
+    }
+  });
+  ipcMain.handle("swarm:screenshot", async (event, rawPath: unknown, rawSwarmId: unknown): Promise<SwarmScreenshotReadResult> => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return { ok: false, error: "无效的窗口 / Invalid window" };
+    }
+    if (typeof rawPath !== "string" || !rawPath.trim() || rawPath.length > 4096 || rawPath.includes("\0") || !isAbsolute(rawPath)) {
+      return { ok: false, error: "截图路径无效 / Invalid screenshot path" };
+    }
+    const mimeMap: Record<string, string> = {
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".gif": "image/gif",
+      ".webp": "image/webp",
+      ".bmp": "image/bmp",
+    };
+    const mimeType = mimeMap[extname(rawPath).toLowerCase()];
+    if (!mimeType) {
+      return { ok: false, error: "不支持的截图格式 / Unsupported screenshot format" };
+    }
+    let realTarget: string;
+    try {
+      realTarget = realpathSync(rawPath);
+    } catch {
+      return { ok: false, error: "截图文件不存在 / Screenshot file not found" };
+    }
+    const snapshot = store.snapshot();
+    const knownRoots = [
+      ...snapshot.projects,
+      ...snapshot.daemon.sessions.map((session) => session.cwd),
+      ...snapshot.orchestration.worktreeAssets
+        .map((asset) => (typeof asset["path"] === "string" ? asset["path"] : ""))
+        .filter(Boolean),
+      rustHome,
+      legacyHome,
+    ];
+    const isWithinKnownRoot = knownRoots.some((root) => {
+      try {
+        const realRoot = realpathSync(root);
+        const rel = relative(realRoot, realTarget);
+        return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+      } catch {
+        return false;
+      }
+    });
+    let authorized = isWithinKnownRoot;
+    if (!authorized && typeof rawSwarmId === "string" && rawSwarmId.trim() && snapshot.daemon.capabilities?.includes("swarm.v1")) {
+      try {
+        const res = swarmActionResult(
+          await runtime.request("/_prospero/control/swarms", {
+            method: "POST",
+            body: { kind: "get", swarmId: rawSwarmId.trim() },
+            timeoutMs: 15_000,
+            acceptJsonError: true,
+          }),
+        );
+        if (res.ok && res.swarm) {
+          const candidatePaths = [
+            ...res.swarm.screenshots.map((shot) => shot.path),
+            ...res.swarm.posts.flatMap((post) => post.screenshots.map((shot) => shot.path)),
+          ];
+          authorized = candidatePaths.some((candidate) => {
+            try {
+              return realpathSync(candidate) === realTarget;
+            } catch {
+              return resolve(candidate) === resolve(rawPath);
+            }
+          });
+        }
+      } catch {
+        authorized = false;
+      }
+    }
+    if (!authorized) {
+      return { ok: false, error: "截图路径未授权 / Screenshot path is not authorized" };
+    }
+    try {
+      const stat = statSync(realTarget);
+      if (!stat.isFile() || stat.size > 15 * 1024 * 1024) {
+        return { ok: false, error: "截图文件过大或无效 / Screenshot file is invalid or exceeds 15 MB" };
+      }
+      const dataUrl = `data:${mimeType};base64,${readFileSync(realTarget).toString("base64")}`;
+      return { ok: true, dataUrl, mimeType };
+    } catch {
+      return { ok: false, error: "无法读取截图文件 / Failed to read screenshot file" };
     }
   });
   const accountConfiguration = async (raw: unknown, write: boolean) => {

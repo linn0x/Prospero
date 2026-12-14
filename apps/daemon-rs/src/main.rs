@@ -1585,6 +1585,7 @@ async fn serve(
     prosperod_rs::orchestration::recover_worker_starts(&database, &api.agents).await?;
     api.schedules.start().await;
     api.bots.start().await;
+    api.swarm.start().await;
     api.plugin_services.start_auto().await;
     let running_automations = database
         .call(|store| {
@@ -1658,6 +1659,7 @@ async fn serve(
         shutdown_api.stop();
         shutdown_api.schedules.close();
         shutdown_api.bots.stop_all().await;
+        shutdown_api.swarm.stop_all().await;
         shutdown_api.plugin_services.stop_all().await;
         let _ = shutdown_api.agents.shutdown().await;
         let _ = shutdown_api.terminals.shutdown().await;
@@ -1677,6 +1679,7 @@ async fn serve(
     }
     api.stop();
     api.bots.stop_all().await;
+    api.swarm.stop_all().await;
     if let Some(remote_server) = remote_server {
         remote_server.abort();
         let _ = remote_server.await;

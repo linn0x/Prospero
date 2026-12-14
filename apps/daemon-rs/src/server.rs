@@ -57,6 +57,9 @@ use crate::remote_crypto::{self, SecureChannel};
 use crate::schedules::{
     ScheduleCreate, ScheduleRunResult, ScheduleUpdate, ScheduledAgentTask, Schedules,
 };
+use crate::swarm::{
+    SwarmAction, SwarmActionResult, SwarmDetailResponse, SwarmListResponse, SwarmSupervisor,
+};
 use crate::terminal::{
     CreateTerminal, TerminalEvent, TerminalInput, TerminalPage, TerminalQuery, TerminalSize,
     TerminalSnapshot, runtime::Terminals,
@@ -74,6 +77,7 @@ pub struct Api {
     pub relay_status: crate::relay::RelayStatusHandle,
     pub schedules: Schedules,
     pub bots: BotsSupervisor,
+    pub swarm: SwarmSupervisor,
     pub plugin_services: PluginServiceSupervisor,
     build_id: Arc<str>,
     token: Token,
@@ -179,6 +183,8 @@ impl Api {
         let mut schedule_changes = schedules.changes();
         let bots = BotsSupervisor::new(database.clone(), agents.clone());
         let mut bot_changes = bots.changes();
+        let swarm = SwarmSupervisor::new(database.clone(), agents.clone());
+        let mut swarm_changes = swarm.changes();
         let plugin_services = PluginServiceSupervisor::new(database.directory());
         let shared_api = Self {
             terminals: terminals.clone(),
@@ -186,6 +192,7 @@ impl Api {
             relay_status: relay_status.clone(),
             schedules: schedules.clone(),
             bots: bots.clone(),
+            swarm: swarm.clone(),
             plugin_services,
             build_id: build_id.into(),
             database: database.clone(),
@@ -226,6 +233,12 @@ impl Api {
         tokio::spawn(async move {
             while bot_changes.changed().await.is_ok() {
                 bot_api.publish();
+            }
+        });
+        let swarm_api = shared_api.clone();
+        tokio::spawn(async move {
+            while swarm_changes.changed().await.is_ok() {
+                swarm_api.publish();
             }
         });
         let monitor = shared_api.clone();
@@ -596,6 +609,8 @@ impl Api {
             .route("/v1/accounts", post(accounts_route))
             .route("/v1/model-sources", post(model_sources_route))
             .route("/v1/bots", get(bots_list_route).post(bots_action_route))
+            .route("/v1/swarms", get(swarms_list_route).post(swarms_action_route))
+            .route("/v1/swarms/{id}", get(swarms_get_route))
             .route("/v1/launch/models", get(launch_models))
             .route("/v1/sessions/summary", get(summary))
             .route("/v1/sessions/lookup", post(lookup))
@@ -956,7 +971,7 @@ async fn authorize(State(api): State<Api>, request: Request, next: Next) -> Resp
         .into_response();
     };
     let request_timeout = if request.method() == axum::http::Method::POST
-        && (matches!(path, "/v1/terminals" | "/v1/agent-sessions" | "/v1/bots")
+        && (matches!(path, "/v1/terminals" | "/v1/agent-sessions" | "/v1/bots" | "/v1/swarms")
             || path.starts_with("/v1/agent-sessions/")
             || path.ends_with("/archive")
             || path.ends_with("/resume")
@@ -1170,6 +1185,7 @@ async fn handle_remote_ws(
     };
     let mut changes = api.changes.subscribe();
     let mut bot_changes = api.bots.changes();
+    let mut swarm_changes = api.swarm.changes();
     let mut output_tick = tokio::time::interval(Duration::from_millis(12));
     output_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut metadata_tick = tokio::time::interval(REMOTE_METADATA_MIN_INTERVAL);
@@ -1245,6 +1261,14 @@ async fn handle_remote_ws(
                     if send_remote_json(&mut socket, &mut channel, &json!({ "type": "bots.changed", "bots": bots })).await.is_err() {
                         return;
                     }
+                }
+            }
+            swarm_changed = swarm_changes.changed() => {
+                if swarm_changed.is_ok()
+                    && let Ok(swarms) = api.swarm.list_summaries().await
+                    && send_remote_json(&mut socket, &mut channel, &json!({ "type": "swarm.changed", "swarms": swarms })).await.is_err()
+                {
+                    return;
                 }
             }
             _ = output_tick.tick(), if state.pty_attachments.values().any(|attachment| attachment.pending) => {
@@ -1398,6 +1422,7 @@ fn remote_host_info(protocol_version: u8) -> JsonValue {
         "agent.deepseek-harness.v1",
         "model.sources.v1",
         "bots.v1",
+        "swarm.v1",
         "orchestration.automation.v1",
         "operations.query.v1",
         "executions.query.v1",
@@ -1701,6 +1726,7 @@ async fn route_remote_ws_message(
         | "agent.account.delete" => remote_accounts_control(api, socket, channel, message).await,
         "model.source.action" => remote_model_sources_control(api, socket, channel, message).await,
         "bot.action" => remote_bots_control(api, socket, channel, device, message).await,
+        "swarm.action" => remote_swarm_control(api, socket, channel, device, message).await,
         "launch.models.get" => remote_launch_models(api, socket, channel, message).await,
         "agent.models.get" => remote_agent_models(api, socket, channel, message).await,
         "agent.modes.get" => remote_agent_modes(api, socket, channel, message).await,
@@ -1968,6 +1994,38 @@ async fn remote_bots_control(
     }
     let response = execute_bot_action(api, request, None).await;
     send_http_json_response(socket, channel, response).await
+}
+
+async fn remote_swarm_control(
+    api: &Api,
+    socket: &mut WebSocket,
+    channel: &mut SecureChannel,
+    device: &DeviceRecord,
+    message: JsonValue,
+) -> Result<()> {
+    let payload = message.get("action").cloned().unwrap_or(message);
+    let action: SwarmAction = serde_json::from_value(payload)?;
+    let read_only = matches!(
+        action,
+        SwarmAction::List
+            | SwarmAction::Get { .. }
+            | SwarmAction::Read { .. }
+            | SwarmAction::Status { .. }
+            | SwarmAction::Models { .. }
+            | SwarmAction::Channel {
+                op: crate::swarm::SwarmChannelOp::List,
+                ..
+            }
+    );
+    if !read_only && (!device.allow_shell || !device.can_orchestrate()) {
+        let failure = SwarmActionResult::failure(
+            "forbidden",
+            "这台设备没有 Swarm 管理或执行权限",
+        );
+        return send_http_json_response(socket, channel, Json(failure).into_response()).await;
+    }
+    let result = api.swarm.handle_action(action).await;
+    send_http_json_response(socket, channel, Json(result).into_response()).await
 }
 
 async fn remote_launch_models(
@@ -4857,6 +4915,7 @@ fn health_capabilities() -> Vec<String> {
         "agent.deepseek-harness.v1",
         "model.sources.v1",
         "bots.v1",
+        "swarm.v1",
         "session.codex-fork.v1",
         "session.claude-fork.v1",
         "session.terminal-fork-picker.v1",
@@ -5843,6 +5902,49 @@ async fn model_sources_route(
 
 async fn bots_list_route(State(api): State<Api>) -> Response {
     Json(api.bots.list_public().await).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SwarmDetailQuery {
+    #[serde(default)]
+    since_seq: Option<i64>,
+}
+
+async fn swarms_list_route(State(api): State<Api>) -> std::result::Result<Json<SwarmListResponse>, ApiError> {
+    let swarms = api.swarm.list_summaries().await.map_err(ApiError)?;
+    Ok(Json(SwarmListResponse { swarms }))
+}
+
+async fn swarms_get_route(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    query: std::result::Result<Query<SwarmDetailQuery>, axum::extract::rejection::QueryRejection>,
+) -> std::result::Result<Json<SwarmDetailResponse>, ApiError> {
+    let Query(query) = query.map_err(|_| Error::Invalid("invalid swarm query".into()))?;
+    let swarm = api
+        .swarm
+        .get_detail(&id, query.since_seq)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(SwarmDetailResponse { swarm }))
+}
+
+async fn swarms_action_route(
+    State(api): State<Api>,
+    body: std::result::Result<Json<SwarmAction>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(action) = match body {
+        Ok(action) => action,
+        Err(error) => {
+            return Json(SwarmActionResult::failure(
+                "invalid_request",
+                format!("invalid swarm request: {error}"),
+            ))
+            .into_response();
+        }
+    };
+    Json(api.swarm.handle_action(action).await).into_response()
 }
 
 async fn bots_action_route(
@@ -10622,5 +10724,151 @@ mod reliability_header_tests {
             bot_id: "bot-sub-1".into(),
             task_id: "t-1".into(),
         }));
+    }
+}
+
+#[cfg(test)]
+mod swarm_http_tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn swarm_http_routes_and_capability_work_end_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let database = Database::open(dir.path().to_path_buf()).await.unwrap();
+        let token = Token::generate();
+        let api = Api::new(database.clone(), token.clone());
+        let app = api.router();
+        let auth = format!("Bearer {}", token.value());
+
+        // Capability advertised in /v1/health
+        let health_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/health")
+                    .header("authorization", &auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(health_resp.status(), StatusCode::OK);
+        let health_bytes = to_bytes(health_resp.into_body(), 1024 * 1024).await.unwrap();
+        let health_json: JsonValue = serde_json::from_slice(&health_bytes).unwrap();
+        assert!(
+            health_json["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == "swarm.v1"),
+            "expected swarm.v1 capability in {:?}",
+            health_json["capabilities"]
+        );
+        assert!(
+            remote_host_info(remote_crypto::PROTOCOL_VERSION)["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == "swarm.v1")
+        );
+
+        // Create swarm via POST /v1/swarms
+        let create_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/swarms")
+                    .header("authorization", &auth)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "kind": "create",
+                            "title": "HTTP Swarm",
+                            "goal": "Verify HTTP routes",
+                            "workspace": workspace.to_string_lossy(),
+                            "agent": "codex"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::OK);
+        let create_bytes = to_bytes(create_resp.into_body(), 1024 * 1024).await.unwrap();
+        let create_json: JsonValue = serde_json::from_slice(&create_bytes).unwrap();
+        assert_eq!(create_json["ok"], true);
+        let swarm_id = create_json["swarm"]["swarm"]["id"].as_str().unwrap().to_owned();
+
+        // GET /v1/swarms
+        let list_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/swarms")
+                    .header("authorization", &auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_resp.status(), StatusCode::OK);
+        let list_bytes = to_bytes(list_resp.into_body(), 1024 * 1024).await.unwrap();
+        let list_json: JsonValue = serde_json::from_slice(&list_bytes).unwrap();
+        assert_eq!(list_json["swarms"].as_array().unwrap().len(), 1);
+
+        // Post & GET /v1/swarms/{id}?sinceSeq=1
+        let post_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/swarms")
+                    .header("authorization", &auth)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "kind": "post",
+                            "swarmId": swarm_id,
+                            "author": "user",
+                            "text": "@coordinator hello\nScreenshot: /tmp/s.png | Shot"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(post_resp.status(), StatusCode::OK);
+
+        let get_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/swarms/{swarm_id}?sinceSeq=1"))
+                    .header("authorization", &auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_resp.status(), StatusCode::OK);
+        let get_bytes = to_bytes(get_resp.into_body(), 1024 * 1024).await.unwrap();
+        let get_json: JsonValue = serde_json::from_slice(&get_bytes).unwrap();
+        assert_eq!(get_json["swarm"]["posts"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            get_json["swarm"]["screenshots"].as_array().unwrap().len(),
+            1
+        );
+
+        let _ = api.stopping.send(true);
+        let _ = api.agents.shutdown().await;
+        database.shutdown().await.unwrap();
     }
 }

@@ -113,6 +113,11 @@ enum Command {
         #[command(subcommand)]
         command: BotCommand,
     },
+    /// Manage multi-agent Swarms, boards, channels, and workers.
+    Swarm {
+        #[command(subcommand)]
+        command: SwarmCommand,
+    },
     /// Control Prospero Desktop's built-in browser.
     Browser {
         #[command(subcommand)]
@@ -130,6 +135,210 @@ enum Command {
         all: bool,
         #[arg(long)]
         json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SwarmCommand {
+    /// List active, completed, and archived Swarms.
+    List,
+    /// Fetch full Swarm detail (roster, overview, channels, posts, screenshots).
+    Get {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        /// Only return posts with seq > sinceSeq.
+        #[arg(long)]
+        since: Option<u64>,
+    },
+    /// Create a new Swarm and launch its coordinator session.
+    Create {
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        goal: String,
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long, default_value = "codex")]
+        agent: String,
+        #[arg(long = "account")]
+        account_id: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        source: Option<String>,
+        #[arg(long)]
+        route: Option<String>,
+        #[arg(long)]
+        revision: Option<i64>,
+        #[arg(long = "initial-prompt")]
+        initial_prompt: Option<String>,
+    },
+    /// Rename an existing Swarm.
+    Title {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        title: String,
+    },
+    /// Set or update the Swarm Overview (goal card, task map, work threads).
+    Overview {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        /// Inline JSON matching SwarmOverview.
+        #[arg(long)]
+        json: Option<String>,
+        /// Path to a JSON file matching SwarmOverview.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long = "goal-title")]
+        goal_title: Option<String>,
+        #[arg(long = "goal-line")]
+        goal_line: Option<String>,
+        /// Task entry formatted as KEY=DESCRIPTION (repeatable).
+        #[arg(long = "task")]
+        task: Vec<String>,
+        /// Thread entry formatted as JSON object or id|title|goal[|t1,t2] (repeatable).
+        #[arg(long = "thread")]
+        thread: Vec<String>,
+    },
+    /// Add one or more worker agents to the Swarm.
+    Add {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        brief: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long = "account")]
+        account_id: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        source: Option<String>,
+        #[arg(long)]
+        route: Option<String>,
+        #[arg(long)]
+        revision: Option<i64>,
+        /// Workspace mode: inherit, share, or branch.
+        #[arg(long)]
+        workspace: Option<String>,
+        /// Existing member name to fork conversation history from.
+        #[arg(long)]
+        fork: Option<String>,
+        /// Spawn N homogeneous worker copies (<name>-1..N).
+        #[arg(long)]
+        n: Option<u32>,
+        /// Per-worker slice targets (<name>-1..K, repeatable).
+        #[arg(long = "task")]
+        task: Vec<String>,
+        /// Initial channel subscriptions (repeatable).
+        #[arg(long = "channel")]
+        channel: Vec<String>,
+        /// Member name adding the worker. Defaults to PROSPERO_SWARM_MEMBER.
+        #[arg(long = "added-by")]
+        added_by: Option<String>,
+    },
+    /// Post a message to the Swarm board.
+    Post {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        channel: Option<String>,
+        /// Posting member name. Defaults to PROSPERO_SWARM_MEMBER.
+        #[arg(long)]
+        author: Option<String>,
+        #[arg(long)]
+        text: String,
+    },
+    /// Read messages from the Swarm board.
+    Read {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        channel: Option<String>,
+        #[arg(long)]
+        since: Option<u64>,
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Show Swarm member roster and live states.
+    Status {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+    },
+    /// List available agents, accounts, models, and workspaces for Swarms.
+    Models {
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Switch a Swarm member's model/agent/account.
+    Model {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long = "account")]
+        account_id: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Kill a Swarm worker (or sharded group) and inspect/clean its worktree.
+    Kill {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        name: String,
+        #[arg(long = "force-cleanup")]
+        force_cleanup: bool,
+    },
+    /// Manage Swarm channels (create, list, subscribe, unsubscribe, archive).
+    Channel {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        /// Channel operation: create, list, subscribe, unsubscribe, or archive.
+        #[arg(long)]
+        op: String,
+        #[arg(long)]
+        channel: Option<String>,
+        #[arg(long)]
+        topic: Option<String>,
+        /// Member name for subscribe/unsubscribe. Defaults to PROSPERO_SWARM_MEMBER.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Archive a Swarm.
+    Archive {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+    },
+    /// Permanently delete a Swarm.
+    Delete {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
     },
 }
 
@@ -1397,6 +1606,7 @@ fn command_request(
                 }),
             ),
         },
+        Command::Swarm { command } => swarm_request(command)?,
         Command::Status { run, all, json } => {
             let mut params = serde_json::Map::new();
             if let Some(run) = run {
@@ -1596,4 +1806,485 @@ fn print(value: Value) {
         "{}",
         serde_json::to_string_pretty(&value).unwrap_or_default()
     );
+}
+
+fn swarm_request(command: SwarmCommand) -> prosperod_rs::error::Result<(&'static str, Value)> {
+    Ok(match command {
+        SwarmCommand::List => ("swarm.list", json!({})),
+        SwarmCommand::Get { swarm, since } => (
+            "swarm.get",
+            json!({ "swarmId": swarm, "sinceSeq": since }),
+        ),
+        SwarmCommand::Create {
+            title,
+            goal,
+            workspace,
+            agent,
+            account_id,
+            model,
+            effort,
+            source,
+            route,
+            revision,
+            initial_prompt,
+        } => (
+            "swarm.create",
+            json!({
+                "title": title,
+                "goal": require_text(goal, "--goal")?,
+                "workspace": absolute(workspace)?,
+                "agent": require_text(agent, "--agent")?,
+                "accountId": account_id,
+                "model": model,
+                "effort": effort,
+                "sourceId": source,
+                "routeId": route,
+                "revision": revision,
+                "initialPrompt": initial_prompt,
+            }),
+        ),
+        SwarmCommand::Title { swarm, title } => (
+            "swarm.title",
+            json!({
+                "swarmId": swarm,
+                "title": require_text(title, "--title")?,
+            }),
+        ),
+        SwarmCommand::Overview {
+            swarm,
+            json: raw_json,
+            file,
+            goal_title,
+            goal_line,
+            task,
+            thread,
+        } => {
+            if raw_json.is_some() && file.is_some() {
+                return Err(prosperod_rs::error::Error::Invalid(
+                    "--json 与 --file 不能同时使用".into(),
+                ));
+            }
+            if raw_json.is_none()
+                && file.is_none()
+                && goal_title.is_none()
+                && goal_line.is_none()
+                && task.is_empty()
+                && thread.is_empty()
+            {
+                return Err(prosperod_rs::error::Error::Invalid(
+                    "请至少提供 --json、--file、--goal-title、--goal-line、--task 或 --thread".into(),
+                ));
+            }
+            let mut overview = if let Some(path) = file {
+                let contents = std::fs::read_to_string(&path).map_err(|error| {
+                    prosperod_rs::error::Error::Invalid(format!(
+                        "无法读取 overview 文件 {}：{error}",
+                        path.display()
+                    ))
+                })?;
+                serde_json::from_str::<Value>(&contents)?
+            } else if let Some(raw) = raw_json {
+                serde_json::from_str::<Value>(&raw)?
+            } else {
+                json!({
+                    "goalTitle": "",
+                    "goalLine": "",
+                    "tasks": {},
+                    "threads": [],
+                })
+            };
+            let Some(obj) = overview.as_object_mut() else {
+                return Err(prosperod_rs::error::Error::Invalid(
+                    "overview 必须为 JSON 对象".into(),
+                ));
+            };
+            if !obj.contains_key("goalTitle") {
+                obj.insert("goalTitle".into(), json!(""));
+            }
+            if !obj.contains_key("goalLine") {
+                obj.insert("goalLine".into(), json!(""));
+            }
+            if !obj.contains_key("tasks") {
+                obj.insert("tasks".into(), json!({}));
+            }
+            if !obj.contains_key("threads") {
+                obj.insert("threads".into(), json!([]));
+            }
+            if let Some(title) = goal_title {
+                obj.insert("goalTitle".into(), json!(title));
+            }
+            if let Some(line) = goal_line {
+                obj.insert("goalLine".into(), json!(line));
+            }
+            if !task.is_empty() {
+                let tasks_map = obj
+                    .entry("tasks")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .ok_or_else(|| {
+                        prosperod_rs::error::Error::Invalid("overview.tasks 必须为对象".into())
+                    })?;
+                for entry in task {
+                    let Some((k, v)) = entry.split_once('=') else {
+                        return Err(prosperod_rs::error::Error::Invalid(
+                            "--task 格式应为 KEY=DESCRIPTION".into(),
+                        ));
+                    };
+                    let key = k.trim();
+                    if key.is_empty() {
+                        return Err(prosperod_rs::error::Error::Invalid(
+                            "--task key 不能为空".into(),
+                        ));
+                    }
+                    tasks_map.insert(key.to_owned(), json!(v.trim()));
+                }
+            }
+            if !thread.is_empty() {
+                let threads_arr = obj
+                    .entry("threads")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .ok_or_else(|| {
+                        prosperod_rs::error::Error::Invalid("overview.threads 必须为数组".into())
+                    })?;
+                for entry in thread {
+                    threads_arr.push(parse_swarm_thread_arg(&entry)?);
+                }
+            }
+            (
+                "swarm.overview_set",
+                json!({
+                    "swarmId": swarm,
+                    "overview": overview,
+                }),
+            )
+        }
+        SwarmCommand::Add {
+            swarm,
+            name,
+            brief,
+            agent,
+            account_id,
+            model,
+            effort,
+            source,
+            route,
+            revision,
+            workspace,
+            fork,
+            n,
+            task,
+            channel,
+            added_by,
+        } => {
+            if let Some(ws) = workspace.as_deref()
+                && !matches!(ws, "inherit" | "share" | "branch")
+            {
+                return Err(prosperod_rs::error::Error::Invalid(
+                    "--workspace 仅支持 inherit、share 或 branch".into(),
+                ));
+            }
+            if n == Some(0) {
+                return Err(prosperod_rs::error::Error::Invalid(
+                    "--n 必须为正整数".into(),
+                ));
+            }
+            (
+                "swarm.add",
+                json!({
+                    "swarmId": swarm,
+                    "name": require_text(name, "--name")?,
+                    "brief": require_text(brief, "--brief")?,
+                    "agent": agent,
+                    "accountId": account_id,
+                    "model": model,
+                    "effort": effort,
+                    "sourceId": source,
+                    "routeId": route,
+                    "revision": revision,
+                    "workspace": workspace,
+                    "fork": fork,
+                    "n": n,
+                    "tasks": task,
+                    "channels": channel,
+                    "addedBy": added_by,
+                }),
+            )
+        }
+        SwarmCommand::Post {
+            swarm,
+            channel,
+            author,
+            text,
+        } => (
+            "swarm.post",
+            json!({
+                "swarmId": swarm,
+                "channel": channel,
+                "author": author,
+                "text": require_text(text, "--text")?,
+            }),
+        ),
+        SwarmCommand::Read {
+            swarm,
+            channel,
+            since,
+            limit,
+        } => (
+            "swarm.read",
+            json!({
+                "swarmId": swarm,
+                "channel": channel,
+                "sinceSeq": since,
+                "limit": limit,
+            }),
+        ),
+        SwarmCommand::Status { swarm } => ("swarm.status", json!({ "swarmId": swarm })),
+        SwarmCommand::Models { workspace } => (
+            "swarm.models",
+            json!({ "workspace": optional_absolute(workspace)? }),
+        ),
+        SwarmCommand::Model {
+            swarm,
+            name,
+            model,
+            effort,
+            agent,
+            account_id,
+            reason,
+        } => (
+            "swarm.model",
+            json!({
+                "swarmId": swarm,
+                "name": require_text(name, "--name")?,
+                "model": require_text(model, "--model")?,
+                "effort": effort,
+                "agent": agent,
+                "accountId": account_id,
+                "reason": reason,
+            }),
+        ),
+        SwarmCommand::Kill {
+            swarm,
+            name,
+            force_cleanup,
+        } => (
+            "swarm.kill",
+            json!({
+                "swarmId": swarm,
+                "name": require_text(name, "--name")?,
+                "forceCleanupWorktree": force_cleanup,
+            }),
+        ),
+        SwarmCommand::Channel {
+            swarm,
+            op,
+            channel,
+            topic,
+            name,
+        } => {
+            let op = require_text(op, "--op")?;
+            if !matches!(
+                op.as_str(),
+                "create" | "list" | "subscribe" | "unsubscribe" | "archive"
+            ) {
+                return Err(prosperod_rs::error::Error::Invalid(
+                    "--op 仅支持 create、list、subscribe、unsubscribe 或 archive".into(),
+                ));
+            }
+            (
+                "swarm.channel",
+                json!({
+                    "swarmId": swarm,
+                    "op": op,
+                    "channel": channel,
+                    "topic": topic,
+                    "name": name,
+                }),
+            )
+        }
+        SwarmCommand::Archive { swarm } => ("swarm.archive", json!({ "swarmId": swarm })),
+        SwarmCommand::Delete { swarm } => ("swarm.delete", json!({ "swarmId": swarm })),
+    })
+}
+
+fn parse_swarm_thread_arg(raw: &str) -> prosperod_rs::error::Result<Value> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('{') {
+        let mut parsed = serde_json::from_str::<Value>(trimmed)?;
+        let Some(obj) = parsed.as_object_mut() else {
+            return Err(prosperod_rs::error::Error::Invalid(
+                "--thread JSON 必须为对象".into(),
+            ));
+        };
+        if !obj.contains_key("tasks") {
+            obj.insert("tasks".into(), json!([]));
+        }
+        if !obj.contains_key("goal") {
+            obj.insert("goal".into(), json!(""));
+        }
+        return Ok(parsed);
+    }
+    let parts: Vec<&str> = trimmed.split('|').collect();
+    if parts.len() < 3 || parts.len() > 4 {
+        return Err(prosperod_rs::error::Error::Invalid(
+            "--thread 格式应为 JSON 或 id|title|goal[|t1,t2]".into(),
+        ));
+    }
+    let id = parts[0].trim();
+    let title = parts[1].trim();
+    let goal = parts[2].trim();
+    if id.is_empty() || title.is_empty() {
+        return Err(prosperod_rs::error::Error::Invalid(
+            "--thread id 与 title 不能为空".into(),
+        ));
+    }
+    let tasks = parts
+        .get(3)
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "id": id,
+        "title": title,
+        "goal": goal,
+        "tasks": tasks,
+    }))
+}
+
+#[cfg(test)]
+mod swarm_cli_tests {
+    use super::*;
+
+    #[test]
+    fn parses_all_swarm_subcommands_into_expected_requests() {
+        let parsed = Arguments::try_parse_from([
+            "prospero",
+            "swarm",
+            "add",
+            "--swarm",
+            "swm_1",
+            "--name",
+            "worker",
+            "--brief",
+            "Build module",
+            "--agent",
+            "codex",
+            "--account",
+            "acct-1",
+            "--model",
+            "gpt-5.4",
+            "--effort",
+            "high",
+            "--workspace",
+            "share",
+            "--fork",
+            "coordinator",
+            "--n",
+            "2",
+            "--task",
+            "slice-1",
+            "--task",
+            "slice-2",
+            "--channel",
+            "main",
+            "--channel",
+            "backend",
+        ])
+        .unwrap();
+        let (method, params) = command_request(parsed.command, None).unwrap();
+        assert_eq!(method, "swarm.add");
+        assert_eq!(params["swarmId"], "swm_1");
+        assert_eq!(params["name"], "worker");
+        assert_eq!(params["workspace"], "share");
+        assert_eq!(params["fork"], "coordinator");
+        assert_eq!(params["n"], 2);
+        assert_eq!(params["tasks"], json!(["slice-1", "slice-2"]));
+        assert_eq!(params["channels"], json!(["main", "backend"]));
+
+        // Minimal post without --swarm or --author (relying on env defaults in control_cli)
+        let post = Arguments::try_parse_from([
+            "prospero",
+            "swarm",
+            "post",
+            "--text",
+            "@verifier check #4",
+            "--channel",
+            "main",
+        ])
+        .unwrap();
+        let (method, params) = command_request(post.command, None).unwrap();
+        assert_eq!(method, "swarm.post");
+        assert!(params["swarmId"].is_null());
+        assert!(params["author"].is_null());
+        assert_eq!(params["channel"], "main");
+        assert_eq!(params["text"], "@verifier check #4");
+
+        // Overview with structured flags
+        let overview = Arguments::try_parse_from([
+            "prospero",
+            "swarm",
+            "overview",
+            "--goal-title",
+            "Swarm Mode",
+            "--goal-line",
+            "Ship Prospero Swarm",
+            "--task",
+            "cli=Build CLI",
+            "--thread",
+            "t1|CLI|Implement subcommands|prospero.rs,control_cli.rs",
+        ])
+        .unwrap();
+        let (method, params) = command_request(overview.command, None).unwrap();
+        assert_eq!(method, "swarm.overview_set");
+        assert_eq!(params["overview"]["goalTitle"], "Swarm Mode");
+        assert_eq!(params["overview"]["tasks"]["cli"], "Build CLI");
+        assert_eq!(
+            params["overview"]["threads"][0],
+            json!({
+                "id": "t1",
+                "title": "CLI",
+                "goal": "Implement subcommands",
+                "tasks": ["prospero.rs", "control_cli.rs"],
+            })
+        );
+
+        // Kill with --force-cleanup
+        let kill = Arguments::try_parse_from([
+            "prospero",
+            "swarm",
+            "kill",
+            "--name",
+            "worker-1",
+            "--force-cleanup",
+        ])
+        .unwrap();
+        let (method, params) = command_request(kill.command, None).unwrap();
+        assert_eq!(method, "swarm.kill");
+        assert_eq!(params["name"], "worker-1");
+        assert_eq!(params["forceCleanupWorktree"], true);
+
+        // Channel, read, model, status, models, archive, delete, get, list, title, create
+        for argv in [
+            vec!["prospero", "swarm", "list"],
+            vec!["prospero", "swarm", "get", "--since", "4"],
+            vec!["prospero", "swarm", "create", "--title", "S1", "--goal", "G1", "--workspace", "."],
+            vec!["prospero", "swarm", "title", "--title", "S2"],
+            vec!["prospero", "swarm", "read", "--channel", "main", "--since", "2", "--limit", "10"],
+            vec!["prospero", "swarm", "status"],
+            vec!["prospero", "swarm", "models"],
+            vec!["prospero", "swarm", "model", "--name", "w1", "--model", "claude-opus-4-6", "--effort", "max", "--reason", "quota"],
+            vec!["prospero", "swarm", "channel", "--op", "create", "--channel", "ops", "--topic", "Ops"],
+            vec!["prospero", "swarm", "archive"],
+            vec!["prospero", "swarm", "delete"],
+        ] {
+            let parsed = Arguments::try_parse_from(argv).unwrap();
+            assert!(command_request(parsed.command, None).is_ok());
+        }
+    }
 }

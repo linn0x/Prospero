@@ -9,6 +9,7 @@ import type { AgentSend, AgentControlResult, AgentModeCatalog, AgentModelCatalog
 import type { AccountListResult, ConversationSearchResult, LaunchModelCatalog, ResumableConversation, SourceResult, UsageResult } from "@prospero/protocol/rust-daemon";
 import type { AgentModelSourceSwitchInput, AgentModelSourceSwitchResult } from "../shared/types";
 import type { BotActionResult } from "../shared/bots";
+import type { SwarmAction, SwarmActionResult, SwarmDetail, SwarmSummary } from "../shared/swarm";
 import type { FsChunk, FsContent, FsDone, FsListing, FsWritten, GitDiffResult, GitDone, GitHistoryResult, GitStatusResult, SearchResult as RustProjectSearchResult, WorkspaceSummaryResult } from "@prospero/protocol/rust-daemon";
 import type {
   AbandonRun, ApplyTaskGraph, CancelTask, CleanupWorktree, CompleteRun, CreateGate,
@@ -722,6 +723,29 @@ export class RustClient {
 
   bots(body: Record<string, unknown>, signal: AbortSignal | null = null, timeoutMs = 45_000): Promise<BotActionResult> {
     return this.json("/v1/bots", {
+      method: "POST",
+      signal,
+      timeoutMs,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  swarms(signal: AbortSignal | null = null, timeoutMs = 30_000): Promise<{ swarms: SwarmSummary[] }> {
+    return this.json("/v1/swarms", { signal, timeoutMs });
+  }
+
+  swarmDetail(swarmId: string, sinceSeq?: number, signal: AbortSignal | null = null, timeoutMs = 30_000): Promise<{ swarm: SwarmDetail }> {
+    const params = new URLSearchParams();
+    if (sinceSeq !== undefined && Number.isInteger(sinceSeq) && sinceSeq >= 0) {
+      params.set("sinceSeq", String(sinceSeq));
+    }
+    const suffix = params.size ? `?${params}` : "";
+    return this.json(`/v1/swarms/${id(swarmId)}${suffix}`, { signal, timeoutMs });
+  }
+
+  swarmAction(body: SwarmAction, signal: AbortSignal | null = null, timeoutMs = 60_000): Promise<SwarmActionResult> {
+    return this.json("/v1/swarms", {
       method: "POST",
       signal,
       timeoutMs,

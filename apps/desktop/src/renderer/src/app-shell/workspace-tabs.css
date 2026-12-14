@@ -49,3 +49,36 @@
   width: 13px;
   height: 13px;
 }
+.topbar-workspace-tabs.tab-strip .workspace-tab.workspace-swarm-tab {
+  order: 9000;
+  flex: 0 0 auto;
+  min-width: 108px;
+  max-width: 196px;
+  width: auto;
+  padding: 0 4px 0 9px;
+}
+.topbar-workspace-tabs.tab-strip .workspace-swarm-tab-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 1px 5px;
+  border-radius: var(--md-shape-pill, 9999px);
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.topbar-workspace-tabs.tab-strip .workspace-swarm-tab-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--warning);
+}
+.topbar-workspace-tabs.tab-strip .workspace-swarm-tab-dot[data-state="working"] {
+  background: var(--success);
+}
+.topbar-workspace-tabs.tab-strip .workspace-tab-new-swarm {
+  margin-left: 1px;
+}

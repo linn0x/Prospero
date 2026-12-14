@@ -2971,7 +2971,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 36);
+        assert_eq!(version, crate::database::SCHEMA_VERSION);
         assert_eq!(columns, 5);
         assert_eq!(queue_columns, 1);
     }

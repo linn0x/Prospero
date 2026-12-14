@@ -285,23 +285,31 @@ fn valid_token(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn ensure_bot_action_ok(value: Value) -> Result<Value> {
+fn ensure_action_ok(value: Value, default_code: &str, default_message: &str) -> Result<Value> {
     if value.get("ok") == Some(&Value::Bool(false)) {
         let error_obj = value.get("error");
         let message = error_obj
             .and_then(|err| err.get("message").and_then(Value::as_str).or_else(|| err.as_str()))
             .map(str::trim)
             .filter(|text| !text.is_empty())
-            .unwrap_or("Bot 操作失败");
+            .unwrap_or(default_message);
         let code = error_obj
             .and_then(|err| err.get("code").and_then(Value::as_str))
             .or_else(|| value.get("code").and_then(Value::as_str))
             .map(str::trim)
             .filter(|text| !text.is_empty())
-            .unwrap_or("bot_action_failed");
+            .unwrap_or(default_code);
         return Err(Error::Feature(code.to_owned(), message.to_owned()));
     }
     Ok(value)
+}
+
+fn ensure_bot_action_ok(value: Value) -> Result<Value> {
+    ensure_action_ok(value, "bot_action_failed", "Bot 操作失败")
+}
+
+fn ensure_swarm_action_ok(value: Value) -> Result<Value> {
+    ensure_action_ok(value, "swarm_action_failed", "Swarm 操作失败")
 }
 
 pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<Value> {
@@ -1133,6 +1141,37 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
                     .await?,
             )
         }
+        "swarm.list" => client.get("/v1/swarms").await,
+        "swarm.get" => {
+            let env_swarm_id = env_non_empty("PROSPERO_SWARM_ID");
+            let path = build_swarm_get_path(&params, env_swarm_id.as_deref())?;
+            client.get(&path).await
+        }
+        "swarm.create"
+        | "swarm.title"
+        | "swarm.overview_set"
+        | "swarm.overview"
+        | "swarm.add"
+        | "swarm.post"
+        | "swarm.read"
+        | "swarm.status"
+        | "swarm.models"
+        | "swarm.model"
+        | "swarm.kill"
+        | "swarm.channel"
+        | "swarm.archive"
+        | "swarm.delete"
+        | "swarm.action" => {
+            let env_swarm_id = env_non_empty("PROSPERO_SWARM_ID");
+            let env_swarm_member = env_non_empty("PROSPERO_SWARM_MEMBER");
+            let body = build_swarm_action_payload(
+                method,
+                &params,
+                env_swarm_id.as_deref(),
+                env_swarm_member.as_deref(),
+            )?;
+            ensure_swarm_action_ok(client.post("/v1/swarms", body).await?)
+        }
         _ => Err(Error::Feature(
             "method_not_found".into(),
             format!("未知控制方法: {method}"),
@@ -1141,7 +1180,20 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
 }
 
 fn timeout_for(method: &str, params: &Value) -> Duration {
-    if method == "worker.start" || method == "schedule.run" || method == "bot.task.run" || method == "bot.dispatch" {
+    if matches!(
+        method,
+        "worker.start"
+            | "schedule.run"
+            | "bot.task.run"
+            | "bot.dispatch"
+            | "swarm.create"
+            | "swarm.add"
+            | "swarm.post"
+            | "swarm.model"
+            | "swarm.models"
+            | "swarm.kill"
+            | "swarm.action"
+    ) {
         return Duration::from_secs(5 * 60);
     }
     if (method == "mail.check" || method == "mail.ask")
@@ -1730,6 +1782,326 @@ async fn fetch_cross_model_child_sources(client: &ControlClient, home: &Path) ->
     }))
 }
 
+fn env_non_empty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn resolve_swarm_id(params: &Value, env_swarm_id: Option<&str>) -> Result<String> {
+    let swarm_id = optional_text(params, "swarmId")
+        .or_else(|| {
+            env_swarm_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| {
+            Error::Invalid("缺少 swarmId（请传入 --swarm 或设置 PROSPERO_SWARM_ID）".into())
+        })?;
+    crate::database::validate_id(&swarm_id)?;
+    Ok(swarm_id)
+}
+
+fn resolve_swarm_member(
+    params: &Value,
+    key: &str,
+    env_swarm_member: Option<&str>,
+) -> Option<String> {
+    optional_text(params, key).or_else(|| {
+        env_swarm_member
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    })
+}
+
+fn build_swarm_get_path(params: &Value, env_swarm_id: Option<&str>) -> Result<String> {
+    let swarm_id = resolve_swarm_id(params, env_swarm_id)?;
+    let since_seq = params.get("sinceSeq").and_then(Value::as_u64);
+    Ok(match since_seq {
+        Some(seq) => format!("/v1/swarms/{}?sinceSeq={seq}", path_component(&swarm_id)),
+        None => format!("/v1/swarms/{}", path_component(&swarm_id)),
+    })
+}
+
+fn normalize_swarm_overview(value: Option<&Value>) -> Result<Value> {
+    let Some(obj) = value.and_then(Value::as_object) else {
+        return Err(Error::Invalid("缺少 overview 对象".into()));
+    };
+    let goal_title = match obj.get("goalTitle") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        _ => return Err(Error::Invalid("overview.goalTitle 必须为字符串".into())),
+    };
+    let goal_line = match obj.get("goalLine") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        _ => return Err(Error::Invalid("overview.goalLine 必须为字符串".into())),
+    };
+    let tasks = match obj.get("tasks") {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(Value::Object(map)) => {
+            for (k, v) in map {
+                if k.trim().is_empty() || !v.is_string() {
+                    return Err(Error::Invalid("overview.tasks 值必须为字符串".into()));
+                }
+            }
+            map.clone()
+        }
+        _ => return Err(Error::Invalid("overview.tasks 必须为对象".into())),
+    };
+    let threads = match obj.get("threads") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(thread) = item.as_object() else {
+                    return Err(Error::Invalid("overview.threads 元素必须为对象".into()));
+                };
+                let id = thread
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Error::Invalid("overview.threads[].id 不能为空".into()))?;
+                let title = thread
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Error::Invalid("overview.threads[].title 不能为空".into()))?;
+                let goal = match thread.get("goal") {
+                    None | Some(Value::Null) => String::new(),
+                    Some(Value::String(text)) => text.clone(),
+                    _ => return Err(Error::Invalid("overview.threads[].goal 必须为字符串".into())),
+                };
+                let thread_tasks = match thread.get("tasks") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::Array(arr)) => arr
+                        .iter()
+                        .map(|t| {
+                            t.as_str()
+                                .map(str::to_owned)
+                                .ok_or_else(|| Error::Invalid("overview.threads[].tasks 必须为字符串数组".into()))
+                        })
+                        .collect::<Result<Vec<_>>>()?,
+                    _ => return Err(Error::Invalid("overview.threads[].tasks 必须为数组".into())),
+                };
+                out.push(json!({
+                    "id": id,
+                    "title": title,
+                    "goal": goal,
+                    "tasks": thread_tasks,
+                }));
+            }
+            out
+        }
+        _ => return Err(Error::Invalid("overview.threads 必须为数组".into())),
+    };
+    Ok(json!({
+        "goalTitle": goal_title,
+        "goalLine": goal_line,
+        "tasks": tasks,
+        "threads": threads,
+    }))
+}
+
+fn build_swarm_action_payload(
+    method: &str,
+    params: &Value,
+    env_swarm_id: Option<&str>,
+    env_swarm_member: Option<&str>,
+) -> Result<Value> {
+    match method {
+        "swarm.create" => Ok(strip_empty(
+            json!({
+                "kind": "create",
+                "title": optional_text(params, "title"),
+                "goal": required_text(params, "goal")?,
+                "workspace": required_text(params, "workspace")?,
+                "agent": optional_text(params, "agent").unwrap_or_else(|| "codex".into()),
+                "accountId": optional_text(params, "accountId"),
+                "model": optional_text(params, "model"),
+                "effort": optional_text(params, "effort"),
+                "sourceId": optional_text(params, "sourceId"),
+                "routeId": optional_text(params, "routeId"),
+                "revision": params.get("revision").and_then(Value::as_i64),
+                "initialPrompt": optional_text(params, "initialPrompt"),
+            }),
+            &[],
+        )),
+        "swarm.title" => Ok(json!({
+            "kind": "title",
+            "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+            "title": required_text(params, "title")?,
+        })),
+        "swarm.overview_set" | "swarm.overview" => Ok(json!({
+            "kind": "overview_set",
+            "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+            "overview": normalize_swarm_overview(params.get("overview"))?,
+        })),
+        "swarm.add" => {
+            let workspace = optional_text(params, "workspace");
+            if let Some(ws) = workspace.as_deref()
+                && !matches!(ws, "inherit" | "share" | "branch")
+            {
+                return Err(Error::Invalid(
+                    "--workspace 仅支持 inherit、share 或 branch".into(),
+                ));
+            }
+            let n = match params.get("n") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let count = v
+                        .as_u64()
+                        .filter(|c| *c >= 1)
+                        .ok_or_else(|| Error::Invalid("--n 必须为正整数".into()))?;
+                    Some(count)
+                }
+            };
+            let tasks = string_list(params, "tasks")?;
+            let channels = string_list(params, "channels")?;
+            let mut body = strip_empty(
+                json!({
+                    "kind": "add",
+                    "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                    "name": required_text(params, "name")?,
+                    "brief": required_text(params, "brief")?,
+                    "agent": optional_text(params, "agent"),
+                    "accountId": optional_text(params, "accountId"),
+                    "model": optional_text(params, "model"),
+                    "effort": optional_text(params, "effort"),
+                    "sourceId": optional_text(params, "sourceId"),
+                    "routeId": optional_text(params, "routeId"),
+                    "revision": params.get("revision").and_then(Value::as_i64),
+                    "workspace": workspace,
+                    "fork": optional_text(params, "fork"),
+                    "n": n,
+                    "addedBy": resolve_swarm_member(params, "addedBy", env_swarm_member),
+                }),
+                &[],
+            );
+            if !tasks.is_empty()
+                && let Some(obj) = body.as_object_mut()
+            {
+                obj.insert("tasks".into(), json!(tasks));
+            }
+            if !channels.is_empty()
+                && let Some(obj) = body.as_object_mut()
+            {
+                obj.insert("channels".into(), json!(channels));
+            }
+            Ok(body)
+        }
+        "swarm.post" => Ok(strip_empty(
+            json!({
+                "kind": "post",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "channel": optional_text(params, "channel"),
+                "author": resolve_swarm_member(params, "author", env_swarm_member),
+                "text": required_text(params, "text")?,
+            }),
+            &[],
+        )),
+        "swarm.read" => Ok(strip_empty(
+            json!({
+                "kind": "read",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "channel": optional_text(params, "channel"),
+                "sinceSeq": params.get("sinceSeq").and_then(Value::as_u64),
+                "limit": params.get("limit").and_then(Value::as_u64),
+            }),
+            &[],
+        )),
+        "swarm.status" => Ok(json!({
+            "kind": "status",
+            "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+        })),
+        "swarm.models" => Ok(strip_empty(
+            json!({
+                "kind": "models",
+                "workspace": optional_text(params, "workspace"),
+            }),
+            &[],
+        )),
+        "swarm.model" => Ok(strip_empty(
+            json!({
+                "kind": "model",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "name": required_text(params, "name")?,
+                "model": required_text(params, "model")?,
+                "effort": optional_text(params, "effort"),
+                "agent": optional_text(params, "agent"),
+                "accountId": optional_text(params, "accountId"),
+                "reason": optional_text(params, "reason"),
+            }),
+            &[],
+        )),
+        "swarm.kill" => Ok(strip_empty(
+            json!({
+                "kind": "kill",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "name": required_text(params, "name")?,
+                "forceCleanupWorktree": params.get("forceCleanupWorktree").and_then(Value::as_bool),
+            }),
+            &[],
+        )),
+        "swarm.channel" => {
+            let op = required_text(params, "op")?;
+            if !matches!(
+                op.as_str(),
+                "create" | "list" | "subscribe" | "unsubscribe" | "archive"
+            ) {
+                return Err(Error::Invalid(
+                    "--op 仅支持 create、list、subscribe、unsubscribe 或 archive".into(),
+                ));
+            }
+            let name = if matches!(op.as_str(), "subscribe" | "unsubscribe") {
+                resolve_swarm_member(params, "name", env_swarm_member)
+            } else {
+                optional_text(params, "name")
+            };
+            Ok(strip_empty(
+                json!({
+                    "kind": "channel",
+                    "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                    "op": op,
+                    "channel": optional_text(params, "channel"),
+                    "topic": optional_text(params, "topic"),
+                    "name": name,
+                }),
+                &[],
+            ))
+        }
+        "swarm.archive" => Ok(json!({
+            "kind": "archive",
+            "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+        })),
+        "swarm.delete" => Ok(json!({
+            "kind": "delete",
+            "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+        })),
+        "swarm.action" => {
+            let kind = required_text(params, "kind")?;
+            let mut body = params.clone();
+            if !matches!(kind.as_str(), "list" | "create" | "models")
+                && let Some(obj) = body.as_object_mut()
+                && optional_text(params, "swarmId").is_none()
+            {
+                let swarm_id = resolve_swarm_id(params, env_swarm_id)?;
+                obj.insert("swarmId".into(), json!(swarm_id));
+            }
+            Ok(strip_empty(body, &[]))
+        }
+        _ => Err(Error::Feature(
+            "method_not_found".into(),
+            format!("未知控制方法: {method}"),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod operation_wait_tests {
     use super::*;
@@ -1937,5 +2309,387 @@ mod operation_wait_tests {
 
         assert_eq!(timeout_for("bot.dispatch", &json!({})), Duration::from_secs(300));
         assert_eq!(timeout_for("bot.task.run", &json!({})), Duration::from_secs(300));
+    }
+}
+
+#[cfg(test)]
+mod swarm_tests {
+    use super::*;
+    use axum::{
+        Json, Router,
+        extract::Query,
+        routing::get,
+    };
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn swarm_payloads_serialize_all_variants_and_env_defaults() {
+        // create
+        let create = build_swarm_action_payload(
+            "swarm.create",
+            &json!({
+                "title": "Daemon Rewrite",
+                "goal": "Implement swarm engine",
+                "workspace": "/Users/test/repo",
+                "agent": "claude",
+                "accountId": "acct-1",
+                "model": "claude-sonnet-4-6",
+                "effort": "high",
+                "initialPrompt": "Start immediately",
+            }),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            create,
+            json!({
+                "kind": "create",
+                "title": "Daemon Rewrite",
+                "goal": "Implement swarm engine",
+                "workspace": "/Users/test/repo",
+                "agent": "claude",
+                "accountId": "acct-1",
+                "model": "claude-sonnet-4-6",
+                "effort": "high",
+                "initialPrompt": "Start immediately",
+            })
+        );
+
+        // get path with env default and sinceSeq
+        assert_eq!(
+            build_swarm_get_path(&json!({ "sinceSeq": 12 }), Some("swm_env")).unwrap(),
+            "/v1/swarms/swm_env?sinceSeq=12"
+        );
+        // explicit swarmId overrides env
+        assert_eq!(
+            build_swarm_get_path(&json!({ "swarmId": "swm_explicit" }), Some("swm_env")).unwrap(),
+            "/v1/swarms/swm_explicit"
+        );
+        // missing both errors
+        assert!(build_swarm_get_path(&json!({}), None).is_err());
+
+        // title
+        let title = build_swarm_action_payload(
+            "swarm.title",
+            &json!({ "title": "New Title" }),
+            Some("swm_1"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            title,
+            json!({ "kind": "title", "swarmId": "swm_1", "title": "New Title" })
+        );
+
+        // overview_set
+        let overview = build_swarm_action_payload(
+            "swarm.overview_set",
+            &json!({
+                "overview": {
+                    "goalTitle": "Swarm Goal",
+                    "goalLine": "Build full swarm mode",
+                    "tasks": { "daemon-cli": "Implement CLI" },
+                    "threads": [{ "id": "t1", "title": "CLI", "goal": "Prospero CLI", "tasks": ["prospero.rs"] }]
+                }
+            }),
+            Some("swm_1"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(overview["kind"], "overview_set");
+        assert_eq!(overview["swarmId"], "swm_1");
+        assert_eq!(overview["overview"]["goalTitle"], "Swarm Goal");
+        assert_eq!(overview["overview"]["tasks"]["daemon-cli"], "Implement CLI");
+        assert_eq!(overview["overview"]["threads"][0]["id"], "t1");
+
+        // add with PROSPERO_SWARM_ID and PROSPERO_SWARM_MEMBER defaults
+        let add = build_swarm_action_payload(
+            "swarm.add",
+            &json!({
+                "name": "worker",
+                "brief": "Implement modules",
+                "agent": "codex",
+                "workspace": "share",
+                "fork": "coordinator",
+                "n": 2,
+                "tasks": ["slice A", "slice B"],
+                "channels": ["main", "backend"],
+            }),
+            Some("swm_1"),
+            Some("coordinator"),
+        )
+        .unwrap();
+        assert_eq!(
+            add,
+            json!({
+                "kind": "add",
+                "swarmId": "swm_1",
+                "name": "worker",
+                "brief": "Implement modules",
+                "agent": "codex",
+                "workspace": "share",
+                "fork": "coordinator",
+                "n": 2,
+                "tasks": ["slice A", "slice B"],
+                "channels": ["main", "backend"],
+                "addedBy": "coordinator",
+            })
+        );
+
+        // post with env defaults
+        let post = build_swarm_action_payload(
+            "swarm.post",
+            &json!({ "channel": "main", "text": "@verifier check #4" }),
+            Some("swm_1"),
+            Some("daemon-cli"),
+        )
+        .unwrap();
+        assert_eq!(
+            post,
+            json!({
+                "kind": "post",
+                "swarmId": "swm_1",
+                "channel": "main",
+                "author": "daemon-cli",
+                "text": "@verifier check #4",
+            })
+        );
+
+        // post explicit author overrides env
+        let post_override = build_swarm_action_payload(
+            "swarm.post",
+            &json!({ "swarmId": "swm_2", "author": "verifier", "text": "lgtm" }),
+            Some("swm_1"),
+            Some("daemon-cli"),
+        )
+        .unwrap();
+        assert_eq!(post_override["swarmId"], "swm_2");
+        assert_eq!(post_override["author"], "verifier");
+
+        // read
+        let read = build_swarm_action_payload(
+            "swarm.read",
+            &json!({ "channel": "main", "sinceSeq": 5, "limit": 20 }),
+            Some("swm_1"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            read,
+            json!({ "kind": "read", "swarmId": "swm_1", "channel": "main", "sinceSeq": 5, "limit": 20 })
+        );
+
+        // status
+        let status =
+            build_swarm_action_payload("swarm.status", &json!({}), Some("swm_1"), None).unwrap();
+        assert_eq!(status, json!({ "kind": "status", "swarmId": "swm_1" }));
+
+        // models
+        let models = build_swarm_action_payload(
+            "swarm.models",
+            &json!({ "workspace": "/Users/test/repo" }),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            models,
+            json!({ "kind": "models", "workspace": "/Users/test/repo" })
+        );
+
+        // model switch
+        let model_switch = build_swarm_action_payload(
+            "swarm.model",
+            &json!({
+                "name": "worker-1",
+                "model": "gpt-5.4",
+                "effort": "high",
+                "reason": "quota"
+            }),
+            Some("swm_1"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            model_switch,
+            json!({
+                "kind": "model",
+                "swarmId": "swm_1",
+                "name": "worker-1",
+                "model": "gpt-5.4",
+                "effort": "high",
+                "reason": "quota",
+            })
+        );
+
+        // kill
+        let kill = build_swarm_action_payload(
+            "swarm.kill",
+            &json!({ "name": "worker-1", "forceCleanupWorktree": true }),
+            Some("swm_1"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            kill,
+            json!({
+                "kind": "kill",
+                "swarmId": "swm_1",
+                "name": "worker-1",
+                "forceCleanupWorktree": true,
+            })
+        );
+
+        // channel subscribe uses env member default when --name omitted
+        let channel_sub = build_swarm_action_payload(
+            "swarm.channel",
+            &json!({ "op": "subscribe", "channel": "backend" }),
+            Some("swm_1"),
+            Some("daemon-cli"),
+        )
+        .unwrap();
+        assert_eq!(
+            channel_sub,
+            json!({
+                "kind": "channel",
+                "swarmId": "swm_1",
+                "op": "subscribe",
+                "channel": "backend",
+                "name": "daemon-cli",
+            })
+        );
+
+        // archive & delete
+        assert_eq!(
+            build_swarm_action_payload("swarm.archive", &json!({}), Some("swm_1"), None).unwrap(),
+            json!({ "kind": "archive", "swarmId": "swm_1" })
+        );
+        assert_eq!(
+            build_swarm_action_payload("swarm.delete", &json!({}), Some("swm_1"), None).unwrap(),
+            json!({ "kind": "delete", "swarmId": "swm_1" })
+        );
+    }
+
+    #[test]
+    fn swarm_payloads_reject_invalid_inputs() {
+        assert!(
+            build_swarm_action_payload(
+                "swarm.add",
+                &json!({ "name": "w", "brief": "b", "workspace": "bogus" }),
+                Some("swm_1"),
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            build_swarm_action_payload(
+                "swarm.add",
+                &json!({ "name": "w", "brief": "b", "n": 0 }),
+                Some("swm_1"),
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            build_swarm_action_payload(
+                "swarm.channel",
+                &json!({ "op": "invalid" }),
+                Some("swm_1"),
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            build_swarm_action_payload("swarm.overview_set", &json!({}), Some("swm_1"), None)
+                .is_err()
+        );
+        assert!(ensure_swarm_action_ok(json!({ "ok": true })).is_ok());
+        let err = ensure_swarm_action_ok(json!({
+            "ok": false,
+            "error": "worker not found"
+        }))
+        .unwrap_err();
+        assert!(err.to_string().contains("worker not found"));
+        assert_eq!(
+            timeout_for("swarm.create", &json!({})),
+            Duration::from_secs(300)
+        );
+        assert_eq!(
+            timeout_for("swarm.add", &json!({})),
+            Duration::from_secs(300)
+        );
+    }
+
+    #[tokio::test]
+    async fn swarm_http_routes_dispatch_and_check_ok() {
+        let recorded = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let recorded_post = recorded.clone();
+        let router = Router::new()
+            .route(
+                "/v1/swarms",
+                get(|| async { Json(json!({ "swarms": [{ "id": "swm_1", "title": "Test" }] })) })
+                    .post(move |Json(body): Json<Value>| {
+                        let recorded_post = recorded_post.clone();
+                        async move {
+                            recorded_post.lock().unwrap().push(body.clone());
+                            if body.get("kind").and_then(Value::as_str) == Some("delete") {
+                                Json(json!({ "ok": false, "error": "cannot delete" }))
+                            } else {
+                                Json(json!({ "ok": true, "swarm": { "id": "swm_1" } }))
+                            }
+                        }
+                    }),
+            )
+            .route(
+                "/v1/swarms/{id}",
+                get(|Query(query): Query<HashMap<String, String>>| async move {
+                    Json(json!({
+                        "swarm": {
+                            "swarm": { "id": "swm_1" },
+                            "sinceSeq": query.get("sinceSeq").cloned()
+                        }
+                    }))
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = ControlClient {
+            base_url: format!("http://{}", listener.local_addr().unwrap()),
+            token: "test".into(),
+            timeout: Duration::from_secs(2),
+        };
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let listed: Value = client.get("/v1/swarms").await.unwrap();
+        assert_eq!(listed["swarms"][0]["id"], "swm_1");
+
+        let get_path = build_swarm_get_path(&json!({ "sinceSeq": 7 }), Some("swm_1")).unwrap();
+        let detail: Value = client.get(&get_path).await.unwrap();
+        assert_eq!(detail["swarm"]["sinceSeq"], "7");
+
+        let post_payload = build_swarm_action_payload(
+            "swarm.post",
+            &json!({ "text": "hello swarm" }),
+            Some("swm_1"),
+            Some("daemon-cli"),
+        )
+        .unwrap();
+        let res = ensure_swarm_action_ok(client.post("/v1/swarms", post_payload).await.unwrap())
+            .unwrap();
+        assert_eq!(res["ok"], true);
+
+        let del_payload =
+            build_swarm_action_payload("swarm.delete", &json!({}), Some("swm_1"), None).unwrap();
+        let del_res = client.post("/v1/swarms", del_payload).await.unwrap();
+        assert!(ensure_swarm_action_ok(del_res).is_err());
+
+        let calls = recorded.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["kind"], "post");
+        assert_eq!(calls[0]["author"], "daemon-cli");
+        assert_eq!(calls[1]["kind"], "delete");
+        server.abort();
     }
 }

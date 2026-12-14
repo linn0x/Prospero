@@ -4,7 +4,33 @@ import type { AgentAccountConfig, AgentAccountFeatureError, AgentApiCatalogModel
 import type { ModelSource, ModelSourceAction, ResumableConversation, S2CModelSourceResult } from "@prospero/protocol";
 export type { ModelSource, ModelSourceRoute, ModelSourceAction, ModelSourceMigration, ModelSourceBinding, S2CModelSourceResult } from "@prospero/protocol";
 import type { BotAction, BotActionResult, PublicBot } from "./bots";
+import type { SwarmAction, SwarmActionResult, SwarmChangedEvent, SwarmScreenshotReadResult } from "./swarm";
 export { isManagedBotWorkspacePath } from "./bots";
+export type {
+  SwarmAction,
+  SwarmActionError,
+  SwarmActionResult,
+  SwarmAgentModelsInfo,
+  SwarmChangedEvent,
+  SwarmChannel,
+  SwarmChannelOp,
+  SwarmDetail,
+  SwarmMember,
+  SwarmMemberRole,
+  SwarmMemberState,
+  SwarmModelEntry,
+  SwarmModelsCatalog,
+  SwarmOverview,
+  SwarmOverviewThread,
+  SwarmPost,
+  SwarmPostKind,
+  SwarmPostScreenshot,
+  SwarmScreenshot,
+  SwarmScreenshotReadResult,
+  SwarmStatus,
+  SwarmSummary,
+  SwarmWorkspaceMode,
+} from "./swarm";
 export type {
   BotAction,
   BotActionRequest,
@@ -431,6 +457,9 @@ export type DesktopApi = import("./project-tools").ProjectToolsApi & {
   subscribeModelSources(listener: (sources: ModelSource[]) => void): () => void;
   botAction(action: BotAction): Promise<BotActionResult>;
   subscribeBots(listener: (bots: PublicBot[]) => void): () => void;
+  swarmAction(action: SwarmAction): Promise<SwarmActionResult>;
+  onSwarmsChanged(listener: (event: SwarmChangedEvent) => void): () => void;
+  readSwarmScreenshot?(path: string, swarmId?: string): Promise<SwarmScreenshotReadResult>;
   getSnapshot(): Promise<DesktopSnapshot>;
   subscribeSnapshot(listener: (patch: DesktopSnapshotPatch) => void): () => void;
   startDaemon(): Promise<{ ok: boolean; error?: string }>;
@@ -542,3 +571,5 @@ export type DesktopApi = import("./project-tools").ProjectToolsApi & {
   disconnectRemoteHost(id: string): Promise<void>;
   subscribeRemoteShell(listener: (event: RemoteShellEvent) => void): () => void;
 };
+
+export type ProsperoApi = DesktopApi;

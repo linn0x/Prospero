@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::protocol::*;
 
 const APPLICATION_ID: i64 = 0x50525253;
-const SCHEMA_VERSION: i64 = 36;
+pub(crate) const SCHEMA_VERSION: i64 = 37;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const MAX_CONTENT_BYTES: i64 = 1024 * 1024 * 1024;
 
@@ -183,6 +183,7 @@ impl Store {
             transaction.execute_batch(include_str!("agent/schema-v34.sql"))?;
             transaction.execute_batch(include_str!("orchestration/schema-v35.sql"))?;
             transaction.execute_batch(include_str!("terminal/schema-v36.sql"))?;
+            transaction.execute_batch(include_str!("swarm/schema-v37.sql"))?;
             transaction.execute_batch(
                 "CREATE TABLE IF NOT EXISTS workspace_tabs (
                     workspace TEXT PRIMARY KEY CHECK(length(workspace) BETWEEN 1 AND 4096),
@@ -300,6 +301,9 @@ impl Store {
                 if has_terminal_instances == 0 {
                     transaction.execute_batch(include_str!("terminal/schema-v36.sql"))?;
                 }
+            }
+            if version <= 36 {
+                transaction.execute_batch(include_str!("swarm/schema-v37.sql"))?;
             }
             transaction.execute_batch(
                 "CREATE TABLE IF NOT EXISTS workspace_tabs (

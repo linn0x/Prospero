@@ -1,5 +1,10 @@
 .local-workspace-container { display: flex; height: 100%; min-width: 0; min-height: 0; flex-direction: column; gap: 8px; padding: 8px; background: transparent; }
-.local-workspace-container > .workspace-view { flex: 1; min-height: 0; height: auto; }
+.local-workspace-container > .workspace-view,
+.local-workspace-container > .workspace-pane-host,
+.local-workspace-container > .workspace-swarm-host { flex: 1; min-height: 0; height: auto; }
+.workspace-pane-host,
+.workspace-swarm-host { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.workspace-pane-host > .workspace-view { flex: 1; min-height: 0; height: auto; }
 .workspace-topbar {
   display: flex;
   flex: none;

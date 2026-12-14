@@ -784,6 +784,7 @@ struct State {
     changed: watch::Sender<u64>,
     control_environment: std::sync::Mutex<Option<crate::control_cli::ControlEnvironment>>,
     execution_environment: Mutex<HashMap<String, Vec<(String, String)>>>,
+    swarm_environment: std::sync::Mutex<HashMap<String, Vec<(String, String)>>>,
     non_interactive_question_sessions: std::sync::Mutex<std::collections::HashSet<String>>,
     control_restricted_sessions: std::sync::Mutex<std::collections::HashSet<String>>,
 }
@@ -833,6 +834,7 @@ impl Agents {
             changed: watch::channel(0).0,
             control_environment: std::sync::Mutex::new(None),
             execution_environment: Mutex::new(HashMap::new()),
+            swarm_environment: std::sync::Mutex::new(HashMap::new()),
             non_interactive_question_sessions: std::sync::Mutex::new(
                 std::collections::HashSet::new(),
             ),
@@ -840,6 +842,33 @@ impl Agents {
                 std::collections::HashSet::new(),
             ),
         }))
+    }
+
+    pub fn set_swarm_environment(&self, session_id: &str, swarm_id: &str, member_name: &str) {
+        if let Ok(mut map) = self.0.swarm_environment.lock() {
+            map.insert(
+                session_id.to_owned(),
+                vec![
+                    ("PROSPERO_SWARM_ID".into(), swarm_id.to_owned()),
+                    ("PROSPERO_SWARM_MEMBER".into(), member_name.to_owned()),
+                ],
+            );
+        }
+    }
+
+    pub fn clear_swarm_environment(&self, session_id: &str) {
+        if let Ok(mut map) = self.0.swarm_environment.lock() {
+            map.remove(session_id);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn swarm_environment_for(&self, session_id: &str) -> Option<Vec<(String, String)>> {
+        self.0
+            .swarm_environment
+            .lock()
+            .ok()
+            .and_then(|map| map.get(session_id).cloned())
     }
 
     pub fn set_control_environment_disabled(&self, session_id: &str, disabled: bool) {
@@ -3103,6 +3132,11 @@ impl Agents {
         }
         if let Some(execution) = self.0.execution_environment.lock().await.get(id) {
             environment.extend(execution.iter().cloned());
+        }
+        if let Ok(swarm_envs) = self.0.swarm_environment.lock()
+            && let Some(vars) = swarm_envs.get(id)
+        {
+            environment.extend(vars.iter().cloned());
         }
         let effort = api_profile.as_ref().map_or_else(
             || run.effort.clone(),

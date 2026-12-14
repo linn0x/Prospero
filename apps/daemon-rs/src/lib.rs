@@ -23,6 +23,7 @@ pub mod remote_crypto;
 pub mod schedules;
 pub mod server;
 pub mod skills;
+pub mod swarm;
 pub mod terminal;
 mod timeline;
 pub mod transport;

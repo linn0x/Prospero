@@ -11,6 +11,7 @@ import { TerminalRecovery } from "./terminal-recovery";
 import type WebSocket from "ws";
 import { TERMINAL_STREAM_V1_CAPABILITY } from "../shared/terminal-stream";
 import { isManagedBotWorkspacePath } from "../shared/bots";
+import { swarmActionRequest } from "../shared/swarm";
 import { RustProcess, type RustConnection } from "./rust-process";
 import { orchestrationAction, readOrchestrationWindow, settleDispatchInput } from "./rust-orchestration";
 
@@ -1392,6 +1393,29 @@ export class RustRuntime {
           "feishu.access.update",
         ].includes(String(kind))
       ) {
+        await this.refresh(true);
+      }
+      return result as unknown as JsonObject;
+    }
+
+    if (path === "/_prospero/control/swarms" && (!init?.method || init.method === "GET")) {
+      return await this.current().client.swarms(signal, init?.timeoutMs ?? 30_000) as unknown as JsonObject;
+    }
+    const swarmDetailRoute = /^\/_prospero\/control\/swarms\/([A-Za-z0-9_-]{1,128})(?:\?(.*))?$/.exec(path);
+    if (swarmDetailRoute && (!init?.method || init.method === "GET")) {
+      const params = new URLSearchParams(swarmDetailRoute[2] ?? "");
+      const rawSince = params.get("sinceSeq");
+      const sinceSeq = rawSince !== null ? requireNonNegativeInteger(rawSince, "sinceSeq") : undefined;
+      return await this.current().client.swarmDetail(swarmDetailRoute[1]!, sinceSeq, signal, init?.timeoutMs ?? 30_000) as unknown as JsonObject;
+    }
+    if (path === "/_prospero/control/swarms" && init?.method === "POST" && input) {
+      const action = swarmActionRequest(input);
+      const defaultTimeout =
+        action.kind === "create" || action.kind === "add" || action.kind === "model" || action.kind === "kill"
+          ? 180_000
+          : 45_000;
+      const result = await this.current().client.swarmAction(action, signal, init.timeoutMs ?? defaultTimeout);
+      if (result.ok && ["create", "add", "model", "kill", "archive", "delete"].includes(action.kind)) {
         await this.refresh(true);
       }
       return result as unknown as JsonObject;
