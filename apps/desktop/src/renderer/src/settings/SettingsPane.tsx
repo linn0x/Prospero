@@ -222,7 +222,7 @@ export function SettingsPane({ snapshot }: { snapshot: DesktopSnapshot; onOpenAc
           <div className="settings-status" role="status"><span className={`status-dot ${snapshot.daemon.state}`} aria-hidden="true" />{snapshot.daemon.state === "stopped" ? t("已停止", "Stopped") : status(snapshot.daemon.state)}</div>
           <div className="settings-action-row">
             <button type="button" className="primary" disabled={runtimeBusy || snapshot.daemon.running || snapshot.daemon.starting} onClick={() => { void daemonAction("start"); }}>{snapshot.daemon.starting ? t("启动中…", "Starting…") : t("启动", "Start")}</button>
-            <button type="button" disabled={runtimeBusy || !snapshot.daemon.managed} onClick={() => { void daemonAction("restart"); }}>{t("重启", "Restart")}</button>
+            <button type="button" disabled={runtimeBusy || (!snapshot.daemon.managed && !snapshot.daemon.running)} onClick={() => { void daemonAction("restart"); }}>{t("重启", "Restart")}</button>
             <button type="button" className="danger" disabled={runtimeBusy || !snapshot.daemon.managed} onClick={() => { void daemonAction("stop"); }}>{t("停止", "Stop")}</button>
           </div>
         </SettingRow>
@@ -233,7 +233,7 @@ export function SettingsPane({ snapshot }: { snapshot: DesktopSnapshot; onOpenAc
         {isWindows && <SettingRow id="full-access-permission" title={t("完整访问权限", "Full access")} description={snapshot.daemon.running && snapshot.daemon.fullAccess ? t("当前以管理员运行。关闭后安全重启并恢复标准权限。", "Currently running as administrator. Turning off safely restarts with standard access.") : t("通过 Windows UAC 运行 daemon，新启动的 Agent 将继承管理员权限。", "Run the daemon through Windows UAC. Newly launched agents inherit administrator access.")} {...rowFeedback("full-access-permission")}>
           <input id="full-access-permission" type="checkbox" role="switch" checked={settings.fullAccessPermission} disabled={runtimeBusy} aria-describedby={description("full-access-permission")} onChange={(event) => { void update("full-access-permission", { fullAccessPermission: event.target.checked }, "runtime"); }} />
         </SettingRow>}
-        <p className="settings-detail-note">{t("外部启动的 daemon 由原启动位置管理。", "Externally started daemons remain managed by their original launcher.")}</p>
+        <p className="settings-detail-note">{t("外部服务管理器启动的 daemon 可在此直接重启；如需永久停止请在原启动位置管理。", "Daemons started by an external service manager can be restarted here; stop them from their original launcher.")}</p>
       </SettingsSection>}
       {category.id === "relay" && <SettingsSection id="relay" title="Relay" description={t("可选的自托管中继，用于公网访问。", "An optional self-hosted relay for public access.")}>
         <SettingRow id="relay-status" title={t("连接状态", "Connection status")} description={text(relay["url"], t("尚未配置地址", "No address configured"))} {...rowFeedback("relay-status")} group>

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -266,6 +266,96 @@ describe("RustRuntime CLI bridge", () => {
     expect(options).toMatchObject({ env: expect.objectContaining({ PROSPERO_LEGACY_HOME: "/Users/example/.prospero" }) });
     child.emit("exit", 1);
     await started;
+  });
+
+  it("restarts an attached external daemon via HTTP shutdown and reconnects to the replacement PID", async () => {
+    const directory = mkdtempSync(resolve(tmpdir(), "prospero-rust-process-"));
+    const daemon = resolve(directory, "daemon");
+    mkdirSync(daemon, { recursive: true });
+    const binary = resolve(directory, "prosperod-rs");
+    writeFileSync(binary, "same-build");
+    const expectedBuildId = "fe1cd5df3fc3a67bd52c652572984e004f3a81cc157a0d22f684e90215be2404";
+    const connectionFile = resolve(daemon, "connection.json");
+    writeFileSync(connectionFile, JSON.stringify({
+      apiVersion: 1,
+      pid: 424242,
+      baseUrl: "http://127.0.0.1:7424",
+      token: "e".repeat(64),
+    }));
+    chmodSync(connectionFile, 0o600);
+    let shutdownCalled = false;
+    const kill = vi.spyOn(process, "kill").mockImplementation((pid) => {
+      if (pid === 424242 && shutdownCalled) throw new Error("gone");
+      return true;
+    });
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/v1/shutdown") && init?.method === "POST") {
+        shutdownCalled = true;
+        writeFileSync(connectionFile, JSON.stringify({
+          apiVersion: 1,
+          pid: process.pid,
+          baseUrl: "http://127.0.0.1:7425",
+          token: "e".repeat(64),
+        }));
+        chmodSync(connectionFile, 0o600);
+        return new Response(JSON.stringify({ ok: true }), { status: 202 });
+      }
+      if (url === "http://127.0.0.1:7425/v1/health") {
+        return new Response(JSON.stringify(health(expectedBuildId)));
+      }
+      throw new Error(`Unexpected request ${url}`);
+    });
+    const processHost = new RustProcess(binary, daemon);
+
+    await expect(processHost.restartExternal()).resolves.toMatchObject({
+      pid: process.pid,
+      baseUrl: "http://127.0.0.1:7425",
+      buildId: expectedBuildId,
+    });
+    expect(fetcher.mock.calls.some(([input]) => input === "http://127.0.0.1:7424/v1/shutdown")).toBe(true);
+    expect(kill).toHaveBeenCalledWith(424242, 0);
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("restarts an attached RustRuntime without spawning a duplicate child when a replacement connects", async () => {
+    const directory = mkdtempSync(resolve(tmpdir(), "prospero-rust-process-"));
+    const daemon = resolve(directory, "daemon");
+    mkdirSync(daemon, { recursive: true });
+    const store = {
+      backend: "api",
+      setStartupProgress: vi.fn(),
+      setManagedState: vi.fn(),
+      setApiState: vi.fn(),
+      appendLog: vi.fn(),
+    } as unknown as StateStore;
+    const runtime = new RustRuntime(store, "/opt/prosperod-rs", daemon);
+    const replacement = {
+      client: {} as RustRuntime extends never ? never : never,
+      pid: 99999,
+      baseUrl: "http://127.0.0.1:7426",
+      buildId: "new-build",
+    };
+    const processHost = (runtime as unknown as { process: RustProcess }).process;
+    const restartExternal = vi.spyOn(processHost, "restartExternal").mockResolvedValue(replacement as never);
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    (runtime as unknown as { refresh: () => Promise<void> }).refresh = refresh;
+
+    await expect(runtime.restart()).resolves.toEqual({ ok: true });
+    expect(restartExternal).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(store.setManagedState).toHaveBeenLastCalledWith(undefined, false);
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("allows restarting an externally managed running daemon in SettingsPane", () => {
+    const settingsPane = readFileSync(
+      resolve(import.meta.dirname, "../src/renderer/src/settings/SettingsPane.tsx"),
+      "utf8",
+    );
+    expect(settingsPane).toContain("disabled={runtimeBusy || (!snapshot.daemon.managed && !snapshot.daemon.running)}");
   });
 });
 

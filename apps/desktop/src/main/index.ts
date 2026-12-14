@@ -118,7 +118,7 @@ const sessionPageRequests = new RequestRegistry();
 let lastBroadcastSnapshot: ReturnType<StateStore["snapshot"]> | undefined;
 let lastBroadcastWindowId: number | undefined;
 let lastProgressBarKey: string | undefined;
-let lastTrayManagedState: boolean | undefined;
+let lastTrayDaemonKey: string | undefined;
 let windowStateTimer: ReturnType<typeof setTimeout> | undefined;
 let accountActionTail: Promise<void> = Promise.resolve();
 function sendToMainWindow(channel: string, payload: unknown): boolean {
@@ -443,7 +443,8 @@ function broadcastSnapshot(snapshot: ReturnType<StateStore["snapshot"]> = store.
     if (Notification.isSupported()) new Notification({ title: "Prospero 等待你的处理", body: `${String(pending)} 个审批或问题需要处理`, silent: false }).show();
   }
   previousPendingInteractions = pending;
-  if (runtime.managed !== lastTrayManagedState) {
+  const nextTrayDaemonKey = `${String(runtime.managed)}:${String(snapshot.daemon.running)}`;
+  if (nextTrayDaemonKey !== lastTrayDaemonKey) {
     refreshTrayMenu();
   }
 }
@@ -596,11 +597,12 @@ function createTray(): void {
 function refreshTrayMenu(): void {
   if (!tray) return;
   const managed = runtime.managed;
-  lastTrayManagedState = managed;
+  const running = store.snapshot().daemon.running;
+  lastTrayDaemonKey = `${String(managed)}:${String(running)}`;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "打开 Prospero", click: showMainWindow },
     { label: "启动 daemon", click: () => void runtime.start() },
-    { label: "重启 daemon", click: () => void runtime.restart(), enabled: managed },
+    { label: "重启 daemon", click: () => void runtime.restart(), enabled: managed || running },
     { type: "separator" },
     { label: "退出", click: () => { quitState = "confirming_unload"; app.quit(); } },
   ]));

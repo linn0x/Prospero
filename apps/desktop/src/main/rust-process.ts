@@ -1,8 +1,20 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, existsSync, openSync, closeSync, fstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, resolve } from "node:path";
 import { RustClient } from "./rust-client";
+
+const DARWIN_LAUNCH_AGENT_LABEL = "ai.prospero.daemon.rust";
+
+function execFileAsync(file: string, args: readonly string[], timeoutMs = 5_000): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((done, fail) => {
+    execFile(file, [...args], { encoding: "utf8", timeout: timeoutMs }, (error, stdout, stderr) => {
+      if (error) fail(error);
+      else done({ stdout: stdout ?? "", stderr: stderr ?? "" });
+    });
+  });
+}
 
 export function parseDarwinFirstTxtPath(lsofOutput: string): string | undefined {
   let sawTxt = false;
@@ -248,13 +260,32 @@ export class RustProcess {
     return this.connection;
   }
 
-  private async waitForReplacement(previousPid: number, timeoutMs: number): Promise<RustConnection | undefined> {
+  private hasMatchingDarwinLaunchAgent(): boolean {
+    if (process.platform !== "darwin" || typeof process.getuid !== "function") return false;
+    const plistPath = resolve(homedir(), "Library", "LaunchAgents", `${DARWIN_LAUNCH_AGENT_LABEL}.plist`);
+    if (!existsSync(plistPath)) return false;
+    try {
+      const plist = readFileSync(plistPath, "utf8");
+      const candidates = new Set([this.directory]);
+      try {
+        candidates.add(realpathSync(this.directory));
+      } catch {
+        // Ignore unresolvable directory paths.
+      }
+      return [...candidates].some((dir) => plist.includes(dir));
+    } catch {
+      return false;
+    }
+  }
+
+  private async waitForReplacement(previousPid: number, timeoutMs: number, requireNewPid = false): Promise<RustConnection | undefined> {
     this.expectedBuildId = this.readBinaryBuildId();
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       await delay(100);
       try {
         const connection = this.readConnectionFile();
+        if (requireNewPid && previousPid > 0 && connection.pid === previousPid) continue;
         const health = await connection.client.health(AbortSignal.timeout(1000));
         if (health.apiVersion !== 1 || health.backend !== "rust") continue;
         const needsUpgrade = Boolean(this.expectedBuildId && health.buildId !== this.expectedBuildId)
@@ -265,6 +296,31 @@ export class RustProcess {
     }
     this.connection = undefined;
     return undefined;
+  }
+
+  async restartExternal(timeoutMs = 25_000): Promise<RustConnection | undefined> {
+    let connection = this.connection;
+    if (!connection) {
+      try {
+        connection = this.readConnectionFile();
+      } catch {
+        return undefined;
+      }
+    }
+    const previousPid = connection.pid;
+    if (this.hasMatchingDarwinLaunchAgent()) {
+      try {
+        const domainTarget = `gui/${String(process.getuid!())}/${DARWIN_LAUNCH_AGENT_LABEL}`;
+        await execFileAsync("launchctl", ["kickstart", "-k", domainTarget], 5_000);
+        const replacement = await this.waitForReplacement(previousPid, timeoutMs, true);
+        if (replacement) return replacement;
+      } catch {
+        // Fall through to HTTP shutdown if launchctl kickstart fails.
+      }
+    }
+    await connection.client.shutdown(AbortSignal.timeout(2_000)).catch(() => {});
+    await this.waitForPidExit(previousPid, 6_000);
+    return await this.waitForReplacement(previousPid, 3_500, true);
   }
 
   async completeDeferredUpgrade(timeoutMs = 20_000): Promise<RustConnection | undefined> {

@@ -394,6 +394,7 @@ export class RustRuntime {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private starting: Promise<{ ok: boolean; error?: string }> | undefined;
   private stopping: Promise<{ ok: boolean; error?: string }> | undefined;
+  private restarting: Promise<{ ok: boolean; error?: string }> | undefined;
   private refreshing: Promise<void> | undefined;
   private queuedRefresh: Promise<void> | undefined;
   private queuedFullForce = false;
@@ -495,11 +496,51 @@ export class RustRuntime {
     } catch { return { ok: false, error: "Rust 服务关闭失败" }; }
   }
 
-  async restart(): Promise<{ ok: boolean; error?: string }> {
-    const stopped = await this.stop();
-    if (!stopped.ok) return stopped;
-    await this.starting;
-    return this.start();
+  restart(): Promise<{ ok: boolean; error?: string }> {
+    if (!this.restarting) {
+      this.restarting = this.performRestart().finally(() => { this.restarting = undefined; });
+    }
+    return this.restarting;
+  }
+
+  private async performRestart(): Promise<{ ok: boolean; error?: string }> {
+    if (this.managed) {
+      const stopped = await this.stop();
+      if (!stopped.ok) return stopped;
+      await this.starting;
+      return this.start();
+    }
+    if (this.stopping) await this.stopping;
+    if (this.starting) await this.starting.catch(() => {});
+    this.stopEventStreams();
+    this.controller.abort();
+    clearTimeout(this.timer);
+    this.ready = false;
+    this.store.setStartupProgress(12, "重启 Rust 服务");
+    try {
+      const replacement = await this.process.restartExternal();
+      await this.flushingEventBatch?.catch(() => {});
+      await this.refreshing?.catch(() => {});
+      this.connection = undefined;
+      this.clearState();
+      if (!replacement) return await this.start();
+      this.controller = new AbortController();
+      this.connection = replacement;
+      this.store.setStartupProgress(70, "读取会话摘要", replacement.pid);
+      await this.refresh();
+      this.ready = true;
+      this.store.setManagedState(this.managed ? replacement.pid : undefined, false);
+      this.ensureEventStreams();
+      this.schedule(this.hasEventStreamSupport() ? SSE_MAINTENANCE_INTERVAL_MS : 500);
+      return { ok: true };
+    } catch (cause) {
+      this.connection = undefined;
+      this.clearState();
+      const error = "Rust 服务重启失败，请检查守护进程状态";
+      this.store.appendLog(`[rust] restart failed: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+      this.store.setManagedState(undefined, false, error);
+      return { ok: false, error };
+    }
   }
 
   private clearState(): void {
