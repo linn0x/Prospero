@@ -27,7 +27,6 @@ type WorkspaceTabsProps = {
   onTogglePin: (id: string) => void;
   onReorder: (ids: string[]) => void;
   onNewSession?: (project?: string) => void;
-  onNewSwarm?: ((workspace?: string) => void) | undefined;
 };
 
 function projectForPath(projects: readonly string[], targetPath: string): string | undefined {
@@ -127,7 +126,6 @@ function workspaceTabsEqual(previous: WorkspaceTabsProps, next: WorkspaceTabsPro
     || previous.onTogglePin !== next.onTogglePin
     || previous.onReorder !== next.onReorder
     || previous.onNewSession !== next.onNewSession
-    || previous.onNewSwarm !== next.onNewSwarm
     || !arraysEqual(previous.openIds, next.openIds)
     || !arraysEqual(previous.snapshot.projects, next.snapshot.projects)
     || !arraysEqual(previous.snapshot.unreadSessionIds, next.snapshot.unreadSessionIds)
@@ -153,7 +151,7 @@ function workspaceTabsEqual(previous: WorkspaceTabsProps, next: WorkspaceTabsPro
   return true;
 }
 
-export const WorkspaceTabs = memo(function WorkspaceTabs({ snapshot, openIds, activeId, botSession, botBusy = false, actionsContainer, swarms, activeSwarmId, onSelectBot, onSelectSwarm, onCloseSwarm, onActivate, onClose, onTogglePin, onReorder, onNewSession, onNewSwarm }: WorkspaceTabsProps) {
+export const WorkspaceTabs = memo(function WorkspaceTabs({ snapshot, openIds, activeId, botSession, botBusy = false, actionsContainer, swarms, activeSwarmId, onSelectBot, onSelectSwarm, onCloseSwarm, onActivate, onClose, onTogglePin, onReorder, onNewSession }: WorkspaceTabsProps) {
   const { t } = useLocale();
   const sessions = useMemo(
     () => new Map(snapshot.daemon.sessions.map((session) => [session.id, session])),
@@ -291,18 +289,6 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({ snapshot, openIds, ac
         onClick={() => onNewSession(activeWorkspace ?? activeSession?.cwd)}
       >
         <Plus aria-hidden="true" />
-      </button>
-    )}
-    {onNewSwarm && (
-      <button
-        type="button"
-        data-testid="workspace-tab-new-swarm"
-        className="workspace-tab-new workspace-tab-new-swarm"
-        aria-label={t("在当前工作区新建 Swarm", "New Swarm in workspace")}
-        title={t("在当前工作区新建 Swarm (/swarm)", "New Swarm in workspace (/swarm)")}
-        onClick={() => onNewSwarm(activeWorkspace ?? activeSession?.cwd)}
-      >
-        <Boxes aria-hidden="true" />
       </button>
     )}
     </TabStrip>

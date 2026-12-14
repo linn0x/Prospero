@@ -6,9 +6,7 @@ import {
   Image as ImageIcon,
   Layers,
   ListChecks,
-  MessageSquare,
   Sparkles,
-  Target,
 } from "lucide-react";
 import type {
   SwarmDetail,
@@ -17,7 +15,6 @@ import type {
   SwarmScreenshot,
 } from "../../../shared/types";
 import { AgentLogo } from "../AgentLogo";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -112,13 +109,15 @@ function threadDonePosts(
     .slice(-3);
 }
 
-/** Center Overview pane: Goal Hero, Work Groups (threads), and Screenshot Timeline lightbox. */
+/** Center Overview pane: compact Goal block, flat Work Groups (threads), and optional Screenshot Timeline lightbox. */
 export function SwarmOverview({
   detail,
+  compact = false,
   onSelectMember,
   onSwitchToBoard,
 }: {
   detail: SwarmDetail;
+  compact?: boolean | undefined;
   onSelectMember: (name: string) => void;
   onSwitchToBoard: () => void;
 }) {
@@ -159,75 +158,43 @@ export function SwarmOverview({
     overview.threads.length === 0 && Object.keys(overview.tasks).length === 0;
 
   return (
-    <div className="swarm-overview-scroll" data-testid="swarm-overview">
+    <div
+      className="swarm-overview-scroll"
+      data-compact={compact ? "true" : "false"}
+      data-testid="swarm-overview"
+    >
       <div className="swarm-overview-inner">
-        <section className="swarm-goal-hero" data-liquid-glass="panel">
-          <div className="swarm-goal-kicker">
-            <span className="inline-flex items-center gap-1.5">
-              <Target className="size-3.5" />
-              {t("SWARM 总览目标", "SWARM GOAL")}
-            </span>
-            <Badge variant={swarm.status === "active" ? "default" : "secondary"}>
-              {swarm.status}
-            </Badge>
-          </div>
-
+        <section className="swarm-goal-block">
           <h2 className="swarm-goal-title">
             {overview.goalTitle?.trim() || swarm.title}
           </h2>
           <p className="swarm-goal-line">
             {overview.goalLine?.trim() || swarm.goal}
           </p>
-
-          <div className="swarm-goal-stats">
-            <span className="swarm-stat-chip">
-              <span className="swarm-sidebar-dot" data-state="working" />
-              {t(`${swarm.workingCount} 工作中`, `${swarm.workingCount} working`)}
-            </span>
-            <span className="swarm-stat-chip">
-              <span className="swarm-sidebar-dot" data-state="waiting" />
-              {t(`${swarm.waitingCount} 等待中`, `${swarm.waitingCount} waiting`)}
-            </span>
-            <span className="swarm-stat-chip">
-              {t(`${swarm.memberCount} 成员`, `${swarm.memberCount} members`)}
-            </span>
-            <span className="swarm-stat-chip">
-              {t(`${swarm.postCount} 条消息`, `${swarm.postCount} posts`)}
-            </span>
-          </div>
         </section>
 
         {isBootstrapping ? (
-          <section className="swarm-bootstrap-card" data-testid="swarm-bootstrap-state">
-            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <Sparkles className="size-4 text-primary" />
-              {t("Coordinator 正在拆解工作流", "Coordinator is bootstrapping the swarm")}
+          <section className="swarm-bootstrap-note" data-testid="swarm-bootstrap-state">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <Sparkles className="size-3.5 shrink-0 text-primary" />
+              <span>{t("Coordinator 正在拆解工作流", "Coordinator is bootstrapping the swarm")}</span>
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t(
-                "尚未生成结构化的工作组（Work Groups）与任务映射。Coordinator 发布 overview_set 后，这里会自动呈现各小组分工、成员状态与 [done] 里程碑。",
-                "No structured work groups yet. Once the coordinator publishes an overview plan, task threads, member assignments, and [done] summaries will appear here.",
-              )}
-            </p>
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Button variant="secondary" size="xs" onClick={onSwitchToBoard}>
-                <MessageSquare data-icon="inline-start" />
-                {t("查看留言板", "Open Message Board")}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button variant="ghost" size="xs" onClick={onSwitchToBoard}>
+                {t("留言板", "Board")}
               </Button>
-              <Button variant="outline" size="xs" onClick={() => onSelectMember("coordinator")}>
-                {t("检查 Coordinator 会话", "Inspect Coordinator")}
+              <Button variant="ghost" size="xs" onClick={() => onSelectMember("coordinator")}>
+                {t("Coordinator", "Coordinator")}
               </Button>
             </div>
           </section>
         ) : (
-          <section className="grid gap-3">
+          <section className="grid gap-2.5">
             <div className="swarm-section-heading">
               <h3>
-                <Layers className="size-4 text-primary" />
+                <Layers className="size-3.5 text-primary" />
                 {t("工作组与分工", "Work Groups")}
-                <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
-                  {overview.threads.length}
-                </Badge>
+                <span className="swarm-section-count">{overview.threads.length}</span>
               </h3>
             </div>
 
@@ -240,17 +207,11 @@ export function SwarmOverview({
                   <article
                     key={thread.id}
                     className="swarm-thread-card"
-                    data-liquid-glass="panel"
                     data-testid={`swarm-thread-${thread.id}`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <h4 className="m-0 text-sm font-semibold text-foreground">
-                        {thread.title}
-                      </h4>
-                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                        {thread.id}
-                      </span>
-                    </div>
+                    <h4 className="m-0 text-[13px] font-semibold text-foreground">
+                      {thread.title}
+                    </h4>
                     {thread.goal && (
                       <p className="swarm-thread-goal">{thread.goal}</p>
                     )}
@@ -304,25 +265,16 @@ export function SwarmOverview({
           </section>
         )}
 
-        <section className="grid gap-3">
-          <div className="swarm-section-heading">
-            <h3>
-              <ImageIcon className="size-4 text-primary" />
-              {t("视觉验收时间线", "Screenshot Timeline")}
-              <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
-                {allScreenshots.length}
-              </Badge>
-            </h3>
-          </div>
-
-          {allScreenshots.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border bg-card/50 p-5 text-center text-xs text-muted-foreground">
-              {t(
-                "成员在留言板发布 Screenshot: <path> | <caption> 后，这里会按时间线展示缩略图。",
-                "Screenshots posted via Screenshot: <path> | <caption> will appear here.",
-              )}
+        {allScreenshots.length > 0 && (
+          <section className="grid gap-2.5" data-testid="swarm-screenshots-section">
+            <div className="swarm-section-heading">
+              <h3>
+                <ImageIcon className="size-3.5 text-primary" />
+                {t("视觉验收时间线", "Screenshot Timeline")}
+                <span className="swarm-section-count">{allScreenshots.length}</span>
+              </h3>
             </div>
-          ) : (
+
             <div className="swarm-screenshots-grid">
               {allScreenshots.map((shot, idx) => (
                 <button
@@ -349,8 +301,8 @@ export function SwarmOverview({
                 </button>
               ))}
             </div>
-          )}
-        </section>
+          </section>
+        )}
       </div>
 
       <Dialog

@@ -267,7 +267,7 @@ const sampleDetail: SwarmDetail = {
 };
 
 describe("Swarm Desktop UI", () => {
-  it("renders SwarmRoster with pinned coordinator, grouped workers, workspace badges, and kill buttons", () => {
+  it("renders SwarmRoster with pinned coordinator, grouped workers, selective worktree badges, and compact header option", () => {
     const html = renderToStaticMarkup(
       <SwarmRoster
         members={sampleMembers}
@@ -279,6 +279,7 @@ describe("Swarm Desktop UI", () => {
         onAddWorker={() => {}}
       />,
     );
+    expect(html).toContain('data-testid="swarm-roster-header"');
     expect(html).toContain("coordinator");
     expect(html).toContain("@shard");
     expect(html).toContain("shard-1");
@@ -288,7 +289,21 @@ describe("Swarm Desktop UI", () => {
     expect(html).toContain("gpt-5.4");
     expect(html).toContain("独立工作树");
     expect(html).toContain("独立分支");
-    expect(html).toContain("Kill");
+    expect(html).not.toContain("共享目录");
+    expect(html).toContain("终止 shard-1");
+
+    const compactHtml = renderToStaticMarkup(
+      <SwarmRoster
+        members={sampleMembers}
+        compact
+        snapshot={baseSnapshot}
+        onSelectMember={() => {}}
+        onSwitchModel={async () => {}}
+        onKillMember={async () => {}}
+        onAddWorker={() => {}}
+      />,
+    );
+    expect(compactHtml).not.toContain('data-testid="swarm-roster-header"');
   });
 
   it("renders SwarmModelSwitchDialog and SwarmKillConfirmDialog with worktree safety", () => {
@@ -330,7 +345,7 @@ describe("Swarm Desktop UI", () => {
     expect(killInheritHtml).not.toContain("隔离工作树清理提醒");
   });
 
-  it("renders SwarmOverview with threads, tasks, done summaries, screenshots, and bootstrapping empty state", () => {
+  it("renders SwarmOverview with threads, tasks, done summaries, conditional screenshots, and bootstrapping note", () => {
     const html = renderToStaticMarkup(
       <SwarmOverview
         detail={sampleDetail}
@@ -342,6 +357,21 @@ describe("Swarm Desktop UI", () => {
     expect(html).toContain("Desktop UI");
     expect(html).toContain("Implement SwarmModePane and subviews");
     expect(html).toContain("Swarm light theme");
+    expect(html).toContain('data-testid="swarm-screenshots-section"');
+    expect(html).not.toContain("SWARM 总览目标");
+
+    const noShotsHtml = renderToStaticMarkup(
+      <SwarmOverview
+        detail={{
+          ...sampleDetail,
+          screenshots: [],
+          posts: sampleDetail.posts.map((p) => ({ ...p, screenshots: [] })),
+        }}
+        onSelectMember={() => {}}
+        onSwitchToBoard={() => {}}
+      />,
+    );
+    expect(noShotsHtml).not.toContain('data-testid="swarm-screenshots-section"');
 
     const bootstrappingHtml = renderToStaticMarkup(
       <SwarmOverview
@@ -356,7 +386,7 @@ describe("Swarm Desktop UI", () => {
     expect(bootstrappingHtml).toContain("Coordinator 正在拆解工作流");
   });
 
-  it("renders SwarmBoard posts, channels, mentions, and computes @mention autocomplete candidates", () => {
+  it("renders SwarmBoard posts, conditional channel bar, mentions, and computes @mention autocomplete candidates", () => {
     const html = renderToStaticMarkup(
       <SwarmBoard
         detail={sampleDetail}
@@ -367,6 +397,7 @@ describe("Swarm Desktop UI", () => {
         onSelectMember={() => {}}
       />,
     );
+    expect(html).toContain('data-testid="swarm-channel-bar"');
     expect(html).toContain("#main");
     expect(html).toContain("#ui");
     expect(html).toContain("#1");
@@ -375,6 +406,21 @@ describe("Swarm Desktop UI", () => {
     expect(html).toContain("done");
     expect(html).toContain("swarm-mention-chip");
     expect(html).toContain("Swarm light theme");
+
+    const singleChannelHtml = renderToStaticMarkup(
+      <SwarmBoard
+        detail={{
+          ...sampleDetail,
+          channels: sampleDetail.channels.filter((c) => c.name === "main"),
+        }}
+        selectedChannel="all"
+        onSelectChannel={() => {}}
+        onPostMessage={async () => {}}
+        onCreateChannel={async () => {}}
+        onSelectMember={() => {}}
+      />,
+    );
+    expect(singleChannelHtml).not.toContain('data-testid="swarm-channel-bar"');
 
     expect(findActiveMentionQuery("hello @sh", 9)).toEqual({ start: 6, query: "sh" });
     expect(findActiveMentionQuery("post to @#u", 11)).toEqual({ start: 8, query: "#u" });
@@ -474,7 +520,8 @@ describe("Swarm Desktop UI", () => {
       />,
     );
     expect(activePaneHtml).toContain("Desktop Swarm UI");
-    expect(activePaneHtml).toContain("返回会话");
+    expect(activePaneHtml).toContain('aria-label="返回会话"');
+    expect(activePaneHtml).not.toContain("swarm-inspector-pane");
 
     const warningHtml = renderToStaticMarkup(
       <SwarmWarningBanner
@@ -495,6 +542,7 @@ describe("Swarm Desktop UI", () => {
     expect(appSource).toContain('type ShellMode = "workspace" | "bots"');
     expect(appSource).not.toContain('onShellModeChange("swarm")');
     expect(appSource).not.toContain('shellMode === "swarm"');
+    expect(appSource).toContain("hasSidebarSwarmSection");
     expect(appSource).toContain('data-testid="sidebar-swarms-group"');
     expect(appSource).toContain('workspace-project-swarm-row');
     expect(appSource).toContain('id="workspace-swarm-panel"');
@@ -538,13 +586,12 @@ describe("Swarm Desktop UI", () => {
         onTogglePin={() => {}}
         onReorder={() => {}}
         onNewSession={() => {}}
-        onNewSwarm={() => {}}
       />,
     );
     expect(tabsHtml).toContain("Normal Session");
     expect(tabsHtml).toContain("Desktop Swarm UI");
     expect(tabsHtml).toContain('data-testid="workspace-swarm-tab-swarm-1"');
-    expect(tabsHtml).toContain('data-testid="workspace-tab-new-swarm"');
+    expect(tabsHtml).not.toContain('data-testid="workspace-tab-new-swarm"');
     expect(tabsHtml).toContain('class="workspace-tab workspace-swarm-tab is-active"');
     expect(tabsHtml).toContain('id="workspace-tab-sess-normal" role="tab" aria-controls="workspace-session-panel" aria-selected="false"');
   });
@@ -584,6 +631,16 @@ describe("Swarm Desktop UI", () => {
         onSwarmsChanged: vi.fn(() => () => {}),
       },
     });
+    const dockSource = readFileSync(
+      resolve(import.meta.dirname, "../src/renderer/src/swarm/SwarmDockPane.tsx"),
+      "utf8",
+    );
+    expect(dockSource).toContain('data-testid="swarm-dock-bar"');
+    expect(dockSource).toContain('data-testid="swarm-dock-empty"');
+    expect(dockSource).toContain("swarms.length > 1");
+    expect(dockSource).not.toContain("swarm-dock-header");
+    expect(dockSource).not.toContain("swarm-dock-tabs");
+
     const dockEmptyHtml = renderToStaticMarkup(
       <SwarmDockPane
         session={undefined}

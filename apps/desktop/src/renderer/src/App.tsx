@@ -881,7 +881,15 @@ const ShellSidebar = memo(function ShellSidebar({
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [swarmArchiveOpen, setSwarmArchiveOpen] = useState(false);
   const activeSwarms = useMemo(() => swarms.filter((item) => item.status === "active"), [swarms]);
+  const unmappedActiveSwarms = useMemo(
+    () =>
+      activeSwarms.filter(
+        (item) => !projectForWorkspacePath(snapshot.projects, item.workspace),
+      ),
+    [activeSwarms, snapshot.projects],
+  );
   const archivedSwarms = useMemo(() => swarms.filter((item) => item.status !== "active"), [swarms]);
+  const hasSidebarSwarmSection = unmappedActiveSwarms.length > 0 || archivedSwarms.length > 0;
   const renderSwarmSidebarItem = (item: SwarmSummary, archived: boolean): ReactNode => {
     const isSelected = view === "workspaces" && selectedSwarmId === item.id;
     const wsName = item.workspace.split(/[\\/]/).filter(Boolean).at(-1) || item.workspace;
@@ -2032,78 +2040,63 @@ const ShellSidebar = memo(function ShellSidebar({
             </SidebarGroupContent>
           </SidebarGroup>
         </>}
-        <SidebarSeparator className="sidebar-detail-section" />
-        <Collapsible
-          open={swarmsOpen}
-          onOpenChange={setSwarmsOpen}
-          className="group/swarms sidebar-detail-section"
-        >
-          <SidebarGroup className="workspace-sidebar-group" data-testid="sidebar-swarms-group">
-            <SidebarGroupLabel render={<CollapsibleTrigger />}>
-              <span>{t("Swarm 协同", "Swarms")}</span>
-              {activeSwarms.length > 0 && (
-                <span className="workspace-session-count">
-                  {activeSwarms.length}
-                </span>
-              )}
-              <ChevronRight className="workspace-group-chevron" />
-            </SidebarGroupLabel>
-            <SidebarGroupAction
-              aria-label={t("新建 Swarm", "New Swarm")}
-              title={t("新建 Swarm", "New Swarm")}
-              onClick={() => {
-                onOpenNewSwarm?.();
-                closeMobileSidebar();
-              }}
+        {hasSidebarSwarmSection && (
+          <>
+            <SidebarSeparator className="sidebar-detail-section" />
+            <Collapsible
+              open={unmappedActiveSwarms.length > 0 ? swarmsOpen : swarmArchiveOpen}
+              onOpenChange={unmappedActiveSwarms.length > 0 ? setSwarmsOpen : setSwarmArchiveOpen}
+              className="group/swarms sidebar-detail-section"
             >
-              <Plus />
-            </SidebarGroupAction>
-            <CollapsibleContent>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {activeSwarms.map((item) => renderSwarmSidebarItem(item, false))}
-                  {activeSwarms.length === 0 && (
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        onClick={() => {
-                          onOpenNewSwarm?.();
-                          closeMobileSidebar();
-                        }}
+              <SidebarGroup className="workspace-sidebar-group" data-testid="sidebar-swarms-group">
+                <SidebarGroupLabel render={<CollapsibleTrigger />}>
+                  <span>
+                    {unmappedActiveSwarms.length > 0
+                      ? t("Swarm 协同", "Swarms")
+                      : t("Swarm 归档", "Archived Swarms")}
+                  </span>
+                  <span className="ml-1.5 workspace-session-count">
+                    {unmappedActiveSwarms.length > 0 ? unmappedActiveSwarms.length : archivedSwarms.length}
+                  </span>
+                  <ChevronRight className="workspace-group-chevron" />
+                </SidebarGroupLabel>
+                <CollapsibleContent>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {(unmappedActiveSwarms.length > 0 ? unmappedActiveSwarms : archivedSwarms).map((item) =>
+                        renderSwarmSidebarItem(item, unmappedActiveSwarms.length === 0),
+                      )}
+                    </SidebarMenu>
+                    {unmappedActiveSwarms.length > 0 && archivedSwarms.length > 0 && (
+                      <Collapsible
+                        open={swarmArchiveOpen}
+                        onOpenChange={setSwarmArchiveOpen}
+                        className="group/swarm-archive mt-1"
                       >
-                        <Plus />
-                        <span>{t("新建 Swarm", "New Swarm")}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )}
-                </SidebarMenu>
-                {archivedSwarms.length > 0 && (
-                  <Collapsible
-                    open={swarmArchiveOpen}
-                    onOpenChange={setSwarmArchiveOpen}
-                    className="group/swarm-archive mt-1"
-                  >
-                    <SidebarGroup className="workspace-sidebar-group p-0">
-                      <SidebarGroupLabel render={<CollapsibleTrigger />}>
-                        <span>{t("已完成 / 归档", "Completed / Archived")}</span>
-                        <span className="workspace-session-count">
-                          {archivedSwarms.length}
-                        </span>
-                        <ChevronRight className="workspace-group-chevron" />
-                      </SidebarGroupLabel>
-                      <CollapsibleContent>
-                        <SidebarGroupContent>
-                          <SidebarMenu>
-                            {archivedSwarms.map((item) => renderSwarmSidebarItem(item, true))}
-                          </SidebarMenu>
-                        </SidebarGroupContent>
-                      </CollapsibleContent>
-                    </SidebarGroup>
-                  </Collapsible>
-                )}
-              </SidebarGroupContent>
-            </CollapsibleContent>
-          </SidebarGroup>
-        </Collapsible>
+                        <SidebarGroup className="workspace-sidebar-group p-0">
+                          <SidebarGroupLabel render={<CollapsibleTrigger />}>
+                            <span>{t("归档", "Archived")}</span>
+                            <span className="ml-1.5 workspace-session-count">
+                              {archivedSwarms.length}
+                            </span>
+                            <ChevronRight className="workspace-group-chevron" />
+                          </SidebarGroupLabel>
+                          <CollapsibleContent>
+                            <SidebarGroupContent>
+                              <SidebarMenu>
+                                {archivedSwarms.map((item) => renderSwarmSidebarItem(item, true))}
+                              </SidebarMenu>
+                            </SidebarGroupContent>
+                          </CollapsibleContent>
+                        </SidebarGroup>
+                      </Collapsible>
+                    )}
+                  </SidebarGroupContent>
+                </CollapsibleContent>
+              </SidebarGroup>
+            </Collapsible>
+          </>
+        )}
         <SidebarSeparator className="sidebar-detail-section" />
         <Collapsible
           open={workspaceOpen}
@@ -4411,7 +4404,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
               <span>{t("正在加载工作区…", "Loading workspace…")}</span>
             </div>
           ) : null}><div className="local-workspace-container" inert={!localWorkspaceVisible} aria-hidden={!localWorkspaceVisible} style={{ position: "absolute", inset: 0, visibility: localWorkspaceVisible ? "visible" : "hidden" }}>
-              {!workspaceFocus && (validOpenIds.length > 0 || Boolean(botSession) || localWorkspaceVisible) && <WorkspaceTabs snapshot={sessionSnapshot} openIds={openIds} activeId={activeId} botSession={botSession} botBusy={botCreating} actionsContainer={topbarActionsContainer} swarms={swarmsSupported ? swarmsState.swarms : undefined} activeSwarmId={activeSwarmId} onSelectBot={openBotSession} onSelectSwarm={selectSwarm} onCloseSwarm={(id) => { if (activeSwarmId === id) setSelectedSwarmId(undefined); }} onActivate={activateWorkspaceTab} onClose={closeSession} onTogglePin={togglePin} onReorder={reorderWorkspaceTabs} onNewSession={openNewSession} onNewSwarm={swarmsSupported ? openNewSwarm : undefined} />}
+              {!workspaceFocus && (validOpenIds.length > 0 || Boolean(botSession) || localWorkspaceVisible) && <WorkspaceTabs snapshot={sessionSnapshot} openIds={openIds} activeId={activeId} botSession={botSession} botBusy={botCreating} actionsContainer={topbarActionsContainer} swarms={swarmsSupported ? swarmsState.swarms : undefined} activeSwarmId={activeSwarmId} onSelectBot={openBotSession} onSelectSwarm={selectSwarm} onCloseSwarm={(id) => { if (activeSwarmId === id) setSelectedSwarmId(undefined); }} onActivate={activateWorkspaceTab} onClose={closeSession} onTogglePin={togglePin} onReorder={reorderWorkspaceTabs} onNewSession={openNewSession} />}
               {activeSwarmId && (
                 <div id="workspace-swarm-panel" role="tabpanel" className="workspace-swarm-host">
                   <Suspense fallback={

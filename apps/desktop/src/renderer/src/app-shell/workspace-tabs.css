@@ -79,6 +79,3 @@
 .topbar-workspace-tabs.tab-strip .workspace-swarm-tab-dot[data-state="working"] {
   background: var(--success);
 }
-.topbar-workspace-tabs.tab-strip .workspace-tab-new-swarm {
-  margin-left: 1px;
-}

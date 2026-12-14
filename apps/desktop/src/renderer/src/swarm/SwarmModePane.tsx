@@ -106,7 +106,7 @@ export function SwarmModePane({
   const [selectedMemberName, setSelectedMemberName] = useState<string | undefined>(
     "coordinator",
   );
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [addWorkerOpen, setAddWorkerOpen] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
@@ -259,13 +259,13 @@ export function SwarmModePane({
           {onBackToSessions && (
             <Button
               variant="ghost"
-              size="sm"
+              size="icon-xs"
               className="swarm-back-btn"
               onClick={onBackToSessions}
-              title={t("返回会话工作区", "Back to workspace sessions")}
+              aria-label={t("返回会话", "Back to sessions")}
+              title={t("返回会话", "Back to sessions")}
             >
               <ArrowLeft className="size-3.5" />
-              <span>{t("返回会话", "Back to sessions")}</span>
             </Button>
           )}
           {editingTitle ? (
@@ -300,16 +300,20 @@ export function SwarmModePane({
             <span className="truncate">{pathBasename(summary.workspace)}</span>
           </span>
 
-          <div className="swarm-live-counters">
-            <span className="swarm-counter-pill" data-kind="working">
-              <span className="swarm-sidebar-dot" data-state="working" />
-              {t(`${summary.workingCount} 工作中`, `${summary.workingCount} working`)}
-            </span>
-            <span className="swarm-counter-pill" data-kind="waiting">
-              <span className="swarm-sidebar-dot" data-state="waiting" />
-              {t(`${summary.waitingCount} 等待中`, `${summary.waitingCount} waiting`)}
-            </span>
-          </div>
+          <span
+            className="swarm-counter-pill"
+            data-kind={summary.workingCount > 0 ? "working" : undefined}
+            title={t(
+              `${summary.workingCount} 工作中 / ${summary.memberCount} 成员`,
+              `${summary.workingCount} working / ${summary.memberCount} members`,
+            )}
+          >
+            <span
+              className="swarm-sidebar-dot"
+              data-state={summary.workingCount > 0 ? "working" : "waiting"}
+            />
+            {summary.workingCount}/{summary.memberCount}
+          </span>
         </div>
 
         <div
@@ -349,45 +353,45 @@ export function SwarmModePane({
         <div className="swarm-header-actions">
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             onClick={() => setAddWorkerOpen(true)}
             disabled={summary.status === "archived"}
           >
             <Plus data-icon="inline-start" />
-            {t("添加 Worker", "Add Worker")}
+            {t("Worker", "Worker")}
           </Button>
           <Button
             variant={inspectorOpen ? "secondary" : "ghost"}
-            size="icon-sm"
+            size="icon-xs"
             aria-pressed={inspectorOpen}
             aria-label={t("切换成员检查器", "Toggle member inspector")}
             title={t("切换成员检查器", "Toggle member inspector")}
             onClick={() => setInspectorOpen((prev) => !prev)}
           >
-            <PanelRight className="size-4" />
+            <PanelRight className="size-3.5" />
           </Button>
           {summary.status !== "archived" && (
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon-xs"
               disabled={actionBusy}
               aria-label={t("归档 Swarm", "Archive swarm")}
               title={t("归档 Swarm", "Archive swarm")}
               onClick={() => void archiveSwarm()}
             >
-              <Archive className="size-4" />
+              <Archive className="size-3.5" />
             </Button>
           )}
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon-xs"
             className="text-muted-foreground hover:text-destructive"
             disabled={actionBusy}
             aria-label={t("删除 Swarm", "Delete swarm")}
             title={t("删除 Swarm", "Delete swarm")}
             onClick={() => setDeleteDialogOpen(true)}
           >
-            <Trash2 className="size-4" />
+            <Trash2 className="size-3.5" />
           </Button>
         </div>
       </header>

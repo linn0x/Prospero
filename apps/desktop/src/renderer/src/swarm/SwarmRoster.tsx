@@ -71,6 +71,7 @@ function shortModelLabel(model?: string | null): string {
 /** Left roster pane showing pinned coordinator, grouped workers, inline model switch, and kill confirmation. */
 export function SwarmRoster({
   members,
+  compact = false,
   selectedMemberName,
   snapshot,
   onSelectMember,
@@ -79,6 +80,7 @@ export function SwarmRoster({
   onAddWorker,
 }: {
   members: SwarmMember[];
+  compact?: boolean | undefined;
   selectedMemberName?: string | undefined;
   snapshot: DesktopSnapshot;
   onSelectMember: (name: string) => void;
@@ -137,47 +139,44 @@ export function SwarmRoster({
         data-state={member.state}
         data-testid={`swarm-member-${member.name}`}
       >
-        <button
-          type="button"
-          className="swarm-member-select-btn"
-          aria-pressed={isSelected}
-          onClick={() => onSelectMember(member.name)}
-        >
-          <div className="swarm-member-head">
+        <div className="swarm-member-top">
+          <button
+            type="button"
+            className="swarm-member-select-btn"
+            aria-pressed={isSelected}
+            onClick={() => onSelectMember(member.name)}
+          >
             <span
               className="swarm-member-dot"
               data-state={member.state}
               title={memberStateLabel(member.state, t)}
             />
-            <AgentLogo agent={member.agent} size={14} decorative />
+            <AgentLogo agent={member.agent} size={13} decorative />
             <span className="swarm-member-name">{member.name}</span>
             {member.role === "coordinator" && (
-              <Badge variant="secondary" className="ml-auto h-4 px-1.5 text-[10px]">
-                {t("协调者", "Coord")}
-              </Badge>
+              <span className="swarm-member-role-tag">{t("协调者", "Coord")}</span>
             )}
             {member.role !== "coordinator" && attentionCount > 0 && (
-              <Badge variant="destructive" className="ml-auto h-4 px-1.5 text-[10px]">
+              <Badge variant="destructive" className="h-4 px-1 text-[10px]">
                 {attentionCount}
               </Badge>
             )}
-          </div>
-          <div className="swarm-member-meta">
-            <span className="text-[10.5px] text-muted-foreground">
-              {memberStateLabel(member.state, t)}
-            </span>
-            <span
-              className="swarm-member-workspace-badge"
-              data-mode={member.workspaceMode}
-              title={member.workspacePath}
-            >
-              {member.workspaceMode !== "inherit" && <GitBranch className="size-2.5" />}
-              {workspaceModeLabel(member.workspaceMode, t)}
-            </span>
-          </div>
-        </button>
+          </button>
 
-        <div className="swarm-member-actions">
+          {member.role === "worker" && !isKilled && (
+            <button
+              type="button"
+              className="swarm-member-kill-btn"
+              aria-label={t(`终止 ${member.name}`, `Kill ${member.name}`)}
+              title="Kill"
+              onClick={() => setKillTarget(member)}
+            >
+              <Trash2 className="size-3" />
+            </button>
+          )}
+        </div>
+
+        <div className="swarm-member-subrow">
           <button
             type="button"
             className="swarm-member-model-btn"
@@ -193,17 +192,21 @@ export function SwarmRoster({
             <span className="truncate">{shortModelLabel(member.model)}</span>
           </button>
 
-          {member.role === "worker" && !isKilled && (
-            <button
-              type="button"
-              className="swarm-member-kill-btn"
-              aria-label={t(`终止 ${member.name}`, `Kill ${member.name}`)}
-              title={t("终止 Worker", "Kill worker")}
-              onClick={() => setKillTarget(member)}
+          {member.workspaceMode !== "inherit" && (
+            <span
+              className="swarm-member-workspace-badge"
+              data-mode={member.workspaceMode}
+              title={member.workspacePath}
             >
-              <Trash2 className="size-3" />
-              <span>Kill</span>
-            </button>
+              <GitBranch className="size-2.5" />
+              {workspaceModeLabel(member.workspaceMode, t)}
+            </span>
+          )}
+
+          {(member.state === "stopped" || member.state === "killed") && (
+            <span className="text-[10.5px] text-muted-foreground">
+              {memberStateLabel(member.state, t)}
+            </span>
           )}
         </div>
       </div>
@@ -211,27 +214,38 @@ export function SwarmRoster({
   };
 
   return (
-    <aside className="swarm-roster-pane" aria-label={t("成员花名册", "Swarm roster")}>
-      <div className="swarm-roster-header">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold text-foreground">
-            {t("成员编队", "Roster")}
-          </span>
-          <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
-            {members.filter((m) => m.state !== "killed").length}
-          </Badge>
+    <aside
+      className="swarm-roster-pane"
+      data-compact={compact ? "true" : "false"}
+      aria-label={t("成员花名册", "Swarm roster")}
+    >
+      {!compact && (
+        <div className="swarm-roster-header" data-testid="swarm-roster-header">
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-foreground">
+              {t("成员", "Roster")}
+            </span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {members.filter((m) => m.state !== "killed").length}
+            </span>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("添加 Worker", "Add Worker")}
+            title={t("添加 Worker", "Add Worker")}
+            onClick={onAddWorker}
+          >
+            <Plus className="size-3.5" />
+          </Button>
         </div>
-        <Button variant="ghost" size="xs" onClick={onAddWorker}>
-          <Plus className="size-3.5" />
-          {t("添加", "Add")}
-        </Button>
-      </div>
+      )}
 
       <div className="swarm-roster-scroll">
         {coordinator && (
           <section className="swarm-roster-section">
             <div className="swarm-roster-section-label">
-              <span>{t("主协调器", "Coordinator")}</span>
+              <span>{t("协调者", "Coordinator")}</span>
             </div>
             {renderMemberCard(coordinator)}
           </section>
@@ -245,7 +259,7 @@ export function SwarmRoster({
 
           {groupedWorkers.map(([groupName, groupMembers]) => (
             <div key={groupName} className="swarm-roster-group">
-              <div className="swarm-roster-group-title">
+              <div className="swarm-roster-section-label">
                 <span>@{groupName}</span>
                 <span>{groupMembers.length}</span>
               </div>
@@ -256,8 +270,8 @@ export function SwarmRoster({
           {ungroupedWorkers.map(renderMemberCard)}
 
           {members.filter((m) => m.role === "worker").length === 0 && (
-            <div className="rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
-              {t("暂无 Worker，点击上方添加", "No workers yet")}
+            <div className="px-2 py-2 text-xs text-muted-foreground">
+              {t("暂无 Worker", "No workers yet")}
             </div>
           )}
         </section>

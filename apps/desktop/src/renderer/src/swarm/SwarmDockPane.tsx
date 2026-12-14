@@ -1,11 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Boxes,
-  ExternalLink,
-  LayoutGrid,
-  MessageSquare,
+  Maximize2,
   Plus,
-  Users,
 } from "lucide-react";
 import type {
   DesktopSnapshot,
@@ -158,17 +155,24 @@ export function SwarmDockPane({
   if (!effectiveSwarmId || !summary) {
     return (
       <div className="swarm-dock-pane" data-testid="swarm-dock-pane">
-        <div className="dock-empty">
-          <Boxes />
-          <strong>{t("当前暂无 Swarm", "No Swarms yet")}</strong>
-          <p>
+        <div className="swarm-dock-empty" data-testid="swarm-dock-empty">
+          <div className="swarm-dock-empty-title">
+            <Boxes className="size-3.5 text-muted-foreground" />
+            <span>{t("暂无 Swarm", "No active Swarm")}</span>
+          </div>
+          <p className="swarm-dock-empty-hint">
             {t(
-              "在当前工作区启动一个多 Agent Swarm 协同看板，并行拆解并验证任务。",
-              "Start a multi-agent Swarm board in this workspace to coordinate parallel workers.",
+              "新建编队，或直接在对话中让 Agent 运行 prospero swarm 启动。",
+              "Create a swarm or ask an agent in chat to run prospero swarm.",
             )}
           </p>
           {onOpenNewSwarm && (
-            <Button size="sm" onClick={() => onOpenNewSwarm(targetWorkspace || undefined)}>
+            <Button
+              size="xs"
+              variant="secondary"
+              className="w-fit"
+              onClick={() => onOpenNewSwarm(targetWorkspace || undefined)}
+            >
               <Plus data-icon="inline-start" />
               {t("新建 Swarm", "New Swarm")}
             </Button>
@@ -187,46 +191,70 @@ export function SwarmDockPane({
 
   return (
     <div className="swarm-dock-pane" data-testid="swarm-dock-pane">
-      <div className="swarm-dock-header">
-        <div className="swarm-dock-selector">
-          <Boxes className="size-3.5 shrink-0 text-primary" />
-          <NativeSelect
-            size="sm"
-            aria-label={t("选择 Swarm", "Select Swarm")}
-            value={effectiveSwarmId}
-            onChange={(event) => setSelectedSwarmId(event.target.value)}
+      <div className="swarm-dock-bar" data-testid="swarm-dock-bar">
+        <div className="swarm-dock-tablist" role="tablist" aria-label={t("Swarm 工具视图", "Swarm dock views")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={dockTab === "overview"}
+            data-active={dockTab === "overview" ? "true" : "false"}
+            className="swarm-dock-tab"
+            onClick={() => setDockTab("overview")}
           >
-            {swarms.map((item) => (
-              <NativeSelectOption key={item.id} value={item.id}>
-                {item.title}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <span className="swarm-dock-counts">
-            {summary.workingCount}/{summary.memberCount}
-          </span>
+            <span>{t("总览", "Overview")}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={dockTab === "board"}
+            data-active={dockTab === "board" ? "true" : "false"}
+            className="swarm-dock-tab"
+            onClick={() => setDockTab("board")}
+          >
+            <span>{t("留言板", "Board")}</span>
+            {summary.postCount > 0 && (
+              <span className="swarm-dock-tab-count">{summary.postCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={dockTab === "roster"}
+            data-active={dockTab === "roster" ? "true" : "false"}
+            className="swarm-dock-tab"
+            onClick={() => setDockTab("roster")}
+          >
+            <span>{t("成员", "Roster")}</span>
+            <span className="swarm-dock-tab-count">{summary.memberCount}</span>
+          </button>
         </div>
+
         <div className="swarm-dock-actions">
+          {swarms.length > 1 && (
+            <NativeSelect
+              size="sm"
+              className="swarm-dock-select"
+              aria-label={t("选择 Swarm", "Select Swarm")}
+              value={effectiveSwarmId}
+              onChange={(event) => setSelectedSwarmId(event.target.value)}
+            >
+              {swarms.map((item) => (
+                <NativeSelectOption key={item.id} value={item.id}>
+                  {item.title}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
           <Button
-            size="xs"
-            variant="secondary"
+            size="icon-xs"
+            variant="ghost"
             disabled={summary.status === "archived" || !detail}
+            aria-label={t("添加 Worker", "Add Worker")}
+            title={t("添加 Worker", "Add Worker")}
             onClick={() => setAddWorkerOpen(true)}
           >
-            <Plus data-icon="inline-start" />
-            {t("Worker", "Worker")}
+            <Plus className="size-3.5" />
           </Button>
-          {onOpenNewSwarm && (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={t("新建 Swarm", "New Swarm")}
-              title={t("新建 Swarm", "New Swarm")}
-              onClick={() => onOpenNewSwarm(targetWorkspace || undefined)}
-            >
-              <Boxes className="size-3.5" />
-            </Button>
-          )}
           {onOpenSwarm && (
             <Button
               size="icon-xs"
@@ -235,48 +263,10 @@ export function SwarmDockPane({
               title={t("在工作区全屏打开 Swarm", "Open Swarm in workspace")}
               onClick={() => onOpenSwarm(summary.id)}
             >
-              <ExternalLink className="size-3.5" />
+              <Maximize2 className="size-3.5" />
             </Button>
           )}
         </div>
-      </div>
-
-      <div className="swarm-dock-tabs" role="tablist" aria-label={t("Swarm 工具视图", "Swarm dock views")}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={dockTab === "overview"}
-          data-active={dockTab === "overview" ? "true" : "false"}
-          className="swarm-view-tab"
-          onClick={() => setDockTab("overview")}
-        >
-          <LayoutGrid className="size-3.5" />
-          <span>{t("总览", "Overview")}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={dockTab === "board"}
-          data-active={dockTab === "board" ? "true" : "false"}
-          className="swarm-view-tab"
-          onClick={() => setDockTab("board")}
-        >
-          <MessageSquare className="size-3.5" />
-          <span>{t("留言板", "Board")}</span>
-          <span className="swarm-view-tab-count">{summary.postCount}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={dockTab === "roster"}
-          data-active={dockTab === "roster" ? "true" : "false"}
-          className="swarm-view-tab"
-          onClick={() => setDockTab("roster")}
-        >
-          <Users className="size-3.5" />
-          <span>{t("成员", "Roster")}</span>
-          <span className="swarm-view-tab-count">{summary.memberCount}</span>
-        </button>
       </div>
 
       {(actionError || detailState.error) && (
@@ -303,6 +293,7 @@ export function SwarmDockPane({
           {dockTab === "overview" && (
             <SwarmOverview
               detail={detail}
+              compact
               onSelectMember={handleSelectMember}
               onSwitchToBoard={() => setDockTab("board")}
             />
@@ -310,6 +301,7 @@ export function SwarmDockPane({
           {dockTab === "board" && (
             <SwarmBoard
               detail={detail}
+              compact
               selectedChannel={selectedChannel}
               onSelectChannel={setSelectedChannel}
               onSelectMember={handleSelectMember}
@@ -350,6 +342,7 @@ export function SwarmDockPane({
           {dockTab === "roster" && (
             <SwarmRoster
               members={detail.members}
+              compact
               selectedMemberName={undefined}
               snapshot={snapshot}
               onSelectMember={handleSelectMember}

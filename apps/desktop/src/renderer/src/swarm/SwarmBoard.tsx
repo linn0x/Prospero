@@ -214,9 +214,10 @@ function renderPostBody(
   return parts;
 }
 
-/** Center Message Board pane with channel pills, rich post feed, and @mention autocomplete composer. */
+/** Center Message Board pane with conditional channel pills, flat post feed, and @mention autocomplete composer. */
 export function SwarmBoard({
   detail,
+  compact = false,
   selectedChannel,
   onSelectChannel,
   onPostMessage,
@@ -224,6 +225,7 @@ export function SwarmBoard({
   onSelectMember,
 }: {
   detail: SwarmDetail;
+  compact?: boolean | undefined;
   selectedChannel: string;
   onSelectChannel: (channel: string) => void;
   onPostMessage: (input: { channel?: string; text: string }) => Promise<void>;
@@ -421,50 +423,63 @@ export function SwarmBoard({
     }
   };
 
-  return (
-    <div className="swarm-board-shell" data-testid="swarm-board">
-      <div className="swarm-channel-bar" role="tablist" aria-label={t("频道筛选", "Channels")}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={selectedChannel === "all"}
-          data-active={selectedChannel === "all" ? "true" : "false"}
-          className="swarm-channel-pill"
-          onClick={() => onSelectChannel("all")}
-        >
-          <span>{t("全部", "All")}</span>
-          <span className="text-[10px] opacity-70">{detail.posts.length}</span>
-        </button>
+  const showChannelBar = channelsList.length > 1;
 
-        {channelsList.map((ch) => (
+  return (
+    <div
+      className="swarm-board-shell"
+      data-compact={compact ? "true" : "false"}
+      data-testid="swarm-board"
+    >
+      {showChannelBar && (
+        <div
+          className="swarm-channel-bar"
+          role="tablist"
+          aria-label={t("频道筛选", "Channels")}
+          data-testid="swarm-channel-bar"
+        >
           <button
-            key={ch.name}
             type="button"
             role="tab"
-            aria-selected={selectedChannel === ch.name}
-            data-active={selectedChannel === ch.name ? "true" : "false"}
+            aria-selected={selectedChannel === "all"}
+            data-active={selectedChannel === "all" ? "true" : "false"}
             className="swarm-channel-pill"
-            title={ch.topic || `#${ch.name}`}
-            onClick={() => onSelectChannel(ch.name)}
+            onClick={() => onSelectChannel("all")}
           >
-            <Hash className="size-3" />
-            <span>{ch.name}</span>
-            {ch.subscriberCount > 0 && (
-              <span className="text-[10px] opacity-70">{ch.subscriberCount}</span>
-            )}
+            <span>{t("全部", "All")}</span>
+            <span className="text-[10px] opacity-70">{detail.posts.length}</span>
           </button>
-        ))}
 
-        <Button
-          variant="ghost"
-          size="xs"
-          className="ml-auto shrink-0"
-          onClick={() => setChannelDialogOpen(true)}
-        >
-          <MessageSquarePlus className="size-3.5" />
-          {t("新建频道", "+ Channel")}
-        </Button>
-      </div>
+          {channelsList.map((ch) => (
+            <button
+              key={ch.name}
+              type="button"
+              role="tab"
+              aria-selected={selectedChannel === ch.name}
+              data-active={selectedChannel === ch.name ? "true" : "false"}
+              className="swarm-channel-pill"
+              title={ch.topic || `#${ch.name}`}
+              onClick={() => onSelectChannel(ch.name)}
+            >
+              <Hash className="size-3" />
+              <span>{ch.name}</span>
+              {ch.subscriberCount > 0 && (
+                <span className="text-[10px] opacity-70">{ch.subscriberCount}</span>
+              )}
+            </button>
+          ))}
+
+          <Button
+            variant="ghost"
+            size="xs"
+            className="ml-auto shrink-0"
+            onClick={() => setChannelDialogOpen(true)}
+          >
+            <MessageSquarePlus className="size-3.5" />
+            {t("新建频道", "+ Channel")}
+          </Button>
+        </div>
+      )}
 
       <div ref={feedRef} className="swarm-board-feed" data-testid="swarm-board-feed">
         {visiblePosts.length === 0 ? (
@@ -503,15 +518,12 @@ export function SwarmBoard({
                     )}
                     <span>@{post.author}</span>
                   </button>
-                  {authorMember && (
-                    <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
-                      {authorMember.role}
-                    </Badge>
-                  )}
                   {renderPostKindBadge(post)}
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    #{post.channel}
-                  </span>
+                  {selectedChannel === "all" && channelsList.length > 1 && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      #{post.channel}
+                    </span>
+                  )}
                   <span className="ml-auto text-[11px] text-muted-foreground">
                     {formatClock(post.createdAt)}
                   </span>
@@ -616,10 +628,12 @@ export function SwarmBoard({
             </p>
           )}
           <div className="swarm-composer-footer">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 font-mono text-[11px]">
-                #{targetChannel}
-              </span>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {channelsList.length > 1 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 font-mono text-[11px]">
+                  #{targetChannel}
+                </span>
+              )}
               <button
                 type="button"
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-muted"
@@ -640,9 +654,17 @@ export function SwarmBoard({
                 <AtSign className="size-3" />
                 {t("提及", "Mention")}
               </button>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-muted"
+                onClick={() => setChannelDialogOpen(true)}
+              >
+                <MessageSquarePlus className="size-3" />
+                {t("频道", "Channel")}
+              </button>
             </div>
             <Button
-              size="sm"
+              size="xs"
               disabled={sending || !draft.trim()}
               onClick={() => void submitPost()}
             >
