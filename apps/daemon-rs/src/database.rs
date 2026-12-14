@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::protocol::*;
 
 const APPLICATION_ID: i64 = 0x50525253;
-pub(crate) const SCHEMA_VERSION: i64 = 37;
+pub(crate) const SCHEMA_VERSION: i64 = 38;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const MAX_CONTENT_BYTES: i64 = 1024 * 1024 * 1024;
 
@@ -184,6 +184,8 @@ impl Store {
             transaction.execute_batch(include_str!("orchestration/schema-v35.sql"))?;
             transaction.execute_batch(include_str!("terminal/schema-v36.sql"))?;
             transaction.execute_batch(include_str!("swarm/schema-v37.sql"))?;
+            transaction.execute_batch(include_str!("swarm/schema-v38.sql"))?;
+            Self::ensure_swarm_v38_columns(&transaction)?;
             transaction.execute_batch(
                 "CREATE TABLE IF NOT EXISTS workspace_tabs (
                     workspace TEXT PRIMARY KEY CHECK(length(workspace) BETWEEN 1 AND 4096),
@@ -304,6 +306,10 @@ impl Store {
             }
             if version <= 36 {
                 transaction.execute_batch(include_str!("swarm/schema-v37.sql"))?;
+            }
+            if version <= 37 {
+                transaction.execute_batch(include_str!("swarm/schema-v38.sql"))?;
+                Self::ensure_swarm_v38_columns(&transaction)?;
             }
             transaction.execute_batch(
                 "CREATE TABLE IF NOT EXISTS workspace_tabs (
@@ -510,6 +516,58 @@ impl Store {
                     "CREATE TRIGGER IF NOT EXISTS {trigger} AFTER {op} ON {table} \
                      BEGIN UPDATE orch_change_stamp SET revision = revision + 1 WHERE id = 1; END;"
                 ))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_swarm_v38_columns(transaction: &Transaction) -> Result<()> {
+        let swarm_columns = [
+            (
+                "mode",
+                "ALTER TABLE swarms ADD COLUMN mode TEXT NOT NULL DEFAULT 'collaborative' CHECK(mode IN ('collaborative','blackboard'));",
+            ),
+            (
+                "origin",
+                "ALTER TABLE swarms ADD COLUMN origin TEXT NOT NULL DEFAULT '';",
+            ),
+            (
+                "blackboard_config_json",
+                "ALTER TABLE swarms ADD COLUMN blackboard_config_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(blackboard_config_json));",
+            ),
+            (
+                "monitor_enabled",
+                "ALTER TABLE swarms ADD COLUMN monitor_enabled INTEGER NOT NULL DEFAULT 1 CHECK(monitor_enabled IN (0,1));",
+            ),
+        ];
+        for (column, ddl) in swarm_columns {
+            let exists: i64 = transaction.query_row(
+                "SELECT count(*) FROM pragma_table_info('swarms') WHERE name = ?1",
+                [column],
+                |row| row.get(0),
+            )?;
+            if exists == 0 {
+                transaction.execute_batch(ddl)?;
+            }
+        }
+        let member_columns = [
+            (
+                "wake_mode",
+                "ALTER TABLE swarm_members ADD COLUMN wake_mode TEXT NOT NULL DEFAULT 'mentions' CHECK(wake_mode IN ('mentions','anything'));",
+            ),
+            (
+                "parked_since_seq",
+                "ALTER TABLE swarm_members ADD COLUMN parked_since_seq INTEGER NOT NULL DEFAULT 0 CHECK(parked_since_seq >= 0);",
+            ),
+        ];
+        for (column, ddl) in member_columns {
+            let exists: i64 = transaction.query_row(
+                "SELECT count(*) FROM pragma_table_info('swarm_members') WHERE name = ?1",
+                [column],
+                |row| row.get(0),
+            )?;
+            if exists == 0 {
+                transaction.execute_batch(ddl)?;
             }
         }
         Ok(())

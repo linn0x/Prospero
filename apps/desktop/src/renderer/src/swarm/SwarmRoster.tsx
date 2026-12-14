@@ -208,6 +208,28 @@ export function SwarmRoster({
               {memberStateLabel(member.state, t)}
             </span>
           )}
+
+          {member.wakeMode === "anything" && (
+            <span
+              className="swarm-member-wake-badge"
+              data-testid={`swarm-wake-${member.name}`}
+              title={t(
+                `监听所有频道消息（>= #${member.parkedSinceSeq ?? 0}）`,
+                `Wake on any post (>= #${member.parkedSinceSeq ?? 0})`,
+              )}
+            >
+              any
+            </span>
+          )}
+
+          {typeof member.lastPostSeq === "number" && (
+            <span
+              className="swarm-member-seq-pill"
+              title={t("最近发言序号", "Last posted board seq")}
+            >
+              #{member.lastPostSeq}
+            </span>
+          )}
         </div>
       </div>
     );

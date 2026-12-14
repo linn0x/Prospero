@@ -1,3 +1,4 @@
+pub mod blackboard;
 pub mod service;
 pub mod skill;
 pub mod store;
@@ -59,11 +60,15 @@ mod tests {
                 .connection
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 37);
+            assert_eq!(version, 38);
             store
                 .connection
                 .execute_batch(
-                    "DROP TABLE swarm_posts;
+                    "DROP TABLE IF EXISTS swarm_reason_runs;
+                     DROP TABLE IF EXISTS swarm_hints;
+                     DROP TABLE IF EXISTS swarm_intents;
+                     DROP TABLE IF EXISTS swarm_facts;
+                     DROP TABLE swarm_posts;
                      DROP TABLE swarm_members;
                      DROP TABLE swarm_channels;
                      DROP TABLE swarms;
@@ -76,7 +81,7 @@ mod tests {
             .connection
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 37);
+        assert_eq!(version, 38);
         let table_count: i64 = reopened
             .connection
             .query_row(
@@ -128,6 +133,11 @@ mod tests {
                 account_id: None,
                 model: Some("gpt-5".into()),
                 effort: None,
+                mode: SwarmMode::Collaborative,
+                origin: None,
+                monitor_enabled: true,
+                blackboard_config: BlackboardConfig::default(),
+                initial_hints: Vec::new(),
             })
             .unwrap();
         assert_eq!(detail.channels.len(), 1);
@@ -276,6 +286,11 @@ mod tests {
                 route_id: None,
                 revision: None,
                 initial_prompt: None,
+                mode: None,
+                origin: None,
+                monitor_enabled: None,
+                blackboard_config: None,
+                initial_hints: None,
             })
             .await;
         assert!(created.ok, "create failed: {:?}", created.error);
@@ -321,6 +336,7 @@ mod tests {
                 swarm_id: swarm_id.clone(),
                 name: "worker-1".into(),
                 force_cleanup_worktree: Some(false),
+                caller: None,
             })
             .await;
         assert!(kill_dirty.ok);
@@ -340,6 +356,7 @@ mod tests {
                 swarm_id: swarm_id.clone(),
                 name: "worker-2".into(),
                 force_cleanup_worktree: Some(false),
+                caller: None,
             })
             .await;
         assert!(kill_clean.ok);
@@ -352,6 +369,7 @@ mod tests {
                 swarm_id: swarm_id.clone(),
                 name: "worker-1".into(),
                 force_cleanup_worktree: Some(true),
+                caller: None,
             })
             .await;
         assert!(kill_force.ok);
@@ -427,6 +445,11 @@ mod tests {
                 route_id: None,
                 revision: None,
                 initial_prompt: None,
+                mode: None,
+                origin: None,
+                monitor_enabled: None,
+                blackboard_config: None,
+                initial_hints: None,
             })
             .await;
         assert!(created.ok);
@@ -535,6 +558,396 @@ mod tests {
             .await;
         assert!(models.ok);
         assert!(models.models.is_some());
+
+        agents.shutdown().await.unwrap();
+        db.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn agy_parity_wait_read_status_acl_and_stall_dormancy() {
+        let data_dir = tempdir().unwrap();
+        let ws_dir = tempdir().unwrap();
+
+        let db = Database::open(data_dir.path().to_path_buf()).await.unwrap();
+        let agents = Agents::new(db.clone());
+        let supervisor = SwarmSupervisor::new(db.clone(), agents.clone());
+
+        let created = supervisor
+            .handle_action(SwarmAction::Create {
+                title: Some("Parity Swarm".into()),
+                goal: "Verify AGY Swarm parity features".into(),
+                workspace: ws_dir.path().to_string_lossy().into_owned(),
+                agent: AgentKind::Codex,
+                account_id: None,
+                model: Some("gpt-5".into()),
+                effort: None,
+                source_id: None,
+                route_id: None,
+                revision: None,
+                initial_prompt: None,
+                mode: Some(types::SwarmMode::Collaborative),
+                origin: None,
+                monitor_enabled: Some(true),
+                blackboard_config: None,
+                initial_hints: None,
+            })
+            .await;
+        assert!(created.ok, "create failed: {:?}", created.error);
+        let swarm_id = created.swarm.unwrap().swarm.id;
+
+        let added = supervisor
+            .handle_action(SwarmAction::Add {
+                swarm_id: swarm_id.clone(),
+                name: "alpha".into(),
+                brief: "Work slice".into(),
+                agent: Some(AgentKind::Codex),
+                account_id: None,
+                model: Some("gpt-5".into()),
+                effort: None,
+                source_id: None,
+                route_id: None,
+                revision: None,
+                workspace: None,
+                fork: None,
+                n: None,
+                tasks: None,
+                channels: None,
+                added_by: Some("coordinator".into()),
+            })
+            .await;
+        assert!(added.ok, "add failed: {:?}", added.error);
+
+        // Caller ACL checks: worker `alpha` cannot rename, update overview, kill, or change coordinator model
+        let denied_title = supervisor
+            .handle_action(SwarmAction::Title {
+                swarm_id: swarm_id.clone(),
+                title: "Hijack".into(),
+                caller: Some("alpha".into()),
+            })
+            .await;
+        assert!(!denied_title.ok);
+
+        let denied_kill = supervisor
+            .handle_action(SwarmAction::Kill {
+                swarm_id: swarm_id.clone(),
+                name: "coordinator".into(),
+                force_cleanup_worktree: None,
+                caller: Some("alpha".into()),
+            })
+            .await;
+        assert!(!denied_kill.ok);
+
+        let denied_model = supervisor
+            .handle_action(SwarmAction::Model {
+                swarm_id: swarm_id.clone(),
+                name: "coordinator".into(),
+                model: "gpt-5.4".into(),
+                effort: None,
+                agent: None,
+                account_id: None,
+                reason: None,
+                caller: Some("alpha".into()),
+                force: Some(false),
+            })
+            .await;
+        assert!(!denied_model.ok);
+
+        // Self-model switch by alpha succeeds with force=true even if brief turn is still settling,
+        // and then closing alpha's updated session makes it idle/stopped so force=false succeeds cleanly.
+        let forced_model = supervisor
+            .handle_action(SwarmAction::Model {
+                swarm_id: swarm_id.clone(),
+                name: "alpha".into(),
+                model: "claude-sonnet-4-5".into(),
+                effort: None,
+                agent: Some(AgentKind::Claude),
+                account_id: None,
+                reason: Some("self upgrade".into()),
+                caller: Some("alpha".into()),
+                force: Some(true),
+            })
+            .await;
+        assert!(
+            forced_model.ok,
+            "forced self model failed: {:?}",
+            forced_model.error
+        );
+
+        let alpha_sid = forced_model
+            .swarm
+            .unwrap()
+            .members
+            .into_iter()
+            .find(|m| m.name == "alpha")
+            .unwrap()
+            .session_id;
+        let _ = agents.close(&alpha_sid).await;
+        let idle_model = supervisor
+            .handle_action(SwarmAction::Model {
+                swarm_id: swarm_id.clone(),
+                name: "alpha".into(),
+                model: "gpt-5".into(),
+                effort: None,
+                agent: Some(AgentKind::Codex),
+                account_id: None,
+                reason: Some("idle switch".into()),
+                caller: Some("alpha".into()),
+                force: Some(false),
+            })
+            .await;
+        assert!(
+            idle_model.ok,
+            "idle self model failed: {:?}",
+            idle_model.error
+        );
+
+        // Wait behind head returns immediate wake_now
+        let wake_now_res = supervisor
+            .handle_action(SwarmAction::Wait {
+                swarm_id: swarm_id.clone(),
+                member: Some("alpha".into()),
+                since_seq: 0,
+                mentions_only: Some(true),
+            })
+            .await;
+        assert!(wake_now_res.ok);
+        assert_eq!(wake_now_res.wake_now, Some(true));
+        let head_seq = wake_now_res
+            .posts
+            .as_ref()
+            .and_then(|p| p.last())
+            .map_or(0, |p| p.seq);
+
+        // Park with mentions_only=false, verify wakeMode flips to Anything, then unmentioned post wakes and resets to Mentions
+        let parked = supervisor
+            .handle_action(SwarmAction::Wait {
+                swarm_id: swarm_id.clone(),
+                member: Some("alpha".into()),
+                since_seq: head_seq,
+                mentions_only: Some(false),
+            })
+            .await;
+        assert!(parked.ok);
+        assert_eq!(parked.parked, Some(true));
+        let alpha_parked = parked
+            .members
+            .unwrap()
+            .into_iter()
+            .find(|m| m.name == "alpha")
+            .unwrap();
+        assert_eq!(alpha_parked.wake_mode, types::SwarmWakeMode::Anything);
+
+        // Unmentioned post in main wakes alpha and resets wake_mode to Mentions
+        let unmentioned = supervisor
+            .handle_action(SwarmAction::Post {
+                swarm_id: swarm_id.clone(),
+                channel: Some("main".into()),
+                author: Some("coordinator".into()),
+                text: "Open work available on main board".into(),
+            })
+            .await;
+        assert!(unmentioned.ok);
+        let alpha_woken = unmentioned
+            .swarm
+            .unwrap()
+            .members
+            .into_iter()
+            .find(|m| m.name == "alpha")
+            .unwrap();
+        assert_eq!(alpha_woken.wake_mode, types::SwarmWakeMode::Mentions);
+
+        // Post [done] without @mention and check read --seqs / --status
+        let done_post = supervisor
+            .handle_action(SwarmAction::Post {
+                swarm_id: swarm_id.clone(),
+                channel: Some("main".into()),
+                author: Some("alpha".into()),
+                text: "[done] finished slice".into(),
+            })
+            .await;
+        assert!(done_post.ok);
+        let done_seq = done_post.posts.unwrap()[0].seq;
+
+        let read_exact = supervisor
+            .handle_action(SwarmAction::Read {
+                swarm_id: swarm_id.clone(),
+                channel: None,
+                since_seq: None,
+                limit: None,
+                seqs: Some(vec![done_seq]),
+                status: None,
+            })
+            .await;
+        assert!(read_exact.ok);
+        assert_eq!(read_exact.posts.as_ref().map(Vec::len), Some(1));
+        assert_eq!(read_exact.posts.as_ref().unwrap()[0].seq, done_seq);
+
+        let read_status = supervisor
+            .handle_action(SwarmAction::Read {
+                swarm_id: swarm_id.clone(),
+                channel: None,
+                since_seq: None,
+                limit: None,
+                seqs: None,
+                status: Some(true),
+            })
+            .await;
+        assert!(read_status.ok);
+        let members_status = read_status.members.unwrap();
+        let alpha_status = members_status.iter().find(|m| m.name == "alpha").unwrap();
+        assert_eq!(alpha_status.last_post_seq, Some(done_seq));
+        for member in &members_status {
+            let _ = agents.close(&member.session_id).await;
+        }
+
+        // Within idle window without force_post, check_stall stays quiet
+        let window_check = supervisor
+            .handle_action(SwarmAction::CheckStall {
+                swarm_id: swarm_id.clone(),
+                force_post: Some(false),
+            })
+            .await;
+        assert!(window_check.ok);
+        assert!(!window_check.stall.unwrap().stalled);
+
+        // With force_post=true when all members are idle, check_stall diagnoses result_to_nobody
+        let check = supervisor
+            .handle_action(SwarmAction::CheckStall {
+                swarm_id: swarm_id.clone(),
+                force_post: Some(true),
+            })
+            .await;
+        assert!(check.ok);
+        let stall = check.stall.unwrap();
+        assert!(stall.stalled);
+        assert_eq!(stall.cause.as_deref(), Some("result_to_nobody"));
+        assert!(stall.alerted);
+
+        agents.shutdown().await.unwrap();
+        db.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn blackboard_cairn_dag_crud_yaml_and_reap_advance() {
+        assert_eq!(
+            blackboard::extract_json_object(
+                "noise ```json\n{\"fact\":\"ok\",\"done\":true}\n``` tail"
+            )
+            .and_then(|v| v.get("fact").and_then(|s| s.as_str()).map(str::to_owned)),
+            Some("ok".to_string())
+        );
+
+        let data_dir = tempdir().unwrap();
+        let ws_dir = tempdir().unwrap();
+
+        let db = Database::open(data_dir.path().to_path_buf()).await.unwrap();
+        let agents = Agents::new(db.clone());
+        let supervisor = SwarmSupervisor::new(db.clone(), agents.clone());
+
+        let created = supervisor
+            .handle_action(SwarmAction::Create {
+                title: Some("Cairn Test".into()),
+                goal: "Find root cause of latency".into(),
+                workspace: ws_dir.path().to_string_lossy().into_owned(),
+                agent: AgentKind::Codex,
+                account_id: None,
+                model: Some("gpt-5".into()),
+                effort: None,
+                source_id: None,
+                route_id: None,
+                revision: None,
+                initial_prompt: None,
+                mode: Some(types::SwarmMode::Blackboard),
+                origin: Some("Baseline p99 is 450ms".into()),
+                monitor_enabled: Some(true),
+                blackboard_config: Some(types::BlackboardConfig {
+                    bootstrap_enabled: true,
+                    max_concurrency: 2,
+                    ..types::BlackboardConfig::default()
+                }),
+                initial_hints: Some(vec!["Check DB locks first".into()]),
+            })
+            .await;
+        assert!(created.ok, "blackboard create failed: {:?}", created.error);
+        let detail = created.swarm.unwrap();
+        assert_eq!(detail.swarm.mode, types::SwarmMode::Blackboard);
+        assert_eq!(detail.swarm.coordinator_session_id, "blackboard");
+        assert!(detail.members.is_empty());
+        let bb = detail.blackboard.unwrap();
+        assert_eq!(bb.facts.len(), 1);
+        assert_eq!(bb.facts[0].id, "f001");
+        assert_eq!(bb.hints.len(), 1);
+        assert_eq!(bb.intents.len(), 1);
+        assert_eq!(bb.intents[0].kind, types::SwarmIntentKind::Bootstrap);
+
+        let swarm_id = detail.swarm.id;
+
+        // Pause auto loop, conclude bootstrap intent manually, add custom fact & intent, abandon, inspect YAML, complete
+        let paused = supervisor
+            .handle_action(SwarmAction::BlackboardControl {
+                swarm_id: swarm_id.clone(),
+                op: types::BlackboardControlOp::Pause,
+                config: None,
+            })
+            .await;
+        assert!(paused.ok);
+        assert!(paused.blackboard.unwrap().config.paused);
+
+        let concluded = supervisor
+            .handle_action(SwarmAction::BlackboardConclude {
+                swarm_id: swarm_id.clone(),
+                intent_id: "i001".into(),
+                description: Some("SQLite write lock contention during batch inserts".into()),
+                creator: Some("user".into()),
+                force_prompt: None,
+            })
+            .await;
+        assert!(concluded.ok, "conclude failed: {:?}", concluded.error);
+        let bb2 = concluded.blackboard.unwrap();
+        assert_eq!(bb2.facts.len(), 2);
+        assert_eq!(bb2.facts[1].id, "f002");
+
+        let intent_res = supervisor
+            .handle_action(SwarmAction::BlackboardIntent {
+                swarm_id: swarm_id.clone(),
+                from_facts: vec!["f002".into()],
+                description: "Benchmark WAL batching".into(),
+                creator: Some("user".into()),
+            })
+            .await;
+        assert!(intent_res.ok);
+        let abandoned = supervisor
+            .handle_action(SwarmAction::BlackboardAbandon {
+                swarm_id: swarm_id.clone(),
+                intent_id: "i002".into(),
+                reason: Some("Already verified".into()),
+            })
+            .await;
+        assert!(abandoned.ok);
+
+        let graph = supervisor
+            .handle_action(SwarmAction::BlackboardGraph {
+                swarm_id: swarm_id.clone(),
+            })
+            .await;
+        assert!(graph.ok);
+        let yaml = graph.yaml.unwrap();
+        assert!(yaml.contains("f002"));
+        assert!(yaml.contains("Check DB locks first"));
+
+        let completed = supervisor
+            .handle_action(SwarmAction::BlackboardComplete {
+                swarm_id: swarm_id.clone(),
+                from_facts: vec!["f002".into()],
+                description: "Verified SQLite WAL lock contention fix".into(),
+                creator: Some("user".into()),
+            })
+            .await;
+        assert!(completed.ok);
+        assert_eq!(
+            completed.swarm.unwrap().swarm.status,
+            SwarmStatus::Completed
+        );
 
         agents.shutdown().await.unwrap();
         db.shutdown().await.unwrap();

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   Archive,
   ArrowLeft,
   Boxes,
   FolderKanban,
+  GitBranch,
   LayoutGrid,
   MessageSquare,
   PanelRight,
@@ -34,6 +36,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useLocale } from "../locale";
 import { displayError } from "../state";
 import { AddWorkerDialog } from "./AddWorkerDialog";
+import { SwarmBlackboard } from "./SwarmBlackboard";
 import { SwarmBoard } from "./SwarmBoard";
 import { SwarmMemberInspector } from "./SwarmMemberInspector";
 import { SwarmOverview } from "./SwarmOverview";
@@ -41,7 +44,7 @@ import { SwarmRoster } from "./SwarmRoster";
 import { runSwarmAction, useSwarmDetail } from "./use-swarms";
 import "./swarm.css";
 
-export type SwarmCenterTab = "overview" | "board";
+export type SwarmCenterTab = "blackboard" | "overview" | "board";
 
 function pathBasename(value: string): string {
   return value.split(/[\\/]/).filter(Boolean).at(-1) || value;
@@ -144,6 +147,16 @@ export function SwarmModePane({
     setSelectedMemberName("coordinator");
   }, [swarmId]);
 
+  const isBlackboard = summary?.mode === "blackboard" || Boolean(detail?.blackboard);
+
+  useEffect(() => {
+    if (isBlackboard) {
+      setCenterTab("blackboard");
+    } else {
+      setCenterTab((prev) => (prev === "blackboard" ? "overview" : prev));
+    }
+  }, [swarmId, isBlackboard]);
+
   useEffect(() => {
     if (!detail) return;
     if (
@@ -162,11 +175,33 @@ export function SwarmModePane({
     [detail?.members, selectedMemberName],
   );
 
-  const applyActionResult = (res: Pick<SwarmActionResult, "swarm" | "swarms" | "warning">) => {
+  const applyActionResult = (
+    res: Pick<SwarmActionResult, "swarm" | "swarms" | "warning" | "stall">,
+  ) => {
     if (res.swarm) detailState.applyDetail(res.swarm, false);
     if (res.swarms) onSwarmsUpdated(res.swarms);
-    const nextWarning = res.warning?.trim();
+    const nextWarning =
+      res.warning?.trim() || (res.stall && !res.stall.stalled ? res.stall.summary : undefined);
     if (nextWarning) setActionWarning(nextWarning);
+  };
+
+  const checkStall = async (): Promise<void> => {
+    if (!summary || actionBusy) return;
+    setActionBusy(true);
+    setActionError(undefined);
+    try {
+      const res = await runSwarmAction({
+        kind: "check_stall",
+        swarmId: summary.id,
+        forcePost: true,
+      });
+      applyActionResult(res);
+      if (!res.swarm) await detailState.refresh();
+    } catch (err) {
+      setActionError(displayError(err));
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   if (!swarmId || !summary) {
@@ -321,6 +356,19 @@ export function SwarmModePane({
           role="tablist"
           aria-label={t("Swarm 视图", "Swarm view")}
         >
+          {isBlackboard && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={centerTab === "blackboard"}
+              data-active={centerTab === "blackboard" ? "true" : "false"}
+              className="swarm-view-tab"
+              onClick={() => setCenterTab("blackboard")}
+            >
+              <GitBranch className="size-3.5" />
+              <span>{t("黑板", "Blackboard")}</span>
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -351,15 +399,30 @@ export function SwarmModePane({
         </div>
 
         <div className="swarm-header-actions">
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={() => setAddWorkerOpen(true)}
-            disabled={summary.status === "archived"}
-          >
-            <Plus data-icon="inline-start" />
-            {t("Worker", "Worker")}
-          </Button>
+          {!isBlackboard && summary.status === "active" && (
+            <Button
+              variant="outline"
+              size="xs"
+              data-testid="swarm-check-stall-btn"
+              disabled={actionBusy}
+              onClick={() => void checkStall()}
+              title={t("运行停滞检测", "Run zero-token stall check")}
+            >
+              <Activity data-icon="inline-start" />
+              {t("巡检", "Check Stall")}
+            </Button>
+          )}
+          {!isBlackboard && (
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => setAddWorkerOpen(true)}
+              disabled={summary.status === "archived"}
+            >
+              <Plus data-icon="inline-start" />
+              {t("Worker", "Worker")}
+            </Button>
+          )}
           <Button
             variant={inspectorOpen ? "secondary" : "ghost"}
             size="icon-xs"
@@ -417,32 +480,52 @@ export function SwarmModePane({
         </div>
       ) : (
         <div className="swarm-workbench">
-          <SwarmRoster
-            members={detail.members}
-            selectedMemberName={inspectorOpen ? selectedMemberName : undefined}
-            snapshot={snapshot}
-            onSelectMember={handleSelectMember}
-            onAddWorker={() => setAddWorkerOpen(true)}
-            onSwitchModel={async (payload) => {
-              const res = await runSwarmAction({
-                kind: "model",
-                swarmId: detail.swarm.id,
-                ...payload,
-              });
-              applyActionResult(res);
-            }}
-            onKillMember={async (payload) => {
-              const res = await runSwarmAction({
-                kind: "kill",
-                swarmId: detail.swarm.id,
-                ...payload,
-              });
-              applyActionResult(res);
-            }}
-          />
+          {(!isBlackboard || detail.members.length > 0) && (
+            <SwarmRoster
+              members={detail.members}
+              selectedMemberName={inspectorOpen ? selectedMemberName : undefined}
+              snapshot={snapshot}
+              onSelectMember={handleSelectMember}
+              onAddWorker={() => setAddWorkerOpen(true)}
+              onSwitchModel={async (payload) => {
+                const res = await runSwarmAction({
+                  kind: "model",
+                  swarmId: detail.swarm.id,
+                  ...payload,
+                });
+                applyActionResult(res);
+              }}
+              onKillMember={async (payload) => {
+                const res = await runSwarmAction({
+                  kind: "kill",
+                  swarmId: detail.swarm.id,
+                  ...payload,
+                });
+                applyActionResult(res);
+              }}
+            />
+          )}
 
           <main className="swarm-center-pane">
-            {centerTab === "overview" ? (
+            {centerTab === "blackboard" && isBlackboard ? (
+              <SwarmBlackboard
+                detail={detail}
+                onOpenSession={(sid) => {
+                  const s = snapshot.daemon.sessions.find((item) => item.id === sid);
+                  onOpenFullSession?.(sid, s);
+                }}
+                onAction={async (action) => {
+                  setActionError(undefined);
+                  try {
+                    const res = await runSwarmAction(action);
+                    applyActionResult(res);
+                    if (!res.swarm) await detailState.refresh();
+                  } catch (err) {
+                    setActionError(displayError(err));
+                  }
+                }}
+              />
+            ) : centerTab === "overview" ? (
               <SwarmOverview
                 detail={detail}
                 onSelectMember={handleSelectMember}

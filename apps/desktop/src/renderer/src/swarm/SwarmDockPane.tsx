@@ -16,13 +16,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { useLocale } from "../locale";
 import { displayError } from "../state";
 import { AddWorkerDialog } from "./AddWorkerDialog";
+import { SwarmBlackboard } from "./SwarmBlackboard";
 import { SwarmBoard } from "./SwarmBoard";
 import { SwarmWarningBanner } from "./SwarmModePane";
 import { SwarmOverview } from "./SwarmOverview";
 import { SwarmRoster } from "./SwarmRoster";
 import { runSwarmAction, useSwarmDetail, useSwarms } from "./use-swarms";
 
-type DockSwarmTab = "overview" | "board" | "roster";
+type DockSwarmTab = "blackboard" | "overview" | "board" | "roster";
 
 function normalizeWorkspace(value: string | undefined): string {
   return (value ?? "").replaceAll("\\", "/").replace(/\/+$/, "").toLocaleLowerCase();
@@ -117,6 +118,16 @@ export function SwarmDockPane({
     setActionWarning(undefined);
   }, [effectiveSwarmId]);
 
+  const isBlackboard = summary?.mode === "blackboard" || Boolean(detail?.blackboard);
+
+  useEffect(() => {
+    if (isBlackboard) {
+      setDockTab("blackboard");
+    } else {
+      setDockTab((prev) => (prev === "blackboard" ? "overview" : prev));
+    }
+  }, [effectiveSwarmId, isBlackboard]);
+
   const applyActionResult = (res: Pick<SwarmActionResult, "swarm" | "swarms" | "warning">) => {
     if (res.swarm) detailState.applyDetail(res.swarm, false);
     if (res.swarms) swarmsState.applySwarms(res.swarms);
@@ -193,6 +204,18 @@ export function SwarmDockPane({
     <div className="swarm-dock-pane" data-testid="swarm-dock-pane">
       <div className="swarm-dock-bar" data-testid="swarm-dock-bar">
         <div className="swarm-dock-tablist" role="tablist" aria-label={t("Swarm 工具视图", "Swarm dock views")}>
+          {isBlackboard && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={dockTab === "blackboard"}
+              data-active={dockTab === "blackboard" ? "true" : "false"}
+              className="swarm-dock-tab"
+              onClick={() => setDockTab("blackboard")}
+            >
+              <span>{t("黑板", "Graph")}</span>
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -245,16 +268,18 @@ export function SwarmDockPane({
               ))}
             </NativeSelect>
           )}
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            disabled={summary.status === "archived" || !detail}
-            aria-label={t("添加 Worker", "Add Worker")}
-            title={t("添加 Worker", "Add Worker")}
-            onClick={() => setAddWorkerOpen(true)}
-          >
-            <Plus className="size-3.5" />
-          </Button>
+          {!isBlackboard && (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              disabled={summary.status === "archived" || !detail}
+              aria-label={t("添加 Worker", "Add Worker")}
+              title={t("添加 Worker", "Add Worker")}
+              onClick={() => setAddWorkerOpen(true)}
+            >
+              <Plus className="size-3.5" />
+            </Button>
+          )}
           {onOpenSwarm && (
             <Button
               size="icon-xs"
@@ -290,6 +315,23 @@ export function SwarmDockPane({
         </div>
       ) : (
         <div className="swarm-dock-body">
+          {dockTab === "blackboard" && isBlackboard && (
+            <SwarmBlackboard
+              detail={detail}
+              compact
+              onOpenSession={onOpenSession}
+              onAction={async (action) => {
+                setActionError(undefined);
+                try {
+                  const res = await runSwarmAction(action);
+                  applyActionResult(res);
+                  if (!res.swarm) await detailState.refresh();
+                } catch (err) {
+                  setActionError(displayError(err));
+                }
+              }}
+            />
+          )}
           {dockTab === "overview" && (
             <SwarmOverview
               detail={detail}

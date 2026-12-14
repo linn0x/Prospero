@@ -51,6 +51,7 @@ import {
 } from "../src/renderer/src/swarm/SwarmModePane";
 import { NewSwarmDialog } from "../src/renderer/src/swarm/NewSwarmDialog";
 import { AddWorkerDialog } from "../src/renderer/src/swarm/AddWorkerDialog";
+import { SwarmBlackboard } from "../src/renderer/src/swarm/SwarmBlackboard";
 import { SwarmDockPane } from "../src/renderer/src/swarm/SwarmDockPane";
 import { WorkspaceTabs } from "../src/renderer/src/app-shell/WorkspaceTabs";
 import { ContextTabs } from "../src/renderer/src/workspace/ContextTabs";
@@ -141,7 +142,10 @@ const sampleMembers: SwarmMember[] = [
     worktreeAssetId: "wt-1",
     channels: ["main", "ui"],
     state: "working",
+    wakeMode: "anything",
+    parkedSinceSeq: 2,
     lastSeenSeq: 3,
+    lastPostSeq: 2,
     createdAt: 2,
     updatedAt: 3,
   },
@@ -651,5 +655,128 @@ describe("Swarm Desktop UI", () => {
       />,
     );
     expect(dockEmptyHtml).toContain('data-testid="swarm-dock-pane"');
+  });
+
+  it("renders AGY wake badges, Stall check button, NewSwarmDialog mode switch, and SwarmBlackboard DAG", () => {
+    const rosterHtml = renderToStaticMarkup(
+      <SwarmRoster
+        members={sampleMembers}
+        snapshot={baseSnapshot}
+        onSelectMember={() => {}}
+        onSwitchModel={async () => {}}
+        onKillMember={async () => {}}
+        onAddWorker={() => {}}
+      />,
+    );
+    expect(rosterHtml).toContain('data-testid="swarm-wake-shard-1"');
+    expect(rosterHtml).toContain("#2");
+
+    vi.stubGlobal("window", {
+      prospero: {
+        swarmAction: vi.fn(async () => ({ ok: true, swarm: sampleDetail })),
+        onSwarmsChanged: vi.fn(() => () => {}),
+      },
+    });
+
+    const modeDialogHtml = renderToStaticMarkup(
+      <NewSwarmDialog
+        open
+        snapshot={baseSnapshot}
+        onOpenChange={() => {}}
+        onCreateSwarm={async () => {}}
+      />,
+    );
+    expect(modeDialogHtml).toContain('data-testid="swarm-mode-collaborative"');
+    expect(modeDialogHtml).toContain('data-testid="swarm-mode-blackboard"');
+
+    const collabPaneHtml = renderToStaticMarkup(
+      <SwarmModePane
+        swarmId="swarm-1"
+        swarms={[sampleSummary]}
+        snapshot={baseSnapshot}
+        supported
+        onSelectSwarm={() => {}}
+        onOpenNewSwarm={() => {}}
+        onSwarmsUpdated={() => {}}
+      />,
+    );
+    expect(collabPaneHtml).toContain('data-testid="swarm-check-stall-btn"');
+
+    const bbDetail: SwarmDetail = {
+      ...sampleDetail,
+      swarm: {
+        ...sampleSummary,
+        id: "swarm-bb",
+        mode: "blackboard",
+        coordinatorSessionId: "blackboard",
+        memberCount: 0,
+        factCount: 2,
+        openIntentCount: 1,
+        runningIntentCount: 1,
+        hintCount: 1,
+      },
+      members: [],
+      blackboard: {
+        origin: "Repo baseline",
+        goal: "Audit Swarm architecture",
+        config: {
+          bootstrapEnabled: true,
+          maxIntentsPerReason: 4,
+          maxConcurrency: 3,
+          paused: false,
+          exploreAgent: "codex",
+          exploreModel: "gpt-5.4",
+        },
+        facts: [
+          { swarmId: "swarm-bb", id: "f001", description: "Repo baseline", creator: "user", createdAt: 1 },
+          { swarmId: "swarm-bb", id: "f002", description: "Found SQLite v38", creator: "bootstrap", createdAt: 2 },
+        ],
+        intents: [
+          {
+            swarmId: "swarm-bb",
+            id: "i001",
+            from: ["f001"],
+            toFactId: "f002",
+            description: "Inspect schema",
+            kind: "bootstrap",
+            status: "concluded",
+            creator: "bootstrap",
+            createdAt: 1,
+          },
+          {
+            swarmId: "swarm-bb",
+            id: "i002",
+            from: ["f002"],
+            description: "Check monitor stalls",
+            kind: "explore",
+            status: "running",
+            creator: "reason",
+            workerName: "explore-i002",
+            sessionId: "sess-exp",
+            createdAt: 3,
+          },
+        ],
+        hints: [
+          { swarmId: "swarm-bb", id: "h001", content: "Prioritize tests", creator: "user", createdAt: 1 },
+        ],
+        reasons: [],
+      },
+    };
+
+    const bbHtml = renderToStaticMarkup(
+      <SwarmBlackboard detail={bbDetail} onAction={async () => {}} onOpenSession={() => {}} />,
+    );
+    expect(bbHtml).toContain('data-testid="swarm-blackboard"');
+    expect(bbHtml).toContain('data-testid="bb-graph-view"');
+    expect(bbHtml).toContain('data-testid="bb-node-f001"');
+    expect(bbHtml).toContain('data-testid="bb-node-i002"');
+    expect(bbHtml).toContain('data-testid="bb-hint-input"');
+    expect(bbHtml).toContain("Check monitor stalls");
+
+    const bbCompactHtml = renderToStaticMarkup(
+      <SwarmBlackboard detail={bbDetail} compact onAction={async () => {}} />,
+    );
+    expect(bbCompactHtml).toContain('data-testid="bb-list-view"');
+    expect(bbCompactHtml).toContain('data-testid="bb-hint-h001"');
   });
 });

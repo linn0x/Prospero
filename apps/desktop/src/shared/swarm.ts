@@ -1,9 +1,93 @@
 export type SwarmStatus = "active" | "completed" | "archived";
+export type SwarmMode = "collaborative" | "blackboard";
+export type SwarmWakeMode = "mentions" | "anything";
+export type SwarmIntentKind = "bootstrap" | "explore";
+export type SwarmIntentStatus = "open" | "running" | "concluded" | "abandoned" | "failed";
+export type SwarmReasonStatus = "running" | "completed" | "failed";
+export type BlackboardControlOp = "pause" | "resume" | "trigger_reason" | "update_config";
 export type SwarmMemberRole = "coordinator" | "worker";
 export type SwarmMemberState = "working" | "waiting" | "stopped" | "killed";
 export type SwarmWorkspaceMode = "inherit" | "share" | "branch";
 export type SwarmPostKind = "post" | "brief" | "status" | "done" | "model_switch" | "system";
 export type SwarmChannelOp = "create" | "list" | "subscribe" | "unsubscribe" | "archive";
+
+export type BlackboardConfig = {
+  bootstrapEnabled: boolean;
+  maxIntentsPerReason: number;
+  maxConcurrency: number;
+  paused: boolean;
+  reasonAgent?: string | null;
+  reasonAccountId?: string | null;
+  reasonModel?: string | null;
+  reasonEffort?: string | null;
+  exploreAgent?: string | null;
+  exploreAccountId?: string | null;
+  exploreModel?: string | null;
+  exploreEffort?: string | null;
+};
+
+export type SwarmFact = {
+  swarmId: string;
+  id: string;
+  description: string;
+  creator: string;
+  createdAt: number;
+};
+
+export type SwarmIntent = {
+  swarmId: string;
+  id: string;
+  from: string[];
+  toFactId?: string | null;
+  description: string;
+  kind: SwarmIntentKind;
+  status: SwarmIntentStatus;
+  creator: string;
+  workerName?: string | null;
+  sessionId?: string | null;
+  createdAt: number;
+  startedAt?: number | null;
+  concludedAt?: number | null;
+};
+
+export type SwarmHint = {
+  swarmId: string;
+  id: string;
+  content: string;
+  creator: string;
+  createdAt: number;
+};
+
+export type SwarmReasonRun = {
+  swarmId: string;
+  id: string;
+  triggerReason: string;
+  status: SwarmReasonStatus;
+  sessionId?: string | null;
+  summary?: string | null;
+  createdAt: number;
+  finishedAt?: number | null;
+};
+
+export type SwarmBlackboard = {
+  origin: string;
+  goal: string;
+  config: BlackboardConfig;
+  facts: SwarmFact[];
+  intents: SwarmIntent[];
+  hints: SwarmHint[];
+  reasons: SwarmReasonRun[];
+  activeReason?: SwarmReasonRun | null;
+};
+
+export type SwarmStallReport = {
+  stalled: boolean;
+  cause?: string | null;
+  targetMember?: string | null;
+  summary: string;
+  alerted: boolean;
+  alertSeq?: number | null;
+};
 
 export type SwarmOverviewThread = {
   id: string;
@@ -25,11 +109,17 @@ export type SwarmSummary = {
   goal: string;
   workspace: string;
   status: SwarmStatus;
+  mode?: SwarmMode;
+  monitorEnabled?: boolean;
   coordinatorSessionId: string;
   memberCount: number;
   workingCount: number;
   waitingCount: number;
   postCount: number;
+  factCount?: number;
+  openIntentCount?: number;
+  runningIntentCount?: number;
+  hintCount?: number;
   latestPostPreview?: string | null;
   createdAt: number;
   updatedAt: number;
@@ -51,7 +141,11 @@ export type SwarmMember = {
   worktreeAssetId?: string | null;
   channels: string[];
   state: SwarmMemberState;
+  wakeMode?: SwarmWakeMode;
+  parkedSinceSeq?: number;
   lastSeenSeq: number;
+  lastPostSeq?: number | null;
+  lastPostAt?: number | null;
   pendingPermissions?: number | null;
   pendingQuestions?: number | null;
   createdAt: number;
@@ -101,6 +195,7 @@ export type SwarmDetail = {
   members: SwarmMember[];
   posts: SwarmPost[];
   screenshots: SwarmScreenshot[];
+  blackboard?: SwarmBlackboard | null;
 };
 
 export type SwarmModelEntry = {
@@ -149,9 +244,14 @@ export type SwarmAction =
       routeId?: string;
       revision?: number;
       initialPrompt?: string;
+      mode?: SwarmMode;
+      origin?: string;
+      monitorEnabled?: boolean;
+      blackboardConfig?: Partial<BlackboardConfig>;
+      initialHints?: string[];
     }
-  | { kind: "title"; swarmId: string; title: string }
-  | { kind: "overview_set"; swarmId: string; overview: SwarmOverview }
+  | { kind: "title"; swarmId: string; title: string; caller?: string }
+  | { kind: "overview_set"; swarmId: string; overview: SwarmOverview; caller?: string }
   | {
       kind: "add";
       swarmId: string;
@@ -172,7 +272,55 @@ export type SwarmAction =
       addedBy?: string;
     }
   | { kind: "post"; swarmId: string; channel?: string; author?: string; text: string }
-  | { kind: "read"; swarmId: string; channel?: string; sinceSeq?: number; limit?: number }
+  | {
+      kind: "read";
+      swarmId: string;
+      channel?: string;
+      sinceSeq?: number;
+      limit?: number;
+      seqs?: number[];
+      status?: boolean;
+    }
+  | {
+      kind: "wait";
+      swarmId: string;
+      member?: string;
+      sinceSeq?: number;
+      mentionsOnly?: boolean;
+    }
+  | { kind: "check_stall"; swarmId: string; forcePost?: boolean }
+  | { kind: "blackboard_graph"; swarmId: string }
+  | { kind: "blackboard_hint"; swarmId: string; content: string; creator?: string }
+  | { kind: "blackboard_fact"; swarmId: string; description: string; creator?: string }
+  | {
+      kind: "blackboard_intent";
+      swarmId: string;
+      fromFacts: string[];
+      description: string;
+      creator?: string;
+    }
+  | {
+      kind: "blackboard_conclude";
+      swarmId: string;
+      intentId: string;
+      description?: string;
+      creator?: string;
+      forcePrompt?: boolean;
+    }
+  | { kind: "blackboard_abandon"; swarmId: string; intentId: string; reason?: string }
+  | {
+      kind: "blackboard_complete";
+      swarmId: string;
+      fromFacts: string[];
+      description: string;
+      creator?: string;
+    }
+  | {
+      kind: "blackboard_control";
+      swarmId: string;
+      op: BlackboardControlOp;
+      config?: Partial<BlackboardConfig>;
+    }
   | { kind: "status"; swarmId: string }
   | { kind: "models"; workspace?: string }
   | {
@@ -184,8 +332,10 @@ export type SwarmAction =
       agent?: string;
       accountId?: string;
       reason?: string;
+      caller?: string;
+      force?: boolean;
     }
-  | { kind: "kill"; swarmId: string; name: string; forceCleanupWorktree?: boolean }
+  | { kind: "kill"; swarmId: string; name: string; forceCleanupWorktree?: boolean; caller?: string }
   | {
       kind: "channel";
       swarmId: string;
@@ -205,6 +355,11 @@ export type SwarmActionResult = {
   posts?: SwarmPost[] | null;
   channels?: SwarmChannel[] | null;
   models?: SwarmModelsCatalog | null;
+  blackboard?: SwarmBlackboard | null;
+  parked?: boolean | null;
+  wakeNow?: boolean | null;
+  stall?: SwarmStallReport | null;
+  yaml?: string | null;
   warning?: string | null;
   error?: SwarmActionError | null;
 };
@@ -232,6 +387,16 @@ const SWARM_ACTION_KINDS = new Set<SwarmAction["kind"]>([
   "add",
   "post",
   "read",
+  "wait",
+  "check_stall",
+  "blackboard_graph",
+  "blackboard_hint",
+  "blackboard_fact",
+  "blackboard_intent",
+  "blackboard_conclude",
+  "blackboard_abandon",
+  "blackboard_complete",
+  "blackboard_control",
   "status",
   "models",
   "model",
@@ -249,12 +414,28 @@ const SWARM_CHANNEL_OPS = new Set<SwarmChannelOp>([
   "archive",
 ]);
 
+const SWARM_BLACKBOARD_CONTROL_OPS = new Set<BlackboardControlOp>([
+  "pause",
+  "resume",
+  "trigger_reason",
+  "update_config",
+]);
+
 const SWARM_MUTATION_KINDS = new Set<SwarmAction["kind"]>([
   "create",
   "title",
   "overview_set",
   "add",
   "post",
+  "wait",
+  "check_stall",
+  "blackboard_hint",
+  "blackboard_fact",
+  "blackboard_intent",
+  "blackboard_conclude",
+  "blackboard_abandon",
+  "blackboard_complete",
+  "blackboard_control",
   "model",
   "kill",
   "archive",
@@ -294,10 +475,43 @@ export function swarmActionRequest(value: unknown): SwarmAction {
       break;
     case "get":
     case "read":
+    case "wait":
+    case "check_stall":
+    case "blackboard_graph":
     case "status":
     case "archive":
     case "delete":
       requireNonEmptyString(value["swarmId"], "Swarm ID", 200);
+      break;
+    case "blackboard_hint":
+      requireNonEmptyString(value["swarmId"], "Swarm ID", 200);
+      requireNonEmptyString(value["content"], "提示内容", 200_000);
+      break;
+    case "blackboard_fact":
+      requireNonEmptyString(value["swarmId"], "Swarm ID", 200);
+      requireNonEmptyString(value["description"], "事实描述", 200_000);
+      break;
+    case "blackboard_intent":
+    case "blackboard_complete":
+      requireNonEmptyString(value["swarmId"], "Swarm ID", 200);
+      requireNonEmptyString(value["description"], "目标或意图描述", 200_000);
+      if (!Array.isArray(value["fromFacts"])) {
+        throw new Error("fromFacts 必须为字符串数组 / fromFacts must be a string array");
+      }
+      break;
+    case "blackboard_conclude":
+    case "blackboard_abandon":
+      requireNonEmptyString(value["swarmId"], "Swarm ID", 200);
+      requireNonEmptyString(value["intentId"], "意图 ID", 200);
+      break;
+    case "blackboard_control":
+      requireNonEmptyString(value["swarmId"], "Swarm ID", 200);
+      if (
+        typeof value["op"] !== "string" ||
+        !SWARM_BLACKBOARD_CONTROL_OPS.has(value["op"] as BlackboardControlOp)
+      ) {
+        throw new Error("黑板控制操作无效 / Invalid blackboard control op");
+      }
       break;
     case "create":
       requireNonEmptyString(value["goal"], "Swarm 目标", 65_536);

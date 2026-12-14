@@ -16,13 +16,24 @@ use crate::orchestration::{
     worktree_default_path,
 };
 use crate::protocol::{AgentKind, TerminalApprovalPolicy, WorktreeAssetState, WorktreeCleanup};
+use crate::swarm::blackboard::{
+    ensure_blackboard_mode_allowed, format_conclude_override_message, reap_and_advance_blackboard,
+};
 use crate::swarm::skill::{coordinator_instructions, format_board_digest, worker_instructions};
 use crate::swarm::store::{
     AddSwarmMemberRow, CreateSwarmRow, detect_post_kind, member_matches_post,
-    normalize_author_name, normalize_channel_name, normalize_member_name,
+    normalize_author_name, normalize_channel_name, normalize_member_name, render_blackboard_yaml,
 };
 use crate::swarm::types::*;
 use crate::worker::Database;
+
+#[derive(Debug, Clone, Default)]
+struct MonitorTrack {
+    last_head_seq: i64,
+    alert_count: u8,
+    last_alert_at: i64,
+    alerted_mentions: HashSet<(String, i64)>,
+}
 
 struct Inner {
     database: Database,
@@ -31,6 +42,7 @@ struct Inner {
     stopping: watch::Sender<bool>,
     started: Mutex<bool>,
     swarm_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    monitor_states: Mutex<HashMap<String, MonitorTrack>>,
 }
 
 #[derive(Clone)]
@@ -47,6 +59,7 @@ impl SwarmSupervisor {
             stopping,
             started: Mutex::new(false),
             swarm_locks: Mutex::new(HashMap::new()),
+            monitor_states: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -101,6 +114,8 @@ impl SwarmSupervisor {
             type StateKey = (String, String);
             type StateVal = (SwarmMemberState, Option<usize>, Option<usize>);
             let mut last_states: HashMap<StateKey, StateVal> = HashMap::new();
+            let mut periodic = tokio::time::interval(Duration::from_secs(15));
+            periodic.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
                     _ = stop_rx.changed() => {
@@ -114,10 +129,12 @@ impl SwarmSupervisor {
                         }
                         agent_changes.borrow_and_update();
                     }
+                    _ = periodic.tick() => {}
                 }
                 if *stop_rx.borrow() {
                     break;
                 }
+                supervisor.tick_background_swarms().await;
                 let snapshot = supervisor
                     .0
                     .database
@@ -148,6 +165,49 @@ impl SwarmSupervisor {
                 }
             }
         });
+    }
+
+    async fn tick_background_swarms(&self) {
+        if let Ok(bb_ids) = self
+            .0
+            .database
+            .read("swarm.bb.list_active", |store| {
+                store.list_active_blackboard_swarm_ids()
+            })
+            .await
+        {
+            for id in bb_ids {
+                let lock = self.swarm_lock(&id).await;
+                let _guard = lock.lock().await;
+                if let Ok(detail) = self.get_detail(&id, None).await
+                    && detail.swarm.mode == SwarmMode::Blackboard
+                    && detail.swarm.status == SwarmStatus::Active
+                    && let Ok(true) = reap_and_advance_blackboard(
+                        &self.0.database,
+                        &self.0.agents,
+                        &id,
+                        &detail.swarm.workspace,
+                        false,
+                    )
+                    .await
+                {
+                    self.notify();
+                }
+            }
+        }
+
+        if let Ok(mon_ids) = self
+            .0
+            .database
+            .read("swarm.mon.list_active", |store| {
+                store.list_active_collaborative_monitored_swarm_ids()
+            })
+            .await
+        {
+            for id in mon_ids {
+                let _ = self.check_stall_internal(&id, false).await;
+            }
+        }
     }
 
     pub async fn stop_all(&self) {
@@ -210,6 +270,11 @@ impl SwarmSupervisor {
                 route_id,
                 revision,
                 initial_prompt,
+                mode,
+                origin,
+                monitor_enabled,
+                blackboard_config,
+                initial_hints,
             } => {
                 self.create_swarm(
                     title,
@@ -223,10 +288,20 @@ impl SwarmSupervisor {
                     route_id,
                     revision,
                     initial_prompt,
+                    mode.unwrap_or_default(),
+                    origin,
+                    monitor_enabled.unwrap_or(true),
+                    blackboard_config.unwrap_or_default(),
+                    initial_hints.unwrap_or_default(),
                 )
                 .await
             }
-            SwarmAction::Title { swarm_id, title } => {
+            SwarmAction::Title {
+                swarm_id,
+                title,
+                caller,
+            } => {
+                Self::require_coordinator_caller(caller.as_deref())?;
                 let lock = self.swarm_lock(&swarm_id).await;
                 let _guard = lock.lock().await;
                 let detail = self
@@ -242,7 +317,12 @@ impl SwarmSupervisor {
                     ..SwarmActionResult::ok()
                 })
             }
-            SwarmAction::OverviewSet { swarm_id, overview } => {
+            SwarmAction::OverviewSet {
+                swarm_id,
+                overview,
+                caller,
+            } => {
+                Self::require_coordinator_caller(caller.as_deref())?;
                 let lock = self.swarm_lock(&swarm_id).await;
                 let _guard = lock.lock().await;
                 let detail = self
@@ -307,14 +387,36 @@ impl SwarmSupervisor {
                 channel,
                 since_seq,
                 limit,
+                seqs,
+                status,
             } => {
                 let id = swarm_id.clone();
+                if status == Some(true) {
+                    let (members, channels) = self
+                        .0
+                        .database
+                        .read("swarm.read_status", move |store| {
+                            let members = store.list_swarm_members(&id)?;
+                            let channels = store.list_swarm_channels(&id)?;
+                            Ok((members, channels))
+                        })
+                        .await?;
+                    return Ok(SwarmActionResult {
+                        members: Some(members),
+                        channels: Some(channels),
+                        ..SwarmActionResult::ok()
+                    });
+                }
+                let seqs_list = seqs.unwrap_or_default();
                 let (posts, channels) = self
                     .0
                     .database
                     .read("swarm.read", move |store| {
-                        let posts =
-                            store.read_swarm_posts(&id, channel.as_deref(), since_seq, limit)?;
+                        let posts = if !seqs_list.is_empty() {
+                            store.read_swarm_posts_by_seqs(&id, &seqs_list)?
+                        } else {
+                            store.read_swarm_posts(&id, channel.as_deref(), since_seq, limit)?
+                        };
                         let channels = store.list_swarm_channels(&id)?;
                         Ok((posts, channels))
                     })
@@ -325,6 +427,104 @@ impl SwarmSupervisor {
                     ..SwarmActionResult::ok()
                 })
             }
+            SwarmAction::Wait {
+                swarm_id,
+                member,
+                since_seq,
+                mentions_only,
+            } => {
+                self.wait_member(swarm_id, member, since_seq, mentions_only.unwrap_or(true))
+                    .await
+            }
+            SwarmAction::CheckStall {
+                swarm_id,
+                force_post,
+            } => {
+                let report = self
+                    .check_stall_internal(&swarm_id, force_post.unwrap_or(true))
+                    .await?;
+                let detail = self.get_detail(&swarm_id, None).await?;
+                Ok(SwarmActionResult {
+                    swarm: Some(detail),
+                    stall: Some(report),
+                    ..SwarmActionResult::ok()
+                })
+            }
+            SwarmAction::BlackboardGraph { swarm_id } => {
+                let detail = self.get_detail(&swarm_id, None).await?;
+                ensure_blackboard_mode_allowed(&detail.swarm)?;
+                let bb = detail.blackboard.clone().ok_or(Error::NotFound)?;
+                let yaml = render_blackboard_yaml(&bb);
+                Ok(SwarmActionResult {
+                    swarm: Some(detail),
+                    blackboard: Some(bb),
+                    yaml: Some(yaml),
+                    ..SwarmActionResult::ok()
+                })
+            }
+            SwarmAction::BlackboardHint {
+                swarm_id,
+                content,
+                creator,
+            } => {
+                self.add_blackboard_hint_action(swarm_id, content, creator)
+                    .await
+            }
+            SwarmAction::BlackboardFact {
+                swarm_id,
+                description,
+                creator,
+            } => {
+                self.add_blackboard_fact_action(swarm_id, description, creator)
+                    .await
+            }
+            SwarmAction::BlackboardIntent {
+                swarm_id,
+                from_facts,
+                description,
+                creator,
+            } => {
+                self.create_blackboard_intent_action(swarm_id, from_facts, description, creator)
+                    .await
+            }
+            SwarmAction::BlackboardConclude {
+                swarm_id,
+                intent_id,
+                description,
+                creator,
+                force_prompt,
+            } => {
+                self.conclude_blackboard_intent_action(
+                    swarm_id,
+                    intent_id,
+                    description,
+                    creator,
+                    force_prompt.unwrap_or(false),
+                )
+                .await
+            }
+            SwarmAction::BlackboardAbandon {
+                swarm_id,
+                intent_id,
+                reason,
+            } => {
+                self.abandon_blackboard_intent_action(swarm_id, intent_id, reason)
+                    .await
+            }
+            SwarmAction::BlackboardComplete {
+                swarm_id,
+                from_facts,
+                description,
+                creator,
+            } => {
+                self.complete_blackboard_action(swarm_id, from_facts, description, creator)
+                    .await
+            }
+            SwarmAction::BlackboardControl {
+                swarm_id,
+                op,
+                config,
+            } => self.control_blackboard_action(swarm_id, op, config).await,
             SwarmAction::Status { swarm_id } => {
                 let detail = self.get_detail(&swarm_id, None).await?;
                 Ok(SwarmActionResult {
@@ -349,17 +549,35 @@ impl SwarmSupervisor {
                 agent,
                 account_id,
                 reason,
+                caller,
+                force,
             } => {
-                self.switch_member_model(swarm_id, name, model, effort, agent, account_id, reason)
-                    .await
+                self.switch_member_model(
+                    swarm_id,
+                    name,
+                    model,
+                    effort,
+                    agent,
+                    account_id,
+                    reason,
+                    caller,
+                    force.unwrap_or(false),
+                )
+                .await
             }
             SwarmAction::Kill {
                 swarm_id,
                 name,
                 force_cleanup_worktree,
+                caller,
             } => {
-                self.kill_member(swarm_id, name, force_cleanup_worktree.unwrap_or(false))
-                    .await
+                self.kill_member(
+                    swarm_id,
+                    name,
+                    force_cleanup_worktree.unwrap_or(false),
+                    caller,
+                )
+                .await
             }
             SwarmAction::Channel {
                 swarm_id,
@@ -472,6 +690,21 @@ impl SwarmSupervisor {
         Ok((account_id, model, effort))
     }
 
+    fn require_coordinator_caller(caller: Option<&str>) -> Result<()> {
+        let Some(raw) = caller.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        let norm = normalize_author_name(raw)?;
+        if norm == "coordinator" || norm == "user" {
+            Ok(())
+        } else {
+            Err(Error::Feature(
+                "forbidden".into(),
+                "only coordinator may perform this swarm action".into(),
+            ))
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn create_swarm(
         &self,
@@ -486,6 +719,11 @@ impl SwarmSupervisor {
         route_id: Option<String>,
         revision: Option<i64>,
         initial_prompt: Option<String>,
+        mode: SwarmMode,
+        origin: Option<String>,
+        monitor_enabled: bool,
+        mut blackboard_config: BlackboardConfig,
+        initial_hints: Vec<String>,
     ) -> Result<SwarmActionResult> {
         let goal_trimmed = goal.trim().to_owned();
         if goal_trimmed.is_empty() || goal_trimmed.len() > 8192 {
@@ -530,6 +768,75 @@ impl SwarmSupervisor {
             .await?;
 
         let swarm_id = format!("swm-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        if mode == SwarmMode::Blackboard {
+            if blackboard_config.reason_agent.is_none() {
+                blackboard_config.reason_agent = Some(label(agent)?);
+                blackboard_config.reason_account_id = resolved_account.clone();
+                blackboard_config.reason_model = resolved_model.clone();
+                blackboard_config.reason_effort = resolved_effort.clone();
+            }
+            if blackboard_config.explore_agent.is_none() {
+                blackboard_config.explore_agent = blackboard_config.reason_agent.clone();
+                blackboard_config.explore_account_id = blackboard_config.reason_account_id.clone();
+                blackboard_config.explore_model = blackboard_config.reason_model.clone();
+                blackboard_config.explore_effort = blackboard_config.reason_effort.clone();
+            }
+            blackboard_config = blackboard_config.clamped();
+            let detail = self
+                .0
+                .database
+                .call_control("swarm.create_blackboard", {
+                    let swarm_id = swarm_id.clone();
+                    let title_str = title_str.clone();
+                    let goal_trimmed = goal_trimmed.clone();
+                    let workspace_str = workspace_str.clone();
+                    let resolved_account = resolved_account.clone();
+                    let resolved_model = resolved_model.clone();
+                    let resolved_effort = resolved_effort.clone();
+                    let bb_cfg = blackboard_config.clone();
+                    move |store| {
+                        store.create_swarm(CreateSwarmRow {
+                            id: swarm_id,
+                            title: title_str,
+                            goal: goal_trimmed,
+                            workspace: workspace_str,
+                            coordinator_session_id: "blackboard".into(),
+                            agent,
+                            account_id: resolved_account,
+                            model: resolved_model,
+                            effort: resolved_effort,
+                            mode: SwarmMode::Blackboard,
+                            origin,
+                            monitor_enabled,
+                            blackboard_config: bb_cfg,
+                            initial_hints,
+                        })
+                    }
+                })
+                .await?;
+            let mut warning = None;
+            if let Err(err) = reap_and_advance_blackboard(
+                &self.0.database,
+                &self.0.agents,
+                &detail.swarm.id,
+                &workspace_str,
+                false,
+            )
+            .await
+            {
+                warning = Some(format!(
+                    "Blackboard initialized, but initial dispatch deferred: {err}"
+                ));
+            }
+            let detail = self.get_detail(&swarm_id, None).await?;
+            self.notify();
+            return Ok(SwarmActionResult {
+                swarm: Some(detail),
+                warning,
+                ..SwarmActionResult::ok()
+            });
+        }
+
         let session_title = format!("[Swarm] {title_str} · coordinator");
         let coord_session = self
             .0
@@ -576,6 +883,11 @@ impl SwarmSupervisor {
                         account_id: resolved_account,
                         model: resolved_model,
                         effort: resolved_effort,
+                        mode: SwarmMode::Collaborative,
+                        origin: None,
+                        monitor_enabled,
+                        blackboard_config: BlackboardConfig::default(),
+                        initial_hints: Vec::new(),
                     })
                 }
             })
@@ -1230,6 +1542,8 @@ impl SwarmSupervisor {
         agent: Option<AgentKind>,
         account_id: Option<String>,
         reason: Option<String>,
+        caller: Option<String>,
+        force: bool,
     ) -> Result<SwarmActionResult> {
         validate_id(&swarm_id)?;
         let member_name = normalize_author_name(&name)?;
@@ -1253,6 +1567,31 @@ impl SwarmSupervisor {
                 move |store| store.swarm_member(&swm_id, &mname)
             })
             .await?;
+        if let Some(caller_norm) = caller
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(normalize_author_name)
+            .transpose()?
+            && caller_norm != "coordinator"
+            && caller_norm != "user"
+            && member.name != caller_norm
+            && member.added_by != caller_norm
+        {
+            return Err(Error::Feature(
+                "forbidden".into(),
+                format!(
+                    "worker '{}' can only switch its own model or helpers it added",
+                    caller_norm
+                ),
+            ));
+        }
+        if member.state == SwarmMemberState::Working && !force {
+            return Err(Error::Invalid(format!(
+                "member '{}' is currently working; wait until idle or pass --force",
+                member.name
+            )));
+        }
         if member.killed_at.is_some() {
             return Err(Error::Invalid(
                 "cannot switch model on a killed member".into(),
@@ -1420,7 +1759,10 @@ impl SwarmSupervisor {
                 move |store| store.swarm_member(&swm_id, &mname)
             })
             .await?;
-        let digest = format_board_digest(&swarm_id, &member_name, std::slice::from_ref(&post));
+        let digest = format!(
+            "Model switched to {model}. Resume any unfinished work.\n\n{}",
+            format_board_digest(&swarm_id, &member_name, std::slice::from_ref(&post))
+        );
         match self
             .deliver_to_member(&swarm_id, &updated_member, digest)
             .await
@@ -1461,6 +1803,7 @@ impl SwarmSupervisor {
         swarm_id: String,
         name: String,
         force_cleanup_worktree: bool,
+        caller: Option<String>,
     ) -> Result<SwarmActionResult> {
         validate_id(&swarm_id)?;
         let target_name = normalize_author_name(&name)?;
@@ -1500,6 +1843,27 @@ impl SwarmSupervisor {
         }
         if targets.is_empty() {
             return Err(Error::NotFound);
+        }
+        if let Some(caller_norm) = caller
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(normalize_author_name)
+            .transpose()?
+            && caller_norm != "coordinator"
+            && caller_norm != "user"
+        {
+            for target in &targets {
+                if target.added_by != caller_norm {
+                    return Err(Error::Feature(
+                        "forbidden".into(),
+                        format!(
+                            "worker '{}' can only kill helpers it added (not '{}')",
+                            caller_norm, target.name
+                        ),
+                    ));
+                }
+            }
         }
 
         let mut warnings = Vec::new();
@@ -1982,6 +2346,627 @@ impl SwarmSupervisor {
         Ok(SwarmModelsCatalog {
             workspace,
             agents: entries,
+        })
+    }
+
+    async fn wait_member(
+        &self,
+        swarm_id: String,
+        member: Option<String>,
+        since_seq: i64,
+        mentions_only: bool,
+    ) -> Result<SwarmActionResult> {
+        validate_id(&swarm_id)?;
+        let member_name = member
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                Error::Invalid("member name is required (or PROSPERO_SWARM_MEMBER)".into())
+            })?;
+        let wake_mode = if mentions_only {
+            SwarmWakeMode::Mentions
+        } else {
+            SwarmWakeMode::Anything
+        };
+        let lock = self.swarm_lock(&swarm_id).await;
+        let _guard = lock.lock().await;
+
+        let swm_id = swarm_id.clone();
+        let mname = member_name.to_owned();
+        let (updated_member, unread) = self
+            .0
+            .database
+            .call_control("swarm.wait", move |store| {
+                let m = store.set_member_wait(&swm_id, &mname, wake_mode, since_seq)?;
+                let posts = store.read_swarm_posts(&swm_id, None, Some(since_seq.max(0)), None)?;
+                let matching: Vec<SwarmPost> = posts
+                    .into_iter()
+                    .filter(|post| post.author != m.name && member_matches_post(&m, post))
+                    .collect();
+                Ok((m, matching))
+            })
+            .await?;
+
+        let wake_now = !unread.is_empty();
+        self.notify();
+        Ok(SwarmActionResult {
+            members: Some(vec![updated_member]),
+            posts: wake_now.then_some(unread),
+            parked: Some(!wake_now),
+            wake_now: Some(wake_now),
+            ..SwarmActionResult::ok()
+        })
+    }
+
+    async fn check_stall_internal(
+        &self,
+        swarm_id: &str,
+        force_post: bool,
+    ) -> Result<SwarmStallReport> {
+        validate_id(swarm_id)?;
+        let detail = self.get_detail(swarm_id, None).await?;
+        if detail.swarm.mode != SwarmMode::Collaborative
+            || detail.swarm.status != SwarmStatus::Active
+        {
+            return Ok(SwarmStallReport {
+                stalled: false,
+                cause: None,
+                target_member: None,
+                summary: "Swarm is not an active collaborative swarm".into(),
+                alerted: false,
+                alert_seq: None,
+            });
+        }
+        let live: Vec<&SwarmMember> = detail
+            .members
+            .iter()
+            .filter(|m| m.killed_at.is_none() && m.state != SwarmMemberState::Killed)
+            .collect();
+        if live.iter().any(|m| m.state == SwarmMemberState::Working) {
+            return Ok(SwarmStallReport {
+                stalled: false,
+                cause: None,
+                target_member: None,
+                summary: "At least one member is working".into(),
+                alerted: false,
+                alert_seq: None,
+            });
+        }
+        let done_posted = detail
+            .posts
+            .iter()
+            .any(|p| p.author == "coordinator" && p.kind == SwarmPostKind::Done);
+        if done_posted {
+            return Ok(SwarmStallReport {
+                stalled: false,
+                cause: None,
+                target_member: None,
+                summary: "Coordinator already posted [done]".into(),
+                alerted: false,
+                alert_seq: None,
+            });
+        }
+
+        let head_seq = detail.posts.last().map_or(0, |p| p.seq);
+        let latest_ts = detail
+            .posts
+            .last()
+            .map_or(detail.swarm.created_at, |p| p.created_at);
+        let current_now = now();
+        if !force_post && current_now.saturating_sub(latest_ts) < 90_000 {
+            return Ok(SwarmStallReport {
+                stalled: false,
+                cause: None,
+                target_member: None,
+                summary: "Within normal idle window".into(),
+                alerted: false,
+                alert_seq: None,
+            });
+        }
+
+        let previously_alerted = {
+            let guard = self.0.monitor_states.lock().await;
+            guard.get(swarm_id).cloned().unwrap_or_default()
+        };
+        if !force_post
+            && previously_alerted.last_head_seq == head_seq
+            && (previously_alerted.alert_count >= 3
+                || current_now.saturating_sub(previously_alerted.last_alert_at) < 90_000)
+        {
+            return Ok(SwarmStallReport {
+                stalled: true,
+                cause: Some("dormant_limit".into()),
+                target_member: None,
+                summary: "Stall alert suppressed until board changes".into(),
+                alerted: false,
+                alert_seq: None,
+            });
+        }
+
+        // Diagnose the stall cause cleanly using AGY swarm_monitor rules.
+        let coord = live.iter().find(|m| m.role == SwarmMemberRole::Coordinator);
+        let mut cause = "all_waiting".to_owned();
+        let mut target = "coordinator".to_owned();
+        let mut body = format!(
+            "@coordinator [stall] All {} members idle at #{head_seq}.",
+            live.len()
+        );
+        let mut alert_mention_key: Option<(String, i64)> = None;
+
+        if let Some(c) = coord {
+            let coord_last_post = c.last_post_seq.unwrap_or(0);
+            if let Some(unseen) = detail.posts.iter().rfind(|p| {
+                p.seq > c.last_seen_seq.max(coord_last_post)
+                    && p.author != "coordinator"
+                    && p.author != "system"
+                    && p.author != "monitor"
+            }) {
+                cause = "result_to_nobody".into();
+                target = "coordinator".into();
+                body = format!(
+                    "@coordinator [stall] #{} from {} was not delivered to coordinator; everyone is idle at #{head_seq}.",
+                    unseen.seq, unseen.author
+                );
+            }
+        }
+
+        if cause == "all_waiting" {
+            'outer: for post in detail.posts.iter().rev() {
+                if post.author == "monitor" || post.kind == SwarmPostKind::System {
+                    continue;
+                }
+                for m in &live {
+                    if m.role == SwarmMemberRole::Coordinator || m.name == post.author {
+                        continue;
+                    }
+                    let last_post = m.last_post_seq.unwrap_or(0);
+                    let explicitly_named = post.mentions.iter().any(|tok| tok == &m.name)
+                        || m.group_name
+                            .as_deref()
+                            .is_some_and(|g| post.mentions.iter().any(|tok| tok == g));
+                    if explicitly_named && post.seq > last_post {
+                        let key = (m.name.clone(), post.seq);
+                        if previously_alerted.alerted_mentions.contains(&key) {
+                            cause = "mention_unresponsive".into();
+                            target = "coordinator".into();
+                            body = format!(
+                                "@coordinator [stall] @{} has not answered #{} after reminder; may be out of quota — consider switching model.",
+                                m.name, post.seq
+                            );
+                        } else {
+                            cause = "unanswered_mention".into();
+                            target = m.name.clone();
+                            body = format!(
+                                "@{} [stall] #{} is awaiting your response.",
+                                m.name, post.seq
+                            );
+                            alert_mention_key = Some(key);
+                        }
+                        break 'outer;
+                    }
+                }
+            }
+        }
+
+        let res = self
+            .post_message(
+                swarm_id.to_owned(),
+                Some("main".into()),
+                Some("monitor".into()),
+                body.clone(),
+            )
+            .await?;
+        let alert_seq = res.posts.as_ref().and_then(|p| p.first()).map(|p| p.seq);
+        let new_head = alert_seq.unwrap_or(head_seq);
+        {
+            let mut guard = self.0.monitor_states.lock().await;
+            let entry = guard.entry(swarm_id.to_owned()).or_default();
+            if entry.last_head_seq == head_seq {
+                entry.alert_count = entry.alert_count.saturating_add(1);
+            } else {
+                entry.alert_count = 1;
+            }
+            entry.last_head_seq = new_head;
+            entry.last_alert_at = current_now;
+            if let Some(k) = alert_mention_key {
+                entry.alerted_mentions.insert(k);
+            }
+        }
+
+        Ok(SwarmStallReport {
+            stalled: true,
+            cause: Some(cause),
+            target_member: Some(target),
+            summary: body,
+            alerted: alert_seq.is_some(),
+            alert_seq,
+        })
+    }
+
+    async fn add_blackboard_hint_action(
+        &self,
+        swarm_id: String,
+        content: String,
+        creator: Option<String>,
+    ) -> Result<SwarmActionResult> {
+        let lock = self.swarm_lock(&swarm_id).await;
+        let _guard = lock.lock().await;
+        let pre = self.get_detail(&swarm_id, None).await?;
+        ensure_blackboard_mode_allowed(&pre.swarm)?;
+        let author = creator.unwrap_or_else(|| "user".into());
+        let swm_id = swarm_id.clone();
+        let content_clone = content.clone();
+        let (hint, _) = self
+            .0
+            .database
+            .call_control("swarm.bb.hint", move |store| {
+                store.add_blackboard_hint(&swm_id, &content_clone, &author)
+            })
+            .await?;
+        let swm_id = swarm_id.clone();
+        let msg = format!("[hint] {}: {}", hint.id, hint.content);
+        let _ = self
+            .0
+            .database
+            .call_control("swarm.bb.hint_post", move |store| {
+                store.insert_swarm_post(&swm_id, "main", "user", SwarmPostKind::Status, &msg)
+            })
+            .await;
+        let _ = reap_and_advance_blackboard(
+            &self.0.database,
+            &self.0.agents,
+            &swarm_id,
+            &pre.swarm.workspace,
+            false,
+        )
+        .await;
+        let detail = self.get_detail(&swarm_id, None).await?;
+        let bb = detail.blackboard.clone();
+        self.notify();
+        Ok(SwarmActionResult {
+            swarm: Some(detail),
+            blackboard: bb,
+            ..SwarmActionResult::ok()
+        })
+    }
+
+    async fn add_blackboard_fact_action(
+        &self,
+        swarm_id: String,
+        description: String,
+        creator: Option<String>,
+    ) -> Result<SwarmActionResult> {
+        let lock = self.swarm_lock(&swarm_id).await;
+        let _guard = lock.lock().await;
+        let pre = self.get_detail(&swarm_id, None).await?;
+        ensure_blackboard_mode_allowed(&pre.swarm)?;
+        let author = creator.unwrap_or_else(|| "user".into());
+        let swm_id = swarm_id.clone();
+        let (fact, _) = self
+            .0
+            .database
+            .call_control("swarm.bb.fact", move |store| {
+                store.add_blackboard_fact(&swm_id, &description, &author)
+            })
+            .await?;
+        let swm_id = swarm_id.clone();
+        let msg = format!("[fact] {}: {}", fact.id, fact.description);
+        let _ = self
+            .0
+            .database
+            .call_control("swarm.bb.fact_post", move |store| {
+                store.insert_swarm_post(&swm_id, "main", "system", SwarmPostKind::Status, &msg)
+            })
+            .await;
+        let _ = reap_and_advance_blackboard(
+            &self.0.database,
+            &self.0.agents,
+            &swarm_id,
+            &pre.swarm.workspace,
+            false,
+        )
+        .await;
+        let detail = self.get_detail(&swarm_id, None).await?;
+        let bb = detail.blackboard.clone();
+        self.notify();
+        Ok(SwarmActionResult {
+            swarm: Some(detail),
+            blackboard: bb,
+            ..SwarmActionResult::ok()
+        })
+    }
+
+    async fn create_blackboard_intent_action(
+        &self,
+        swarm_id: String,
+        from_facts: Vec<String>,
+        description: String,
+        creator: Option<String>,
+    ) -> Result<SwarmActionResult> {
+        let lock = self.swarm_lock(&swarm_id).await;
+        let _guard = lock.lock().await;
+        let pre = self.get_detail(&swarm_id, None).await?;
+        ensure_blackboard_mode_allowed(&pre.swarm)?;
+        let author = creator.unwrap_or_else(|| "user".into());
+        let swm_id = swarm_id.clone();
+        let (intent, _) = self
+            .0
+            .database
+            .call_control("swarm.bb.intent", move |store| {
+                store.create_blackboard_intent(
+                    &swm_id,
+                    &from_facts,
+                    &description,
+                    SwarmIntentKind::Explore,
+                    &author,
+                )
+            })
+            .await?;
+        let swm_id = swarm_id.clone();
+        let msg = format!("[intent] {} spawned: {}", intent.id, intent.description);
+        let _ = self
+            .0
+            .database
+            .call_control("swarm.bb.intent_post", move |store| {
+                store.insert_swarm_post(&swm_id, "main", "system", SwarmPostKind::Post, &msg)
+            })
+            .await;
+        let _ = reap_and_advance_blackboard(
+            &self.0.database,
+            &self.0.agents,
+            &swarm_id,
+            &pre.swarm.workspace,
+            false,
+        )
+        .await;
+        let detail = self.get_detail(&swarm_id, None).await?;
+        let bb = detail.blackboard.clone();
+        self.notify();
+        Ok(SwarmActionResult {
+            swarm: Some(detail),
+            blackboard: bb,
+            ..SwarmActionResult::ok()
+        })
+    }
+
+    async fn conclude_blackboard_intent_action(
+        &self,
+        swarm_id: String,
+        intent_id: String,
+        description: Option<String>,
+        creator: Option<String>,
+        force_prompt: bool,
+    ) -> Result<SwarmActionResult> {
+        let lock = self.swarm_lock(&swarm_id).await;
+        let _guard = lock.lock().await;
+        let pre = self.get_detail(&swarm_id, None).await?;
+        ensure_blackboard_mode_allowed(&pre.swarm)?;
+        let bb = pre.blackboard.clone().ok_or(Error::NotFound)?;
+        let intent = bb
+            .intents
+            .iter()
+            .find(|i| i.id == intent_id)
+            .cloned()
+            .ok_or(Error::NotFound)?;
+        let mut warning = None;
+
+        if let Some(desc) = description
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+        {
+            let author = creator
+                .unwrap_or_else(|| intent.worker_name.clone().unwrap_or_else(|| "user".into()));
+            let swm_id = swarm_id.clone();
+            let iid = intent_id.clone();
+            let (fact, _) = self
+                .0
+                .database
+                .call_control("swarm.bb.conclude_direct", move |store| {
+                    store.conclude_blackboard_intent(&swm_id, &iid, &desc, &author)
+                })
+                .await?;
+            if let Some(session_id) = intent.session_id.as_ref() {
+                let _ = self.0.agents.close(session_id).await;
+            }
+            if let Some(f) = fact {
+                let swm_id = swarm_id.clone();
+                let msg = format!("[fact] {} ({}): {}", f.id, intent_id, f.description);
+                let _ = self
+                    .0
+                    .database
+                    .call_control("swarm.bb.conclude_post", move |store| {
+                        store.insert_swarm_post(
+                            &swm_id,
+                            "main",
+                            "system",
+                            SwarmPostKind::Status,
+                            &msg,
+                        )
+                    })
+                    .await;
+            }
+            let _ = reap_and_advance_blackboard(
+                &self.0.database,
+                &self.0.agents,
+                &swarm_id,
+                &pre.swarm.workspace,
+                false,
+            )
+            .await;
+        } else if force_prompt {
+            let Some(session_id) = intent.session_id.as_ref() else {
+                return Err(Error::Invalid(
+                    "intent has no running session to conclude".into(),
+                ));
+            };
+            let override_msg = format_conclude_override_message(&bb, &intent);
+            if let Err(err) = self
+                .0
+                .agents
+                .send(session_id, override_msg, Some("steer".into()), Vec::new())
+                .await
+            {
+                warning = Some(format!("Could not steer running session: {err}"));
+            }
+        } else {
+            return Err(Error::Invalid(
+                "provide a conclusion description or set forcePrompt=true".into(),
+            ));
+        }
+
+        let detail = self.get_detail(&swarm_id, None).await?;
+        let next_bb = detail.blackboard.clone();
+        self.notify();
+        Ok(SwarmActionResult {
+            swarm: Some(detail),
+            blackboard: next_bb,
+            warning,
+            ..SwarmActionResult::ok()
+        })
+    }
+
+    async fn abandon_blackboard_intent_action(
+        &self,
+        swarm_id: String,
+        intent_id: String,
+        reason: Option<String>,
+    ) -> Result<SwarmActionResult> {
+        let lock = self.swarm_lock(&swarm_id).await;
+        let _guard = lock.lock().await;
+        let pre = self.get_detail(&swarm_id, None).await?;
+        ensure_blackboard_mode_allowed(&pre.swarm)?;
+        if let Some(intent) = pre
+            .blackboard
+            .as_ref()
+            .and_then(|bb| bb.intents.iter().find(|i| i.id == intent_id))
+            && let Some(sid) = intent.session_id.as_ref()
+        {
+            let _ = self.0.agents.close(sid).await;
+        }
+        let swm_id = swarm_id.clone();
+        let iid = intent_id.clone();
+        let rsn = reason.clone();
+        let bb = self
+            .0
+            .database
+            .call_control("swarm.bb.abandon", move |store| {
+                store.abandon_blackboard_intent(&swm_id, &iid, rsn.as_deref())
+            })
+            .await?;
+        let detail = self.get_detail(&swarm_id, None).await?;
+        self.notify();
+        Ok(SwarmActionResult {
+            swarm: Some(detail),
+            blackboard: Some(bb),
+            ..SwarmActionResult::ok()
+        })
+    }
+
+    async fn complete_blackboard_action(
+        &self,
+        swarm_id: String,
+        from_facts: Vec<String>,
+        description: String,
+        creator: Option<String>,
+    ) -> Result<SwarmActionResult> {
+        let lock = self.swarm_lock(&swarm_id).await;
+        let _guard = lock.lock().await;
+        let pre = self.get_detail(&swarm_id, None).await?;
+        ensure_blackboard_mode_allowed(&pre.swarm)?;
+        if let Some(bb) = &pre.blackboard {
+            for i in &bb.intents {
+                if i.status == SwarmIntentStatus::Running
+                    && let Some(sid) = i.session_id.as_ref()
+                {
+                    let _ = self.0.agents.close(sid).await;
+                }
+            }
+            if let Some(r) = &bb.active_reason
+                && let Some(sid) = r.session_id.as_ref()
+            {
+                let _ = self.0.agents.close(sid).await;
+            }
+        }
+        let author = creator.unwrap_or_else(|| "user".into());
+        let swm_id = swarm_id.clone();
+        let desc = description.clone();
+        let detail = self
+            .0
+            .database
+            .call_control("swarm.bb.complete_manual", move |store| {
+                store.complete_blackboard(&swm_id, &from_facts, &desc, &author, None)
+            })
+            .await?;
+        let bb = detail.blackboard.clone();
+        self.notify();
+        Ok(SwarmActionResult {
+            swarm: Some(detail),
+            blackboard: bb,
+            ..SwarmActionResult::ok()
+        })
+    }
+
+    async fn control_blackboard_action(
+        &self,
+        swarm_id: String,
+        op: BlackboardControlOp,
+        config: Option<BlackboardConfig>,
+    ) -> Result<SwarmActionResult> {
+        let lock = self.swarm_lock(&swarm_id).await;
+        let _guard = lock.lock().await;
+        let pre = self.get_detail(&swarm_id, None).await?;
+        ensure_blackboard_mode_allowed(&pre.swarm)?;
+        let mut cfg = pre
+            .blackboard
+            .as_ref()
+            .map(|b| b.config.clone())
+            .unwrap_or_default();
+        let force_reason = match op {
+            BlackboardControlOp::Pause => {
+                cfg.paused = true;
+                false
+            }
+            BlackboardControlOp::Resume => {
+                cfg.paused = false;
+                false
+            }
+            BlackboardControlOp::TriggerReason => {
+                cfg.paused = false;
+                true
+            }
+            BlackboardControlOp::UpdateConfig => {
+                if let Some(next_cfg) = config {
+                    cfg = next_cfg.clamped();
+                }
+                false
+            }
+        };
+        let swm_id = swarm_id.clone();
+        let _ = self
+            .0
+            .database
+            .call_control("swarm.bb.config", move |store| {
+                store.update_blackboard_config(&swm_id, &cfg)
+            })
+            .await?;
+        if op != BlackboardControlOp::Pause {
+            let _ = reap_and_advance_blackboard(
+                &self.0.database,
+                &self.0.agents,
+                &swarm_id,
+                &pre.swarm.workspace,
+                force_reason,
+            )
+            .await;
+        }
+        let detail = self.get_detail(&swarm_id, None).await?;
+        let bb = detail.blackboard.clone();
+        self.notify();
+        Ok(SwarmActionResult {
+            swarm: Some(detail),
+            blackboard: bb,
+            ..SwarmActionResult::ok()
         })
     }
 }

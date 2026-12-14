@@ -11,6 +11,311 @@ pub struct SwarmActionError {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwarmMode {
+    #[default]
+    Collaborative,
+    Blackboard,
+}
+
+impl SwarmMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Collaborative => "collaborative",
+            Self::Blackboard => "blackboard",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Option<Self> {
+        match raw {
+            "collaborative" => Some(Self::Collaborative),
+            "blackboard" => Some(Self::Blackboard),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwarmWakeMode {
+    #[default]
+    Mentions,
+    Anything,
+}
+
+impl SwarmWakeMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mentions => "mentions",
+            Self::Anything => "anything",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Option<Self> {
+        match raw {
+            "mentions" => Some(Self::Mentions),
+            "anything" => Some(Self::Anything),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwarmIntentKind {
+    Bootstrap,
+    Explore,
+    Complete,
+}
+
+impl SwarmIntentKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bootstrap => "bootstrap",
+            Self::Explore => "explore",
+            Self::Complete => "complete",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Option<Self> {
+        match raw {
+            "bootstrap" => Some(Self::Bootstrap),
+            "explore" => Some(Self::Explore),
+            "complete" => Some(Self::Complete),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwarmIntentStatus {
+    Open,
+    Running,
+    Concluded,
+    Failed,
+    Abandoned,
+}
+
+impl SwarmIntentStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Running => "running",
+            Self::Concluded => "concluded",
+            Self::Failed => "failed",
+            Self::Abandoned => "abandoned",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Option<Self> {
+        match raw {
+            "open" => Some(Self::Open),
+            "running" => Some(Self::Running),
+            "concluded" => Some(Self::Concluded),
+            "failed" => Some(Self::Failed),
+            "abandoned" => Some(Self::Abandoned),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwarmReasonStatus {
+    Running,
+    Completed,
+    Failed,
+}
+
+impl SwarmReasonStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Option<Self> {
+        match raw {
+            "running" => Some(Self::Running),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlackboardControlOp {
+    Pause,
+    Resume,
+    TriggerReason,
+    UpdateConfig,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_max_intents() -> usize {
+    4
+}
+
+fn default_max_concurrency() -> usize {
+    3
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlackboardConfig {
+    #[serde(default = "default_true")]
+    pub bootstrap_enabled: bool,
+    #[serde(default = "default_max_intents")]
+    pub max_intents_per_reason: usize,
+    #[serde(default = "default_max_concurrency")]
+    pub max_concurrency: usize,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explore_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explore_account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explore_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explore_effort: Option<String>,
+}
+
+impl Default for BlackboardConfig {
+    fn default() -> Self {
+        Self {
+            bootstrap_enabled: true,
+            max_intents_per_reason: 4,
+            max_concurrency: 3,
+            paused: false,
+            reason_agent: None,
+            reason_account_id: None,
+            reason_model: None,
+            reason_effort: None,
+            explore_agent: None,
+            explore_account_id: None,
+            explore_model: None,
+            explore_effort: None,
+        }
+    }
+}
+
+impl BlackboardConfig {
+    pub fn clamped(mut self) -> Self {
+        self.max_intents_per_reason = self.max_intents_per_reason.clamp(1, 8);
+        self.max_concurrency = self.max_concurrency.clamp(1, 8);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmFact {
+    pub swarm_id: String,
+    pub id: String,
+    pub description: String,
+    pub creator: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmIntent {
+    pub swarm_id: String,
+    pub id: String,
+    pub from: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_fact_id: Option<String>,
+    pub description: String,
+    pub kind: SwarmIntentKind,
+    pub status: SwarmIntentStatus,
+    pub creator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concluded_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmHint {
+    pub swarm_id: String,
+    pub id: String,
+    pub content: String,
+    pub creator: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmReasonRun {
+    pub swarm_id: String,
+    pub id: String,
+    pub trigger_reason: String,
+    pub status: SwarmReasonStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmBlackboard {
+    pub origin: String,
+    pub goal: String,
+    pub config: BlackboardConfig,
+    #[serde(default)]
+    pub facts: Vec<SwarmFact>,
+    #[serde(default)]
+    pub intents: Vec<SwarmIntent>,
+    #[serde(default)]
+    pub hints: Vec<SwarmHint>,
+    #[serde(default)]
+    pub reasons: Vec<SwarmReasonRun>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_reason: Option<SwarmReasonRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmStallReport {
+    pub stalled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_member: Option<String>,
+    pub summary: String,
+    pub alerted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_seq: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SwarmStatus {
@@ -197,11 +502,23 @@ pub struct SwarmSummary {
     pub goal: String,
     pub workspace: String,
     pub status: SwarmStatus,
+    #[serde(default)]
+    pub mode: SwarmMode,
+    #[serde(default = "default_true")]
+    pub monitor_enabled: bool,
     pub coordinator_session_id: String,
     pub member_count: usize,
     pub working_count: usize,
     pub waiting_count: usize,
     pub post_count: usize,
+    #[serde(default)]
+    pub fact_count: usize,
+    #[serde(default)]
+    pub open_intent_count: usize,
+    #[serde(default)]
+    pub running_intent_count: usize,
+    #[serde(default)]
+    pub hint_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_post_preview: Option<String>,
     pub created_at: i64,
@@ -232,7 +549,15 @@ pub struct SwarmMember {
     #[serde(default)]
     pub channels: Vec<String>,
     pub state: SwarmMemberState,
+    #[serde(default)]
+    pub wake_mode: SwarmWakeMode,
+    #[serde(default)]
+    pub parked_since_seq: i64,
     pub last_seen_seq: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_post_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_post_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_permissions: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,6 +622,8 @@ pub struct SwarmDetail {
     pub members: Vec<SwarmMember>,
     pub posts: Vec<SwarmPost>,
     pub screenshots: Vec<SwarmScreenshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blackboard: Option<SwarmBlackboard>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,16 +703,30 @@ pub enum SwarmAction {
         revision: Option<i64>,
         #[serde(rename = "initialPrompt", default)]
         initial_prompt: Option<String>,
+        #[serde(default)]
+        mode: Option<SwarmMode>,
+        #[serde(default)]
+        origin: Option<String>,
+        #[serde(rename = "monitorEnabled", default)]
+        monitor_enabled: Option<bool>,
+        #[serde(rename = "blackboardConfig", default)]
+        blackboard_config: Option<BlackboardConfig>,
+        #[serde(rename = "initialHints", default)]
+        initial_hints: Option<Vec<String>>,
     },
     Title {
         #[serde(rename = "swarmId")]
         swarm_id: String,
         title: String,
+        #[serde(default)]
+        caller: Option<String>,
     },
     OverviewSet {
         #[serde(rename = "swarmId")]
         swarm_id: String,
         overview: SwarmOverview,
+        #[serde(default)]
+        caller: Option<String>,
     },
     Add {
         #[serde(rename = "swarmId")]
@@ -437,6 +778,89 @@ pub enum SwarmAction {
         since_seq: Option<i64>,
         #[serde(default)]
         limit: Option<usize>,
+        #[serde(default)]
+        seqs: Option<Vec<i64>>,
+        #[serde(default)]
+        status: Option<bool>,
+    },
+    Wait {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        #[serde(default)]
+        member: Option<String>,
+        #[serde(rename = "sinceSeq", default)]
+        since_seq: i64,
+        #[serde(rename = "mentionsOnly", default)]
+        mentions_only: Option<bool>,
+    },
+    CheckStall {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        #[serde(rename = "forcePost", default)]
+        force_post: Option<bool>,
+    },
+    BlackboardGraph {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+    },
+    BlackboardHint {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        content: String,
+        #[serde(default)]
+        creator: Option<String>,
+    },
+    BlackboardFact {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        description: String,
+        #[serde(default)]
+        creator: Option<String>,
+    },
+    BlackboardIntent {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        #[serde(rename = "fromFacts")]
+        from_facts: Vec<String>,
+        description: String,
+        #[serde(default)]
+        creator: Option<String>,
+    },
+    BlackboardConclude {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        #[serde(rename = "intentId")]
+        intent_id: String,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        creator: Option<String>,
+        #[serde(rename = "forcePrompt", default)]
+        force_prompt: Option<bool>,
+    },
+    BlackboardAbandon {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        #[serde(rename = "intentId")]
+        intent_id: String,
+        #[serde(default)]
+        reason: Option<String>,
+    },
+    BlackboardComplete {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        #[serde(rename = "fromFacts")]
+        from_facts: Vec<String>,
+        description: String,
+        #[serde(default)]
+        creator: Option<String>,
+    },
+    BlackboardControl {
+        #[serde(rename = "swarmId")]
+        swarm_id: String,
+        op: BlackboardControlOp,
+        #[serde(default)]
+        config: Option<BlackboardConfig>,
     },
     Status {
         #[serde(rename = "swarmId")]
@@ -459,6 +883,10 @@ pub enum SwarmAction {
         account_id: Option<String>,
         #[serde(default)]
         reason: Option<String>,
+        #[serde(default)]
+        caller: Option<String>,
+        #[serde(default)]
+        force: Option<bool>,
     },
     Kill {
         #[serde(rename = "swarmId")]
@@ -466,6 +894,8 @@ pub enum SwarmAction {
         name: String,
         #[serde(rename = "forceCleanupWorktree", default)]
         force_cleanup_worktree: Option<bool>,
+        #[serde(default)]
+        caller: Option<String>,
     },
     Channel {
         #[serde(rename = "swarmId")]
@@ -504,6 +934,16 @@ pub struct SwarmActionResult {
     pub channels: Option<Vec<SwarmChannel>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<SwarmModelsCatalog>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blackboard: Option<SwarmBlackboard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_now: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall: Option<SwarmStallReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaml: Option<String>,
     pub warning: Option<String>,
     pub error: Option<SwarmActionError>,
 }
@@ -518,6 +958,11 @@ impl SwarmActionResult {
             posts: None,
             channels: None,
             models: None,
+            blackboard: None,
+            parked: None,
+            wake_now: None,
+            stall: None,
+            yaml: None,
             warning: None,
             error: None,
         }
@@ -532,6 +977,11 @@ impl SwarmActionResult {
             posts: None,
             channels: None,
             models: None,
+            blackboard: None,
+            parked: None,
+            wake_now: None,
+            stall: None,
+            yaml: None,
             warning: None,
             error: Some(SwarmActionError {
                 code: code.into(),

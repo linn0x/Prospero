@@ -1306,9 +1306,360 @@
 }
 
 .swarm-dock-body > .swarm-overview-scroll,
-.swarm-dock-body > .swarm-board-shell {
+.swarm-dock-body > .swarm-board-shell,
+.swarm-dock-body > .swarm-bb-shell {
   flex: 1;
   min-height: 0;
+}
+
+.swarm-member-wake-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--primary) 14%, transparent);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.swarm-member-seq-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Blackboard / Cairn State-Space Search */
+
+.swarm-bb-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.swarm-bb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+
+.swarm-bb-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.swarm-bb-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.swarm-bb-stat {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.swarm-bb-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.swarm-bb-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
+.swarm-bb-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.swarm-bb-view-btn[data-active="true"] {
+  background: var(--surface-2);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.swarm-bb-goal-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklch, var(--surface-1) 60%, transparent);
+  font-size: 11.5px;
+  color: var(--foreground);
+}
+
+.swarm-bb-strip-label {
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.swarm-bb-strip-meta {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.swarm-bb-complete-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.swarm-bb-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.swarm-bb-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.swarm-bb-graph-scroll {
+  min-width: 100%;
+  min-height: 100%;
+  padding: 8px;
+  overflow: auto;
+}
+
+.swarm-bb-svg {
+  display: block;
+}
+
+.swarm-bb-edge {
+  stroke: color-mix(in oklch, var(--border) 85%, var(--foreground));
+  stroke-width: 1.6;
+}
+
+.swarm-bb-edge[data-status="concluded"] {
+  stroke: oklch(0.65 0.16 150);
+}
+
+.swarm-bb-edge[data-status="abandoned"],
+.swarm-bb-edge[data-status="failed"] {
+  stroke: var(--muted-foreground);
+  stroke-dasharray: 4 3;
+  opacity: 0.65;
+}
+
+.swarm-bb-arrow-head {
+  fill: var(--muted-foreground);
+}
+
+.swarm-bb-node {
+  cursor: pointer;
+}
+
+.swarm-bb-node rect {
+  fill: var(--surface-1);
+  stroke: var(--border);
+  stroke-width: 1.4;
+  transition: stroke-color 120ms ease, fill 120ms ease;
+}
+
+.swarm-bb-node[data-kind="fact"] rect {
+  fill: color-mix(in oklch, oklch(0.65 0.16 150) 10%, var(--surface-1));
+  stroke: color-mix(in oklch, oklch(0.65 0.16 150) 45%, var(--border));
+}
+
+.swarm-bb-node[data-origin="true"] rect {
+  fill: color-mix(in oklch, var(--primary) 12%, var(--surface-1));
+  stroke: color-mix(in oklch, var(--primary) 50%, var(--border));
+}
+
+.swarm-bb-node[data-status="running"] rect {
+  stroke: var(--primary);
+  stroke-width: 2;
+}
+
+.swarm-bb-node[data-status="abandoned"] rect,
+.swarm-bb-node[data-status="failed"] rect {
+  opacity: 0.68;
+  stroke-dasharray: 4 3;
+}
+
+.swarm-bb-node[data-selected="true"] rect {
+  stroke: var(--foreground);
+  stroke-width: 2.2;
+}
+
+.swarm-bb-node-id {
+  fill: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.swarm-bb-node-title {
+  fill: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.swarm-bb-node-meta {
+  fill: var(--muted-foreground);
+  font-size: 10px;
+}
+
+.swarm-bb-list-scroll {
+  display: grid;
+  gap: 14px;
+  padding: 12px;
+}
+
+.swarm-bb-section {
+  display: grid;
+  gap: 8px;
+}
+
+.swarm-bb-section-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+}
+
+.swarm-bb-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.swarm-bb-item-card {
+  display: grid;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.swarm-bb-item-card[data-selected="true"] {
+  border-color: var(--foreground);
+  background: var(--surface-2);
+}
+
+.swarm-bb-item-head,
+.swarm-bb-item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.swarm-bb-item-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+
+.swarm-bb-hint-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--border);
+  background: var(--surface-1);
+}
+
+.swarm-bb-inspector {
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  min-width: 240px;
+  border-left: 1px solid var(--border);
+  background: var(--surface-1);
+  overflow: auto;
+}
+
+.swarm-bb-shell[data-compact="true"] .swarm-bb-workspace {
+  flex-direction: column;
+}
+
+.swarm-bb-shell[data-compact="true"] .swarm-bb-inspector {
+  width: 100%;
+  min-width: 0;
+  max-height: 240px;
+  border-left: 0;
+  border-top: 1px solid var(--border);
+}
+
+.swarm-bb-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.swarm-bb-inspector-body {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+}
+
+.swarm-bb-hint-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-1);
 }
 
 /* Responsive adjustments */

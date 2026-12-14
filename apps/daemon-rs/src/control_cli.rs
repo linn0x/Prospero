@@ -1151,9 +1151,31 @@ pub async fn control_method(home: &Path, method: &str, params: Value) -> Result<
             let path = build_swarm_get_path(&params, env_swarm_id.as_deref())?;
             client.get(&path).await
         }
-        "swarm.create" | "swarm.title" | "swarm.overview_set" | "swarm.overview" | "swarm.add"
-        | "swarm.post" | "swarm.read" | "swarm.status" | "swarm.models" | "swarm.model"
-        | "swarm.kill" | "swarm.channel" | "swarm.archive" | "swarm.delete" | "swarm.action" => {
+        "swarm.create"
+        | "swarm.title"
+        | "swarm.overview_set"
+        | "swarm.overview"
+        | "swarm.add"
+        | "swarm.post"
+        | "swarm.read"
+        | "swarm.wait"
+        | "swarm.check_stall"
+        | "swarm.blackboard_graph"
+        | "swarm.blackboard_hint"
+        | "swarm.blackboard_fact"
+        | "swarm.blackboard_intent"
+        | "swarm.blackboard_conclude"
+        | "swarm.blackboard_abandon"
+        | "swarm.blackboard_complete"
+        | "swarm.blackboard_control"
+        | "swarm.status"
+        | "swarm.models"
+        | "swarm.model"
+        | "swarm.kill"
+        | "swarm.channel"
+        | "swarm.archive"
+        | "swarm.delete"
+        | "swarm.action" => {
             let env_swarm_id = env_non_empty("PROSPERO_SWARM_ID");
             let env_swarm_member = env_non_empty("PROSPERO_SWARM_MEMBER");
             let body = build_swarm_action_payload(
@@ -1184,6 +1206,12 @@ fn timeout_for(method: &str, params: &Value) -> Duration {
             | "swarm.model"
             | "swarm.models"
             | "swarm.kill"
+            | "swarm.check_stall"
+            | "swarm.blackboard_hint"
+            | "swarm.blackboard_fact"
+            | "swarm.blackboard_intent"
+            | "swarm.blackboard_conclude"
+            | "swarm.blackboard_control"
             | "swarm.action"
     ) {
         return Duration::from_secs(5 * 60);
@@ -1911,33 +1939,58 @@ fn build_swarm_action_payload(
     env_swarm_member: Option<&str>,
 ) -> Result<Value> {
     match method {
-        "swarm.create" => Ok(strip_empty(
+        "swarm.create" => {
+            let mut body = strip_empty(
+                json!({
+                    "kind": "create",
+                    "title": optional_text(params, "title"),
+                    "goal": required_text(params, "goal")?,
+                    "workspace": required_text(params, "workspace")?,
+                    "agent": optional_text(params, "agent").unwrap_or_else(|| "codex".into()),
+                    "accountId": optional_text(params, "accountId"),
+                    "model": optional_text(params, "model"),
+                    "effort": optional_text(params, "effort"),
+                    "sourceId": optional_text(params, "sourceId"),
+                    "routeId": optional_text(params, "routeId"),
+                    "revision": params.get("revision").and_then(Value::as_i64),
+                    "initialPrompt": optional_text(params, "initialPrompt"),
+                    "mode": optional_text(params, "mode"),
+                    "origin": optional_text(params, "origin"),
+                    "monitorEnabled": params.get("monitorEnabled").and_then(Value::as_bool),
+                }),
+                &[],
+            );
+            if let Some(cfg) = params.get("blackboardConfig").filter(|v| v.is_object())
+                && let Some(obj) = body.as_object_mut()
+            {
+                obj.insert("blackboardConfig".into(), cfg.clone());
+            }
+            let hints = string_list(params, "initialHints")?;
+            if !hints.is_empty()
+                && let Some(obj) = body.as_object_mut()
+            {
+                obj.insert("initialHints".into(), json!(hints));
+            }
+            Ok(body)
+        }
+        "swarm.title" => Ok(strip_empty(
             json!({
-                "kind": "create",
-                "title": optional_text(params, "title"),
-                "goal": required_text(params, "goal")?,
-                "workspace": required_text(params, "workspace")?,
-                "agent": optional_text(params, "agent").unwrap_or_else(|| "codex".into()),
-                "accountId": optional_text(params, "accountId"),
-                "model": optional_text(params, "model"),
-                "effort": optional_text(params, "effort"),
-                "sourceId": optional_text(params, "sourceId"),
-                "routeId": optional_text(params, "routeId"),
-                "revision": params.get("revision").and_then(Value::as_i64),
-                "initialPrompt": optional_text(params, "initialPrompt"),
+                "kind": "title",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "title": required_text(params, "title")?,
+                "caller": resolve_swarm_member(params, "caller", env_swarm_member),
             }),
             &[],
         )),
-        "swarm.title" => Ok(json!({
-            "kind": "title",
-            "swarmId": resolve_swarm_id(params, env_swarm_id)?,
-            "title": required_text(params, "title")?,
-        })),
-        "swarm.overview_set" | "swarm.overview" => Ok(json!({
-            "kind": "overview_set",
-            "swarmId": resolve_swarm_id(params, env_swarm_id)?,
-            "overview": normalize_swarm_overview(params.get("overview"))?,
-        })),
+        "swarm.overview_set" | "swarm.overview" => Ok(strip_empty(
+            json!({
+                "kind": "overview_set",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "overview": normalize_swarm_overview(params.get("overview"))?,
+                "caller": resolve_swarm_member(params, "caller", env_swarm_member),
+            }),
+            &[],
+        )),
         "swarm.add" => {
             let workspace = optional_text(params, "workspace");
             if let Some(ws) = workspace.as_deref()
@@ -2001,16 +2054,133 @@ fn build_swarm_action_payload(
             }),
             &[],
         )),
-        "swarm.read" => Ok(strip_empty(
+        "swarm.read" => {
+            let mut body = strip_empty(
+                json!({
+                    "kind": "read",
+                    "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                    "channel": optional_text(params, "channel"),
+                    "sinceSeq": params.get("sinceSeq").and_then(Value::as_u64),
+                    "limit": params.get("limit").and_then(Value::as_u64),
+                    "status": params.get("status").and_then(Value::as_bool),
+                }),
+                &[],
+            );
+            if let Some(seqs) = params.get("seqs").and_then(Value::as_array) {
+                let parsed: Vec<i64> = seqs.iter().filter_map(Value::as_i64).collect();
+                if !parsed.is_empty()
+                    && let Some(obj) = body.as_object_mut()
+                {
+                    obj.insert("seqs".into(), json!(parsed));
+                }
+            }
+            Ok(body)
+        }
+        "swarm.wait" => Ok(strip_empty(
             json!({
-                "kind": "read",
+                "kind": "wait",
                 "swarmId": resolve_swarm_id(params, env_swarm_id)?,
-                "channel": optional_text(params, "channel"),
-                "sinceSeq": params.get("sinceSeq").and_then(Value::as_u64),
-                "limit": params.get("limit").and_then(Value::as_u64),
+                "member": resolve_swarm_member(params, "member", env_swarm_member),
+                "sinceSeq": params.get("sinceSeq").and_then(Value::as_i64).unwrap_or(0),
+                "mentionsOnly": params.get("mentionsOnly").and_then(Value::as_bool),
             }),
             &[],
         )),
+        "swarm.check_stall" => Ok(strip_empty(
+            json!({
+                "kind": "check_stall",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "forcePost": params.get("forcePost").and_then(Value::as_bool),
+            }),
+            &[],
+        )),
+        "swarm.blackboard_graph" => Ok(json!({
+            "kind": "blackboard_graph",
+            "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+        })),
+        "swarm.blackboard_hint" => Ok(strip_empty(
+            json!({
+                "kind": "blackboard_hint",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "content": required_text(params, "content")?,
+                "creator": resolve_swarm_member(params, "creator", env_swarm_member),
+            }),
+            &[],
+        )),
+        "swarm.blackboard_fact" => Ok(strip_empty(
+            json!({
+                "kind": "blackboard_fact",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "description": required_text(params, "description")?,
+                "creator": resolve_swarm_member(params, "creator", env_swarm_member),
+            }),
+            &[],
+        )),
+        "swarm.blackboard_intent" => Ok(strip_empty(
+            json!({
+                "kind": "blackboard_intent",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "fromFacts": string_list(params, "fromFacts")?,
+                "description": required_text(params, "description")?,
+                "creator": resolve_swarm_member(params, "creator", env_swarm_member),
+            }),
+            &[],
+        )),
+        "swarm.blackboard_conclude" => Ok(strip_empty(
+            json!({
+                "kind": "blackboard_conclude",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "intentId": required_text(params, "intentId")?,
+                "description": optional_text(params, "description"),
+                "creator": resolve_swarm_member(params, "creator", env_swarm_member),
+                "forcePrompt": params.get("forcePrompt").and_then(Value::as_bool),
+            }),
+            &[],
+        )),
+        "swarm.blackboard_abandon" => Ok(strip_empty(
+            json!({
+                "kind": "blackboard_abandon",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "intentId": required_text(params, "intentId")?,
+                "reason": optional_text(params, "reason"),
+            }),
+            &[],
+        )),
+        "swarm.blackboard_complete" => Ok(strip_empty(
+            json!({
+                "kind": "blackboard_complete",
+                "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                "fromFacts": string_list(params, "fromFacts")?,
+                "description": required_text(params, "description")?,
+                "creator": resolve_swarm_member(params, "creator", env_swarm_member),
+            }),
+            &[],
+        )),
+        "swarm.blackboard_control" => {
+            let op = required_text(params, "op")?;
+            if !matches!(
+                op.as_str(),
+                "pause" | "resume" | "trigger_reason" | "update_config"
+            ) {
+                return Err(Error::Invalid(
+                    "--op 仅支持 pause、resume、trigger_reason 或 update_config".into(),
+                ));
+            }
+            let mut body = strip_empty(
+                json!({
+                    "kind": "blackboard_control",
+                    "swarmId": resolve_swarm_id(params, env_swarm_id)?,
+                    "op": op,
+                }),
+                &[],
+            );
+            if let Some(cfg) = params.get("config").filter(|v| v.is_object())
+                && let Some(obj) = body.as_object_mut()
+            {
+                obj.insert("config".into(), cfg.clone());
+            }
+            Ok(body)
+        }
         "swarm.status" => Ok(json!({
             "kind": "status",
             "swarmId": resolve_swarm_id(params, env_swarm_id)?,
@@ -2032,6 +2202,8 @@ fn build_swarm_action_payload(
                 "agent": optional_text(params, "agent"),
                 "accountId": optional_text(params, "accountId"),
                 "reason": optional_text(params, "reason"),
+                "caller": resolve_swarm_member(params, "caller", env_swarm_member),
+                "force": params.get("force").and_then(Value::as_bool),
             }),
             &[],
         )),
@@ -2041,6 +2213,7 @@ fn build_swarm_action_payload(
                 "swarmId": resolve_swarm_id(params, env_swarm_id)?,
                 "name": required_text(params, "name")?,
                 "forceCleanupWorktree": params.get("forceCleanupWorktree").and_then(Value::as_bool),
+                "caller": resolve_swarm_member(params, "caller", env_swarm_member),
             }),
             &[],
         )),
@@ -2567,6 +2740,67 @@ mod swarm_tests {
         assert_eq!(
             build_swarm_action_payload("swarm.delete", &json!({}), Some("swm_1"), None).unwrap(),
             json!({ "kind": "delete", "swarmId": "swm_1" })
+        );
+
+        // AGY parity & Cairn blackboard payloads
+        let bb_create = build_swarm_action_payload(
+            "swarm.create",
+            &json!({
+                "goal": "Explore architecture",
+                "workspace": "/tmp/ws",
+                "mode": "blackboard",
+                "origin": "Initial baseline",
+                "monitorEnabled": false,
+                "initialHints": ["Hint 1"]
+            }),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(bb_create["mode"], "blackboard");
+        assert_eq!(bb_create["monitorEnabled"], false);
+        assert_eq!(bb_create["initialHints"], json!(["Hint 1"]));
+
+        let wait_payload = build_swarm_action_payload(
+            "swarm.wait",
+            &json!({ "sinceSeq": 12, "mentionsOnly": false }),
+            Some("swm_1"),
+            Some("worker-1"),
+        )
+        .unwrap();
+        assert_eq!(
+            wait_payload,
+            json!({
+                "kind": "wait",
+                "swarmId": "swm_1",
+                "member": "worker-1",
+                "sinceSeq": 12,
+                "mentionsOnly": false,
+            })
+        );
+
+        let read_seqs = build_swarm_action_payload(
+            "swarm.read",
+            &json!({ "seqs": [3, 9], "status": true }),
+            Some("swm_1"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            read_seqs,
+            json!({ "kind": "read", "swarmId": "swm_1", "seqs": [3, 9], "status": true })
+        );
+
+        let hint = build_swarm_action_payload(
+            "swarm.blackboard_hint",
+            &json!({ "content": "Check auth" }),
+            Some("swm_1"),
+            Some("user"),
+        )
+        .unwrap();
+        assert_eq!(
+            hint,
+            json!({ "kind": "blackboard_hint", "swarmId": "swm_1", "content": "Check auth", "creator": "user" })
         );
     }
 

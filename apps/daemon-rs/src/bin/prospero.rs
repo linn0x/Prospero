@@ -175,6 +175,31 @@ enum SwarmCommand {
         revision: Option<i64>,
         #[arg(long = "initial-prompt")]
         initial_prompt: Option<String>,
+        /// Swarm mode: collaborative (default) or blackboard (Cairn search).
+        #[arg(long)]
+        mode: Option<String>,
+        /// Origin / baseline description for Blackboard mode.
+        #[arg(long)]
+        origin: Option<String>,
+        /// Disable automatic stall monitor notifications for collaborative mode.
+        #[arg(long = "no-monitor")]
+        no_monitor: bool,
+        /// Disable automatic bootstrap exploration when starting a Blackboard swarm.
+        #[arg(long = "no-bootstrap")]
+        no_bootstrap: bool,
+        #[arg(long = "max-concurrency")]
+        max_concurrency: Option<usize>,
+        #[arg(long = "max-intents")]
+        max_intents: Option<usize>,
+        #[arg(long = "explore-agent")]
+        explore_agent: Option<String>,
+        #[arg(long = "explore-model")]
+        explore_model: Option<String>,
+        #[arg(long = "explore-effort")]
+        explore_effort: Option<String>,
+        /// Initial steering hints for Blackboard mode (repeatable).
+        #[arg(long = "hint")]
+        hint: Vec<String>,
     },
     /// Rename an existing Swarm.
     Title {
@@ -272,6 +297,131 @@ enum SwarmCommand {
         since: Option<u64>,
         #[arg(long)]
         limit: Option<u64>,
+        /// Specific post sequence numbers to fetch (comma-separated or repeatable).
+        #[arg(long = "seqs", value_delimiter = ',')]
+        seqs: Vec<i64>,
+        /// Also include live member roster status (wake mode, last post seq/at).
+        #[arg(long)]
+        status: bool,
+    },
+    /// Park a member on the board until matching posts arrive (zero-token wait).
+    Wait {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        /// Member name parking to wait. Defaults to PROSPERO_SWARM_MEMBER.
+        #[arg(long)]
+        member: Option<String>,
+        /// Wake for posts strictly after this sequence number.
+        #[arg(long, default_value_t = 0)]
+        since: u64,
+        /// Set false to wake on any message in subscribed channels (work-stealing).
+        #[arg(long = "mentions-only")]
+        mentions_only: Option<bool>,
+    },
+    /// Run zero-token stall diagnostics (and optionally post a gentle nudge).
+    MonitorCheck {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long = "force-post")]
+        force_post: bool,
+    },
+    /// Inspect the Blackboard graph and YAML snapshot.
+    Graph {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+    },
+    /// Add a user/operator hint to a Blackboard swarm.
+    Hint {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        content: String,
+        #[arg(long)]
+        creator: Option<String>,
+    },
+    /// Record a verified Fact directly on a Blackboard swarm.
+    Fact {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        description: String,
+        #[arg(long)]
+        creator: Option<String>,
+    },
+    /// Create a new Intent frontier node on a Blackboard swarm.
+    Intent {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        /// Parent Fact IDs (comma-separated or repeatable, e.g. f001,f002).
+        #[arg(long = "from", value_delimiter = ',')]
+        from: Vec<String>,
+        #[arg(long)]
+        description: String,
+        #[arg(long)]
+        creator: Option<String>,
+    },
+    /// Conclude a running/open Blackboard intent directly or with a steer override.
+    Conclude {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long = "intent")]
+        intent_id: String,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long)]
+        creator: Option<String>,
+        #[arg(long = "force-prompt")]
+        force_prompt: bool,
+    },
+    /// Abandon an open/running Blackboard intent.
+    Abandon {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long = "intent")]
+        intent_id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Mark a Blackboard search complete with a synthesized goal conclusion.
+    Complete {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        /// Supporting Fact IDs (comma-separated or repeatable).
+        #[arg(long = "from", value_delimiter = ',')]
+        from: Vec<String>,
+        #[arg(long)]
+        description: String,
+        #[arg(long)]
+        creator: Option<String>,
+    },
+    /// Control Blackboard loop state: pause, resume, trigger_reason, or update_config.
+    Blackboard {
+        /// Swarm ID. Defaults to PROSPERO_SWARM_ID.
+        #[arg(long)]
+        swarm: Option<String>,
+        #[arg(long)]
+        op: String,
+        #[arg(long = "max-concurrency")]
+        max_concurrency: Option<usize>,
+        #[arg(long = "max-intents")]
+        max_intents: Option<usize>,
+        #[arg(long = "explore-agent")]
+        explore_agent: Option<String>,
+        #[arg(long = "explore-model")]
+        explore_model: Option<String>,
+        #[arg(long = "explore-effort")]
+        explore_effort: Option<String>,
+        #[arg(long = "bootstrap")]
+        bootstrap: Option<bool>,
     },
     /// Show Swarm member roster and live states.
     Status {
@@ -301,6 +451,9 @@ enum SwarmCommand {
         account_id: Option<String>,
         #[arg(long)]
         reason: Option<String>,
+        /// Allow switching model even while the member is currently working.
+        #[arg(long)]
+        force: bool,
     },
     /// Kill a Swarm worker (or sharded group) and inspect/clean its worktree.
     Kill {
@@ -1826,22 +1979,66 @@ fn swarm_request(command: SwarmCommand) -> prosperod_rs::error::Result<(&'static
             route,
             revision,
             initial_prompt,
-        } => (
-            "swarm.create",
-            json!({
-                "title": title,
-                "goal": require_text(goal, "--goal")?,
-                "workspace": absolute(workspace)?,
-                "agent": require_text(agent, "--agent")?,
-                "accountId": account_id,
-                "model": model,
-                "effort": effort,
-                "sourceId": source,
-                "routeId": route,
-                "revision": revision,
-                "initialPrompt": initial_prompt,
-            }),
-        ),
+            mode,
+            origin,
+            no_monitor,
+            no_bootstrap,
+            max_concurrency,
+            max_intents,
+            explore_agent,
+            explore_model,
+            explore_effort,
+            hint,
+        } => {
+            if let Some(m) = mode.as_deref()
+                && !matches!(m, "collaborative" | "blackboard")
+            {
+                return Err(prosperod_rs::error::Error::Invalid(
+                    "--mode 仅支持 collaborative 或 blackboard".into(),
+                ));
+            }
+            let has_bb_config = no_bootstrap
+                || max_concurrency.is_some()
+                || max_intents.is_some()
+                || explore_agent.is_some()
+                || explore_model.is_some()
+                || explore_effort.is_some();
+            let bb_config = has_bb_config.then(|| {
+                let mut map = serde_json::Map::new();
+                map.insert("bootstrapEnabled".into(), json!(!no_bootstrap));
+                if let Some(v) = max_concurrency {
+                    map.insert("maxConcurrency".into(), json!(v));
+                }
+                if let Some(v) = max_intents {
+                    map.insert("maxIntentsPerReason".into(), json!(v));
+                }
+                put(&mut map, "exploreAgent", explore_agent);
+                put(&mut map, "exploreModel", explore_model);
+                put(&mut map, "exploreEffort", explore_effort);
+                Value::Object(map)
+            });
+            (
+                "swarm.create",
+                json!({
+                    "title": title,
+                    "goal": require_text(goal, "--goal")?,
+                    "workspace": absolute(workspace)?,
+                    "agent": require_text(agent, "--agent")?,
+                    "accountId": account_id,
+                    "model": model,
+                    "effort": effort,
+                    "sourceId": source,
+                    "routeId": route,
+                    "revision": revision,
+                    "initialPrompt": initial_prompt,
+                    "mode": mode,
+                    "origin": origin,
+                    "monitorEnabled": (!no_monitor).then_some(true).or(Some(false)),
+                    "blackboardConfig": bb_config,
+                    "initialHints": (!hint.is_empty()).then_some(hint),
+                }),
+            )
+        }
         SwarmCommand::Title { swarm, title } => (
             "swarm.title",
             json!({
@@ -2030,6 +2227,8 @@ fn swarm_request(command: SwarmCommand) -> prosperod_rs::error::Result<(&'static
             channel,
             since,
             limit,
+            seqs,
+            status,
         } => (
             "swarm.read",
             json!({
@@ -2037,8 +2236,162 @@ fn swarm_request(command: SwarmCommand) -> prosperod_rs::error::Result<(&'static
                 "channel": channel,
                 "sinceSeq": since,
                 "limit": limit,
+                "seqs": (!seqs.is_empty()).then_some(seqs),
+                "status": status.then_some(true),
             }),
         ),
+        SwarmCommand::Wait {
+            swarm,
+            member,
+            since,
+            mentions_only,
+        } => (
+            "swarm.wait",
+            json!({
+                "swarmId": swarm,
+                "member": member,
+                "sinceSeq": since,
+                "mentionsOnly": mentions_only,
+            }),
+        ),
+        SwarmCommand::MonitorCheck { swarm, force_post } => (
+            "swarm.check_stall",
+            json!({
+                "swarmId": swarm,
+                "forcePost": force_post.then_some(true),
+            }),
+        ),
+        SwarmCommand::Graph { swarm } => ("swarm.blackboard_graph", json!({ "swarmId": swarm })),
+        SwarmCommand::Hint {
+            swarm,
+            content,
+            creator,
+        } => (
+            "swarm.blackboard_hint",
+            json!({
+                "swarmId": swarm,
+                "content": require_text(content, "--content")?,
+                "creator": creator,
+            }),
+        ),
+        SwarmCommand::Fact {
+            swarm,
+            description,
+            creator,
+        } => (
+            "swarm.blackboard_fact",
+            json!({
+                "swarmId": swarm,
+                "description": require_text(description, "--description")?,
+                "creator": creator,
+            }),
+        ),
+        SwarmCommand::Intent {
+            swarm,
+            from,
+            description,
+            creator,
+        } => (
+            "swarm.blackboard_intent",
+            json!({
+                "swarmId": swarm,
+                "fromFacts": from,
+                "description": require_text(description, "--description")?,
+                "creator": creator,
+            }),
+        ),
+        SwarmCommand::Conclude {
+            swarm,
+            intent_id,
+            description,
+            creator,
+            force_prompt,
+        } => (
+            "swarm.blackboard_conclude",
+            json!({
+                "swarmId": swarm,
+                "intentId": require_text(intent_id, "--intent")?,
+                "description": description,
+                "creator": creator,
+                "forcePrompt": force_prompt.then_some(true),
+            }),
+        ),
+        SwarmCommand::Abandon {
+            swarm,
+            intent_id,
+            reason,
+        } => (
+            "swarm.blackboard_abandon",
+            json!({
+                "swarmId": swarm,
+                "intentId": require_text(intent_id, "--intent")?,
+                "reason": reason,
+            }),
+        ),
+        SwarmCommand::Complete {
+            swarm,
+            from,
+            description,
+            creator,
+        } => (
+            "swarm.blackboard_complete",
+            json!({
+                "swarmId": swarm,
+                "fromFacts": from,
+                "description": require_text(description, "--description")?,
+                "creator": creator,
+            }),
+        ),
+        SwarmCommand::Blackboard {
+            swarm,
+            op,
+            max_concurrency,
+            max_intents,
+            explore_agent,
+            explore_model,
+            explore_effort,
+            bootstrap,
+        } => {
+            let op = require_text(op, "--op")?;
+            if !matches!(
+                op.as_str(),
+                "pause" | "resume" | "trigger_reason" | "update_config"
+            ) {
+                return Err(prosperod_rs::error::Error::Invalid(
+                    "--op 仅支持 pause、resume、trigger_reason 或 update_config".into(),
+                ));
+            }
+            let has_config = bootstrap.is_some()
+                || max_concurrency.is_some()
+                || max_intents.is_some()
+                || explore_agent.is_some()
+                || explore_model.is_some()
+                || explore_effort.is_some();
+            let config = has_config.then(|| {
+                let mut map = serde_json::Map::new();
+                if let Some(v) = bootstrap {
+                    map.insert("bootstrapEnabled".into(), json!(v));
+                }
+                if let Some(v) = max_concurrency {
+                    map.insert("maxConcurrency".into(), json!(v));
+                }
+                if let Some(v) = max_intents {
+                    map.insert("maxIntentsPerReason".into(), json!(v));
+                }
+                put(&mut map, "exploreAgent", explore_agent);
+                put(&mut map, "exploreModel", explore_model);
+                put(&mut map, "exploreEffort", explore_effort);
+                Value::Object(map)
+            });
+            (
+                "swarm.blackboard_control",
+                json!({
+                    "swarmId": swarm,
+                    "op": op,
+                    "config": config,
+                }),
+            )
+        }
         SwarmCommand::Status { swarm } => ("swarm.status", json!({ "swarmId": swarm })),
         SwarmCommand::Models { workspace } => (
             "swarm.models",
@@ -2052,6 +2405,7 @@ fn swarm_request(command: SwarmCommand) -> prosperod_rs::error::Result<(&'static
             agent,
             account_id,
             reason,
+            force,
         } => (
             "swarm.model",
             json!({
@@ -2062,6 +2416,7 @@ fn swarm_request(command: SwarmCommand) -> prosperod_rs::error::Result<(&'static
                 "agent": agent,
                 "accountId": account_id,
                 "reason": reason,
+                "force": force.then_some(true),
             }),
         ),
         SwarmCommand::Kill {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Boxes } from "lucide-react";
-import type { DesktopSnapshot, SwarmAction } from "../../../shared/types";
+import type { DesktopSnapshot, SwarmAction, SwarmMode } from "../../../shared/types";
 import {
   defaultSessionLaunchAccountId,
   sessionLaunchAccounts,
@@ -73,8 +73,16 @@ export function NewSwarmDialog({
     [snapshot.accounts],
   );
 
+  const [mode, setMode] = useState<SwarmMode>("collaborative");
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
+  const [origin, setOrigin] = useState("");
+  const [initialHint, setInitialHint] = useState("");
+  const [monitorEnabled, setMonitorEnabled] = useState(true);
+  const [bootstrapEnabled, setBootstrapEnabled] = useState(true);
+  const [maxConcurrency, setMaxConcurrency] = useState(3);
+  const [exploreAgent, setExploreAgent] = useState<string>("");
+  const [exploreModel, setExploreModel] = useState("");
   const [workspace, setWorkspace] = useState(() => {
     if (initialWorkspace) {
       return workspaces.some((ws) => ws.path === initialWorkspace)
@@ -165,6 +173,7 @@ export function NewSwarmDialog({
     try {
       await onCreateSwarm({
         kind: "create",
+        mode,
         ...(title.trim() ? { title: title.trim() } : {}),
         goal: goal.trim(),
         workspace: effectiveWorkspace,
@@ -182,10 +191,26 @@ export function NewSwarmDialog({
               ...(effectiveModel ? { model: effectiveModel } : {}),
               ...(effort ? { effort } : {}),
             }),
-        ...(initialPrompt.trim() ? { initialPrompt: initialPrompt.trim() } : {}),
+        ...(mode === "collaborative"
+          ? {
+              monitorEnabled,
+              ...(initialPrompt.trim() ? { initialPrompt: initialPrompt.trim() } : {}),
+            }
+          : {
+              ...(origin.trim() ? { origin: origin.trim() } : {}),
+              ...(initialHint.trim() ? { initialHints: [initialHint.trim()] } : {}),
+              blackboardConfig: {
+                bootstrapEnabled,
+                maxConcurrency,
+                ...(exploreAgent ? { exploreAgent } : {}),
+                ...(exploreModel.trim() ? { exploreModel: exploreModel.trim() } : {}),
+              },
+            }),
       });
       setTitle("");
       setGoal("");
+      setOrigin("");
+      setInitialHint("");
       setInitialPrompt("");
       onOpenChange(false);
     } catch (err) {
@@ -213,6 +238,56 @@ export function NewSwarmDialog({
 
         <div className="grid gap-3.5 py-1">
           <Field>
+            <FieldLabel>{t("协同模式", "Swarm Mode")}</FieldLabel>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="swarm-mode-collaborative"
+                aria-pressed={mode === "collaborative"}
+                disabled={busy}
+                onClick={() => setMode("collaborative")}
+                className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                  mode === "collaborative"
+                    ? "border-primary bg-primary/10 text-foreground"
+                    : "border-border bg-muted/20 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <div className="font-semibold">
+                  {t("协同编队（AGY Swarm）", "Collaborative (Swarm)")}
+                </div>
+                <div className="mt-0.5 text-[11px] opacity-80">
+                  {t(
+                    "Coordinator + Workers 共享留言板、频道与工作树",
+                    "Coordinator + Workers with board channels and worktrees",
+                  )}
+                </div>
+              </button>
+              <button
+                type="button"
+                data-testid="swarm-mode-blackboard"
+                aria-pressed={mode === "blackboard"}
+                disabled={busy}
+                onClick={() => setMode("blackboard")}
+                className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                  mode === "blackboard"
+                    ? "border-primary bg-primary/10 text-foreground"
+                    : "border-border bg-muted/20 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <div className="font-semibold">
+                  {t("黑板探索（Cairn Graph）", "Blackboard (Cairn)")}
+                </div>
+                <div className="mt-0.5 text-[11px] opacity-80">
+                  {t(
+                    "Fact-Intent-Hint 有向无环图，Reason/Explore 自动迭代",
+                    "Directed Fact-Intent-Hint graph with Reason/Explore OODA loop",
+                  )}
+                </div>
+              </button>
+            </div>
+          </Field>
+
+          <Field>
             <FieldLabel htmlFor="new-swarm-goal">{t("Swarm 目标", "Goal")}</FieldLabel>
             <Textarea
               id="new-swarm-goal"
@@ -226,6 +301,42 @@ export function NewSwarmDialog({
               disabled={busy}
             />
           </Field>
+
+          {mode === "blackboard" && (
+            <div className="grid gap-3">
+              <Field>
+                <FieldLabel htmlFor="new-swarm-origin">
+                  {t("Origin 起点/基线描述（可选）", "Origin / Starting Context (optional)")}
+                </FieldLabel>
+                <Textarea
+                  id="new-swarm-origin"
+                  rows={2}
+                  value={origin}
+                  onChange={(e) => setOrigin(e.target.value)}
+                  placeholder={t(
+                    "已知上下文、现状基线或初始假设（f001）…",
+                    "Known baseline context or initial observation (f001)…",
+                  )}
+                  disabled={busy}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="new-swarm-hint">
+                  {t("初始引导 Hint（可选）", "Initial Steering Hint (optional)")}
+                </FieldLabel>
+                <Input
+                  id="new-swarm-hint"
+                  value={initialHint}
+                  onChange={(e) => setInitialHint(e.target.value)}
+                  placeholder={t(
+                    "例如：优先检查 apps/daemon-rs 与单测覆盖…",
+                    "e.g. Prioritize auditing error paths before refactoring…",
+                  )}
+                  disabled={busy}
+                />
+              </Field>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field>
@@ -280,7 +391,9 @@ export function NewSwarmDialog({
           <div className="grid gap-3 rounded-xl border border-border bg-muted/30 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold">
-                {t("Coordinator 运行配置", "Coordinator Runtime")}
+                {mode === "blackboard"
+                  ? t("Reason 模型配置", "Reason Runtime")
+                  : t("Coordinator 运行配置", "Coordinator Runtime")}
               </span>
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Switch
@@ -292,7 +405,43 @@ export function NewSwarmDialog({
               </label>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {mode === "blackboard" && (
+            <div className="grid gap-3">
+              <Field>
+                <FieldLabel htmlFor="new-swarm-origin">
+                  {t("Origin 起点/基线描述（可选）", "Origin / Starting Context (optional)")}
+                </FieldLabel>
+                <Textarea
+                  id="new-swarm-origin"
+                  rows={2}
+                  value={origin}
+                  onChange={(e) => setOrigin(e.target.value)}
+                  placeholder={t(
+                    "已知上下文、现状基线或初始假设（f001）…",
+                    "Known baseline context or initial observation (f001)…",
+                  )}
+                  disabled={busy}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="new-swarm-hint">
+                  {t("初始引导 Hint（可选）", "Initial Steering Hint (optional)")}
+                </FieldLabel>
+                <Input
+                  id="new-swarm-hint"
+                  value={initialHint}
+                  onChange={(e) => setInitialHint(e.target.value)}
+                  placeholder={t(
+                    "例如：优先检查 apps/daemon-rs 与单测覆盖…",
+                    "e.g. Prioritize auditing error paths before refactoring…",
+                  )}
+                  disabled={busy}
+                />
+              </Field>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="new-swarm-agent">Agent</FieldLabel>
                 <NativeSelect
@@ -368,25 +517,117 @@ export function NewSwarmDialog({
             )}
           </div>
 
-          <Field>
-            <FieldLabel htmlFor="new-swarm-initial-prompt">
-              {t("Coordinator 初始指令（可选）", "Initial Coordinator Prompt (optional)")}
-            </FieldLabel>
-            <FieldDescription>
-              {t(
-                "留空将使用默认引导词，让 Coordinator 自动分析任务并编排 Workers。",
-                "Leave blank to let the coordinator automatically plan and recruit workers.",
-              )}
-            </FieldDescription>
-            <Textarea
-              id="new-swarm-initial-prompt"
-              rows={2}
-              value={initialPrompt}
-              onChange={(e) => setInitialPrompt(e.target.value)}
-              placeholder={t("补充额外要求、分工偏好或禁止事项…", "Extra instructions or constraints…")}
-              disabled={busy}
-            />
-          </Field>
+          {mode === "collaborative" ? (
+            <div className="grid gap-3">
+              <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs">
+                <div>
+                  <div className="font-medium">
+                    {t("自动停滞监控", "Auto Stall Monitor")}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {t(
+                      "零 Token 巡检未回复 @mention、静默汇报或全员挂起并温和提醒",
+                      "Zero-token check for unanswered mentions or idle stalls",
+                    )}
+                  </div>
+                </div>
+                <Switch
+                  aria-label={t("自动停滞监控", "Auto Stall Monitor")}
+                  checked={monitorEnabled}
+                  onCheckedChange={setMonitorEnabled}
+                  disabled={busy}
+                />
+              </div>
+
+              <Field>
+                <FieldLabel htmlFor="new-swarm-initial-prompt">
+                  {t("Coordinator 初始指令（可选）", "Initial Coordinator Prompt (optional)")}
+                </FieldLabel>
+                <FieldDescription>
+                  {t(
+                    "留空将使用默认引导词，让 Coordinator 自动分析任务并编排 Workers。",
+                    "Leave blank to let the coordinator automatically plan and recruit workers.",
+                  )}
+                </FieldDescription>
+                <Textarea
+                  id="new-swarm-initial-prompt"
+                  rows={2}
+                  value={initialPrompt}
+                  onChange={(e) => setInitialPrompt(e.target.value)}
+                  placeholder={t("补充额外要求、分工偏好或禁止事项…", "Extra instructions or constraints…")}
+                  disabled={busy}
+                />
+              </Field>
+            </div>
+          ) : (
+            <div className="grid gap-3 rounded-xl border border-border bg-muted/20 p-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold">
+                  {t("Explore 调度配置", "Explore Dispatch Config")}
+                </span>
+                <label className="flex items-center gap-2 text-muted-foreground">
+                  <Switch
+                    aria-label={t("自动 Bootstrap 探索", "Auto Bootstrap")}
+                    checked={bootstrapEnabled}
+                    onCheckedChange={setBootstrapEnabled}
+                    disabled={busy}
+                  />
+                  <span>{t("自动 Bootstrap", "Bootstrap")}</span>
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="new-swarm-concurrency">
+                    {t("并发 Explore 数", "Max Concurrency")}
+                  </FieldLabel>
+                  <NativeSelect
+                    id="new-swarm-concurrency"
+                    value={String(maxConcurrency)}
+                    onChange={(e) => setMaxConcurrency(Number(e.target.value) || 3)}
+                    disabled={busy}
+                  >
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <NativeSelectOption key={n} value={String(n)}>
+                        {n}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="new-swarm-explore-agent">
+                    {t("Explore Agent（可选）", "Explore Agent")}
+                  </FieldLabel>
+                  <NativeSelect
+                    id="new-swarm-explore-agent"
+                    value={exploreAgent}
+                    onChange={(e) => setExploreAgent(e.target.value)}
+                    disabled={busy}
+                  >
+                    <NativeSelectOption value="">
+                      {t("同 Reason", "Same as Reason")}
+                    </NativeSelectOption>
+                    {SWARM_AGENTS.map((item) => (
+                      <NativeSelectOption key={item.id} value={item.id}>
+                        {item.label}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="new-swarm-explore-model">
+                    {t("Explore 模型（可选）", "Explore Model")}
+                  </FieldLabel>
+                  <Input
+                    id="new-swarm-explore-model"
+                    value={exploreModel}
+                    onChange={(e) => setExploreModel(e.target.value)}
+                    placeholder={t("默认跟随 Reason", "Inherit Reason model")}
+                    disabled={busy}
+                  />
+                </Field>
+              </div>
+            </div>
+          )}
 
           {error && (
             <p className="text-xs text-destructive" role="alert">
