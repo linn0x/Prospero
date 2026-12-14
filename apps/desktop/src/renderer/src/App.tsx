@@ -4451,6 +4451,8 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
                   onMissingSession={forgetMissingSession}
                   onFocusedSessionChange={setFocusedSessionId}
                   onSwitchBotSession={switchBotSession}
+                  onOpenSwarm={selectSwarm}
+                  onOpenNewSwarm={swarmsSupported ? openNewSwarm : undefined}
                 />
               </div></div></Suspense>}
         </div>

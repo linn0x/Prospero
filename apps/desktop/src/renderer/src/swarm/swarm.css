@@ -1197,6 +1197,89 @@
   background: var(--surface-sunken);
 }
 
+/* Compact ContextDock Swarm Pane */
+
+.swarm-dock-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.swarm-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  flex-shrink: 0;
+}
+
+.swarm-dock-selector {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.swarm-dock-selector [data-slot="native-select-wrapper"] {
+  min-width: 0;
+  flex: 1;
+}
+
+.swarm-dock-counts {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.swarm-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.swarm-dock-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  flex-shrink: 0;
+}
+
+.swarm-dock-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.swarm-dock-body > .swarm-roster {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  border-right: 0;
+  flex: 1;
+}
+
+.swarm-dock-body > .swarm-overview,
+.swarm-dock-body > .swarm-board {
+  flex: 1;
+  min-height: 0;
+}
+
 /* Responsive adjustments */
 
 @media (max-width: 1120px) {

@@ -1,4 +1,4 @@
-import { Files, GitBranch, Globe, ListChecks, Maximize2, Minimize2, PanelRightClose, Play, Plus, Route, Search, SquareTerminal, X } from "lucide-react";
+import { Boxes, Files, GitBranch, Globe, ListChecks, Maximize2, Minimize2, PanelRightClose, Play, Plus, Route, Search, SquareTerminal, X } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { useLocale } from "../locale";
@@ -8,8 +8,8 @@ import { DOCK_TOOLS, closeDockTool, openDockTool, type DockState, type DockTool 
 
 export function ContextTabs({ state, onChange, onHide, onToggleWide, wide = false, onDocumentTabsHost, documents, trajectory = false }: { state: DockState; onChange: (value: DockState) => void; onHide: () => void; onToggleWide?: (() => void) | undefined; wide?: boolean; onDocumentTabsHost?: (host: HTMLDivElement | null) => void; documents: DocumentTabs | undefined; trajectory?: boolean }) {
   const { t } = useLocale();
-  const labels: Record<DockTool, string> = { files: t("文件", "Files"), search: t("搜索", "Search"), task: t("任务", "Task"), diff: "Git", browser: t("浏览器", "Browser"), execution: t("执行", "Execution"), terminal: t("终端", "Terminal"), trajectory: t("轨迹", "Trajectory") };
-  const icons = { files: Files, search: Search, task: ListChecks, diff: GitBranch, browser: Globe, execution: Play, terminal: SquareTerminal, trajectory: Route };
+  const labels: Record<DockTool, string> = { files: t("文件", "Files"), search: t("搜索", "Search"), task: t("任务", "Task"), diff: "Git", browser: t("浏览器", "Browser"), swarm: "Swarm", execution: t("执行", "Execution"), terminal: t("终端", "Terminal"), trajectory: t("轨迹", "Trajectory") };
+  const icons = { files: Files, search: Search, task: ListChecks, diff: GitBranch, browser: Globe, swarm: Boxes, execution: Play, terminal: SquareTerminal, trajectory: Route };
   const focus = (tool: DockTool | undefined): void => { if (tool) window.requestAnimationFrame(() => document.getElementById(`dock-tab-${tool}`)?.focus()); };
   const close = (tool: DockTool): void => { const next = closeDockTool(state, tool); onChange(next); focus(next.active); };
   const entries = [...(documents?.items ?? []), ...state.tabs.map(tool => ({ id: `tool:${tool}`, label: labels[tool], onSelect: () => onChange({ ...state, active: tool }), onClose: () => close(tool) }))];

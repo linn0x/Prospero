@@ -51,7 +51,10 @@ import {
 } from "../src/renderer/src/swarm/SwarmModePane";
 import { NewSwarmDialog } from "../src/renderer/src/swarm/NewSwarmDialog";
 import { AddWorkerDialog } from "../src/renderer/src/swarm/AddWorkerDialog";
+import { SwarmDockPane } from "../src/renderer/src/swarm/SwarmDockPane";
 import { WorkspaceTabs } from "../src/renderer/src/app-shell/WorkspaceTabs";
+import { ContextTabs } from "../src/renderer/src/workspace/ContextTabs";
+import { DOCK_TOOLS } from "../src/renderer/src/workspace/dock-state";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -544,5 +547,52 @@ describe("Swarm Desktop UI", () => {
     expect(tabsHtml).toContain('data-testid="workspace-tab-new-swarm"');
     expect(tabsHtml).toContain('class="workspace-tab workspace-swarm-tab is-active"');
     expect(tabsHtml).toContain('id="workspace-tab-sess-normal" role="tab" aria-controls="workspace-session-panel" aria-selected="false"');
+  });
+
+  it("exposes Swarm inside right ContextDock tools and renders SwarmDockPane", () => {
+    expect(DOCK_TOOLS).toContain("swarm");
+
+    const contextTabsHtml = renderToStaticMarkup(
+      <ContextTabs
+        state={{ tabs: ["files", "swarm"], active: "swarm", visible: true }}
+        onChange={() => {}}
+        onHide={() => {}}
+        documents={undefined}
+      />,
+    );
+    expect(contextTabsHtml).toContain("Swarm");
+    expect(contextTabsHtml).toContain('id="dock-tab-swarm"');
+    expect(contextTabsHtml).toContain('aria-controls="dock-panel-swarm"');
+
+    const dockUnavailableHtml = renderToStaticMarkup(
+      <SwarmDockPane
+        session={undefined}
+        root="/Users/demo/Prospero"
+        snapshot={{
+          ...baseSnapshot,
+          daemon: { ...baseSnapshot.daemon, running: false },
+        }}
+        active
+      />,
+    );
+    expect(dockUnavailableHtml).toContain('data-testid="swarm-dock-pane"');
+    expect(dockUnavailableHtml).toContain("Swarm 暂不可用");
+
+    vi.stubGlobal("window", {
+      prospero: {
+        swarmAction: vi.fn(async () => ({ ok: true, swarms: [] })),
+        onSwarmsChanged: vi.fn(() => () => {}),
+      },
+    });
+    const dockEmptyHtml = renderToStaticMarkup(
+      <SwarmDockPane
+        session={undefined}
+        root="/Users/demo/Prospero"
+        snapshot={baseSnapshot}
+        active
+        onOpenNewSwarm={() => {}}
+      />,
+    );
+    expect(dockEmptyHtml).toContain('data-testid="swarm-dock-pane"');
   });
 });
