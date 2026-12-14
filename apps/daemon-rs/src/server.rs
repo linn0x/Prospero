@@ -10004,8 +10004,18 @@ mod tests {
         release.send(()).unwrap();
         task.await.unwrap().unwrap();
         database.call(|_| Ok(())).await.unwrap();
-        let sample = runtime_health(&api).await.unwrap();
-        assert!(!sample.database.degraded);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            let sample = runtime_health(&api).await.unwrap();
+            if !sample.database.degraded {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "database degraded flag remained set after backlog drained"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         database.shutdown().await.unwrap();
     }
 

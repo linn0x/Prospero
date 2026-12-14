@@ -1374,6 +1374,7 @@ fn parse_schedule_zone(raw: &str) -> ScheduleZone {
     ScheduleZone::Local
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 const fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let y = year as i64 - if month <= 2 { 1 } else { 0 };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -1384,6 +1385,7 @@ const fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 const fn civil_from_days(days: i64) -> (i32, u8, u8) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

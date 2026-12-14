@@ -81,6 +81,7 @@ enum Response {
 
 #[derive(Clone)]
 pub struct BudgetClient {
+    #[cfg_attr(not(unix), allow(dead_code))]
     socket: PathBuf,
     token: String,
     epoch: String,

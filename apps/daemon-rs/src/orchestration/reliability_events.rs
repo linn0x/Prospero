@@ -22,6 +22,7 @@ pub struct HostEventInput<'a> {
 }
 
 impl Store {
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn record_host_observation(
         &mut self,
         host: &super::reliability::HostIdentity,

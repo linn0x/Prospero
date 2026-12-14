@@ -305,6 +305,7 @@ describe("NativeGhosttyManager optimizations & URL handling", () => {
         const parts = command.replace(/^direct:/, "").split(" ");
         relaySocketPath = parts[1]!;
         const peer = createConnection(relaySocketPath);
+        peer.on("error", () => {});
         peers.push(peer);
         let buf = Buffer.alloc(0);
         peer.on("data", chunk => {
@@ -478,6 +479,7 @@ describe("NativeGhosttyManager optimizations & URL handling", () => {
         const surfaceId = ++nextSurfaceId;
         const relaySocketPath = command.replace(/^direct:/, "").split(" ")[1]!;
         const peer = createConnection(relaySocketPath);
+        peer.on("error", () => {});
         peers.push(peer);
         let buf = Buffer.alloc(0);
         peer.on("data", chunk => {

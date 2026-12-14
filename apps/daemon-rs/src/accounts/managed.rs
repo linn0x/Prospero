@@ -1351,6 +1351,7 @@ impl crate::database::Store {
         Ok(agents + terminals)
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn install_execution_account_row(
         &mut self,
         id: &str,

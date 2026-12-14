@@ -550,6 +550,7 @@ pub(crate) fn stage(
     write_immutable(&host_dir.join(SNAPSHOT_FILE), &bytes)
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) async fn install(
     database: &Database,
     host_dir: &Path,

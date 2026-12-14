@@ -2946,7 +2946,7 @@ fn login_shell(shell: Option<OsString>) -> OsString {
         if value.contains('\0') || value.trim().is_empty() {
             return "cmd.exe".into();
         }
-        return shell;
+        shell
     }
     #[cfg(not(windows))]
     {

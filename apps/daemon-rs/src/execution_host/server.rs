@@ -2132,6 +2132,8 @@ mod tests {
         ));
         let stop = command(HostCommandKind::Stop, "stop");
         runtime.journal.lock().await.accept(stop.clone()).unwrap();
+        runtime.agents.shutdown().await.unwrap();
+        runtime.database.shutdown().await.unwrap();
         drop(runtime);
         let mut journal = Journal::open(path, "host".into(), "epoch".into()).unwrap();
         journal.mark_restarted_attempts().unwrap();
@@ -2159,6 +2161,8 @@ mod tests {
                 .canonical_exit_proof(&start.identity)
                 .is_some()
         );
+        runtime.agents.shutdown().await.unwrap();
+        runtime.database.shutdown().await.unwrap();
     }
 
     #[tokio::test]

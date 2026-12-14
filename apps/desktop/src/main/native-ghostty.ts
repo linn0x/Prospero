@@ -559,8 +559,10 @@ export class NativeGhosttyManager {
     const addon = this.loadAddon();
     const bundle = this.bundle();
     const directory = mkdtempSync(join(tmpdir(), `prospero-ghostty-${randomUUID().slice(0, 8)}-`));
-    chmodSync(directory, 0o700);
-    const socketPath = join(directory, "relay.sock");
+    if (process.platform !== "win32") chmodSync(directory, 0o700);
+    const socketPath = process.platform === "win32"
+      ? `\\\\.\\pipe\\prospero-ghostty-${randomUUID()}`
+      : join(directory, "relay.sock");
     const configPath = join(directory, "ghostty.conf");
     const server = createServer();
     let id: number | undefined;
@@ -570,7 +572,7 @@ export class NativeGhosttyManager {
         server.listen(socketPath, () => { server.removeListener("error", reject); resolveListen(); });
       });
       if (signal.aborted || window.isDestroyed() || window.webContents.isDestroyed()) throw abortError();
-      chmodSync(socketPath, 0o600);
+      if (process.platform !== "win32") chmodSync(socketPath, 0o600);
 
       const baseConfig = bundle && existsSync(join(bundle, "config"))
         ? readFileSync(join(bundle, "config"), "utf8")

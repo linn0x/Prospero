@@ -638,16 +638,17 @@ mod tests {
         use portable_pty::CommandBuilder;
         use tokio_tungstenite::tungstenite::Message as WsMessage;
 
-        // Emit OSC 4 palette customization (which disables Screen snapshots), then
-        // > 4,700 output events so replay prunes past 0, then wait for stdin.
+        // Spawn an interactive shell so live WebSocket input still reaches a real PTY, then
+        // inject OSC 4 palette customization (which disables Screen snapshots) and > 4,700
+        // output events so replay prunes past 0 followed by TAIL_OK.
         let mut cmd = CommandBuilder::new("/bin/sh");
-        cmd.args([
-            "-c",
-            "printf '\\033]4;1;rgb:ff/00/00\\007'; \
-             python3 -c 'import os, time\nfor i in range(4700):\n os.write(1, b\"x\")\n time.sleep(0.0002)\nos.write(1, b\"\\r\\nTAIL_OK\\r\\n\")'; \
-             read line; printf 'ECHO:%s\\n' \"$line\"",
-        ]);
+        cmd.args(["-c", "read line; printf 'ECHO:%s\\n' \"$line\""]);
         let terminal = super::super::spawn(cmd, TerminalSize { cols: 80, rows: 24 }).unwrap();
+        terminal.inject_output_for_test(b"\x1b]4;1;rgb:ff/00/00\x07");
+        for _ in 0..4_700 {
+            terminal.inject_output_for_test(b"x");
+        }
+        terminal.inject_output_for_test(b"\r\nTAIL_OK\r\n");
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let page = terminal

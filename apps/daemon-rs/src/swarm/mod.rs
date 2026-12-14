@@ -512,7 +512,22 @@ mod tests {
             .into_iter()
             .find(|m| m.name == "reviewer")
             .unwrap();
-        assert_ne!(rev_after.state, SwarmMemberState::Stopped);
+        let rev_sid = rev_after.session_id.clone();
+        let revived_head = db
+            .read("swarm.test.revived", move |store| store.session(&rev_sid))
+            .await
+            .unwrap();
+        assert_eq!(
+            revived_head.lifecycle,
+            crate::protocol::SessionLifecycle::Active
+        );
+        assert_eq!(
+            agents.swarm_environment_for(&rev_after.session_id),
+            Some(vec![
+                ("PROSPERO_SWARM_ID".into(), swarm_id.clone()),
+                ("PROSPERO_SWARM_MEMBER".into(), "reviewer".into()),
+            ])
+        );
 
         // Test models catalog action
         let models = supervisor

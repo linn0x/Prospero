@@ -529,6 +529,7 @@ pub(crate) async fn await_child_exit(
     lifecycle.wait_child(child).await
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn signal_process_tree(pid: u32) -> std::io::Result<()> {
     if pid == 0 || pid > i32::MAX as u32 {
         return Err(std::io::Error::new(
@@ -568,6 +569,8 @@ fn process_group_is_empty(pid: u32) -> bool {
 }
 
 pub(crate) fn configure_process_group(command: &mut Command) {
+    #[cfg(not(unix))]
+    let _ = command;
     #[cfg(unix)]
     unsafe {
         command.pre_exec(|| {
@@ -579,7 +582,7 @@ pub(crate) fn configure_process_group(command: &mut Command) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::Stdio;

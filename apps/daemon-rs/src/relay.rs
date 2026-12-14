@@ -3262,6 +3262,7 @@ mod runtime_tests {
             assert_eq!(received.len(), 40);
             assert_eq!(received[0], "r2l-0");
             assert_eq!(received[39], "r2l-39");
+            let _ = ws.close(None).await;
         });
 
         let (relay_client, _) = connect_async(format!("ws://127.0.0.1:{}", relay_addr.port()))

@@ -592,6 +592,13 @@ impl Terminal {
     pub(crate) fn controller_changes(&self) -> watch::Receiver<u64> {
         self.0.controller_changed.subscribe()
     }
+    #[cfg(all(test, unix))]
+    pub(crate) fn inject_output_for_test(&self, bytes: &[u8]) {
+        if let Ok(mut output) = self.0.output.lock() {
+            let _ = output.write(bytes);
+        }
+        self.0.notifier.send_modify(|v| *v = v.wrapping_add(1));
+    }
     pub(crate) fn stream_permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
         self.0
             .stream_slots

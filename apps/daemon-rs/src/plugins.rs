@@ -2458,6 +2458,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     static PLUGIN_PROCESS_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn service_mode(
