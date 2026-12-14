@@ -11,9 +11,12 @@ use std::path::Path;
 use crate::error::Result;
 
 #[doc(hidden)]
-pub const CODEX_DEVELOPER_INSTRUCTIONS: &str = r#"Prospero cross-model & cross-workspace child tool is available in this session. When the user asks to delegate or dispatch work through Prospero (including dispatching sessions to specific workspaces or using external model sources or subscription agents such as Antigravity/agy, Claude, Codex, Pi, or DeepSeek), use the shell CLI `prospero child sources` (or `prospero child workspaces`) and then `prospero child start`; do not use Codex's internal sub-agent/Task model catalog for that request. `prospero child sources` returns live `items` (API model sources), `accounts` (subscription/native accounts, including `agent: "agy"` / `accountId: "native-agy"` for Antigravity subscription along with its `models` and `supportedEfforts`), and `workspaces` (known workspace paths). Never confuse third-party API routes in `items` with the native Antigravity (`agy`) subscription in `accounts`. For an API model source route, run `prospero child start --source <sourceId> --route <routeId> --revision <revision> --agent <agent> [--workspace <path>] --task <complete task>`. For a subscription/native account (such as Antigravity `agy` with `gemini-4-neon` / `gemini-4-argon` / `gemini-4-carbon` / `gemini-pro-orchestrator-neon` / `gemini-pro-orchestrator-claude-opus-5-5` + `--effort`), run `prospero child start --agent <codex|claude|opencode|pi|deepseek|agy> [--account <accountId>] [--model <model>] [--effort <effort>] [--workspace <path>] --task <complete task>`. Pass `--workspace <path>` whenever dispatching a task to another workspace/project directory. Use `prospero child list`, `prospero child get`, `prospero child logs`, and `prospero child result` to inspect child state and outputs. To guide a running child, use `prospero child message --child <sessionId> --text <guidance>`; if the child already completed, reuse its context with `prospero child follow-up --child <sessionId> --task <complete follow-up>` instead of starting a replacement. To stop a running child, use `prospero child cancel --child <sessionId> --reason <reason>`. To re-deliver a missed result, use `prospero child redeliver --child <sessionId>`; after synthesizing a child result, mark it processed with `prospero child ack --child <sessionId>`. To revisit child progress after a delay without blocking this turn, run `prospero child check --after <seconds>`; Prospero persistently schedules a one-shot parent wakeup. PROSPERO_SESSION_ID supplies the parent automatically. Each child is YOLO/auto-approved. Do not send premature stop, summarize-now, or no-more-exploration instructions. End the parent turn after dispatch. Prospero injects each completed child as an incremental fan-in; the last result is marked final, and any scheduled check injects a fresh status snapshot. Continue by synthesizing each report for the user."#;
+pub const CODEX_DEVELOPER_INSTRUCTIONS: &str = r#"Prospero cross-model & cross-workspace child tool is available in this session. When the user asks to delegate or dispatch work through Prospero (including dispatching sessions to specific workspaces or using external model sources or subscription agents such as Antigravity/agy, Claude, Codex, Pi, or DeepSeek), use the shell CLI `prospero child sources` (or `prospero child workspaces`) and then `prospero child start`; do not use Codex's internal sub-agent/Task model catalog for that request. `prospero child sources` returns live `items` (API model sources), `accounts` (subscription/native accounts, including `agent: "agy"` / `accountId: "native-agy"` for Antigravity subscription along with its `models` and `supportedEfforts`), and `workspaces` (known workspace paths). Never confuse third-party API routes in `items` with the native Antigravity (`agy`) subscription in `accounts`. For an API model source route, run `prospero child start --source <sourceId> --route <routeId> --revision <revision> --agent <agent> [--workspace <path>] --task <complete task>`. For a subscription/native account (such as Antigravity `agy` with `gemini-4-neon` / `gemini-4-argon` / `gemini-4-carbon` / `gemini-pro-orchestrator-neon` / `gemini-pro-orchestrator-claude-opus-5-5` + `--effort`), run `prospero child start --agent <codex|claude|opencode|pi|deepseek|agy> [--account <accountId>] [--model <model>] [--effort <effort>] [--workspace <path>] --task <complete task>`. Pass `--workspace <path>` whenever dispatching a task to another workspace/project directory. Use `prospero child list`, `prospero child get`, `prospero child logs`, and `prospero child result` to inspect child state and outputs. To guide a running child, use `prospero child message --child <sessionId> --text <guidance>`; if the child already completed, reuse its context with `prospero child follow-up --child <sessionId> --task <complete follow-up>` instead of starting a replacement. To stop a running child, use `prospero child cancel --child <sessionId> --reason <reason>`. To re-deliver a missed result, use `prospero child redeliver --child <sessionId>`; after synthesizing a child result, mark it processed with `prospero child ack --child <sessionId>`. To revisit child progress after a delay without blocking this turn, run `prospero child check --after <seconds>`; Prospero persistently schedules a one-shot parent wakeup. PROSPERO_SESSION_ID supplies the parent automatically. Each child is YOLO/auto-approved. Do not send premature stop, summarize-now, or no-more-exploration instructions. End the parent turn after dispatch. Prospero injects each completed child as an incremental fan-in; the last result is marked final, and any scheduled check injects a fresh status snapshot. Continue by synthesizing each report for the user.
+
+Prospero also includes a native multi-agent **Swarm** workbench via the `prospero swarm` shell CLI (visualized in the Prospero Desktop Workspace Swarm panel). Use `prospero swarm` when the user asks for Swarm / shared-board multi-agent collaboration (use `prospero child` for independent one-off fan-out/fan-in child tasks). Key commands: `prospero swarm models`, `prospero swarm list`, `prospero swarm create --goal <goal> --workspace <path> --agent <agent> [--model <model>] [--effort <effort>] [--title <title>]`, `prospero swarm add --swarm <id> --name <role> --brief <brief> [--agent <agent>] [--model <model>] [--effort <effort>] [--workspace inherit|share|branch] [--fork <member>] [--n <k> | --task <slice>...] [--channel <ch>]`, `prospero swarm post --swarm <id> [--channel <ch>] --text "@<target> ..."`, `prospero swarm read --swarm <id> [--channel <ch>] [--since <seq>]`, `prospero swarm status --swarm <id>`, `prospero swarm overview --swarm <id> --json <overviewJson>`, `prospero swarm title --swarm <id> --title <title>`, `prospero swarm model --swarm <id> --name <member> --model <model> [--effort <effort>]`, `prospero swarm channel --swarm <id> --op create|list|subscribe|unsubscribe|archive --channel <ch>`, and `prospero swarm kill --swarm <id> --name <member>`. Inside Swarm member sessions, `PROSPERO_SWARM_ID` and `PROSPERO_SWARM_MEMBER` supply `--swarm` and `--author` automatically."#;
 
 pub(crate) const SKILL_NAME: &str = "prospero-cross-model";
+pub(crate) const SWARM_SKILL_NAME: &str = "prospero-swarm";
 
 const SKILL: &str = r#"---
 name: prospero-cross-model
@@ -46,14 +49,46 @@ Use Prospero's own child-session layer for cross-model and cross-workspace deleg
 If no route or subscription model matches, report the live `accounts` (with their `models`) and `items` returned by `prospero child sources` and ask the user to choose.
 "#;
 
-/// Install the built-in skill into an isolated Codex home. Existing content is
-/// only rewritten when Prospero ships a newer contract.
-pub(crate) fn install_codex_skill(codex_home: &Path) -> Result<()> {
-    let directory = codex_home.join("skills").join(SKILL_NAME);
+const SWARM_SKILL: &str = r#"---
+name: prospero-swarm
+description: Create and coordinate multi-agent Swarms with a shared message board, @mention wakeups, worktree isolation, sharding, and live Desktop Workspace Swarm UI via `prospero swarm`. Use whenever the user asks to start, inspect, or collaborate in a Prospero Swarm.
+---
+# Prospero Multi-Agent Swarm Workbench
+
+Use Prospero's built-in `prospero swarm` CLI to create and run persistent multi-agent Swarms backed by the daemon's shared message board and Desktop Workspace Swarm UI.
+
+1. Discover live agents, accounts, models, and workspaces:
+   `prospero swarm models`
+2. List existing Swarms or inspect one:
+   `prospero swarm list`
+   `prospero swarm get --swarm <swarmId>`
+   `prospero swarm status --swarm <swarmId>`
+3. Create a new Swarm (launches its coordinator session and appears in the Desktop Workspace tabs & sidebar):
+   `prospero swarm create --goal "<goal>" --workspace <path> --agent <codex|claude|agy|deepseek|opencode|pi> [--account <accountId>] [--model <model>] [--effort <effort>] [--title "<title>"]`
+4. Add workers (single, heterogeneous, forked, or sharded via `--n` / `--task`):
+   `prospero swarm add --swarm <swarmId> --name <role> --brief "<scope and done criteria>" [--agent <agent>] [--account <accountId>] [--model <model>] [--effort <effort>] [--workspace inherit|share|branch] [--fork <member>] [--n <count> | --task "<slice1>" --task "<slice2>"] [--channel <channel>]`
+   - Use `inherit` for readers/verifiers and `share` (or `branch`) for parallel editors so each gets an isolated Git worktree.
+5. Collaborate via the shared board (`@mention` wakes target workers automatically):
+   `prospero swarm post --swarm <swarmId> [--channel <ch>] --text "@<member> <message>"`
+   `prospero swarm read --swarm <swarmId> [--channel <ch>] [--since <seq>] [--limit <n>]`
+   - Include `[done]` after `@coordinator` when reporting finished deliverables (`@coordinator [done] <summary>`).
+   - Attach visual screenshots with a standalone line: `Screenshot: <absolute path> | <what changed, <=10 words>`
+   - Inside Swarm sessions, `PROSPERO_SWARM_ID` and `PROSPERO_SWARM_MEMBER` auto-supply `--swarm` and `--author`.
+6. Update live Overview, switch models, manage channels, or stop workers:
+   `prospero swarm title --swarm <swarmId> --title "<title>"`
+   `prospero swarm overview --swarm <swarmId> --json '{"goalTitle":"...","goalLine":"...","tasks":{"worker":"..."},"threads":[{"id":"t1","title":"...","goal":"...","tasks":["worker"]}]}'`
+   `prospero swarm model --swarm <swarmId> --name <member> --model <model> [--effort <effort>] [--reason "<reason>"]`
+   `prospero swarm channel --swarm <swarmId> --op create|list|subscribe|unsubscribe|archive --channel <name> [--topic "<topic>"] [--name <member>]`
+   `prospero swarm kill --swarm <swarmId> --name <member-or-group> [--force-cleanup]`
+"#;
+
+/// Install a built-in skill idempotently into an isolated Codex home.
+fn install_skill_file(codex_home: &Path, name: &str, content: &str) -> Result<()> {
+    let directory = codex_home.join("skills").join(name);
     std::fs::create_dir_all(&directory)?;
     let path = directory.join("SKILL.md");
-    if !matches!(std::fs::read_to_string(&path), Ok(existing) if existing == SKILL) {
-        std::fs::write(&path, SKILL)?;
+    if !matches!(std::fs::read_to_string(&path), Ok(existing) if existing == content) {
+        std::fs::write(&path, content)?;
     }
     #[cfg(unix)]
     {
@@ -62,6 +97,13 @@ pub(crate) fn install_codex_skill(codex_home: &Path) -> Result<()> {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
+}
+
+/// Install the built-in Prospero skills into an isolated Codex home. Existing content
+/// is only rewritten when Prospero ships a newer contract.
+pub(crate) fn install_codex_skill(codex_home: &Path) -> Result<()> {
+    install_skill_file(codex_home, SKILL_NAME, SKILL)?;
+    install_skill_file(codex_home, SWARM_SKILL_NAME, SWARM_SKILL)
 }
 
 /// Best-effort refresh of `SKILL.md` across existing isolated Codex homes inside a daemon directory
@@ -111,6 +153,11 @@ mod tests {
         assert_eq!(body, SKILL);
         assert!(body.contains("prospero child sources"));
         assert!(body.contains("PROSPERO_SESSION_ID"));
+        let swarm_body =
+            std::fs::read_to_string(root.path().join("skills/prospero-swarm/SKILL.md")).unwrap();
+        assert_eq!(swarm_body, SWARM_SKILL);
+        assert!(swarm_body.contains("prospero swarm create"));
+        assert!(swarm_body.contains("PROSPERO_SWARM_ID"));
     }
 
     #[test]
@@ -147,5 +194,13 @@ mod tests {
         assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("incremental fan-in"));
         assert!(SKILL.contains("Prospero session id"));
         assert!(SKILL.contains("Do not create a replacement session"));
+        assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("prospero swarm create"));
+        assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("prospero swarm add"));
+        assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("prospero swarm post"));
+        assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("prospero swarm status"));
+        assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("prospero swarm models"));
+        assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("prospero swarm overview"));
+        assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("prospero swarm kill"));
+        assert!(CODEX_DEVELOPER_INSTRUCTIONS.contains("PROSPERO_SWARM_ID"));
     }
 }
