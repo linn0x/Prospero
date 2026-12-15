@@ -682,16 +682,13 @@ pub(crate) fn known_codex_model(
             &["low", "medium", "high", "xhigh"],
             "OpenAI reasoning model",
         )),
-        "deepseek-v4-flash" | "deepseek-v4.1-flash" | "deepseek-flash" => Some((
-            if has_1m { 1_000_000 } else { 128_000 },
-            &["low", "medium", "high"],
-            "DeepSeek V4 Flash",
-        )),
-        "deepseek-v4-pro" | "deepseek-pro" => Some((
-            if has_1m { 1_000_000 } else { 128_000 },
-            &["low", "medium", "high"],
-            "DeepSeek V4 Pro",
-        )),
+        "deepseek-v4-flash"
+        | "deepseek-v4.1-flash"
+        | "deepseek-v4.1-flash-1214"
+        | "deepseek-flash" => Some((1_000_000, &["low", "medium", "high"], "DeepSeek V4.1 Flash")),
+        "deepseek-v4-pro" | "deepseek-v4-pro-0813" | "deepseek-pro" => {
+            Some((1_000_000, &["low", "medium", "high"], "DeepSeek V4 Pro"))
+        }
         "deepseek-reasoner" | "deepseek-r1" => Some((
             if has_1m { 1_000_000 } else { 128_000 },
             &["low", "medium", "high"],
@@ -1168,7 +1165,16 @@ mod tests {
         let ds_flash = codex_profile("DeepSeek-V4.1-Flash", None);
         let catalog = codex_model_catalog(&ds_flash).expect("known deepseek model");
         assert_eq!(catalog["models"][0]["slug"], "DeepSeek-V4.1-Flash");
-        assert_eq!(catalog["models"][0]["context_window"], 128_000);
+        assert_eq!(catalog["models"][0]["context_window"], 1_000_000);
+        assert_eq!(
+            codex_model_catalog(&codex_profile("deepseek-v4.1-flash-1214", None)).unwrap()["models"]
+                [0]["context_window"],
+            1_000_000
+        );
+        assert_eq!(
+            codex_model_catalog(&codex_profile("deepseek-v4-pro", None)).unwrap()["models"][0]["context_window"],
+            1_000_000
+        );
         assert_eq!(
             normalize_profile_effort(&ds_flash, Some("max")).as_deref(),
             Some("high")
@@ -1198,7 +1204,7 @@ mod tests {
             },
             "test-secret-1234567890abcdef1234567890",
         );
-        assert!(env.contains(&("CLAUDE_CODE_MAX_CONTEXT_TOKENS".into(), "128000".into())));
+        assert!(env.contains(&("CLAUDE_CODE_MAX_CONTEXT_TOKENS".into(), "1000000".into())));
         assert!(env.contains(&(
             "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT".into(),
             "1".into()
