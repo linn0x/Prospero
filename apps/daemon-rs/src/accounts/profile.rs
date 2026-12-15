@@ -5,7 +5,10 @@
 //! the legacy `cleanApiProfile`, `ApiHeadersSchema` and per-agent environment
 //! rules for Claude/Anthropic and Codex/OpenAI-compatible profiles.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -421,9 +424,9 @@ fn claude_session_environment(
     let caps = profile.model_capabilities.as_ref();
     let context_window = caps
         .and_then(|c| c.context_window)
-        .or_else(|| known_codex_model(&profile.model).map(|(context, _, _)| context));
+        .or_else(|| known_codex_model(&profile.model).map(|meta| meta.context_window));
     let reasoning_disabled = caps.and_then(|c| c.reasoning) == Some(false)
-        || known_codex_model(&profile.model).is_some_and(|(_, efforts, _)| efforts.is_empty());
+        || known_codex_model(&profile.model).is_some_and(|meta| meta.supported_efforts.is_empty());
     let mut environment = vec![
         ("ANTHROPIC_API_KEY".into(), secret.to_owned()),
         ("ANTHROPIC_AUTH_TOKEN".into(), String::new()),
@@ -598,7 +601,7 @@ pub(crate) fn codex_app_server_args(profile: &ApiProfile) -> Vec<String> {
         .model_capabilities
         .as_ref()
         .and_then(|caps| caps.context_window)
-        .or_else(|| known_codex_model(&profile.model).map(|(context, _, _)| context));
+        .or_else(|| known_codex_model(&profile.model).map(|meta| meta.context_window));
     if let Some(context) = context_window {
         args.push("-c".into());
         args.push(format!("model_context_window={context}"));
@@ -622,12 +625,249 @@ fn toml_string(value: &str) -> String {
 /// File name of the per-account Codex model catalog inside `CODEX_HOME`.
 pub(crate) const CODEX_MODEL_CATALOG: &str = "prospero-models.json";
 
-/// Published model metadata for endpoints whose vendors document a Codex
-/// catalog (Zhipu GLM Coding Plan, DeepSeek, Seed, GPT gateways). Route
-/// capabilities take precedence.
-pub(crate) fn known_codex_model(
-    model: &str,
-) -> Option<(i64, &'static [&'static str], &'static str)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KnownModelMetadata {
+    pub context_window: i64,
+    pub supported_efforts: Vec<String>,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KnownModelsFile {
+    #[serde(default = "default_catalog_version")]
+    _version: u32,
+    #[serde(default)]
+    models: Vec<KnownModelJsonEntry>,
+    #[serde(default)]
+    fallback_1m: Option<KnownModelFallbackJson>,
+}
+
+fn default_catalog_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KnownModelJsonEntry {
+    #[serde(default)]
+    slug: Option<String>,
+    #[serde(default)]
+    slugs: Vec<String>,
+    #[serde(default)]
+    prefixes: Vec<String>,
+    context_window: i64,
+    #[serde(default)]
+    context_window_1m: Option<i64>,
+    #[serde(default)]
+    supported_efforts: Vec<String>,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KnownModelFallbackJson {
+    context_window: i64,
+    #[serde(default)]
+    supported_efforts: Vec<String>,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct KnownModelRule {
+    context_window: i64,
+    context_window_1m: Option<i64>,
+    supported_efforts: Vec<String>,
+    description: String,
+}
+
+impl KnownModelRule {
+    fn resolve(&self, has_1m: bool) -> KnownModelMetadata {
+        KnownModelMetadata {
+            context_window: if has_1m {
+                self.context_window_1m.unwrap_or(1_000_000)
+            } else {
+                self.context_window
+            },
+            supported_efforts: self.supported_efforts.clone(),
+            description: self.description.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct MergedKnownModels {
+    exact: HashMap<String, KnownModelRule>,
+    prefixes: Vec<(String, KnownModelRule)>,
+    fallback_1m: KnownModelMetadata,
+}
+
+type FileSignature = Option<(SystemTime, u64)>;
+
+struct CachedKnownModels {
+    signatures: Vec<(PathBuf, FileSignature)>,
+    catalog: MergedKnownModels,
+}
+
+static KNOWN_MODELS_HOME: OnceLock<PathBuf> = OnceLock::new();
+static BUILTIN_KNOWN_MODELS: LazyLock<KnownModelsFile> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("known-models.json"))
+        .expect("embedded accounts/known-models.json must be valid JSON")
+});
+static KNOWN_MODELS_CACHE: LazyLock<Mutex<Option<CachedKnownModels>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+/// Records the active Prospero daemon home directory so `<home>/model-sources/known-models.json`
+/// can hot-reload external model metadata without recompiling Rust.
+pub fn set_known_models_home(dir: &Path) {
+    let _ = KNOWN_MODELS_HOME.set(dir.to_path_buf());
+}
+
+fn known_model_override_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        paths.push(dir.join("known-models.json"));
+    }
+    if let Some(home) = KNOWN_MODELS_HOME.get().cloned().or_else(|| {
+        std::env::var_os("PROSPERO_HOME")
+            .filter(|raw| !raw.is_empty())
+            .map(PathBuf::from)
+    }) {
+        paths.push(home.join("model-sources").join("known-models.json"));
+    }
+    if let Some(explicit) = std::env::var_os("PROSPERO_KNOWN_MODELS_FILE")
+        .filter(|raw| !raw.is_empty())
+        .map(PathBuf::from)
+    {
+        paths.push(explicit);
+    }
+    paths
+}
+
+fn file_signature(path: &Path) -> FileSignature {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    Some((modified, meta.len()))
+}
+
+fn build_merged_known_models(extra_files: &[KnownModelsFile]) -> MergedKnownModels {
+    let mut exact = HashMap::new();
+    let mut prefix_map: HashMap<String, KnownModelRule> = HashMap::new();
+    let mut fallback_1m = KnownModelMetadata {
+        context_window: 1_000_000,
+        supported_efforts: vec!["low".into(), "medium".into(), "high".into()],
+        description: "Prospero 1M model source".into(),
+    };
+
+    for file in std::iter::once(&*BUILTIN_KNOWN_MODELS).chain(extra_files.iter()) {
+        if let Some(fb) = &file.fallback_1m
+            && fb.context_window > 0
+        {
+            fallback_1m = KnownModelMetadata {
+                context_window: fb.context_window,
+                supported_efforts: fb.supported_efforts.clone(),
+                description: fb
+                    .description
+                    .clone()
+                    .unwrap_or_else(|| "Prospero 1M model source".into()),
+            };
+        }
+        for entry in &file.models {
+            if entry.context_window <= 0 {
+                continue;
+            }
+            let rule = KnownModelRule {
+                context_window: entry.context_window,
+                context_window_1m: entry.context_window_1m.filter(|cw| *cw > 0),
+                supported_efforts: entry.supported_efforts.clone(),
+                description: entry
+                    .description
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Prospero model source")
+                    .to_owned(),
+            };
+            for raw in entry.slug.iter().chain(entry.slugs.iter()) {
+                let normalized = raw.trim().to_ascii_lowercase();
+                if !normalized.is_empty() {
+                    exact.insert(normalized, rule.clone());
+                }
+            }
+            for raw_prefix in &entry.prefixes {
+                let normalized = raw_prefix.trim().to_ascii_lowercase();
+                if !normalized.is_empty() {
+                    prefix_map.insert(normalized, rule.clone());
+                }
+            }
+        }
+    }
+
+    let mut prefixes: Vec<(String, KnownModelRule)> = prefix_map.into_iter().collect();
+    prefixes.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+
+    MergedKnownModels {
+        exact,
+        prefixes,
+        fallback_1m,
+    }
+}
+
+fn load_catalog_for_paths(paths: &[PathBuf]) -> MergedKnownModels {
+    let mut extras = Vec::new();
+    for path in paths {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        match serde_json::from_str::<KnownModelsFile>(&raw) {
+            Ok(parsed) => extras.push(parsed),
+            Err(err) => {
+                eprintln!(
+                    "prosperod-rs: ignoring invalid known-models file {}: {err}",
+                    path.display()
+                );
+            }
+        }
+    }
+    build_merged_known_models(&extras)
+}
+
+fn current_known_models() -> MergedKnownModels {
+    let paths = known_model_override_paths();
+    let signatures: Vec<(PathBuf, FileSignature)> = paths
+        .into_iter()
+        .map(|path| {
+            let sig = file_signature(&path);
+            (path, sig)
+        })
+        .collect();
+
+    if let Ok(mut guard) = KNOWN_MODELS_CACHE.lock() {
+        if let Some(cached) = guard.as_ref()
+            && cached.signatures == signatures
+        {
+            return cached.catalog.clone();
+        }
+        let path_refs: Vec<PathBuf> = signatures
+            .iter()
+            .filter_map(|(path, sig)| sig.as_ref().map(|_| path.clone()))
+            .collect();
+        let catalog = load_catalog_for_paths(&path_refs);
+        *guard = Some(CachedKnownModels {
+            signatures,
+            catalog: catalog.clone(),
+        });
+        return catalog;
+    }
+
+    build_merged_known_models(&[])
+}
+
+fn lookup_known_model(catalog: &MergedKnownModels, model: &str) -> Option<KnownModelMetadata> {
     let (resolved, _) = crate::agent::codex::parse_codex_daybreak_model(Some(model));
     let lower = resolved
         .as_deref()
@@ -639,87 +879,28 @@ pub(crate) fn known_codex_model(
         None => (lower.as_str(), false),
     };
     let slug = slug.rsplit('/').next().unwrap_or(slug);
-    match slug {
-        "glm-5.3" | "glm-5.3-flash" | "glm-5.3-flashx" => Some((
-            1_048_576,
-            &["low", "medium", "high", "max"],
-            "Z.ai's latest flagship model",
-        )),
-        "glm-5-turbo" => Some((
-            204_800,
-            &["low", "medium", "high", "max"],
-            "Agent-optimized model",
-        )),
-        "glm-5.2" | "glm-5.1" | "glm-5" => Some((
-            if has_1m { 1_000_000 } else { 204_800 },
-            &["low", "medium", "high", "max"],
-            "Z.ai GLM-5 model",
-        )),
-        "glm-4.7" | "glm-4.6" | "glm-4.5" | "glm-4.5-air" | "mira-glm-2" => Some((
-            if has_1m { 1_000_000 } else { 200_000 },
-            &["low", "medium", "high", "max"],
-            "Z.ai GLM model",
-        )),
-        "claude-opus-4-6" | "claude-opus-4-7" | "claude-opus-4-8" | "openrouter-1"
-        | "openrouter-1o" | "openrouter-2o" | "openrouter-3o" => Some((
-            if has_1m { 1_000_000 } else { 200_000 },
-            &["low", "medium", "high", "xhigh", "max"],
-            "Claude Opus",
-        )),
-        "gpt-daybreak-blue-latest" => Some((
-            2_500_000,
-            &["low", "medium", "high", "xhigh", "ultra"],
-            "Daybreak Blue",
-        )),
-        "gpt-6-astra" => Some((
-            if has_1m { 1_000_000 } else { 2_500_000 },
-            &["low", "medium", "high", "xhigh", "ultra"],
-            "GPT-6 Astra",
-        )),
-        "gpt-6.1-sol" | "gpt-6-sol" | "gpt-6-luna" | "gpt-5.6-sol" | "gpt-5.6-terra"
-        | "gpt-5.6-luna" | "gpt-5.5" | "gpt-5.4" | "gpt-5.2" => Some((
-            if has_1m { 1_000_000 } else { 400_000 },
-            &["low", "medium", "high", "xhigh"],
-            "OpenAI reasoning model",
-        )),
-        "deepseek-v4-flash"
-        | "deepseek-v4.1-flash"
-        | "deepseek-v4.1-flash-1214"
-        | "deepseek-flash" => Some((1_000_000, &["low", "medium", "high"], "DeepSeek V4.1 Flash")),
-        "deepseek-v4-pro" | "deepseek-v4-pro-0813" | "deepseek-pro" => {
-            Some((1_000_000, &["low", "medium", "high"], "DeepSeek V4 Pro"))
-        }
-        "deepseek-reasoner" | "deepseek-r1" => Some((
-            if has_1m { 1_000_000 } else { 128_000 },
-            &["low", "medium", "high"],
-            "DeepSeek Reasoner",
-        )),
-        "deepseek-chat" | "deepseek-v3" | "deepseek-v3.2" => Some((
-            if has_1m { 1_000_000 } else { 128_000 },
-            &[],
-            "DeepSeek Chat",
-        )),
-        "seed-code"
-        | "seed-evolving"
-        | "doubao-seed-evolving"
-        | "seed-2.1-pro-0915"
-        | "seed-2.1-turbo"
-        | "seed-dogfooding-2.0"
-        | "pioneer-seed-e" => Some((
-            if has_1m { 1_000_000 } else { 256_000 },
-            &["low", "medium", "high"],
-            "Seed Coding model",
-        )),
-        "gemini-3-flash-preview" | "gemini-3.1-pro-preview" | "gemini-3.8-flash" => {
-            Some((1_000_000, &["low", "medium", "high", "max"], "Gemini"))
-        }
-        _ if has_1m => Some((
-            1_000_000,
-            &["low", "medium", "high"],
-            "Prospero 1M model source",
-        )),
-        _ => None,
+    if let Some(rule) = catalog.exact.get(slug) {
+        return Some(rule.resolve(has_1m));
     }
+    if let Some((_, rule)) = catalog
+        .prefixes
+        .iter()
+        .find(|(prefix, _)| slug.starts_with(prefix.as_str()))
+    {
+        return Some(rule.resolve(has_1m));
+    }
+    if has_1m {
+        return Some(catalog.fallback_1m.clone());
+    }
+    None
+}
+
+/// Published model metadata for endpoints whose vendors document a Codex
+/// catalog (Zhipu GLM Coding Plan, DeepSeek, Seed, GPT gateways), loaded from
+/// built-in `known-models.json` plus hot-reloaded external JSON overlays.
+pub(crate) fn known_codex_model(model: &str) -> Option<KnownModelMetadata> {
+    let catalog = current_known_models();
+    lookup_known_model(&catalog, model)
 }
 
 fn effort_rank(effort: &str) -> Option<usize> {
@@ -780,7 +961,7 @@ pub(crate) fn profile_supported_efforts(profile: &ApiProfile) -> Vec<String> {
         return efforts;
     }
     known_codex_model(&profile.model)
-        .map(|(_, efforts, _)| efforts.iter().map(|e| (*e).to_owned()).collect())
+        .map(|meta| meta.supported_efforts)
         .unwrap_or_default()
 }
 
@@ -790,11 +971,10 @@ pub(crate) fn normalize_known_model_effort(model: &str, effort: Option<&str>) ->
     if effort.is_empty() {
         return None;
     }
-    let Some((_, known_efforts, _)) = known_codex_model(model) else {
+    let Some(meta) = known_codex_model(model) else {
         return Some(effort.to_owned());
     };
-    let supported: Vec<String> = known_efforts.iter().map(|e| (*e).to_owned()).collect();
-    clamp_effort_to_supported(effort, &supported)
+    clamp_effort_to_supported(effort, &meta.supported_efforts)
 }
 
 /// Normalizes or clamps a requested reasoning effort against an API profile's
@@ -827,12 +1007,13 @@ pub(crate) fn codex_model_catalog(profile: &ApiProfile) -> Option<serde_json::Va
     let known = known_codex_model(&profile.model);
     let context = caps
         .and_then(|caps| caps.context_window)
-        .or(known.map(|(context, _, _)| context))?;
+        .or_else(|| known.as_ref().map(|meta| meta.context_window))?;
     let efforts: Vec<String> = caps
         .and_then(|caps| caps.supported_efforts.clone())
         .unwrap_or_else(|| {
             known
-                .map(|(_, efforts, _)| efforts.iter().map(|effort| (*effort).to_owned()).collect())
+                .as_ref()
+                .map(|meta| meta.supported_efforts.clone())
                 .unwrap_or_default()
         });
     let reasoning = caps.and_then(|caps| caps.reasoning).unwrap_or(true);
@@ -845,11 +1026,15 @@ pub(crate) fn codex_model_catalog(profile: &ApiProfile) -> Option<serde_json::Va
     } else {
         serde_json::json!(["text"])
     };
+    let description = known
+        .as_ref()
+        .map(|meta| meta.description.as_str())
+        .unwrap_or("Prospero model source");
     let build_entry = |slug: &str| {
         serde_json::json!({
             "slug": slug,
             "display_name": slug,
-            "description": known.map(|(_, _, description)| description).unwrap_or("Prospero model source"),
+            "description": description,
             "default_reasoning_level": default_effort,
             "supported_reasoning_levels": efforts
                 .iter()
@@ -1237,6 +1422,60 @@ mod tests {
             codex_args
                 .iter()
                 .any(|arg| arg == "model_reasoning_summary=\"none\"")
+        );
+    }
+
+    #[test]
+    fn external_known_models_overlay_hot_reloads_and_matches_prefixes() {
+        // Built-in prefix rule covers future date-stamped DeepSeek snapshots automatically.
+        let prefix_meta = known_codex_model("deepseek-v4.1-flash-1217").expect("prefix match");
+        assert_eq!(prefix_meta.context_window, 1_000_000);
+        assert_eq!(prefix_meta.supported_efforts, vec!["low", "medium", "high"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let override_path = dir.path().join("known-models.json");
+        std::fs::write(
+            &override_path,
+            r#"{
+                "version": 1,
+                "models": [
+                    {
+                        "slugs": ["vendor-custom-1217"],
+                        "contextWindow": 512000,
+                        "supportedEfforts": ["low", "high", "max"],
+                        "description": "Custom 1217 Model"
+                    },
+                    {
+                        "slug": "deepseek-flash",
+                        "contextWindow": 2000000,
+                        "supportedEfforts": ["medium", "high"],
+                        "description": "Overridden Flash"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let catalog = load_catalog_for_paths(std::slice::from_ref(&override_path));
+        let custom = lookup_known_model(&catalog, "vendor-custom-1217").expect("custom entry");
+        assert_eq!(custom.context_window, 512_000);
+        assert_eq!(custom.supported_efforts, vec!["low", "high", "max"]);
+        assert_eq!(custom.description, "Custom 1217 Model");
+
+        let overridden = lookup_known_model(&catalog, "deepseek-flash").expect("overridden flash");
+        assert_eq!(overridden.context_window, 2_000_000);
+        assert_eq!(overridden.supported_efforts, vec!["medium", "high"]);
+
+        // Malformed override JSON safely falls back to the built-in catalog.
+        let bad_path = dir.path().join("broken-known-models.json");
+        std::fs::write(&bad_path, "{ not valid json").unwrap();
+        let fallback_catalog = load_catalog_for_paths(&[bad_path]);
+        assert!(lookup_known_model(&fallback_catalog, "vendor-custom-1217").is_none());
+        assert_eq!(
+            lookup_known_model(&fallback_catalog, "deepseek-flash")
+                .unwrap()
+                .context_window,
+            1_000_000
         );
     }
 }

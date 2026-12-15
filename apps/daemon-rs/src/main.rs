@@ -1472,6 +1472,7 @@ async fn serve(
     } else {
         None
     };
+    prosperod_rs::accounts::set_known_models_home(&directory);
     let database = Database::open(directory.clone()).await?;
     let token = Token::load(&directory)?;
     // Keep inherited HTTP endpoints and direct-device reconnects usable when

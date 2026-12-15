@@ -1677,7 +1677,7 @@ impl ModelSources {
                                     .and_then(|caps| caps.reasoning)
                                     != Some(false)
                                 && super::profile::known_codex_model(&route.model).is_some_and(
-                                    |(_, efforts, _)| efforts.contains(&effort.as_str()),
+                                    |meta| meta.supported_efforts.iter().any(|e| e == effort),
                                 )
                         });
                     if !ALLOWED_EFFORTS.contains(&effort.as_str()) || !supported {
@@ -1915,20 +1915,19 @@ fn enrich_route_capabilities(route: &mut SourceRoute) {
     if route.protocol == "openai_chat_completions" {
         return;
     }
-    let Some((context_window, efforts, _)) = super::profile::known_codex_model(&route.model) else {
+    let Some(meta) = super::profile::known_codex_model(&route.model) else {
         return;
     };
     let mut caps = route.model_capabilities.take().unwrap_or_default();
-    if caps.context_window.is_none() && context_window > 0 {
-        caps.context_window = Some(context_window);
+    if caps.context_window.is_none() && meta.context_window > 0 {
+        caps.context_window = Some(meta.context_window);
     }
     if caps.reasoning != Some(false) {
-        if caps.reasoning.is_none() && !efforts.is_empty() {
+        if caps.reasoning.is_none() && !meta.supported_efforts.is_empty() {
             caps.reasoning = Some(true);
         }
-        if caps.supported_efforts.is_none() && !efforts.is_empty() {
-            caps.supported_efforts =
-                Some(efforts.iter().map(|effort| (*effort).to_owned()).collect());
+        if caps.supported_efforts.is_none() && !meta.supported_efforts.is_empty() {
+            caps.supported_efforts = Some(meta.supported_efforts);
         }
     }
     if caps != super::ModelCapabilities::default() {

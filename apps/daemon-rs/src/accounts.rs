@@ -13,6 +13,7 @@ pub(crate) mod profile;
 pub(crate) mod sources;
 
 pub(crate) use probe::{ApiEngineValidation, ApiValidation};
+pub use profile::set_known_models_home;
 pub(crate) use profile::{ApiProfile, ModelCapabilities, ModelCapabilitySupport};
 
 use std::process::Stdio;

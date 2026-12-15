@@ -527,7 +527,7 @@ fn supported_efforts(
                     .model
                     .as_deref()
                     .and_then(super::profile::known_codex_model)
-                    .map(|(_, efforts, _)| efforts.iter().map(|s| (*s).to_owned()).collect())
+                    .map(|meta| meta.supported_efforts)
             })
             .unwrap_or_default()
     } else {
