@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { Toast } from "@base-ui/react/toast";
-import { CircleAlert, TriangleAlert, X } from "lucide-react";
+import { Bell, CircleAlert, TriangleAlert, X } from "lucide-react";
 import { useLocale } from "../locale";
 import { displayError } from "../state";
 import { notify, subscribeNotices } from "./notifications";
@@ -22,7 +22,7 @@ function ToastViewport() {
   }, []);
   return <Toast.Portal><Toast.Viewport className="desktop-toast-viewport" aria-label={t("通知", "Notifications")}>
     {toasts.map((toast) => <Toast.Root key={toast.id} toast={toast} className="desktop-toast" swipeDirection="right">
-      {toast.type === "warning" ? <TriangleAlert className="desktop-toast-icon" /> : <CircleAlert className="desktop-toast-icon" />}
+      {toast.type === "reminder" ? <Bell className="desktop-toast-icon" /> : toast.type === "warning" ? <TriangleAlert className="desktop-toast-icon" /> : <CircleAlert className="desktop-toast-icon" />}
       <Toast.Content className="desktop-toast-content"><Toast.Title className="desktop-toast-title" /><Toast.Description className="desktop-toast-description" /></Toast.Content>
       <Toast.Close data-slot="toast-close" className="desktop-toast-close" aria-hidden={false} aria-label={t("关闭通知", "Dismiss notification")}><X /></Toast.Close>
     </Toast.Root>)}

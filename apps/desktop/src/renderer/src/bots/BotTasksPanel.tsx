@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BOT_ONESHOT_DELAYS,
   BOT_SCHEDULE_PRESETS,
@@ -40,7 +40,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale } from "../locale";
 import { displayError } from "../state";
-import { formatBotScheduleSummary, formatNextRunRelative } from "./bot-helpers";
+import { formatBotScheduleSummary, formatNextRunRelative, taskLabel } from "./bot-helpers";
 import { runBotAction } from "./use-bots";
 
 type TaskPreset = {
@@ -96,13 +96,20 @@ function kindLabel(kind: BotTaskKind, t: (zh: string, en: string) => string): st
 }
 
 export function BotTasksPanel({
+  focusedTask,
   bot,
   onBotsUpdated,
 }: {
+  focusedTask?: string | undefined;
   bot: PublicBot;
   onBotsUpdated: (bots: PublicBot[]) => void;
 }) {
   const { language, t } = useLocale();
+  const taskTarget = useRef<HTMLElement>(null);
+  useEffect(() => {
+    taskTarget.current?.focus({ preventScroll: true });
+    taskTarget.current?.scrollIntoView({ block: "nearest" });
+  }, [focusedTask]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<BotTask | undefined>(undefined);
   const [name, setName] = useState("");
@@ -320,12 +327,13 @@ export function BotTasksPanel({
           {bot.tasks.map((task) => {
             const busy = busyTaskId === task.id;
             return (
-              <article key={task.id} className="bot-task-card" data-status={task.status}>
+              <article key={task.id} ref={task.id === focusedTask ? taskTarget : undefined}
+                tabIndex={-1} className="bot-task-card" data-status={task.status}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 grid gap-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <strong className="text-sm font-semibold text-foreground truncate">
-                        {task.name}
+                        {taskLabel(task.name)}
                       </strong>
                       <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
                         {kindLabel(task.kind, t)}
@@ -347,7 +355,9 @@ export function BotTasksPanel({
                             : t("已完成", "Done")}
                       </Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground line-clamp-2">{task.prompt}</p>
+                    {task.prompt.startsWith("请仅逐字复述下方提醒") ? (
+                      <span className="text-xs text-muted-foreground">{t("自动提醒", "Automated reminder")}</span>
+                    ) : <p className="text-xs text-muted-foreground line-clamp-2">{task.prompt}</p>}
                   </div>
                 </div>
 

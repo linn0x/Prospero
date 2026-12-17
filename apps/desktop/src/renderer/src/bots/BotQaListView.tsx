@@ -10,6 +10,7 @@ import {
 } from "react";
 import { parseFeishuPromptHeader, stripInjectedMemoryContext } from "@prospero/protocol";
 import {
+  Bell,
   Bot,
   Check,
   ChevronDown,
@@ -53,6 +54,8 @@ import {
 import { MarkdownContent } from "../chat/MarkdownContent";
 import { useLocale } from "../locale";
 import { array, number, record, text } from "../state";
+
+import { taskInstruction } from "./bot-helpers";
 
 export { stripInjectedMemoryContext };
 
@@ -345,8 +348,10 @@ function AttachmentList({
 
 const PROCESS_HISTORY_LIMIT = 120;
 
-const BotQaTableRow = memo(function BotQaTableRow({
+const BotMessageTurn = memo(function BotMessageTurn({
   entry,
+  reading,
+  threadTitle,
   speakerNames,
   resolutions,
   onError,
@@ -355,6 +360,8 @@ const BotQaTableRow = memo(function BotQaTableRow({
   renderOutcomeEvent,
 }: {
   entry: BotQaEntry;
+  reading: boolean;
+  threadTitle?: string | undefined;
   speakerNames?: Readonly<Record<string, string>> | undefined;
   resolutions: ReadonlySet<string>;
   onError: (message?: string) => void;
@@ -374,6 +381,10 @@ const BotQaTableRow = memo(function BotQaTableRow({
     }
   }, []);
 
+  const instruction = entry.question.channel === "desktop"
+    ? taskInstruction(entry.question.body, threadTitle)
+    : undefined;
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
   const failed = ["failed", "error"].includes(entry.finish);
   const stopped = ["interrupted", "cancelled", "canceled"].includes(entry.finish);
   const combinedAnswerText = useMemo(
@@ -436,103 +447,117 @@ const BotQaTableRow = memo(function BotQaTableRow({
 
   return (
     <div
-      className="bot-qa-row-wrapper"
-      role="row"
+      className={reading ? "bot-message-turn" : "bot-qa-row-wrapper"}
+      data-reminder={Boolean(instruction)}
+      role={reading ? "article" : "row"}
       data-completed={entry.completed ? "true" : "false"}
       data-failed={failed ? "true" : undefined}
       data-testid="bot-qa-item"
     >
-      <div className="bot-qa-table-row">
-        <div className="bot-qa-cell" role="cell" data-col="index">
+      <div className={reading ? "bot-message-pair" : "bot-qa-table-row"}>
+        {!reading && <div className="bot-qa-cell" role="cell" data-col="index">
           <span className="bot-qa-index">#{entry.index}</span>
           <span
             className="bot-qa-row-dot"
             data-state={!entry.completed ? "running" : failed ? "failed" : stopped ? "stopped" : "done"}
             aria-hidden="true"
           />
-        </div>
+        </div>}
 
-        <div className="bot-qa-cell" role="cell" data-col="question">
-          <div className="bot-qa-cell-speaker">
-            <span className="bot-qa-speaker-icon" aria-hidden="true">
-              {entry.question.channel === "feishu_group" ? (
-                <Users className="size-3" />
-              ) : (
-                <UserRound className="size-3" />
-              )}
-            </span>
-            <span className="truncate font-medium text-foreground/85" title={speakerDisplay.title}>
-              {speakerDisplay.label}
-            </span>
-            {speakerDisplay.showAdminBadge && (
-              <Badge
-                variant="secondary"
-                className="h-4 shrink-0 gap-0.5 border border-emerald-500/25 bg-emerald-500/12 px-1.5 text-[10px] text-emerald-700 dark:text-emerald-300"
-              >
-                <ShieldCheck className="size-2.5" />
-                {t("管理员", "Admin")}
-              </Badge>
-            )}
-          </div>
-
-          <div className="bot-qa-body">
-            {entry.question.body ? (
-              <MarkdownContent value={entry.question.body} onError={onError} streaming={false} />
-            ) : entry.attachments.length === 0 ? (
-              <p className="text-xs italic text-muted-foreground">
-                {entry.hasUserPrompt ? t("（空消息）", "(Empty message)") : t("（系统续接回复）", "(Continued turn)")}
-              </p>
-            ) : null}
-
-            <AttachmentList attachments={entry.attachments} t={t} />
-
-            {entry.followUpUsers.length > 0 && (
-              <div className="mt-2.5 grid gap-2 border-t border-border/60 pt-2">
-                {entry.followUpUsers.map((followUp) => {
-                  const followSpeaker = formatBotSpeakerDisplay(
-                    followUp.parsed.speaker,
-                    followUp.parsed.isAdmin,
-                    speakerNames,
-                    t,
-                  );
-                  return (
-                    <div key={followUp.key} className="grid gap-1">
-                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
-                          {t("补充", "Follow-up")}
-                        </Badge>
-                        {followUp.parsed.speaker && (
-                          <span className="truncate" title={followSpeaker.title}>
-                            {followSpeaker.label}
-                          </span>
-                        )}
-                      </div>
-                      {followUp.parsed.body && (
-                        <MarkdownContent value={followUp.parsed.body} onError={onError} streaming={false} />
-                      )}
-                      <AttachmentList attachments={followUp.attachments} t={t} />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {entry.questionHasMore && entry.questionBodyRecordId && (
-              <div className="mt-2">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => openOutput(entry.questionBodyRecordId, t("完整提问", "Full question"))}
+        {(!reading || entry.hasUserPrompt) && (
+          <div className={reading ? "bot-message-question" : "bot-qa-cell"} role={reading ? undefined : "cell"} data-col="question">
+            {!instruction && (!reading || entry.question.channel !== "desktop") && <div className="bot-qa-cell-speaker">
+              <span className="bot-qa-speaker-icon" aria-hidden="true">
+                {entry.question.channel === "feishu_group" ? (
+                  <Users className="size-3" />
+                ) : (
+                  <UserRound className="size-3" />
+                )}
+              </span>
+              <span className="truncate font-medium text-foreground/85" title={speakerDisplay.title}>
+                {speakerDisplay.label}
+              </span>
+              {speakerDisplay.showAdminBadge && (
+                <Badge
+                  variant="secondary"
+                  className="h-4 shrink-0 gap-0.5 border border-emerald-500/25 bg-emerald-500/12 px-1.5 text-[10px] text-emerald-700 dark:text-emerald-300"
                 >
-                  <ExternalLink data-icon="inline-start" />
-                  {t("查看完整提问", "Read full question")}
-                </Button>
-              </div>
-            )}
-          </div>
-        </div>
+                  <ShieldCheck className="size-2.5" />
+                  {t("管理员", "Admin")}
+                </Badge>
+              )}
+            </div>}
 
-        <div className="bot-qa-cell" role="cell" data-col="answer">
+            <div className="bot-qa-body">
+              {instruction ? (
+                <div className="bot-message-source">
+                  <button type="button" data-slot="bot-control" aria-expanded={instructionsOpen}
+                    onClick={() => setInstructionsOpen(value => !value)}>
+                    <Bell className="size-3.5" />
+                    {t("后台提醒", "Scheduled reminder")}
+                    <span>{instructionsOpen ? t("收起指令", "Hide instructions") : t("查看指令", "Show instructions")}</span>
+                    <ChevronDown className={instructionsOpen ? "size-3 rotate-180" : "size-3"} />
+                  </button>
+                  {instructionsOpen && <pre>{instruction}</pre>}
+                </div>
+              ) : entry.question.body ? (
+                <MarkdownContent value={entry.question.body} onError={onError} streaming={false} />
+              ) : entry.attachments.length === 0 ? (
+                <p className="text-xs italic text-muted-foreground">
+                  {entry.hasUserPrompt ? t("（空消息）", "(Empty message)") : t("（系统续接回复）", "(Continued turn)")}
+                </p>
+              ) : null}
+
+              <AttachmentList attachments={entry.attachments} t={t} />
+
+              {entry.followUpUsers.length > 0 && (
+                <div className="mt-2.5 grid gap-2 border-t border-border/60 pt-2">
+                  {entry.followUpUsers.map((followUp) => {
+                    const followSpeaker = formatBotSpeakerDisplay(
+                      followUp.parsed.speaker,
+                      followUp.parsed.isAdmin,
+                      speakerNames,
+                      t,
+                    );
+                    return (
+                      <div key={followUp.key} className="grid gap-1">
+                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                            {t("补充", "Follow-up")}
+                          </Badge>
+                          {followUp.parsed.speaker && (
+                            <span className="truncate" title={followSpeaker.title}>
+                              {followSpeaker.label}
+                            </span>
+                          )}
+                        </div>
+                        {followUp.parsed.body && (
+                          <MarkdownContent value={followUp.parsed.body} onError={onError} streaming={false} />
+                        )}
+                        <AttachmentList attachments={followUp.attachments} t={t} />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {entry.questionHasMore && entry.questionBodyRecordId && (
+                <div className="mt-2">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => openOutput(entry.questionBodyRecordId, t("完整提问", "Full question"))}
+                  >
+                    <ExternalLink data-icon="inline-start" />
+                    {t("查看完整提问", "Read full question")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className={reading ? "bot-message-answer" : "bot-qa-cell"} role={reading ? undefined : "cell"} data-col="answer">
           <div className="bot-qa-body">
             {entry.answerIsFallback && !entry.completed && (
               <div className="mb-1.5">
@@ -604,7 +629,7 @@ const BotQaTableRow = memo(function BotQaTableRow({
           </div>
         </div>
 
-        <div className="bot-qa-cell" role="cell" data-col="meta">
+        <div className={reading ? "bot-message-footer" : "bot-qa-cell"} role={reading ? undefined : "cell"} data-col="meta">
           <div className="bot-qa-meta-stack">
             <div className="bot-qa-meta-status">
               {!entry.completed ? (
@@ -622,18 +647,18 @@ const BotQaTableRow = memo(function BotQaTableRow({
                   <span className="bot-qa-row-dot" data-state="stopped" aria-hidden="true" />
                   <span>{t("已停止", "Stopped")}</span>
                 </span>
-              ) : (
+              ) : reading ? null : (
                 <span className="bot-qa-status-pill" data-state="done">
                   <span className="bot-qa-row-dot" data-state="done" aria-hidden="true" />
                   <span>{t("已完成", "Done")}</span>
                 </span>
               )}
-              <span className="bot-qa-meta-channel truncate" title={channelBadgeText}>
+              {(!reading || entry.question.channel !== "desktop") && <span className="bot-qa-meta-channel truncate" title={channelBadgeText}>
                 {channelBadgeText}
-              </span>
+              </span>}
             </div>
 
-            {(entry.activity.length > 0 || entry.outputTokens > 0) && (
+            {(!reading || processOpen) && (entry.activity.length > 0 || entry.outputTokens > 0) && (
               <div className="bot-qa-meta-stats">
                 {entry.activity.length > 0 && <span>{processSummary}</span>}
                 {entry.outputTokens > 0 && (
@@ -647,7 +672,7 @@ const BotQaTableRow = memo(function BotQaTableRow({
                 {entry.activity.length > 0 && (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant={reading ? "ghost" : "outline"}
                     size="xs"
                     className="h-6 px-2 text-[11px]"
                     aria-expanded={processOpen}
@@ -715,6 +740,8 @@ const BotQaTableRow = memo(function BotQaTableRow({
 });
 
 export type BotQaListViewProps = {
+  reading?: boolean;
+  threadTitle?: string | undefined;
   botName: string;
   botAvatar: string;
   botDescription?: string | undefined;
@@ -739,6 +766,8 @@ export type BotQaListViewProps = {
 };
 
 export const BotQaListView = memo(function BotQaListView({
+  reading = false,
+  threadTitle,
   botName,
   botAvatar,
   botDescription,
@@ -783,7 +812,7 @@ export const BotQaListView = memo(function BotQaListView({
         <MessageScrollerViewport
           ref={timelineViewport}
           onScroll={handleTimelineScroll}
-          aria-label={t("问答列表", "Q&A table")}
+          aria-label={reading ? t("会话消息", "Messages") : t("问答列表", "Q&A table")}
         >
           <MessageScrollerContent className="w-full px-4 py-4">
             {!displayItems.length && (
@@ -798,8 +827,8 @@ export const BotQaListView = memo(function BotQaListView({
                   <EmptyDescription>
                     {botDescription ||
                       t(
-                        "随时开始对话，重要偏好与长期信息会自动记住；每轮提问与回答会按问答列表清晰归档。",
-                        "Start chatting anytime; each turn is organized here as a clean Q&A list.",
+                        "发送消息，开始和助手对话。",
+                        "Send a message to start the conversation.",
                       )}
                   </EmptyDescription>
                 </EmptyHeader>
@@ -840,8 +869,9 @@ export const BotQaListView = memo(function BotQaListView({
             )}
 
             {visibleEntries.length > 0 && (
-              <div className="bot-qa-table" role="table" aria-label={t("问答表格", "Q&A table")} data-testid="bot-qa-list">
-                <div className="bot-qa-table-head" role="rowgroup">
+              <div className={reading ? "bot-messages" : "bot-qa-table"} role={reading ? "list" : "table"}
+                aria-label={reading ? t("消息", "Messages") : t("问答表格", "Q&A table")} data-testid="bot-qa-list">
+                {!reading && <div className="bot-qa-table-head" role="rowgroup">
                   <div className="bot-qa-table-row bot-qa-table-header-row" role="row">
                     <div className="bot-qa-cell bot-qa-head-cell" role="columnheader" data-col="index">
                       #
@@ -863,11 +893,13 @@ export const BotQaListView = memo(function BotQaListView({
                       {t("补充信息", "Details")}
                     </div>
                   </div>
-                </div>
-                <div className="bot-qa-table-body" role="rowgroup">
+                </div>}
+                <div className={reading ? "bot-messages-body" : "bot-qa-table-body"} role={reading ? "presentation" : "rowgroup"}>
                   {visibleEntries.map((entry) => (
-                    <MessageScrollerItem key={entry.key} messageId={entry.key} data-chat-key={entry.key} scrollAnchor>
-                      <BotQaTableRow
+                    <MessageScrollerItem role={reading ? "listitem" : undefined} key={entry.key} messageId={entry.key} data-chat-key={entry.key} scrollAnchor>
+                      <BotMessageTurn
+                        reading={reading}
+                        threadTitle={threadTitle}
                         entry={entry}
                         speakerNames={speakerNames}
                         resolutions={resolutions}

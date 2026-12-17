@@ -1,4 +1,4 @@
-export type DesktopNotice = { message: string; kind: "error" | "warning"; title?: string; key?: string };
+export type DesktopNotice = { message: string; kind: "error" | "warning" | "reminder"; title?: string; key?: string };
 
 /** Suppress repeated polling errors, including after the user dismisses one. */
 export class NoticeGate {

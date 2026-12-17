@@ -3,6 +3,8 @@ import { chatBranchDisabledReason } from "./workspace/chat-branch";
 import { scheduleDeferredRequest } from "./deferred-request";
 import { attentionSummary, pendingRequests } from "./attention/attention-state";
 import { WindowsTitlebar } from "./app-shell/WindowsTitlebar";
+import { BotRoster } from "./bots/BotRoster";
+import { taskLabel } from "./bots/bot-helpers";
 import { notify } from "./notifications/notifications";
 import { useNavigationHistory } from "./app-shell/use-navigation-history";
 import { ProjectToolsProvider } from "./project-tools/ProjectToolsHost";
@@ -1757,159 +1759,14 @@ const ShellSidebar = memo(function ShellSidebar({
                 </SidebarGroupContent>
               </SidebarGroup>
             )}
-            <SidebarGroup className="workspace-sidebar-group">
-              <SidebarGroupLabel>
-                <span>{t("主控 Bot", "Master Bot")}</span>
-              </SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {bots.filter((bot) => bot.kind === "master").map((bot) => {
-                    const isSelected = view === "workspaces" && selectedBotId === bot.id;
-                    return (
-                      <SidebarMenuItem key={bot.id}>
-                        <SidebarMenuButton
-                          size="lg"
-                          className="bot-roster-button"
-                          isActive={isSelected}
-                          tooltip={`${bot.name} · ${bot.agent}${bot.model ? ` / ${bot.model}` : ""}`}
-                          onClick={() => {
-                            onSelectBot?.(bot.id);
-                            closeMobileSidebar();
-                          }}
-                        >
-                          <span className="bot-roster-row">
-                            <span className="bot-roster-avatar" aria-hidden="true">{bot.avatar}</span>
-                            <span className="bot-roster-copy">
-                              <span className="bot-roster-name-line">
-                                <span className="truncate font-medium">{bot.name}</span>
-                                {bot.unreadProactiveCount > 0 && (
-                                  <span className="bot-unread-pill">{bot.unreadProactiveCount}</span>
-                                )}
-                                {bot.feishu.enabled && <span className="bot-feishu-dot" data-state={bot.feishuStatus.state} />}
-                                {bot.threads.length > 0 && (
-                                  <span className="bot-roster-count">{bot.threads.length}</span>
-                                )}
-                              </span>
-                              <span className="bot-roster-meta truncate">
-                                <AgentLogo agent={bot.agent} size={11} decorative />
-                                <span className="truncate">{bot.agent}{bot.model ? ` · ${bot.model}` : ""}</span>
-                              </span>
-                            </span>
-                          </span>
-                        </SidebarMenuButton>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
-                              <SidebarMenuAction
-                                showOnHover
-                                aria-label={t("Bot 操作", "Bot actions")}
-                                title={t("更多操作", "More")}
-                              >
-                                <MoreHorizontal />
-                              </SidebarMenuAction>
-                            }
-                          />
-                          <DropdownMenuContent align="end" side="right">
-                            <DropdownMenuItem onClick={() => { onNewBotThread?.(bot.id); closeMobileSidebar(); }}>
-                              <Plus />{t("新建话题", "New thread")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { onEditBot?.(bot); closeMobileSidebar(); }}>
-                              <Settings />{t("配置 Bot", "Configure Bot")}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </SidebarMenuItem>
-                    );
-                  })}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-            <SidebarSeparator className="sidebar-detail-section" />
-            <SidebarGroup className="workspace-sidebar-group">
-              <SidebarGroupLabel>
-                <span>{t("子 Bot 团队", "Sub-Bots")}</span>
-              </SidebarGroupLabel>
-              <SidebarGroupAction
-                aria-label={t("新建子 Bot", "New Sub-Bot")}
-                title={t("新建子 Bot", "New Sub-Bot")}
-                onClick={() => {
-                  onOpenNewBot?.();
-                  closeMobileSidebar();
-                }}
-              >
-                <Plus />
-              </SidebarGroupAction>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {bots.filter((bot) => bot.kind === "sub").map((bot) => {
-                    const isSelected = view === "workspaces" && selectedBotId === bot.id;
-                    return (
-                      <SidebarMenuItem key={bot.id}>
-                        <SidebarMenuButton
-                          size="lg"
-                          className="bot-roster-button"
-                          isActive={isSelected}
-                          tooltip={`${bot.name} · ${bot.agent}${bot.model ? ` / ${bot.model}` : ""}`}
-                          onClick={() => {
-                            onSelectBot?.(bot.id);
-                            closeMobileSidebar();
-                          }}
-                        >
-                          <span className="bot-roster-row">
-                            <span className="bot-roster-avatar" aria-hidden="true">{bot.avatar}</span>
-                            <span className="bot-roster-copy">
-                              <span className="bot-roster-name-line">
-                                <span className="truncate font-medium">{bot.name}</span>
-                                {bot.unreadProactiveCount > 0 && (
-                                  <span className="bot-unread-pill">{bot.unreadProactiveCount}</span>
-                                )}
-                                {bot.feishu.enabled && <span className="bot-feishu-dot" data-state={bot.feishuStatus.state} />}
-                                {bot.threads.length > 0 && (
-                                  <span className="bot-roster-count">{bot.threads.length}</span>
-                                )}
-                              </span>
-                              <span className="bot-roster-meta truncate">
-                                <AgentLogo agent={bot.agent} size={11} decorative />
-                                <span className="truncate">{bot.agent}{bot.model ? ` · ${bot.model}` : ""}</span>
-                              </span>
-                            </span>
-                          </span>
-                        </SidebarMenuButton>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
-                              <SidebarMenuAction
-                                showOnHover
-                                aria-label={t("Bot 操作", "Bot actions")}
-                                title={t("更多操作", "More")}
-                              >
-                                <MoreHorizontal />
-                              </SidebarMenuAction>
-                            }
-                          />
-                          <DropdownMenuContent align="end" side="right">
-                            <DropdownMenuItem onClick={() => { onNewBotThread?.(bot.id); closeMobileSidebar(); }}>
-                              <Plus />{t("新建话题", "New thread")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { onEditBot?.(bot); closeMobileSidebar(); }}>
-                              <Settings />{t("配置模型与飞书 IM", "Configure model & Feishu")}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </SidebarMenuItem>
-                    );
-                  })}
-                  {bots.filter((bot) => bot.kind === "sub").length === 0 && (
-                    <SidebarMenuItem>
-                      <SidebarMenuButton onClick={() => { onOpenNewBot?.(); closeMobileSidebar(); }}>
-                        <Plus />
-                        <span>{t("创建第一个子 Bot", "Create first Sub-Bot")}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
+            <BotRoster
+              bots={bots}
+              selectedId={view === "workspaces" ? selectedBotId : undefined}
+              select={(id) => { onSelectBot?.(id); closeMobileSidebar(); }}
+              create={() => { onOpenNewBot?.(); closeMobileSidebar(); }}
+              newThread={(id) => { onNewBotThread?.(id); closeMobileSidebar(); }}
+              edit={(bot) => { onEditBot?.(bot); closeMobileSidebar(); }}
+            />
           </div>
         ) : (
         <>
@@ -3959,15 +3816,16 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
       const notice = b.latestProactiveNotice;
       if (!notice || notice.read || seenBotNoticeIdsRef.current.has(notice.id)) continue;
       seenBotNoticeIdsRef.current.add(notice.id);
+      const task = b.tasks.find(item => item.id === notice.taskId);
       notify({
-        kind: "warning",
-        title: `${b.avatar} ${b.name} · ${notice.title}`,
+        kind: task?.lastError ? "warning" : "reminder",
+        title: `${b.avatar} ${b.name} · ${taskLabel(notice.title)}`,
         message: notice.summary,
         key: `bot-notice:${notice.id}`,
       });
       if (typeof document !== "undefined" && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
         try {
-          new Notification(`${b.avatar} ${b.name} · ${notice.title}`, { body: notice.summary });
+          new Notification(`${b.avatar} ${b.name} · ${taskLabel(notice.title)}`, { body: notice.summary });
         } catch {}
       }
     }

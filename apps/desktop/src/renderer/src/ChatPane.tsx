@@ -14,8 +14,8 @@ import { notify } from "./notifications/notifications";
 import { LaunchModelFields, useLaunchModels } from "./workspace/LaunchModelFields";
 import { ModelSwitcher } from "./workspace/ModelSwitcher";
 import { modelSwitchSupported } from "./workspace/model-catalog";
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type UIEvent } from "react";
-import { AlignLeft, Bot, Check, ChevronDown, CircleAlert, Clock3, Code2, Copy, ExternalLink, FileImage, FolderKanban, ListChecks, ListOrdered, Paperclip, Search, Send, Settings, Shield, ShieldAlert, ShieldCheck, Sparkles, Target, Trash2, UserRound, X, Workflow } from "lucide-react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, type UIEvent } from "react";
+import { ArrowUp, Bot, Check, ChevronDown, CircleAlert, Clock3, Code2, Copy, ExternalLink, FileImage, FolderKanban, ListChecks, Paperclip, Plus as AddAttachment, Search, Send, Settings, Shield, ShieldAlert, ShieldCheck, Sparkles, Target, Trash2, UserRound, X, Workflow } from "lucide-react";
 import type { AgentModeCatalog, DesktopSnapshot, JsonObject, SessionCreateInput, SessionInfo, SkillSuggestion } from "../../shared/types";
 import { defaultSessionLaunchAccountId, sessionLaunchAccounts, sessionLaunchWorkspaces } from "../../shared/session-launch-options";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -843,18 +843,19 @@ const TurnCardBody = memo(function TurnCardBody({
 
 export { stripInjectedMemoryContext } from "./bots/BotQaListView";
 
-const BOT_CHAT_VIEW_STORAGE_KEY = "prospero.botChatViewMode";
+type BotViewMode = "messages" | "qa" | "timeline";
+const BOT_CHAT_VIEW_STORAGE_KEY = "prospero.botChatViewMode.v2";
 
-function readBotChatViewMode(): "qa" | "timeline" {
+function readBotChatViewMode(): BotViewMode {
   try {
     const value = typeof localStorage !== "undefined" ? localStorage.getItem(BOT_CHAT_VIEW_STORAGE_KEY) : null;
-    return value === "qa" ? "qa" : "timeline";
+    return value === "qa" || value === "timeline" ? value : "messages";
   } catch {
-    return "timeline";
+    return "messages";
   }
 }
 
-function writeBotChatViewMode(mode: "qa" | "timeline"): void {
+function writeBotChatViewMode(mode: BotViewMode): void {
   try {
     if (typeof localStorage !== "undefined") localStorage.setItem(BOT_CHAT_VIEW_STORAGE_KEY, mode);
   } catch {
@@ -931,6 +932,9 @@ const TrajectoryFeed = memo(function TrajectoryFeed({ items, resolutions, ...pro
 });
 
 export type ChatBotContext = {
+  threadTitle?: string | undefined;
+  headerIdentity?: ReactNode;
+  headerActions?: ReactNode;
   name: string;
   avatar: string;
   description?: string | undefined;
@@ -1312,10 +1316,13 @@ export function ChatPane({ session, account, snapshot, botContext, onOpenSession
     inBotMode && (botContext?.channel === "feishu_group" || botContext?.channel === "feishu_p2p");
   const hasComposerOptions = (!inBotMode && !isBotSession) || Boolean(modes?.modes.length) || Boolean(onOpenGoal);
   const displayItems = useMemo(() => conversationTurns(timeline.items, timeline.resolutions), [timeline]);
-  const [botViewMode, setBotViewMode] = useState<"qa" | "timeline">(() => readBotChatViewMode());
+  const [botViewMode, setBotViewMode] = useState<BotViewMode>(() => readBotChatViewMode());
+  const [searchOpen, setSearchOpen] = useState(false);
   const [qaSearch, setQaSearch] = useState("");
   useEffect(() => { setQaSearch(""); }, [session.id]);
-  const updateBotViewMode = useCallback((mode: "qa" | "timeline"): void => {
+  const updateBotViewMode = useCallback((mode: BotViewMode): void => {
+    setSearchOpen(false);
+    setQaSearch("");
     setBotViewMode(mode);
     writeBotChatViewMode(mode);
   }, []);
@@ -1675,7 +1682,7 @@ export function ChatPane({ session, account, snapshot, botContext, onOpenSession
     if (action === "selectSkill") chooseSkill(skills[activeSkillIndex] ?? skills[0]!);
     if (action === "send") void send();
   };
-  return <div className="chat-pane flex size-full min-h-0 flex-col bg-background" data-bot-view={inBotMode && botViewMode === "qa" ? "qa" : undefined} style={{ "--conversation-font-size": `${fontSize}px` } as CSSProperties}>
+  return <div className="chat-pane flex size-full min-h-0 flex-col bg-background" data-bot-view={inBotMode ? botViewMode : undefined} style={{ "--conversation-font-size": `${fontSize}px` } as CSSProperties}>
     {bodyDetail?.sessionId === session.id && <TimelineBodyDialog key={`${session.id}:${bodyDetail.id}`} sessionId={session.id} recordId={bodyDetail.id} title={bodyDetail.title} onClose={() => setBodyDetail(undefined)} />}
     {isBotSession && (
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-3 py-1.5" data-testid="master-session-config-bar">
@@ -1714,36 +1721,28 @@ export function ChatPane({ session, account, snapshot, botContext, onOpenSession
     </div>}
     {inBotMode && botContext && (
       <div className="bot-qa-toolbar" data-testid="bot-chat-view-toolbar">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="bot-qa-count-pill">
-            {qaCount > 0
-              ? t(`共 ${String(qaCount)} 组问答`, `${String(qaCount)} Q&A turns`)
-              : t("问答视图", "Q&A view")}
-          </span>
-          {botViewMode === "qa" && qaCount > 0 && (
-            <div className="bot-qa-search">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={qaSearch}
-                onChange={(event) => setQaSearch(event.target.value)}
-                placeholder={t("筛选提问或回答…", "Filter Q&A…")}
-                className="bot-qa-search-input h-7 pl-7.5 pr-6 text-xs"
-                aria-label={t("筛选问答", "Filter Q&A")}
-              />
-              {qaSearch && (
-                <button
-                  type="button"
-                  data-slot="bot-control"
-                  aria-label={t("清空筛选", "Clear filter")}
-                  className="bot-qa-search-clear"
-                  onClick={() => setQaSearch("")}
-                >
-                  <X className="size-3" />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        {searchOpen ? (
+          <div className="bot-qa-search">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              autoFocus
+              value={qaSearch}
+              onChange={(event) => setQaSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") { setSearchOpen(false); setQaSearch(""); }
+              }}
+              placeholder={t("搜索当前对话…", "Find in chat…")}
+              className="bot-qa-search-input h-8 pl-7.5 pr-7 text-xs"
+              aria-label={t("搜索当前对话", "Find in chat")}
+            />
+            <button type="button" data-slot="bot-control" className="bot-qa-search-clear"
+              aria-label={t("关闭搜索", "Close search")} onClick={() => { setSearchOpen(false); setQaSearch(""); }}>
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ) : (
+          botContext.headerIdentity
+        )}
         <div className="flex flex-wrap items-center gap-2">
           {paged.enabled && (
             <div className="flex flex-wrap items-center gap-1.5" aria-label={t("会话历史分页", "Conversation history pages")}>
@@ -1770,38 +1769,28 @@ export function ChatPane({ session, account, snapshot, botContext, onOpenSession
               )}
             </div>
           )}
-          <div className="bot-qa-mode-switch" role="tablist" aria-label={t("会话展示模式", "Conversation display mode")}>
-            <button
-              type="button"
-              role="tab"
-              data-slot="bot-control"
-              aria-selected={botViewMode === "timeline"}
-              className="bot-qa-mode-btn"
-              data-active={botViewMode === "timeline" ? "true" : "false"}
-              onClick={() => updateBotViewMode("timeline")}
-            >
-              <AlignLeft className="size-3.5" />
-              <span>{t("对话流", "Chat")}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-slot="bot-control"
-              aria-selected={botViewMode === "qa"}
-              className="bot-qa-mode-btn"
-              data-active={botViewMode === "qa" ? "true" : "false"}
-              onClick={() => updateBotViewMode("qa")}
-            >
-              <ListOrdered className="size-3.5" />
-              <span>{t("问答表格", "Q&A Table")}</span>
-            </button>
-          </div>
+          {!searchOpen && botViewMode !== "timeline" && qaCount > 0 && (
+            <Button size="icon-sm" variant="ghost" title={t("搜索当前对话", "Find in chat")}
+              aria-label={t("搜索当前对话", "Find in chat")} onClick={() => setSearchOpen(true)}>
+              <Search />
+            </Button>
+          )}
+          <NativeSelect size="sm" aria-label={t("会话展示模式", "Conversation display mode")}
+            onChange={(event) => updateBotViewMode(event.target.value as BotViewMode)}
+            value={botViewMode}>
+            <NativeSelectOption value="messages">{t("消息", "Messages")}</NativeSelectOption>
+            <NativeSelectOption value="qa">{t("问答表格", "Q&A table")}</NativeSelectOption>
+            <NativeSelectOption value="timeline">{t("完整记录", "Timeline")}</NativeSelectOption>
+          </NativeSelect>
+          {botContext.headerActions}
         </div>
       </div>
     )}
     {deepseek && trajectoryHost && createPortal(<TrajectoryFeed key={session.id} items={timeline.items} resolutions={timeline.resolutions} sessionId={session.id} projectRoot={inBotMode ? undefined : session.cwd} onError={setOperationError} openOutput={openOutput} openSubagent={openSubagent} onOpenSession={openSessionHandler} />, trajectoryHost)}
-    {inBotMode && botContext && botViewMode === "qa" ? (
+    {inBotMode && botContext && botViewMode !== "timeline" ? (
       <BotQaListView
+        reading={botViewMode === "messages"}
+        threadTitle={botContext.channel === "desktop" ? botContext.threadTitle : undefined}
         botName={botContext.name}
         botAvatar={botContext.avatar}
         botDescription={botContext.description}
@@ -1862,7 +1851,7 @@ export function ChatPane({ session, account, snapshot, botContext, onOpenSession
     ) : (
       <div className="chat-composer-shell"><div className="chat-composer-inner flex flex-col gap-2">{connectionError && <Alert variant="destructive"><CircleAlert /><AlertTitle>{t("会话连接中断", "Session connection interrupted")}</AlertTitle><AlertDescription>{connectionError}</AlertDescription></Alert>}{operationError && <Alert variant="destructive"><CircleAlert /><AlertTitle>{t("会话操作失败", "Session action failed")}</AlertTitle><AlertDescription>{operationError}</AlertDescription></Alert>}{messageQueue.length > 0 && <section className="grid gap-2 rounded-xl border bg-muted/35 p-3" aria-label={t("待发送消息", "Queued messages")} aria-live="polite"><header className="flex flex-wrap items-center justify-between gap-2"><strong className="flex items-center gap-2 text-sm"><Clock3 className="size-4" />{t("待发送", "Queued")} · {messageQueue.length}</strong><span className="text-xs text-muted-foreground">{t("当前轮结束后依次发送", "Sent in order after the current turn")}</span></header><div className="grid max-h-52 gap-1.5 overflow-y-auto">{messageQueue.map((item) => <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-background/80 px-2.5 py-2" key={item.id}><Badge variant="outline">{item.kind === "guide" ? t("引导", "Guide") : t("排队", "Queue")}</Badge><span className="min-w-0 flex-1 truncate text-sm" title={item.text}>{item.text || t(`${String(item.attachmentCount)} 张图片`, `${String(item.attachmentCount)} images`)}</span>{item.attachmentCount > 0 && <span className="flex items-center gap-1 text-xs text-muted-foreground"><FileImage className="size-3.5" />{item.attachmentCount}</span>}{item.kind !== "guide" && <Button variant="ghost" size="xs" aria-busy={queueBusy[item.id] === "guide"} disabled={Boolean(queueBusy[item.id])} onClick={() => void queueAction(item.id, "guide")}>{queueBusy[item.id] === "guide" ? <Spinner data-icon="inline-start" /> : <Send data-icon="inline-start" />}{t("现在引导", "Guide now")}</Button>}<Button variant="ghost" size="icon-xs" aria-label={t("取消待发送消息", "Cancel queued message")} aria-busy={queueBusy[item.id] === "remove"} disabled={Boolean(queueBusy[item.id])} onClick={() => void queueAction(item.id, "remove")}>{queueBusy[item.id] === "remove" ? <Spinner /> : <Trash2 />}</Button></div>)}</div></section>}{attachments.length > 0 && <AttachmentGroup>{attachments.map((item) => <Attachment state="idle" size="sm" key={item.id}><AttachmentMedia><FileImage /></AttachmentMedia><AttachmentContent><AttachmentTitle>{item.name}</AttachmentTitle><AttachmentDescription>{t(`图片 · ${(item.size / 1024 / 1024).toFixed(1)} MB · 等待发送`, `Image · ${(item.size / 1024 / 1024).toFixed(1)} MB · waiting to send`)}</AttachmentDescription></AttachmentContent><AttachmentActions><AttachmentAction aria-label={`${t("移除", "Remove")} ${item.name}`} onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== item.id))}><X /></AttachmentAction></AttachmentActions></Attachment>)}</AttachmentGroup>}
         {attachmentProgress && <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status"><Spinner />{t(`正在处理图片 ${String(attachmentProgress.current)}/${String(attachmentProgress.total)}…`, `Processing image ${String(attachmentProgress.current)}/${String(attachmentProgress.total)}…`)}</div>}
-        {hasComposerOptions && <div id={composerOptionsId} className="chat-composer-options" hidden={!composerOptionsOpen}>{!inBotMode && !isBotSession && <CrossModelChildLauncher session={session} snapshot={snapshot} onCreated={(id, jump) => { if (jump) openSessionHandler?.(id); }} onError={setOperationError} />}{Boolean(modes?.modes.length) && modes && <ToggleGroup value={modes.currentMode ? [modes.currentMode] : []} onValueChange={(values) => values[0] && void setMode(values[0])} disabled={modeBusy} variant="outline" size="sm">{modes.modes.map((mode) => <ToggleGroupItem key={mode.id} value={mode.id} title={mode.description}>{mode.id === "plan" ? <ListChecks /> : <Bot />}{mode.label}</ToggleGroupItem>)}</ToggleGroup>}{!inBotMode && !isBotSession && session.kind === "structured" && !session.archived && <ToggleGroup value={[sessionApprovalPolicy]} onValueChange={(values) => { const next = values[0]; if (next === "strict" || next === "standard" || next === "yolo") void setApprovalPolicy(next); }} disabled={approvalBusy} variant="outline" size="sm" aria-label={t("审批策略", "Approval policy")}><ToggleGroupItem value="strict" title={t("严格审批：所有工具与命令均需确认（含只读）", "Strict: ask before all tools and commands, including read-only")}><Shield />{t("严格审批", "Strict")}</ToggleGroupItem><ToggleGroupItem value="standard" title={t("分级审批：工作区只读免批，修改/敏感/高危命令才批", "Tiered: auto-allow safe read-only workspace actions; confirm edits, sensitive paths, and risky commands")}><ShieldCheck />{t("只读免批", "Tiered")}</ToggleGroupItem><ToggleGroupItem value="yolo" title={t("全自动（高风险）：跳过所有审批弹窗", "Auto (high risk): approve all tool calls automatically")}><ShieldAlert />{t("全自动", "Auto")}</ToggleGroupItem></ToggleGroup>}{onOpenGoal && <Button variant="outline" size="sm" onClick={onOpenGoal}><Target data-icon="inline-start" />{t("目标", "Goal")}</Button>}</div>}{session.archived && <Button variant="outline" disabled={resumingArchive || sending} onClick={() => { setResumingArchive(true); void window.prospero.setSessionArchived(session.id, false).catch(error => setOperationError(reportError(error))).finally(() => setResumingArchive(false)); }}>{t("已归档 · 继续对话", "Archived · Resume chat")}</Button>}<InputGroup className="h-auto rounded-xl bg-card shadow-sm"><InputGroupTextarea data-chat-composer disabled={session.archived} value={draft} maxLength={MAX_CHAT_DRAFT_LENGTH} onChange={(event) => setDraft(event.target.value)} onPaste={handleComposerPaste} onKeyDown={handleComposerKeyDown} role="combobox" aria-label={t("消息", "Message")} aria-autocomplete="list" aria-expanded={skills.length > 0} aria-controls={skills.length ? skillListId : undefined} aria-activedescendant={skills.length ? `${skillListId}-${String(Math.max(0, activeSkillIndex))}` : undefined} placeholder={botContext ? t(`向 ${botContext.name} 发送消息；输入 $ 可调用技能…`, `Message ${botContext.name}; type $ to use a skill…`) : isBotSession ? t("向 Prospero Bot 发送全局指令，如“在某工作区派发会话完成某任务”…", "Ask Prospero Bot to dispatch tasks to any workspace…") : t("发送消息；输入 $ 加载 Skill…", "Send a message; type $ to load a skill…")} rows={3} className="min-h-20" />{skills.length > 0 && <div id={skillListId} role="listbox" className="absolute inset-x-2 bottom-full mb-2 flex max-h-56 flex-col gap-1 overflow-auto rounded-xl border bg-popover p-1 shadow-xl">{skills.map((skill, index) => <Button id={`${skillListId}-${String(index)}`} role="option" aria-selected={index === activeSkillIndex} variant={index === activeSkillIndex ? "secondary" : "ghost"} className="h-auto justify-start" key={skill.value} onMouseEnter={() => setActiveSkillIndex(index)} onMouseDown={(event) => { event.preventDefault(); chooseSkill(skill); }} onClick={() => chooseSkill(skill)}><span className="flex min-w-0 flex-col items-start gap-0.5"><strong>${skill.label ?? skill.value}</strong>{skill.detail && <small className="text-muted-foreground">{skill.detail}</small>}</span></Button>)}</div>}<InputGroupAddon align="block-end" className="justify-between gap-2 border-t"><div className="chat-composer-actions flex min-w-0 flex-wrap items-center gap-2"><ModelSwitcher key={session.id} session={session} account={account} />{hasComposerOptions && <Button variant="ghost" size="sm" aria-expanded={composerOptionsOpen} aria-controls={composerOptionsId} onClick={() => setComposerOptionsOpen(value => !value)}>{t("选项", "Options")}{modes?.currentMode && modes.currentMode !== "default" && <span> · {modes.modes.find(mode => mode.id === modes.currentMode)?.label ?? modes.currentMode}</span>}{!inBotMode && !isBotSession && session.kind === "structured" && sessionApprovalPolicy !== "standard" && <span> · {sessionApprovalPolicy === "strict" ? t("严格", "Strict") : t("全自动", "Auto")}</span>}<ChevronDown /></Button>}{sessionBusy && <ToggleGroup value={[busyDelivery]} onValueChange={(values) => { if (values[0] === "queue" || values[0] === "steer") setBusyDelivery(values[0]); }} variant="outline" size="sm" aria-label={t("发送方式", "Delivery mode")}><ToggleGroupItem value="queue" title={t("当前轮结束后发送", "Send after the current turn")}>{t("排队", "Queue")}</ToggleGroupItem><ToggleGroupItem value="steer" title={t("尝试引导当前轮；无法引导时排到队首", "Try to steer the current turn; queue first if unavailable")}>{t("引导", "Steer")}</ToggleGroupItem></ToggleGroup>}<InputGroupButton size="sm" disabled={sending || attaching} title={t("上传图片（支持粘贴或拖拽，最多 6 张，单张 5 MB / 共 10 MB）", "Upload images (paste or drag, up to 6 images, 5 MB each / 10 MB total)")} onClick={() => fileInput.current?.click()}><Paperclip data-icon="inline-start" />{attaching ? t("处理中", "Processing") : t("附件", "Attach")}</InputGroupButton><input ref={fileInput} hidden type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp" onChange={(event) => void attach(event.target.files)} /></div><Button data-chat-send title={t("发送 (Enter 发送 · Shift + Enter 换行)", "Send (Enter to send · Shift + Enter for new line)")} onClick={() => void send()} disabled={session.archived || (!draft.trim() && !attachments.length) || sending || attaching}>{sending ? <Spinner data-icon="inline-start" /> : <Send data-icon="inline-start" />}{sending ? t("发送中", "Sending") : t("发送", "Send")}</Button></InputGroupAddon></InputGroup></div></div>
+        {hasComposerOptions && <div id={composerOptionsId} className="chat-composer-options" hidden={!composerOptionsOpen}>{!inBotMode && !isBotSession && <CrossModelChildLauncher session={session} snapshot={snapshot} onCreated={(id, jump) => { if (jump) openSessionHandler?.(id); }} onError={setOperationError} />}{Boolean(modes?.modes.length) && modes && <ToggleGroup value={modes.currentMode ? [modes.currentMode] : []} onValueChange={(values) => values[0] && void setMode(values[0])} disabled={modeBusy} variant="outline" size="sm">{modes.modes.map((mode) => <ToggleGroupItem key={mode.id} value={mode.id} title={mode.description}>{mode.id === "plan" ? <ListChecks /> : <Bot />}{mode.label}</ToggleGroupItem>)}</ToggleGroup>}{!inBotMode && !isBotSession && session.kind === "structured" && !session.archived && <ToggleGroup value={[sessionApprovalPolicy]} onValueChange={(values) => { const next = values[0]; if (next === "strict" || next === "standard" || next === "yolo") void setApprovalPolicy(next); }} disabled={approvalBusy} variant="outline" size="sm" aria-label={t("审批策略", "Approval policy")}><ToggleGroupItem value="strict" title={t("严格审批：所有工具与命令均需确认（含只读）", "Strict: ask before all tools and commands, including read-only")}><Shield />{t("严格审批", "Strict")}</ToggleGroupItem><ToggleGroupItem value="standard" title={t("分级审批：工作区只读免批，修改/敏感/高危命令才批", "Tiered: auto-allow safe read-only workspace actions; confirm edits, sensitive paths, and risky commands")}><ShieldCheck />{t("只读免批", "Tiered")}</ToggleGroupItem><ToggleGroupItem value="yolo" title={t("全自动（高风险）：跳过所有审批弹窗", "Auto (high risk): approve all tool calls automatically")}><ShieldAlert />{t("全自动", "Auto")}</ToggleGroupItem></ToggleGroup>}{onOpenGoal && <Button variant="outline" size="sm" onClick={onOpenGoal}><Target data-icon="inline-start" />{t("目标", "Goal")}</Button>}</div>}{session.archived && <Button variant="outline" disabled={resumingArchive || sending} onClick={() => { setResumingArchive(true); void window.prospero.setSessionArchived(session.id, false).catch(error => setOperationError(reportError(error))).finally(() => setResumingArchive(false)); }}>{t("已归档 · 继续对话", "Archived · Resume chat")}</Button>}<InputGroup className="h-auto rounded-xl bg-card shadow-sm"><InputGroupTextarea data-chat-composer disabled={session.archived} value={draft} maxLength={MAX_CHAT_DRAFT_LENGTH} onChange={(event) => setDraft(event.target.value)} onPaste={handleComposerPaste} onKeyDown={handleComposerKeyDown} role="combobox" aria-label={t("消息", "Message")} aria-autocomplete="list" aria-expanded={skills.length > 0} aria-controls={skills.length ? skillListId : undefined} aria-activedescendant={skills.length ? `${skillListId}-${String(Math.max(0, activeSkillIndex))}` : undefined} placeholder={botContext ? t(`向 ${botContext.name} 发送消息…`, `Message ${botContext.name}…`) : isBotSession ? t("向 Prospero Bot 发送全局指令，如“在某工作区派发会话完成某任务”…", "Ask Prospero Bot to dispatch tasks to any workspace…") : t("发送消息；输入 $ 加载 Skill…", "Send a message; type $ to load a skill…")} rows={inBotMode ? 1 : 3} className="min-h-20" />{skills.length > 0 && <div id={skillListId} role="listbox" className="absolute inset-x-2 bottom-full mb-2 flex max-h-56 flex-col gap-1 overflow-auto rounded-xl border bg-popover p-1 shadow-xl">{skills.map((skill, index) => <Button id={`${skillListId}-${String(index)}`} role="option" aria-selected={index === activeSkillIndex} variant={index === activeSkillIndex ? "secondary" : "ghost"} className="h-auto justify-start" key={skill.value} onMouseEnter={() => setActiveSkillIndex(index)} onMouseDown={(event) => { event.preventDefault(); chooseSkill(skill); }} onClick={() => chooseSkill(skill)}><span className="flex min-w-0 flex-col items-start gap-0.5"><strong>${skill.label ?? skill.value}</strong>{skill.detail && <small className="text-muted-foreground">{skill.detail}</small>}</span></Button>)}</div>}<InputGroupAddon align="block-end" className="justify-between gap-2 border-t"><div className="chat-composer-actions flex min-w-0 flex-wrap items-center gap-2"><ModelSwitcher key={session.id} session={session} account={account} />{hasComposerOptions && <Button variant="ghost" size="sm" aria-expanded={composerOptionsOpen} aria-controls={composerOptionsId} onClick={() => setComposerOptionsOpen(value => !value)}>{t("选项", "Options")}{modes?.currentMode && modes.currentMode !== "default" && <span> · {modes.modes.find(mode => mode.id === modes.currentMode)?.label ?? modes.currentMode}</span>}{!inBotMode && !isBotSession && session.kind === "structured" && sessionApprovalPolicy !== "standard" && <span> · {sessionApprovalPolicy === "strict" ? t("严格", "Strict") : t("全自动", "Auto")}</span>}<ChevronDown /></Button>}{sessionBusy && <ToggleGroup value={[busyDelivery]} onValueChange={(values) => { if (values[0] === "queue" || values[0] === "steer") setBusyDelivery(values[0]); }} variant="outline" size="sm" aria-label={t("发送方式", "Delivery mode")}><ToggleGroupItem value="queue" title={t("当前轮结束后发送", "Send after the current turn")}>{t("排队", "Queue")}</ToggleGroupItem><ToggleGroupItem value="steer" title={t("尝试引导当前轮；无法引导时排到队首", "Try to steer the current turn; queue first if unavailable")}>{t("引导", "Steer")}</ToggleGroupItem></ToggleGroup>}<InputGroupButton size="sm" data-chat-attachment aria-label={attaching ? t("处理中", "Processing") : t("附件", "Attach")} disabled={sending || attaching} title={t("上传图片（支持粘贴或拖拽，最多 6 张，单张 5 MB / 共 10 MB）", "Upload images (paste or drag, up to 6 images, 5 MB each / 10 MB total)")} onClick={() => fileInput.current?.click()}>{inBotMode ? (attaching ? <Spinner /> : <AddAttachment />) : <><Paperclip data-icon="inline-start" />{attaching ? t("处理中", "Processing") : t("附件", "Attach")}</>}</InputGroupButton><input ref={fileInput} hidden type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp" onChange={(event) => void attach(event.target.files)} /></div><Button data-chat-send aria-label={sending ? t("发送中", "Sending") : t("发送", "Send")} title={t("发送 (Enter 发送 · Shift + Enter 换行)", "Send (Enter to send · Shift + Enter for new line)")} onClick={() => void send()} disabled={session.archived || (!draft.trim() && !attachments.length) || sending || attaching}>{inBotMode ? (sending ? <Spinner /> : <ArrowUp />) : <>{sending ? <Spinner data-icon="inline-start" /> : <Send data-icon="inline-start" />}{sending ? t("发送中", "Sending") : t("发送", "Send")}</>}</Button></InputGroupAddon></InputGroup></div></div>
     )}
     <Dialog open={Boolean(detail)} onOpenChange={(open) => { if (!open) closeDetail(); }}><DialogContent className="sm:max-w-3xl"><DialogHeader><DialogTitle>{detail?.title}</DialogTitle><DialogDescription>{t("可选择部分内容，或复制全部已显示内容。", "Select part of the output, or copy all displayed content.")}</DialogDescription></DialogHeader>{detail?.loading ? <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground"><Spinner />{t("正在读取…", "Loading…")}</div> : <>{detail?.truncated && <Alert><CircleAlert /><AlertTitle>{t("输出已截断", "Output truncated")}</AlertTitle><AlertDescription>{t("daemon 仅保留了这次工具输出的前 200,000 个字符。", "The daemon retained only the first 200,000 characters of this tool output.")}</AlertDescription></Alert>}<pre className="terminal-output-text max-h-[60vh] overflow-auto rounded-lg bg-muted p-4 text-xs leading-relaxed">{detail?.content}</pre></>}<DialogFooter>{detail?.content && <Button variant="outline" onClick={() => void window.prospero.writeClipboard(detail.content)}><Copy data-icon="inline-start" />{t("复制", "Copy")}</Button>}<Button variant="outline" onClick={closeDetail}>{t("关闭", "Close")}</Button></DialogFooter></DialogContent></Dialog>
   </div>;

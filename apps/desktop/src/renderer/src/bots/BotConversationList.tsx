@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
+  Bell,
   MessageSquare,
   MessageSquarePlus,
   Pin,
@@ -19,31 +20,11 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { stripInjectedMemoryContext } from "../ChatPane";
+import { stripInjectedMemoryContext } from "@prospero/protocol";
+import { formatRelativeTime, reminderTitle, taskInstruction } from "./bot-helpers";
 import { useLocale } from "../locale";
 
 type ChannelFilter = "all" | BotThreadChannel;
-
-function formatRelativeTime(
-  ts: number,
-  t: (zh: string, en: string) => string,
-): string {
-  if (!Number.isFinite(ts) || ts <= 0) return "";
-  const deltaSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (deltaSec < 60) return t("刚刚", "Just now");
-  const deltaMin = Math.floor(deltaSec / 60);
-  if (deltaMin < 60) return t(`${deltaMin}分钟前`, `${deltaMin}m`);
-  const date = new Date(ts);
-  const now = new Date();
-  const sameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  if (sameDay) {
-    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-  }
-  return `${date.getMonth() + 1}/${date.getDate()}`;
-}
 
 function channelTagLabel(
   thread: BotThread,
@@ -67,10 +48,13 @@ function ChannelAvatar({
   thread: BotThread;
   running: boolean;
 }) {
+  const reminder = thread.channel === "desktop" && reminderTitle(thread.title);
   return (
-    <div className="bot-conv-avatar" data-channel={thread.isPrimary ? "primary" : thread.channel}>
+    <div className="bot-conv-avatar" data-reminder={Boolean(reminder)} data-channel={thread.isPrimary ? "primary" : thread.channel}>
       {thread.isPrimary ? (
         <Pin className="size-4" />
+      ) : reminder ? (
+        <Bell className="size-4" />
       ) : thread.channel === "feishu_group" ? (
         <Users className="size-4" />
       ) : thread.channel === "feishu_p2p" ? (
@@ -85,6 +69,8 @@ function ChannelAvatar({
 
 export function BotConversationList({
   botId,
+  beforeList,
+  afterList,
   threads,
   sessions,
   adminUsers,
@@ -96,6 +82,8 @@ export function BotConversationList({
   onArchiveThread,
 }: {
   botId: string;
+  beforeList?: ReactNode;
+  afterList?: ReactNode;
   threads: BotThread[];
   sessions: SessionInfo[];
   adminUsers: BotFeishuAdmin[];
@@ -109,6 +97,7 @@ export function BotConversationList({
   const { t } = useLocale();
   const [filter, setFilter] = useState<ChannelFilter>("all");
   const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
 
   const sessionMap = useMemo(() => {
     const map = new Map<string, SessionInfo>();
@@ -163,16 +152,24 @@ export function BotConversationList({
 
   return (
     <aside className="bot-conv-sidebar" aria-label={t("对话与分支话题", "Conversations & Side Chats")}>
+      {beforeList}
       <div className="bot-conv-header">
         <div className="flex items-center gap-1.5 min-w-0">
           <strong className="text-xs font-semibold text-foreground truncate">
-            {t("主对话与分支", "Threads & Side Chats")}
+            {t("最近对话", "Recent chats")}
           </strong>
           <span className="bot-conv-count-pill">{threads.length}</span>
         </div>
+        <Button variant="ghost" size="icon-sm" className="ml-auto" aria-expanded={searching}
+          aria-label={t("搜索对话", "Search chats")} title={t("搜索对话", "Search chats")}
+          onClick={() => { setSearching(!searching); setQuery(""); }}>
+          <Search />
+        </Button>
         <Button
           variant="ghost"
-          size="xs"
+          size="icon-sm"
+          title={t("新对话", "New chat")}
+          aria-label={t("新对话", "New chat")}
           disabled={creatingThread}
           onClick={onNewThread}
         >
@@ -181,14 +178,15 @@ export function BotConversationList({
           ) : (
             <MessageSquarePlus data-icon="inline-start" />
           )}
-          {t("新分支", "New")}
         </Button>
       </div>
 
-      <div className="px-2.5 pb-2">
+      {searching && <div className="px-2.5 pb-2">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
           <Input
+            autoFocus
+            onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setSearching(false); } }}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("搜索话题或消息…", "Search threads or messages...")}
@@ -206,7 +204,7 @@ export function BotConversationList({
             </button>
           )}
         </div>
-      </div>
+      </div>}
 
       {showFeishuFilters && (
         <div className="bot-conv-filters" role="tablist" aria-label={t("会话渠道筛选", "Channel filter")}>
@@ -250,14 +248,14 @@ export function BotConversationList({
             const liveSession = sessionMap.get(thread.sessionId);
             const running = liveSession?.status === "running";
             const primaryTitle = thread.isPrimary
-              ? t("主对话（永续）", "Primary Thread")
-              : thread.chatName?.trim() || thread.title;
+              ? t("主对话", "Main chat")
+              : thread.chatName?.trim() || (thread.channel === "desktop" && reminderTitle(thread.title)) || thread.title;
             const speaker = thread.lastSenderName?.trim() || thread.lastSenderId?.trim() || "";
             const isSpeakerAdmin = Boolean(thread.lastSenderId && adminSet.has(thread.lastSenderId));
-            const rawPreview =
-              thread.lastMessagePreview?.trim() ||
-              (liveSession?.preview ? stripInjectedMemoryContext(liveSession.preview) : "") ||
-              thread.title;
+            const rawPreview = stripInjectedMemoryContext(thread.lastMessagePreview || liveSession?.preview || "").trim();
+            const preview = thread.channel === "desktop" && taskInstruction(rawPreview, thread.title)
+              ? t("正在生成提醒…", "Preparing reminder…")
+              : rawPreview;
             const timeLabel = formatRelativeTime(thread.updatedAt, t);
             const active = thread.id === activeThreadId;
 
@@ -272,13 +270,14 @@ export function BotConversationList({
                   type="button"
                   data-slot="bot-control"
                   className="bot-conv-item-btn"
+                  title={primaryTitle}
                   aria-current={active ? "page" : undefined}
                   onClick={() => onSelectThread(botId, thread.id)}
                 >
                   <ChannelAvatar thread={thread} running={running} />
-                  <div className="min-w-0 flex-1 grid gap-0.5">
+                  <div className="min-w-0 flex-1 grid gap-1">
                     <div className="flex items-center justify-between gap-1.5 min-w-0">
-                      <span className="truncate text-xs font-semibold text-foreground">
+                      <span className="bot-conv-title truncate font-medium text-foreground">
                         {primaryTitle}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
@@ -291,7 +290,7 @@ export function BotConversationList({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 min-w-0 text-[11px] text-muted-foreground">
+                    {thread.channel !== "desktop" && <div className="flex items-center gap-1 min-w-0 text-[11px] text-muted-foreground">
                       <span
                         className="bot-thread-channel"
                         data-channel={thread.isPrimary ? "primary" : thread.channel}
@@ -314,11 +313,10 @@ export function BotConversationList({
                           {t(`${thread.messageCount}条`, `${thread.messageCount}`)}
                         </span>
                       )}
-                    </div>
-
-                    <div className="line-clamp-1 text-[11px] text-muted-foreground/90">
-                      {rawPreview}
-                    </div>
+                    </div>}
+                    {preview && preview !== primaryTitle && (
+                      <div className="bot-conv-preview truncate text-xs text-muted-foreground">{preview}</div>
+                    )}
                   </div>
                 </button>
                 {!thread.isPrimary && (
@@ -349,6 +347,7 @@ export function BotConversationList({
           })
         )}
       </div>
+      {afterList}
     </aside>
   );
 }

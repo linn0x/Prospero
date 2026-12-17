@@ -73,3 +73,44 @@ export function buildBotUpdateInput(
     },
   };
 }
+
+// Keep the actual task name intact for editing, matching and dispatch.
+export function taskLabel(name: string): string {
+  return name.replace(/^工作提醒 · [a-f0-9]{12}$/, "工作提醒");
+}
+
+export function reminderTitle(title: string): string | undefined {
+  const name = /^⏰\s+(.+)$/.exec(title)?.[1];
+  return name ? taskLabel(name) : undefined;
+}
+
+// Only fold the daemon envelope in a matching scheduled desktop thread.
+// Do not interpret quoted task prompts from users or Feishu as system messages.
+export function taskInstruction(body: string, threadTitle?: string): string | undefined {
+  const match = /^\[后台任务: ([^\r\n]+)\]\r?\n([\s\S]+)$/.exec(body);
+  if (!match || !threadTitle?.startsWith("⏰ ")) return;
+  const name = Array.from(match[1] ?? "");
+  const title = name.slice(0, 28).join("") + (name.length > 28 ? "…" : "");
+  return title === threadTitle.slice(2) ? match[2] : undefined;
+}
+
+export function formatRelativeTime(
+  ts: number,
+  t: (zh: string, en: string) => string,
+): string {
+  if (!Number.isFinite(ts) || ts <= 0) return "";
+  const deltaSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (deltaSec < 60) return t("刚刚", "Just now");
+  const deltaMin = Math.floor(deltaSec / 60);
+  if (deltaMin < 60) return t(`${deltaMin}分钟前`, `${deltaMin}m`);
+  const date = new Date(ts);
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  }
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}

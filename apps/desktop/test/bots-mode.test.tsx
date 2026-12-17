@@ -19,7 +19,7 @@ import {
   parseBotQuestionMessage,
 } from "../src/renderer/src/bots/BotQaListView";
 import { BotTasksPanel } from "../src/renderer/src/bots/BotTasksPanel";
-import { formatBotScheduleSummary } from "../src/renderer/src/bots/bot-helpers";
+import { formatBotScheduleSummary, taskInstruction, taskLabel } from "../src/renderer/src/bots/bot-helpers";
 import { FeishuAccessControlPanel, accessPolicyLabel } from "../src/renderer/src/bots/FeishuAccessControlPanel";
 import { stripInjectedMemoryContext } from "../src/renderer/src/ChatPane";
 
@@ -285,12 +285,19 @@ describe("bots IPC and UI state", () => {
         onBotsUpdated={() => {}}
       />,
     );
-    expect(withThreadHtml).toContain("新分支");
+    expect(withThreadHtml.match(/aria-label="新对话"/g)).toHaveLength(1);
+    expect(withThreadHtml).toContain('data-bot-view="messages"');
+    expect(withThreadHtml).not.toContain('class="bots-header-delete-btn"');
     expect(withThreadHtml).toContain("每日早报");
+    expect(withThreadHtml).toContain('aria-label="对话与任务侧栏"');
+    expect(withThreadHtml).toContain('aria-label="助手工具"');
+    expect(withThreadHtml).toContain("定时任务");
+    expect(withThreadHtml).not.toContain("bot-workbench-tabs");
+    expect(withThreadHtml).toContain("data-chat-attachment");
     expect(withThreadHtml).toContain("已记住：");
     expect(withThreadHtml).toContain("撤销");
     expect(withThreadHtml).toContain("data-chat-composer");
-    expect(withThreadHtml).toContain("对话流");
+    expect(withThreadHtml).toContain("完整记录");
     expect(withThreadHtml).toContain("问答表格");
     expect(withThreadHtml).not.toContain("派发工作区会话");
     expect(withThreadHtml).not.toContain("工作区");
@@ -407,8 +414,8 @@ describe("bots IPC and UI state", () => {
         onArchiveThread={() => {}}
       />,
     );
-    expect(convListHtml).toContain("主对话与分支");
-    expect(convListHtml).toContain("主对话（永续）");
+    expect(convListHtml).toContain("最近对话");
+    expect(convListHtml).toContain("主对话");
     expect(convListHtml).toContain("飞书群");
     expect(convListHtml).toContain("飞书私聊");
     expect(convListHtml).toContain("核心研发群");
@@ -624,6 +631,55 @@ describe("bots IPC and UI state", () => {
     expect(qaHtml).not.toContain("查看完整提问");
     expect(qaHtml).not.toContain("INTERNAL_REASONING_SHOULD_STAY_COLLAPSED");
     expect(qaHtml).not.toContain("MORE_INTERNAL_THINKING");
+  });
+
+  it("folds matching scheduled prompts in reading mode without hiding normal messages", () => {
+    const displayItems = [{
+      key: "turn:1", ordinal: 1,
+      event: {
+        kind: "conversation.turn", completed: true,
+        users: [{ text: "[后台任务: 工作提醒]\n内部指令 DEMO\n\n<prospero_memory_context>\nHIDDEN" }],
+        outcomes: [{ kind: "assistant.text", text: "下午有两项待确认" }],
+      },
+    }];
+    const render = (threadTitle: string) => renderToStaticMarkup(
+      <BotQaListView
+        reading
+        threadTitle={threadTitle}
+        botName="示例助手"
+        botAvatar="🤖"
+        botDescription="飞书协同助手"
+        displayItems={displayItems}
+        resolutions={new Set()}
+        nextOrdinal={3}
+        pagedEnabled={false}
+        pagedLive
+        historyCursor={null}
+        selectHistoryCursor={() => {}}
+        jumpToLatest={() => {}}
+        handleTimelineScroll={() => {}}
+        timelineViewport={{ current: null }}
+        searchQuery=""
+        onClearSearch={() => {}}
+        onError={() => {}}
+        openOutput={() => {}}
+        renderActivityEvent={() => null}
+        renderOutcomeEvent={() => null}
+      />,
+    );
+    const reading = render("⏰ 工作提醒");
+    expect(reading).toContain("查看指令");
+    expect(reading).toContain("下午有两项待确认");
+    expect(reading).not.toContain("DEMO");
+    expect(reading).not.toContain("HIDDEN");
+    expect(reading).not.toContain('role="table"');
+    expect(reading).not.toContain("已完成");
+    expect(render("⏰ 另一个任务")).toContain("DEMO");
+    expect(render("普通会话")).toContain("DEMO");
+    expect(taskLabel("工作提醒 · abcdef123456")).toBe("工作提醒");
+    expect(taskLabel("工作提醒 · 周报")).toBe("工作提醒 · 周报");
+    const long = "早".repeat(28);
+    expect(taskInstruction("[后台任务: " + long + "报]\n说明", "⏰ " + long + "…")).toBe("说明");
   });
 
   it("renders FeishuAccessControlPanel policy cards, admins, and recent visitors cleanly", () => {

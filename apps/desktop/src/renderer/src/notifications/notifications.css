@@ -13,3 +13,5 @@
 .desktop-toast-close:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .desktop-toast { transition: none; } }
 @media (forced-colors: active) { .desktop-toast { border: 1px solid CanvasText; } }
+
+.desktop-toast[data-type="reminder"] .desktop-toast-icon { color: var(--primary); }

@@ -4,15 +4,14 @@ import {
   Bot,
   Brain,
   Clock,
-  MessageSquare,
   MessageSquarePlus,
-  PanelLeft,
+  PanelRight,
+  ArrowLeft,
+  ChevronRight,
   RotateCcw,
   Send,
   Settings,
   Sparkles,
-  Trash2,
-  X,
 } from "lucide-react";
 import type {
   BotThread,
@@ -20,11 +19,10 @@ import type {
   PublicBot,
   SessionInfo,
 } from "../../../shared/types";
-import { Badge } from "@/components/ui/badge";
+import { taskLabel, reminderTitle, formatNextRunRelative } from "./bot-helpers";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
-import { AgentLogo } from "../AgentLogo";
 import { ChatPane } from "../ChatPane";
 import { useLocale } from "../locale";
 import { displayError } from "../state";
@@ -85,7 +83,27 @@ export function BotsModePane({
   const [workbenchTab, setWorkbenchTab] = useState<BotWorkbenchTab>("chat");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<BotStudioTab>("memory");
-  const [listOpen, setListOpen] = useState(true);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  const [desktopListOpen, setDesktopListOpen] = useState(true);
+  const [compactListOpen, setCompactListOpen] = useState(false);
+  const listOpen = compact ? compactListOpen : desktopListOpen;
+  const setListOpen = compact ? setCompactListOpen : setDesktopListOpen;
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setCompact(entry.contentRect.width <= 700);
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [bot?.id]);
+  const [focusedTask, setFocusedTask] = useState<string>();
+  const openTasks = (taskId?: string) => {
+    setFocusedTask(taskId);
+    setCompactListOpen(false);
+    setWorkbenchTab("tasks");
+  };
   const [creatingThread, setCreatingThread] = useState(false);
   const [heroPrompt, setHeroPrompt] = useState("");
   const [heroError, setHeroError] = useState<string | undefined>(undefined);
@@ -138,7 +156,7 @@ export function BotsModePane({
 
   // Clear unread proactive badge when opening an unread thread
   useEffect(() => {
-    if (!bot || !activeThread || activeThread.unreadCount <= 0) return;
+    if (workbenchTab !== "chat" || !bot || !activeThread || activeThread.unreadCount <= 0) return;
     void runBotAction({
       kind: "thread.mark_read",
       botId: bot.id,
@@ -148,7 +166,7 @@ export function BotsModePane({
         if (res.bots) onBotsUpdated(res.bots);
       })
       .catch(() => undefined);
-  }, [activeThread?.id, activeThread?.unreadCount, bot?.id, onBotsUpdated]);
+  }, [activeThread?.id, activeThread?.unreadCount, bot?.id, onBotsUpdated, workbenchTab]);
 
   const liveSession = useMemo(() => {
     if (!activeThread) return undefined;
@@ -265,7 +283,10 @@ export function BotsModePane({
             title: null,
           });
       if (result.bots) onBotsUpdated(result.bots);
-      if (result.thread) onSelectThread(bot.id, result.thread.id);
+      if (result.thread) {
+        setCompactListOpen(false);
+        onSelectThread(bot.id, result.thread.id);
+      }
       setHeroPrompt("");
     } catch (reason) {
       setHeroError(displayError(reason));
@@ -304,7 +325,10 @@ export function BotsModePane({
     }
   };
 
-  const activeTaskCount = bot.tasks.filter((item) => item.status === "enabled").length;
+  const noticeThread = bot.threads.find(thread => thread.id === bot.latestProactiveNotice?.threadId);
+  const scheduled = bot.tasks.filter(item => item.status === "enabled")
+    .sort((a, b) => (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity));
+  const activeTaskCount = scheduled.length;
   const activeMemoryCount = bot.memoryItems.filter((item) => !item.archived).length;
   const starters =
     bot.kind === "master"
@@ -315,134 +339,81 @@ export function BotsModePane({
         ? SUB_STARTERS_ZH
         : SUB_STARTERS_EN;
 
+  const displayTitle = activeThread?.isPrimary
+    ? undefined
+    : activeThread?.chatName || (activeThread?.channel === "desktop" && reminderTitle(activeThread.title)) || activeThread?.title;
+  const identity = (
+    <div className="bots-pane-identity" title={[bot.agent, bot.model].filter(Boolean).join(" · ")}>
+      <span className="bots-pane-avatar" aria-hidden="true">{bot.avatar}</span>
+      <h2 className="truncate">{bot.name}</h2>
+      {displayTitle && workbenchTab === "chat" && (
+        <span className="bot-thread-crumb truncate" title={displayTitle}>{displayTitle}</span>
+      )}
+    </div>
+  );
+  const actions = (
+    <div className="bots-pane-actions">
+      {workbenchTab === "chat" && !listOpen && (
+        <Button variant="ghost" size="icon-sm" aria-label={t("新对话", "New chat")} title={t("新对话", "New chat")}
+          disabled={creatingThread} onClick={() => void startNewThread()}>
+          {creatingThread ? <Spinner /> : <MessageSquarePlus />}
+        </Button>
+      )}
+      <Button variant="ghost" size="icon-sm" aria-label={t("配置", "Settings")} title={t("配置", "Settings")} onClick={() => onEditBot(bot)}>
+        <Settings />
+      </Button>
+      {workbenchTab === "chat" && (
+        <Button variant="ghost" size="icon-sm" aria-expanded={listOpen}
+          aria-label={t("对话与任务侧栏", "Chats and tasks sidebar")}
+          title={t("对话与任务侧栏", "Chats and tasks sidebar")}
+          onClick={() => setListOpen(prev => !prev)}>
+          <PanelRight />
+        </Button>
+      )}
+    </div>
+  );
+  const sideTools = (
+    <nav className="bot-side-tools" aria-label={t("助手工具", "Assistant tools")}>
+      <Button variant="ghost" size="sm" onClick={() => setWorkbenchTab("memory")}>
+        <Brain />{t("记忆", "Memory")}{activeMemoryCount > 0 && <small>{activeMemoryCount}</small>}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => setWorkbenchTab("capabilities")}>
+        <Sparkles />{t("能力", "Skills")}
+      </Button>
+    </nav>
+  );
+  const routines = (
+    <section className="bot-routines">
+      <button type="button" data-slot="bot-control" className="bot-routine-heading" onClick={() => openTasks()}>
+        <Clock className="size-4" />{t("定时任务", "Routines")}
+        {activeTaskCount > 0 && <small>{activeTaskCount}</small>}
+        <ChevronRight className="ml-auto size-4" />
+      </button>
+      {scheduled.slice(0, 3).map(task => (
+        <button type="button" data-slot="bot-control" className="bot-routine" key={task.id}
+          onClick={() => openTasks(task.id)}>
+          <span className="truncate">{taskLabel(task.name)}</span>
+          <small>{formatNextRunRelative(task.nextRunAt, t)}</small>
+        </button>
+      ))}
+    </section>
+  );
+
   return (
-    <div className="bots-pane" data-testid="bots-mode-pane">
-      <header className="bots-pane-header">
-        <div className="bots-pane-identity">
-          {workbenchTab === "chat" && (
-            <Button
-              variant={listOpen ? "secondary" : "ghost"}
-              size="icon-sm"
-              aria-pressed={listOpen}
-              aria-label={t("会话列表", "Chats")}
-              title={t("收起/展开分支话题", "Toggle Side Chats")}
-              onClick={() => setListOpen((prev) => !prev)}
-            >
-              <PanelLeft />
+    <div ref={paneRef} className="bots-pane" data-testid="bots-mode-pane">
+      {(workbenchTab !== "chat" || !resolvedSession) && (
+        <header className="bots-pane-header">
+          {workbenchTab !== "chat" && (
+            <Button variant="ghost" size="sm" onClick={() => setWorkbenchTab("chat")}>
+              <ArrowLeft />{t("对话", "Chat")}
             </Button>
           )}
-          <span className="bots-pane-avatar" aria-hidden="true">
-            {bot.avatar}
-          </span>
-          <div className="bots-pane-titles">
-            <div className="bots-pane-title-row">
-              <h2>{bot.name}</h2>
-              <Badge variant={bot.kind === "master" ? "default" : "secondary"} className="h-4.5 px-1.5 text-[10px]">
-                {bot.kind === "master" ? t("个人助理", "Personal") : t("专职子 Bot", "Sub-Bot")}
-              </Badge>
-              <span className="bots-meta-chip">
-                <AgentLogo agent={bot.agent} size={12} decorative />
-                <span>{bot.agent}</span>
-                {bot.model && (
-                  <>
-                    <span className="opacity-45">·</span>
-                    <code>{bot.model}</code>
-                  </>
-                )}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* 4-Tab Personal Agent Switcher */}
-        <div className="bot-workbench-tabs" role="tablist" aria-label={t("智能体工作台板块", "Personal Agent sections")}>
-          <button
-            type="button"
-            role="tab"
-            data-slot="bot-control"
-            aria-selected={workbenchTab === "chat"}
-            className="bot-workbench-tab"
-            data-active={workbenchTab === "chat"}
-            onClick={() => setWorkbenchTab("chat")}
-          >
-            <MessageSquare className="size-3.5" />
-            <span>{t("对话", "Chat")}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            data-slot="bot-control"
-            aria-selected={workbenchTab === "tasks"}
-            className="bot-workbench-tab"
-            data-active={workbenchTab === "tasks"}
-            onClick={() => setWorkbenchTab("tasks")}
-          >
-            <Clock className="size-3.5" />
-            <span>{t("任务", "Tasks")}</span>
-            {activeTaskCount > 0 && <span className="bot-tab-count">{activeTaskCount}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            data-slot="bot-control"
-            aria-selected={workbenchTab === "memory"}
-            className="bot-workbench-tab"
-            data-active={workbenchTab === "memory"}
-            onClick={() => setWorkbenchTab("memory")}
-          >
-            <Brain className="size-3.5" />
-            <span>{t("记忆", "Memory")}</span>
-            {activeMemoryCount > 0 && <span className="bot-tab-count">{activeMemoryCount}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            data-slot="bot-control"
-            aria-selected={workbenchTab === "capabilities"}
-            className="bot-workbench-tab"
-            data-active={workbenchTab === "capabilities"}
-            onClick={() => setWorkbenchTab("capabilities")}
-          >
-            <Sparkles className="size-3.5" />
-            <span>{t("能力", "Skills")}</span>
-          </button>
-        </div>
-
-        <div className="bots-pane-actions">
-          {workbenchTab === "chat" && (
-            <>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={creatingThread}
-                onClick={() => void startNewThread()}
-              >
-                {creatingThread ? <Spinner data-icon="inline-start" /> : <MessageSquarePlus data-icon="inline-start" />}
-                {t("新分支", "Side Chat")}
-              </Button>
-              {activeThread && !activeThread.isPrimary && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="bots-header-delete-btn"
-                  title={t("删除当前分支话题", "Delete current side chat")}
-                  onClick={() => onArchiveThread(bot.id, activeThread.id)}
-                >
-                  <Trash2 data-icon="inline-start" />
-                  {t("删除", "Delete")}
-                </Button>
-              )}
-            </>
-          )}
-          <Button variant="ghost" size="sm" onClick={() => onEditBot(bot)}>
-            <Settings data-icon="inline-start" />
-            {t("配置", "Settings")}
-          </Button>
-        </div>
-      </header>
-
+          {identity}
+          {actions}
+        </header>
+      )}
       {workbenchTab === "tasks" ? (
-        <BotTasksPanel bot={bot} onBotsUpdated={onBotsUpdated} />
+        <BotTasksPanel focusedTask={focusedTask} bot={bot} onBotsUpdated={onBotsUpdated} />
       ) : workbenchTab === "memory" ? (
         <BotMemoryPanel
           bot={bot}
@@ -468,6 +439,8 @@ export function BotsModePane({
         <div className="bots-pane-split">
           {listOpen && (
             <BotConversationList
+              beforeList={routines}
+              afterList={sideTools}
               botId={bot.id}
               threads={bot.threads}
               sessions={snapshot.daemon.sessions}
@@ -475,7 +448,10 @@ export function BotsModePane({
               feishuEnabled={bot.feishu.enabled}
               activeThreadId={activeThread?.id}
               creatingThread={creatingThread}
-              onSelectThread={onSelectThread}
+              onSelectThread={(botId, id) => {
+                setCompactListOpen(false);
+                onSelectThread(botId, id);
+              }}
               onNewThread={() => void startNewThread()}
               onArchiveThread={onArchiveThread}
             />
@@ -488,14 +464,23 @@ export function BotsModePane({
                 <div className="flex items-center gap-2 min-w-0">
                   <BellRing className="size-4 text-primary shrink-0" />
                   <div className="min-w-0 truncate text-xs">
-                    <strong>{bot.latestProactiveNotice.title}</strong>
+                    <strong>{taskLabel(bot.latestProactiveNotice.title)}</strong>
                     <span className="text-muted-foreground"> — {bot.latestProactiveNotice.summary}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <Button variant="outline" size="xs" onClick={() => setWorkbenchTab("tasks")}>
-                    {t("查看任务", "View Tasks")}
-                  </Button>
+                  {noticeThread && noticeThread.id !== activeThread?.id ? (
+                    <Button variant="outline" size="xs" onClick={() => {
+                      setCompactListOpen(false);
+                      onSelectThread(bot.id, noticeThread.id);
+                    }}>
+                      {t("查看提醒", "View reminder")}
+                    </Button>
+                  ) : (
+                    <Button variant="outline" size="xs" onClick={() => openTasks()}>
+                      {t("查看任务", "View Tasks")}
+                    </Button>
+                  )}
                   <Button size="xs" disabled={noticeBusy} onClick={() => void ackLatestNotice()}>
                     {t("知道了", "Got it")}
                   </Button>
@@ -537,6 +522,9 @@ export function BotsModePane({
                   name: bot.name,
                   avatar: bot.avatar,
                   description: bot.description,
+                  threadTitle: activeThread?.title,
+                  headerIdentity: identity,
+                  headerActions: actions,
                   channel: activeThread?.channel,
                   speakerNames,
                 }}
