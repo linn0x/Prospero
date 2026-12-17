@@ -1,3 +1,5 @@
+import { BotWorkQueue } from "./bot-work";
+import type { WorkCommand } from "../shared/bot-work";
 import { windowMenuRequest } from "../shared/window-menu";
 import { popupWindowMenu } from "./window-menu";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -149,6 +151,11 @@ const runtime = RUST_BACKEND ? new RustRuntime(store,
     ...(RUNTIME_PATH ? { PATH: RUNTIME_PATH } : {}),
   },
 ) : new DaemonRuntime(store);
+const botWork = new BotWorkQueue(store.home, () => {
+  if (!(runtime instanceof RustRuntime)) throw new Error("Parallel tasks require the Rust daemon");
+  return runtime.botWorkClient();
+}, change => sendToMainWindow("bots:work-changed", change));
+
 const terminalStreamBridge = new TerminalStreamBridge((sessionId) => {
   if (!(runtime instanceof RustRuntime)) throw new Error("Terminal streaming is unavailable for this backend");
   return runtime.createTerminalStreamSocket(sessionId);
@@ -1672,6 +1679,16 @@ function installIpc(): void {
     };
     return message.action.kind === "list" || message.action.kind === "models" ? execute() : enqueueAccountAction(execute);
   });
+  ipcMain.handle("bots:work", async (event, parent: string, action: WorkCommand) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || !RUST_BACKEND)
+      throw new Error("Invalid Bot window");
+    try {
+      botWork.start();
+      return await botWork.command(parent, action);
+    } catch {
+      throw new Error("暂时无法发送，请检查本地连接后重试。");
+    }
+  });
   ipcMain.handle("bots:action", async (_event, raw: unknown) => {
     const message = botActionRequest(raw, randomUUID());
     const failed = (code: string, detail: string) => ({ type: "bot.result", requestId: message.requestId, ok: false, error: { code, message: detail } });
@@ -1945,6 +1962,7 @@ function installIpc(): void {
 
 function teardownDesktopSubsystems(): void {
   quitState = "tearing_down";
+  botWork.stop();
   remoteShellManager.close();
   nativeGhosttyManager.closeAll();
   terminalStreamBridge.closeAll();
@@ -2020,6 +2038,9 @@ void app.whenReady().then(async () => {
     // (setAccounts 的唯一调用点在 account:action 的响应里),于是冷启动后直接去
     // 新建会话,账号下拉框是空的、只有一行"没有可用账号"。
     if (started.ok) void refreshAccounts();
+    if (started.ok && RUST_BACKEND && !SMOKE_TEST) {
+      try { botWork.start(); } catch { console.warn("Bot task state unavailable"); }
+    }
     // 冒烟测试那一步的名字就是"Start packaged UI and its bundled daemon" ——
     // 跳过启动的话它只验证了一个空壳 UI。daemon 起不来必须让进程非零退出,
     // 由 CI 的退出码来兜;runtime.start() 是等到 /control/health 应答才返回的,

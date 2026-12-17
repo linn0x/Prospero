@@ -196,7 +196,7 @@ export function BotsModePane({
   const resolvedSession = useMemo<SessionInfo | undefined>(() => {
     if (!activeThread) return undefined;
     if (liveSession) return liveSession;
-    if (hydratedSession) return hydratedSession;
+    if (hydratedSession?.id === activeThread.sessionId) return hydratedSession;
     if (!bot) return undefined;
     return {
       id: activeThread.sessionId,
@@ -269,7 +269,8 @@ export function BotsModePane({
     setHeroError(undefined);
     try {
       const prompt = initialPrompt?.trim();
-      const result = prompt
+      const background = bot.kind === "master" && Boolean(window.prospero?.botWork);
+      const result = prompt && !background
         ? await runBotAction({
             kind: "thread.dispatch",
             botId: bot.id,
@@ -284,6 +285,7 @@ export function BotsModePane({
           });
       if (result.bots) onBotsUpdated(result.bots);
       if (result.thread) {
+        if (prompt && background) await window.prospero.botWork(result.thread.sessionId, { kind: "submit", prompt, anchor: "" });
         setCompactListOpen(false);
         onSelectThread(bot.id, result.thread.id);
       }
@@ -519,6 +521,7 @@ export function BotsModePane({
                 account={resolvedAccount}
                 snapshot={snapshot}
                 botContext={{
+                  parallel: bot.kind === "master" && activeThread?.channel === "desktop",
                   name: bot.name,
                   avatar: bot.avatar,
                   description: bot.description,

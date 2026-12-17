@@ -1,3 +1,4 @@
+import type { BotWork } from "../../../shared/bot-work";
 import {
   memo,
   useEffect,
@@ -117,6 +118,7 @@ export function formatBotSpeakerDisplay(
 }
 
 export type BotQaEntry = {
+  work?: BotWork;
   key: string;
   index: number;
   ordinal: number;
@@ -207,6 +209,7 @@ export function extractBotQaEntries(displayItems: readonly ChatTimelineItem[]): 
 
       const completed = event.completed === true;
       return {
+        ...(item.key.startsWith("work:") ? { work: event.work as BotWork } : {}),
         key: item.key,
         index: idx + 1,
         ordinal: item.ordinal,
@@ -304,6 +307,33 @@ export function extractBotQaEntries(displayItems: readonly ChatTimelineItem[]): 
   });
 }
 
+// The timeline also classifies recoverable tool failures as outcomes. Only
+// render final text and requests for the user in the Bot conversation.
+function presentBotEntry(entry: BotQaEntry, reading: boolean, resolutions: ReadonlySet<string>): BotQaEntry {
+  const extraOutcomes = entry.extraOutcomes.filter((event) => {
+    if (event.kind === "permission.request") return !hasChatResolution(resolutions, "permission.resolved", text(event.reqId));
+    if (event.kind === "question.request") return !hasChatResolution(resolutions, "question.resolved", text(event.reqId));
+    return false;
+  });
+  // Some providers label progress messages as final before the turn ends.
+  // Keep them out of the transcript, search results and clipboard.
+  const answers = !entry.completed || entry.answerIsFallback
+    ? []
+    : entry.answers.filter((answer) => answer.phase !== "commentary");
+  const failedWithoutAnswer = entry.completed && !answers.length && !extraOutcomes.length &&
+    !["interrupted", "cancelled", "canceled"].includes(entry.finish) &&
+    entry.extraOutcomes.some((event) => event.kind === "agent.error" ||
+      (event.kind === "tool.end" && ["failed", "error"].includes(text(event.state))));
+  return {
+    ...entry,
+    answers,
+    answerIsFallback: false,
+    extraOutcomes,
+    finish: failedWithoutAnswer ? "failed" : entry.finish,
+    activity: reading ? [] : entry.activity,
+  };
+}
+
 export function filterBotQaEntries(entries: readonly BotQaEntry[], query: string): BotQaEntry[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...entries];
@@ -353,20 +383,20 @@ const BotMessageTurn = memo(function BotMessageTurn({
   reading,
   threadTitle,
   speakerNames,
-  resolutions,
   onError,
   openOutput,
   renderActivityEvent,
   renderOutcomeEvent,
+  renderWorkInput,
 }: {
   entry: BotQaEntry;
   reading: boolean;
   threadTitle?: string | undefined;
   speakerNames?: Readonly<Record<string, string>> | undefined;
-  resolutions: ReadonlySet<string>;
   onError: (message?: string) => void;
   openOutput: (id: string, tool: string) => void;
   renderActivityEvent: (entry: JsonObject, completed: boolean) => ReactNode;
+  renderWorkInput?: ((id: string) => ReactNode) | undefined;
   renderOutcomeEvent: (entry: JsonObject, completed: boolean, isResolved: boolean) => ReactNode;
 }) {
   const { t } = useLocale();
@@ -381,7 +411,7 @@ const BotMessageTurn = memo(function BotMessageTurn({
     }
   }, []);
 
-  const instruction = entry.question.channel === "desktop"
+  const instruction = !entry.work && entry.question.channel === "desktop"
     ? taskInstruction(entry.question.body, threadTitle)
     : undefined;
   const [instructionsOpen, setInstructionsOpen] = useState(false);
@@ -429,7 +459,8 @@ const BotMessageTurn = memo(function BotMessageTurn({
       ? processSummaryParts.join(" · ")
       : t(`${entry.activity.length} 步`, `${entry.activity.length} steps`);
 
-  const liveHint = entry.completed ? "" : deriveLiveStatus(entry.activity, t);
+  const liveHint = reading || entry.work ? t("正在处理…", "Working…") : deriveLiveStatus(entry.activity, t);
+  const hideStatus = entry.work?.state === "waiting" || reading && (entry.extraOutcomes.length > 0 || (entry.completed && !entry.answers.length));
   const speakerDisplay = formatBotSpeakerDisplay(
     entry.question.speaker,
     entry.question.isAdmin,
@@ -489,7 +520,12 @@ const BotMessageTurn = memo(function BotMessageTurn({
             </div>}
 
             <div className="bot-qa-body">
-              {instruction ? (
+              {instruction && reading ? (
+                <div className="bot-reminder-label flex items-center gap-1.5 text-xs">
+                  <Bell className="size-3.5" aria-hidden="true" />
+                  {t("后台提醒", "Scheduled reminder")}
+                </div>
+              ) : instruction ? (
                 <div className="bot-message-source">
                   <button type="button" data-slot="bot-control" aria-expanded={instructionsOpen}
                     onClick={() => setInstructionsOpen(value => !value)}>
@@ -559,14 +595,7 @@ const BotMessageTurn = memo(function BotMessageTurn({
 
         <div className={reading ? "bot-message-answer" : "bot-qa-cell"} role={reading ? undefined : "cell"} data-col="answer">
           <div className="bot-qa-body">
-            {entry.answerIsFallback && !entry.completed && (
-              <div className="mb-1.5">
-                <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-                  {t("实时回复", "Live")}
-                </Badge>
-              </div>
-            )}
-            {entry.answers.length > 0 ? (
+            {entry.work?.state === "waiting" && entry.work.worker ? renderWorkInput?.(entry.work.worker) : entry.answers.length > 0 ? (
               <div className="grid gap-3">
                 {entry.answers.map((ans, ansIdx) => {
                   const ansBodyId = text(ans.bodyRecordId);
@@ -593,15 +622,17 @@ const BotMessageTurn = memo(function BotMessageTurn({
                   );
                 })}
               </div>
-            ) : !entry.completed ? (
+            ) : !entry.completed && !reading ? (
               <div className="bot-qa-live-status" role="status">
                 <Spinner className="size-3.5" />
                 <span>{liveHint || entry.liveStatus}</span>
               </div>
-            ) : entry.extraOutcomes.length === 0 ? (
+            ) : entry.completed && entry.extraOutcomes.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                {failed
-                  ? t("本轮运行失败，未生成文本答复。", "This turn failed without a text answer.")
+                {entry.work?.state === "paused" ? t("先停在这里。", "Paused for now.")
+                  : entry.work?.state === "cancelled" ? t("已停止。", "Stopped.")
+                  : failed
+                  ? t("这次没能完成，请稍后重试。", "Couldn’t finish this request. Please try again.")
                   : stopped
                     ? t("本轮已停止，未生成文本答复。", "This turn stopped without a text answer.")
                     : t("本轮已完成，未生成文本答复。", "This turn completed without a text answer.")}
@@ -610,20 +641,11 @@ const BotMessageTurn = memo(function BotMessageTurn({
 
             {entry.extraOutcomes.length > 0 && (
               <div className="mt-2.5 grid gap-2">
-                {entry.extraOutcomes.map((outcome, outIdx) => {
-                  const outcomeKind = text(outcome.kind);
-                  const isResolved =
-                    outcomeKind === "permission.request"
-                      ? hasChatResolution(resolutions, "permission.resolved", text(outcome.reqId))
-                      : outcomeKind === "question.request"
-                        ? hasChatResolution(resolutions, "question.resolved", text(outcome.reqId))
-                        : false;
-                  return (
-                    <div key={text(outcome.displayKey, `${entry.key}:out:${String(outIdx)}`)}>
-                      {renderOutcomeEvent(outcome, entry.completed, isResolved)}
-                    </div>
-                  );
-                })}
+                {entry.extraOutcomes.map((outcome, outIdx) => (
+                  <div key={text(outcome.displayKey, `${entry.key}:out:${String(outIdx)}`)}>
+                    {renderOutcomeEvent(outcome, entry.completed, false)}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -632,10 +654,10 @@ const BotMessageTurn = memo(function BotMessageTurn({
         <div className={reading ? "bot-message-footer" : "bot-qa-cell"} role={reading ? undefined : "cell"} data-col="meta">
           <div className="bot-qa-meta-stack">
             <div className="bot-qa-meta-status">
-              {!entry.completed ? (
-                <span className="bot-qa-status-pill" data-state="running">
-                  <Spinner className="size-3" />
-                  <span>{t("处理中", "Running")}</span>
+              {hideStatus ? null : !entry.completed ? (
+                <span className={reading ? "bot-message-progress" : "bot-qa-status-pill"} data-state="running" role="status">
+                  <Spinner aria-hidden="true" role="presentation" className={reading ? "size-3.5" : "size-3"} />
+                  <span>{reading ? liveHint : t("处理中", "Running")}</span>
                 </span>
               ) : failed ? (
                 <span className="bot-qa-status-pill" data-state="failed">
@@ -658,7 +680,7 @@ const BotMessageTurn = memo(function BotMessageTurn({
               </span>}
             </div>
 
-            {(!reading || processOpen) && (entry.activity.length > 0 || entry.outputTokens > 0) && (
+            {!reading && (entry.activity.length > 0 || entry.outputTokens > 0) && (
               <div className="bot-qa-meta-stats">
                 {entry.activity.length > 0 && <span>{processSummary}</span>}
                 {entry.outputTokens > 0 && (
@@ -668,7 +690,7 @@ const BotMessageTurn = memo(function BotMessageTurn({
             )}
 
             {(entry.activity.length > 0 || combinedAnswerText) && (
-              <div className="bot-qa-meta-actions">
+              <div className="bot-qa-meta-actions" data-pinned={processOpen || copied || undefined}>
                 {entry.activity.length > 0 && (
                   <Button
                     type="button"
@@ -691,6 +713,7 @@ const BotMessageTurn = memo(function BotMessageTurn({
                     variant="ghost"
                     size="xs"
                     className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    title={t("复制答复", "Copy reply")}
                     onClick={() => void copyAnswer()}
                   >
                     {copied ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
@@ -762,6 +785,7 @@ export type BotQaListViewProps = {
   onError: (message?: string) => void;
   openOutput: (id: string, tool: string) => void;
   renderActivityEvent: (entry: JsonObject, completed: boolean) => ReactNode;
+  renderWorkInput?: ((id: string) => ReactNode) | undefined;
   renderOutcomeEvent: (entry: JsonObject, completed: boolean, isResolved: boolean) => ReactNode;
 };
 
@@ -789,21 +813,24 @@ export const BotQaListView = memo(function BotQaListView({
   openOutput,
   renderActivityEvent,
   renderOutcomeEvent,
+  renderWorkInput,
 }: BotQaListViewProps) {
   const { t } = useLocale();
   const normalizedQuery = searchQuery.trim();
 
   const allEntries = useMemo(
-    () => (entries ? entries : extractBotQaEntries(displayItems)),
-    [displayItems, entries],
+    () => (entries ?? extractBotQaEntries(displayItems)).map((entry) => presentBotEntry(entry, reading, resolutions)),
+    [displayItems, entries, reading, resolutions],
   );
   const historyWindow = useMemo(
     () => getChatTimelineItemWindow(displayItems, nextOrdinal, historyCursor?.end ?? null),
     [displayItems, historyCursor?.end, nextOrdinal],
   );
   const visibleEntries = useMemo(() => {
-    if (normalizedQuery) return filterBotQaEntries(allEntries, normalizedQuery);
-    return allEntries.slice(historyWindow.start, historyWindow.end);
+    const page = normalizedQuery
+      ? filterBotQaEntries(allEntries, normalizedQuery)
+      : allEntries.slice(historyWindow.start, historyWindow.end);
+    return page.filter((entry) => entry.hasUserPrompt || entry.answers.length || entry.extraOutcomes.length || !entry.completed || entry.finish === "failed");
   }, [allEntries, historyWindow.end, historyWindow.start, normalizedQuery]);
 
   return (
@@ -902,11 +929,11 @@ export const BotQaListView = memo(function BotQaListView({
                         threadTitle={threadTitle}
                         entry={entry}
                         speakerNames={speakerNames}
-                        resolutions={resolutions}
                         onError={onError}
                         openOutput={openOutput}
                         renderActivityEvent={renderActivityEvent}
                         renderOutcomeEvent={renderOutcomeEvent}
+                        renderWorkInput={renderWorkInput}
                       />
                     </MessageScrollerItem>
                   ))}

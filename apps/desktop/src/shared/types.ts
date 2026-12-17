@@ -468,6 +468,8 @@ export type DesktopApi = import("./project-tools").ProjectToolsApi & {
   };
   modelSourceAction(action: ModelSourceAction): Promise<S2CModelSourceResult>;
   subscribeModelSources(listener: (sources: ModelSource[]) => void): () => void;
+  botWork(parent: string, command: import("./bot-work").WorkCommand): Promise<import("./bot-work").WorkView>;
+  onBotWorkChanged(listener: (change?: import("./bot-work").WorkChange) => void): () => void;
   botAction(action: BotAction): Promise<BotActionResult>;
   subscribeBots(listener: (bots: PublicBot[]) => void): () => void;
   swarmAction(action: SwarmAction): Promise<SwarmActionResult>;

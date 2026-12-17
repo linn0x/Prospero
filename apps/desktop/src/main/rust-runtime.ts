@@ -559,6 +559,8 @@ export class RustRuntime {
     this.store.setApiState({ running: false, config: { bind: "127.0.0.1", port: 0 }, status: {}, devices: {}, orchestration: {}, projects: [] });
   }
 
+  botWorkClient() { return this.current().client; }
+
   private current(): RustConnection {
     if (!this.connection || this.controller.signal.aborted) throw new Error("Rust 服务尚未就绪");
     return this.connection;

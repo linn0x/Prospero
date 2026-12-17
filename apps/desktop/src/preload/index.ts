@@ -104,6 +104,12 @@ const api: DesktopApi = {
     ipcRenderer.on("model-source:changed", wrapped);
     return () => ipcRenderer.removeListener("model-source:changed", wrapped);
   },
+  botWork: (parent, command) => ipcRenderer.invoke("bots:work", parent, command),
+  onBotWorkChanged: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, change?: import("../shared/bot-work").WorkChange) => listener(change);
+    ipcRenderer.on("bots:work-changed", wrapped);
+    return () => ipcRenderer.removeListener("bots:work-changed", wrapped);
+  },
   botAction: action => ipcRenderer.invoke("bots:action", action),
   subscribeBots: listener => {
     const wrapped = (_event: Electron.IpcRendererEvent, bots: Parameters<typeof listener>[0]) => listener(bots);

@@ -1,3 +1,4 @@
+import { mergeWork } from "../src/renderer/src/bots/ParallelWork";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import React from "react";
@@ -5,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DesktopSnapshot, PublicBot } from "../src/shared/types";
 import { botActionRequest, botActionResult, isManagedBotWorkspacePath } from "../src/shared/bots";
+import { conversationTurns } from "../src/renderer/src/chat/conversation-turns";
 import { reduceBotsCatalog } from "../src/renderer/src/bots/use-bots";
 import { BotsModePane } from "../src/renderer/src/bots/BotsModePane";
 import { BotCapabilitiesPanel } from "../src/renderer/src/bots/BotCapabilitiesPanel";
@@ -633,7 +635,7 @@ describe("bots IPC and UI state", () => {
     expect(qaHtml).not.toContain("MORE_INTERNAL_THINKING");
   });
 
-  it("folds matching scheduled prompts in reading mode without hiding normal messages", () => {
+  it("shows one live status and folds only matching scheduled prompts in reading mode", () => {
     const displayItems = [{
       key: "turn:1", ordinal: 1,
       event: {
@@ -642,14 +644,15 @@ describe("bots IPC and UI state", () => {
         outcomes: [{ kind: "assistant.text", text: "下午有两项待确认" }],
       },
     }];
-    const render = (threadTitle: string) => renderToStaticMarkup(
+    const render = (threadTitle: string, items: Parameters<typeof BotQaListView>[0]["displayItems"] = displayItems, searchQuery = "") => renderToStaticMarkup(
       <BotQaListView
         reading
         threadTitle={threadTitle}
         botName="示例助手"
         botAvatar="🤖"
         botDescription="飞书协同助手"
-        displayItems={displayItems}
+        displayItems={items}
+        entries={extractBotQaEntries(items)}
         resolutions={new Set()}
         nextOrdinal={3}
         pagedEnabled={false}
@@ -659,16 +662,56 @@ describe("bots IPC and UI state", () => {
         jumpToLatest={() => {}}
         handleTimelineScroll={() => {}}
         timelineViewport={{ current: null }}
-        searchQuery=""
+        searchQuery={searchQuery}
         onClearSearch={() => {}}
         onError={() => {}}
         openOutput={() => {}}
-        renderActivityEvent={() => null}
-        renderOutcomeEvent={() => null}
+        renderActivityEvent={() => <span>TRACE</span>}
+        renderOutcomeEvent={(event) => <span>{String(event.kind)} {String(event.summary)}</span>}
       />,
     );
+    const turns = (...events: Array<Record<string, unknown>>) => conversationTurns(
+      events.map((event, ordinal) => ({ event, ordinal, key: String(ordinal) })), new Set(),
+    );
+    const user = { kind: "user.message", text: "最近有哪些待办？" };
+    const step = { kind: "assistant.text", phase: "commentary", text: "正在核对安排" };
+    const error = { kind: "tool.end", tool: "bash", state: "failed", summary: "jq: error DEMO" };
+    const interim = { ...step, phase: "final_answer", text: "准备查询日程" };
+    const messages = mergeWork([], ["问题甲", "问题乙", "问题丙"].map((prompt, i) => ({
+      id: "hidden-" + i, number: i + 357, parent: "demo", anchor: "", prompt, createdAt: i, updatedAt: i,
+      state: i === 1 ? "done" : i === 0 ? "running" : "queued", ...(i === 1 ? { result: "回答乙" } : {}),
+    })));
+    const parallel = render("普通会话", messages);
+    expect(parallel).toMatch(/问题甲.*问题乙.*回答乙.*问题丙/s);
+    expect(parallel).not.toMatch(/bot-work-tag|后台任务|排队中|新任务|并发上限|任务确认|#357|#358|#359|TRACE/);
+    const running = render("普通会话", turns(user, step, interim, { kind: "tool.start", tool: "calendar" }, error));
+    expect(running).not.toMatch(/准备查询日程|复制答复/);
+    expect(running).not.toContain("正在核对安排");
+    expect(running).not.toContain("calendar");
+    expect(running).not.toContain("jq: error");
+    expect(running).toContain("正在处理…");
+    expect(running.match(/role="status"/g)).toHaveLength(1);
+    expect(running).not.toContain("实时回复");
+    expect(running).not.toContain("处理中");
+    const result = turns(user, step, interim, error, { kind: "assistant.text", phase: "final_answer", text: "今天有两项待办" },
+      { kind: "turn.end", finish: "completed" });
+    const done = render("普通会话", result);
+    expect(done).toContain("今天有两项待办");
+    expect(done).toContain("复制答复");
+    expect(done).not.toMatch(/jq: error|tool.end|TRACE|过程|失败|正在核对安排|准备查询日程/);
+    expect(render("普通会话", result, "正在核对安排")).not.toContain("今天有两项待办");
+    const failed = render("普通会话", turns(user, step, error, { kind: "agent.error", summary: "RAW_DETAIL" },
+      { kind: "turn.end", finish: "failed" }));
+    expect(failed).toContain("请稍后重试");
+    expect(failed).not.toMatch(/RAW_DETAIL|jq: error|正在核对安排/);
+    const waiting = render("普通会话", turns(user, error, { kind: "permission.request", reqId: "a" },
+      { kind: "question.request", reqId: "b" }));
+    expect(waiting).toContain("permission.request");
+    expect(waiting).toContain("question.request");
+    expect(waiting).not.toMatch(/jq: error|正在处理/);
     const reading = render("⏰ 工作提醒");
-    expect(reading).toContain("查看指令");
+    expect(reading).toContain("后台提醒");
+    expect(reading).not.toContain("查看指令");
     expect(reading).toContain("下午有两项待确认");
     expect(reading).not.toContain("DEMO");
     expect(reading).not.toContain("HIDDEN");

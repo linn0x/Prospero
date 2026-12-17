@@ -777,48 +777,75 @@
 
 .chat-pane[data-bot-view="messages"] [data-slot="message-scroller-content"] {
   margin-inline: auto;
-  padding-block: 20px;
+  padding-block: 16px;
 }
-.bot-messages-body > [data-slot="message-scroller-item"] + [data-slot="message-scroller-item"] { margin-top: 18px; }
-.bot-message-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; overflow-wrap: anywhere; }
-.bot-message-question, .bot-message-answer {
-  width: fit-content;
-  min-width: 0;
-  max-width: 88%;
-  padding: 11px 16px;
-  border-radius: 19px;
+.bot-messages-body > [data-slot="message-scroller-item"] + [data-slot="message-scroller-item"] { margin-top: 8px; }
+.bot-message-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
 }
 .bot-message-question {
   justify-self: end;
-  margin-bottom: 14px;
-  background: var(--bot-ink);
-  color: var(--bot-page);
+  min-width: 0;
+  max-width: 82%;
+  margin-bottom: 16px;
+  padding: 9px 15px;
+  border-radius: 18px;
+  background: var(--bot-tint);
+  color: var(--bot-ink);
 }
 .bot-message-question .bot-qa-body .chat-prose,
-.bot-message-question .chat-prose :is(p, strong, a, li, h1, h2, h3) { color: inherit; }
-.bot-message-answer { background: var(--bot-tint); }
-.bot-message-answer:has(pre, table, [role="group"]) { max-width: 100%; }
+.bot-message-question .chat-prose :is(p, strong, li, h1, h2, h3) { color: inherit; }
+.bot-message-answer {
+  min-width: 0;
+  color: var(--bot-ink);
+}
+.bot-message-answer .chat-prose { line-height: 1.72; }
 .bot-message-footer :is(.bot-qa-meta-stack, .bot-qa-meta-status) {
   flex-flow: row wrap;
   align-items: center;
   color: var(--bot-hint);
 }
-.bot-message-footer .bot-qa-meta-status:empty { display: none; }
-.bot-message-footer .bot-qa-meta-actions { gap: 0; }
-@media (hover: hover) {
-  .bot-message-turn:not(:hover, :focus-within) .bot-qa-meta-actions button:has(.lucide-copy) { opacity: 0; }
+.bot-message-progress {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 24px;
+  font-size: 12px;
+  font-weight: 450;
 }
-.bot-message-footer .bot-qa-meta-actions button { font-size: 11px; }
+.bot-message-footer .bot-qa-meta-status:empty { display: none; }
+.bot-message-footer .bot-qa-meta-actions { gap: 0; margin-inline-start: -5px; }
+.bot-message-footer .bot-qa-meta-actions button { font-size: 11px; color: var(--bot-hint); }
+.bot-message-footer .bot-qa-meta-actions button:hover { color: var(--bot-ink); }
+@media (hover: hover) and (pointer: fine) {
+  .bot-message-footer .bot-qa-meta-actions { transition: opacity var(--motion-fast) var(--ease-out); }
+  .bot-message-turn:not(:hover, :focus-within) .bot-qa-meta-actions:not([data-pinned]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .bot-message-turn .bot-qa-row-process-drawer { margin-top: 8px; border: 0; border-radius: 12px; }
+.bot-message-turn[data-reminder="true"] :is(.bot-message-question, .bot-message-answer) {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--bot-hint) 42%, transparent);
+}
 .bot-message-turn[data-reminder="true"] .bot-message-question {
-  justify-self: start;
+  justify-self: stretch;
   max-width: 100%;
-  margin: 0 0 4px 6px;
+  margin: 0;
+  padding-block: 1px 5px;
+  padding-inline-end: 0;
+  border-radius: 0;
   color: var(--bot-hint);
-  padding: 0;
   background: transparent;
 }
-.bot-message-turn[data-reminder="true"] .bot-message-answer { background: var(--bot-soft); }
+.bot-message-turn[data-reminder="true"] .bot-message-answer {
+  font-size: 13px;
+  color: color-mix(in srgb, var(--bot-ink) 85%, var(--bot-page));
+}
+.bot-message-turn[data-reminder="true"] .bot-message-footer { padding-inline-start: 14px; }
 
 .bot-message-source button {
   width: 100%;
@@ -899,7 +926,7 @@
 }
 @container conversation (max-width: 610px) {
   .bot-thread-crumb { display: none; }
-  .bot-message-question, .bot-message-answer { max-width: 96%; }
+  .bot-message-question { max-width: 94%; }
   .bot-qa-toolbar { padding-inline: 10px; }
   .chat-pane[data-bot-view] .chat-composer-inner [data-chat-composer] { flex-basis: calc(100% - 50px); }
   .chat-pane[data-bot-view] [data-chat-send] { margin-left: auto; }
@@ -1840,4 +1867,3 @@
   border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
   background: var(--surface-1);
 }
-
