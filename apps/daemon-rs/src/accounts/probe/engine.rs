@@ -344,7 +344,10 @@ async fn gateway_inner(c: &Context, request: Request) -> ProbeResult<Response> {
         call.header("x-api-key", &c.secret)
             .header("anthropic-version", "2023-06-01")
     } else {
-        call.bearer_auth(&c.secret)
+        call.header(
+            "authorization",
+            super::super::profile::format_authorization_header(&c.secret),
+        )
     };
     let mut response = call
         .json(&body)

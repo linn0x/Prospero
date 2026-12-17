@@ -298,7 +298,10 @@ pub(crate) async fn fetch_models_with_protocol(
                         .header("x-api-key", key)
                         .header("anthropic-version", "2023-06-01");
                 } else {
-                    request = request.header("authorization", format!("Bearer {key}"));
+                    request = request.header(
+                        "authorization",
+                        super::profile::format_authorization_header(key),
+                    );
                 }
                 for (name, value) in headers {
                     request = request.header(name, value);

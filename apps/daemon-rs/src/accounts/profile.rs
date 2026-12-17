@@ -219,6 +219,32 @@ fn valid_header_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+.^_`|~-".contains(&c))
 }
 
+/// Credentials in the form `scheme://value` supply their own authorization
+/// scheme. The scheme is opaque here and does not select a provider or endpoint.
+pub(crate) fn uses_raw_authorization(secret: &str) -> bool {
+    let trimmed = secret.trim();
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return false;
+    };
+    !scheme.is_empty()
+        && scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+        && !rest.is_empty()
+        && !trimmed.chars().any(char::is_whitespace)
+}
+
+/// Formats an `Authorization` header value, preserving scheme-prefixed tokens
+/// verbatim while prefixing plain API keys with `Bearer `.
+pub(crate) fn format_authorization_header(secret: &str) -> String {
+    let trimmed = secret.trim();
+    if uses_raw_authorization(trimmed) {
+        trimmed.to_owned()
+    } else {
+        format!("Bearer {trimmed}")
+    }
+}
+
 pub(crate) fn clean_headers(
     value: Option<serde_json::Value>,
 ) -> Result<Option<BTreeMap<String, String>>> {
@@ -1477,5 +1503,28 @@ mod tests {
                 .context_window,
             1_000_000
         );
+    }
+
+    #[test]
+    fn raw_authorization_helpers_preserve_scheme_secrets() {
+        assert!(!uses_raw_authorization("test-key"));
+        assert_eq!(
+            format_authorization_header("  test-key  "),
+            "Bearer test-key"
+        );
+
+        for value in ["example://test-value", "custom+v2.dev-1://sample"] {
+            assert!(uses_raw_authorization(value));
+            assert_eq!(format_authorization_header(&format!("  {value}  ")), value);
+        }
+
+        for invalid in [
+            "example://two words",
+            "://missing-scheme",
+            "example://",
+            "bad_scheme://value",
+        ] {
+            assert!(!uses_raw_authorization(invalid));
+        }
     }
 }

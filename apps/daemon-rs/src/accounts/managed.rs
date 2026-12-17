@@ -387,6 +387,9 @@ fn pi_environment(
             headers.insert(name.clone(), value.clone());
         }
     }
+    if profile.protocol() != "anthropic" && super::profile::uses_raw_authorization(secret) {
+        headers.insert("Authorization".into(), "$PROSPERO_PI_API_KEY".into());
+    }
     let api_name = match profile.protocol() {
         "anthropic" => "anthropic-messages",
         "openai_responses" => "openai-responses",
@@ -403,7 +406,7 @@ fn pi_environment(
             "prospero": {
                 "baseUrl": profile.base_url,
                 "api": api_name,
-                "apiKey": "PROSPERO_PI_API_KEY",
+                "apiKey": "$PROSPERO_PI_API_KEY",
                 "headers": headers,
                 "models": [
                     {
@@ -1622,5 +1625,80 @@ mod tests {
             ..profile
         };
         assert!(validate_profile_agent(AgentKind::Agy, &invalid).is_err());
+    }
+
+    #[test]
+    fn pi_profile_uses_env_interpolation_and_raw_auth_for_scheme_secret() {
+        let directory = TempDir::new().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+
+        // The generated provider config must reference the environment for both
+        // the API key and any explicit Authorization override.
+        for (name, provider, protocol, secret, raw_auth) in [
+            (
+                "Plain key",
+                "openai_compatible",
+                "openai_chat_completions",
+                "test-key",
+                false,
+            ),
+            (
+                "Custom scheme",
+                "openai_compatible",
+                "openai_chat_completions",
+                "example://test-value",
+                true,
+            ),
+            (
+                "Responses",
+                "openai_compatible",
+                "openai_responses",
+                "custom+v2://sample",
+                true,
+            ),
+            (
+                "Anthropic",
+                "anthropic",
+                "anthropic",
+                "example://test-value",
+                false,
+            ),
+        ] {
+            let profile = ApiProfile {
+                provider: provider.into(),
+                protocol: Some(protocol.into()),
+                base_url: "https://api.example.com/v1".into(),
+                model: "example-model".into(),
+                model_capabilities: None,
+                headers: None,
+            };
+            let record = store
+                .create_api_profile_account(directory.path(), name, AgentKind::Pi, &profile, secret)
+                .unwrap();
+            let env = profile_account_environment(
+                directory.path(),
+                &record.id,
+                record.agent,
+                record.api_profile.as_ref().unwrap(),
+            )
+            .unwrap()
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(env["PROSPERO_PI_API_KEY"], secret);
+            let raw = fs::read_to_string(&env["PROSPERO_API_PROFILE_CONFIG"]).unwrap();
+            assert!(
+                !raw.contains(secret),
+                "{name} wrote a credential into the provider config"
+            );
+            let config: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let provider = &config["providers"]["prospero"];
+            assert_eq!(provider["apiKey"], "$PROSPERO_PI_API_KEY");
+            let authorization = provider["headers"].get("Authorization");
+            if raw_auth {
+                assert_eq!(authorization.unwrap(), "$PROSPERO_PI_API_KEY");
+            } else {
+                assert!(authorization.is_none());
+            }
+        }
     }
 }
