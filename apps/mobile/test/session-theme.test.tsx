@@ -169,6 +169,24 @@ describe("mounted conversation theme", () => {
     expect(stream.unsubscribe).not.toHaveBeenCalled();
   });
 
+  it("shows only the final response for an assistant, with one copy action", async () => {
+    const child = createElement(ChatView, { conn, sid: "bot", agent: "codex", assistant: { name: "助理" } });
+    const root = await render(child, "light");
+    await act(() => stream.receive!([
+      { kind: "user.message", msgId: "user", text: "检查这个项目" },
+      { kind: "tool.start", msgId: "answer", callId: "tool", tool: "read", summary: "README.md" },
+      { kind: "tool.end", callId: "tool", state: "failed", summary: "不应显示" },
+      { kind: "text.delta", msgId: "answer", textId: "process", delta: "不应显示", phase: "commentary" },
+      { kind: "text.delta", msgId: "answer", textId: "text", delta: "检查完成" },
+    ]));
+    expect(text(root, "检查完成")).toBeUndefined();
+    await act(() => stream.receive!([{ kind: "turn.end", msgId: "answer", finish: "stop" }]));
+    expect(text(root, "检查这个项目")).toBeDefined();
+    expect(text(root, "检查完成")).toBeDefined();
+    expect(JSON.stringify(renderer!.toJSON())).not.toMatch(/不应显示|README|执行过程|复制全文/);
+    expect(native(root, "Pressable").filter((el) => el.props.accessibilityLabel === "复制回复")).toHaveLength(1);
+  });
+
   it("recolors existing messages and folded execution rows while preserving their expanded state", async () => {
     const child = createElement(ChatView, { conn, sid: "session", agent: "codex" });
     await render(child, "dark");

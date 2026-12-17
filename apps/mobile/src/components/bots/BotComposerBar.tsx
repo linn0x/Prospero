@@ -7,7 +7,7 @@ import { appendVoiceTranscript } from "@/lib/voice-input";
 import type { BotWorkbenchStyles } from "./styles";
 
 /**
- * 助理的输入栏：左侧圆形「+」、右侧胶囊输入框，框内空着时是语音键，有内容时变成发送键。
+ * 助理的输入栏：左侧图片按钮、右侧胶囊输入框，框内空着时是语音键，有内容时变成发送键。
  * 纯展示组件，状态都在工作台里。
  */
 export function BotComposerBar({
@@ -54,7 +54,7 @@ export function BotComposerBar({
               onPress={() => onChangeDraft(phrase)}
               style={({ pressed }) => [styles.quickChip, pressed && styles.pressed]}
             >
-              <Text style={styles.quickChipText}>{phrase}…</Text>
+              <Text style={styles.quickChipText}>{phrase}</Text>
             </Pressable>
           ))}
         </View>
@@ -65,6 +65,9 @@ export function BotComposerBar({
             <View key={`${uri}-${String(idx)}`} style={styles.thumbWrap}>
               <Image source={{ uri }} style={styles.thumbImg} />
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`移除第 ${idx + 1} 张图片`}
+                hitSlop={10}
                 onPress={() => onRemoveImage(idx)}
                 style={styles.thumbRemove}
               >
@@ -81,7 +84,7 @@ export function BotComposerBar({
           onPress={onPickImage}
           style={({ pressed }) => [styles.iconActionBtn, pressed && styles.pressed]}
         >
-          <Icon name="plus" size={18} color={palette.textDim} weight="medium" />
+          <Icon name="photo" size={21} color={palette.textDim} weight="medium" />
         </Pressable>
         <View style={styles.composerField}>
           <TextInput
@@ -97,6 +100,7 @@ export function BotComposerBar({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="发送"
+              hitSlop={5}
               disabled={sending}
               onPress={onSend}
               style={({ pressed }) => [

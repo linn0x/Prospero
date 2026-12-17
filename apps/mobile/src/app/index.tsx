@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { HomeDashboard } from "@/components/HomeDashboard";
 import { MobileBotWorkbench } from "@/components/MobileBotWorkbench";
+import { PairWelcome } from "@/components/PairWelcome";
 import { ModeSwitch } from "@/components/ModeSwitch";
 import { ModeTabBar, type ModeTabItem } from "@/components/ModeTabBar";
 import { toast } from "@/components/Toast";
@@ -39,10 +40,8 @@ import { useApp } from "@/lib/store";
 import { useOrchestrationSnapshot } from "@/lib/use-orchestration-snapshot";
 import { assistantPalette, type HomeMode } from "@/lib/mode-theme";
 import {
-  font,
   MobileThemeContext,
   radius,
-  space,
   useMobileTheme,
   type MobileTheme,
   type ThemePalette,
@@ -59,7 +58,7 @@ export default function HostsScreen() {
     [palette, scheme],
   );
   const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const adaptiveLayout = useAdaptiveLayout();
   const emptyStatePaneWidth = adaptiveLayout.verticalPanes?.end ?? adaptiveLayout.width;
   const emptyStateLayout = homeEmptyStateLayout({
@@ -70,6 +69,7 @@ export default function HostsScreen() {
   const [hosts, setLocal] = useState<StoredHost[]>([]);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [homeMode, setHomeMode] = useState<HomeMode>("work");
+  const [assistantDetail, setAssistantDetail] = useState(false);
   const [botUnreadCount, setBotUnreadCount] = useState(0);
   const [devicePickerOpen, setDevicePickerOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -279,6 +279,7 @@ export default function HostsScreen() {
       <Stack.Screen
         options={{
           title: "Prospero",
+          headerShown: !(selectedHost && homeMode === "bot" && assistantDetail),
           headerTitleAlign: "left",
           ...(selectedHost
             ? {
@@ -306,15 +307,13 @@ export default function HostsScreen() {
                       if (homeMode !== "work") switchHomeMode("work");
                       onToggleDevicePicker();
                     }}
-                    style={({ pressed }) => [styles.hostPill, pressed && styles.headerButtonPressed]}
+                    style={({ pressed }) => [styles.hostPill, (width < 365 || fontScale > 1.3) && { maxWidth: 64 }, pressed && styles.headerButtonPressed]}
                   >
                     <View style={[styles.hostPillDot, { backgroundColor: hostDotColor }]} />
                     <Text style={styles.hostPillName} numberOfLines={1}>
                       {selectedHost.name}
                     </Text>
-                    <Text style={styles.hostPillMeta} numberOfLines={1}>
-                      {hostBadgeLabel}
-                    </Text>
+                    <Icon name="chevron.down" size={12} color={palette.textDim} />
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -357,19 +356,10 @@ export default function HostsScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={[styles.emptyWrap, emptyStateLayout.body]}>
-            <Icon name="desktopcomputer" size={52} color={palette.textFaint} />
-            <Text style={styles.emptyTitle}>还没有配对的电脑</Text>
-            <Text style={styles.emptyText}>在电脑上运行 prosperod 并生成配对码：</Text>
-            <Text style={styles.code}>prosperod start{"\n"}prosperod pair</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="扫码配对"
-              accessibilityHint="打开相机扫描电脑上的配对二维码"
-              style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
-              onPress={() => router.push("/pair")}
-            >
-              <Text style={styles.ctaText}>扫码配对</Text>
-            </Pressable>
+            <PairWelcome
+              onScan={() => router.push("/pair")}
+              onManual={() => router.push({ pathname: "/pair", params: { mode: "manual" } })}
+            />
           </View>
         </ScrollView>
       ) : homeMode === "bot" && effectiveSelectedHostId !== null ? (
@@ -377,6 +367,7 @@ export default function HostsScreen() {
           <MobileBotWorkbench
             hostId={effectiveSelectedHostId}
             embedded
+            onDetailChange={setAssistantDetail}
             onBotUnreadChange={setBotUnreadCount}
           />
         </MobileThemeContext.Provider>
@@ -506,16 +497,11 @@ export default function HostsScreen() {
 }
 
 function createStyles(palette: ThemePalette) {
-  const themedFont = {
-    title: { ...font.title, color: palette.text },
-    sub: { ...font.sub, color: palette.textDim },
-    mono: { ...font.mono, color: palette.text },
-  };
   return StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   hostPill: {
-    height: 32,
-    maxWidth: 150,
+    minHeight: HOME_EMPTY_STATE_MIN_HIT_TARGET,
+    maxWidth: 106,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -524,16 +510,10 @@ function createStyles(palette: ThemePalette) {
   },
   hostPillDot: { width: 6.5, height: 6.5, borderRadius: 3.5, flexShrink: 0 },
   hostPillName: { color: palette.text, fontSize: 15, flexShrink: 1 },
-  hostPillMeta: {
-    color: palette.textFaint,
-    fontSize: 11,
-    fontVariant: ["tabular-nums"],
-    flexShrink: 0,
-  },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 4 },
   headerButton: {
-    width: 30,
-    height: 30,
+    width: 44,
+    height: 44,
     borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
@@ -541,29 +521,6 @@ function createStyles(palette: ThemePalette) {
   },
   headerButtonPressed: { backgroundColor: palette.pressed },
   emptyScroll: { flex: 1 },
-  emptyWrap: { alignItems: "center", gap: space.md },
-  emptyTitle: { ...themedFont.title, textAlign: "center" },
-  emptyText: { ...themedFont.sub, textAlign: "center", alignSelf: "stretch" },
-  code: {
-    ...themedFont.mono,
-    color: palette.textDim,
-    backgroundColor: palette.surfaceRaised,
-    borderRadius: radius.sm,
-    padding: space.md,
-    alignSelf: "stretch",
-    maxWidth: "100%",
-  },
-  cta: {
-    minHeight: HOME_EMPTY_STATE_MIN_HIT_TARGET,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: space.sm,
-    paddingHorizontal: space.xl,
-    paddingVertical: space.md,
-    borderRadius: radius.pill,
-    backgroundColor: palette.text,
-  },
-  ctaPressed: { opacity: 0.84 },
-  ctaText: { color: palette.bg, fontSize: 15, fontWeight: "700", textAlign: "center" },
+  emptyWrap: { alignItems: "center" },
   });
 }

@@ -974,57 +974,59 @@ export function HomeDashboard({
     </View>
   ) : null;
 
+  const searchField = (
+    <View style={[styles.searchField, splitLayout && { flex: 1 }]}>
+      <Icon name="magnifyingglass" size={17} color={palette.textFaint} />
+      <TextInput
+        style={styles.searchInput}
+        placeholder="搜索会话、状态或路径"
+        placeholderTextColor={palette.textFaint}
+        selectionColor={palette.accent}
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        autoCapitalize="none"
+        autoCorrect={false}
+        returnKeyType="search"
+        accessibilityLabel="搜索会话、状态或路径"
+      />
+      {isSearching && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="清空搜索"
+          hitSlop={8}
+          onPress={() => setSearchQuery("")}
+          style={styles.searchClearBtn}
+        >
+          <Icon name="xmark.circle.fill" size={17} color={palette.textFaint} />
+        </Pressable>
+      )}
+    </View>
+  );
   const searchAndToolbar = (
     <View style={styles.toolbarBlock}>
       <View style={styles.searchToolbarRow}>
-        <View style={styles.searchField}>
-          <Icon name="magnifyingglass" size={13} color={palette.textFaint} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="搜索会话、状态或路径"
-            placeholderTextColor={palette.textFaint}
-            selectionColor={palette.accent}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-            accessibilityLabel="搜索会话、状态或路径"
-          />
-          {isSearching && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="清空搜索"
-              hitSlop={8}
-              onPress={() => setSearchQuery("")}
-              style={styles.searchClearBtn}
-            >
-              <Icon name="xmark.circle.fill" size={13} color={palette.textFaint} />
-            </Pressable>
-          )}
-        </View>
+        {splitLayout ? searchField : <Text accessibilityRole="header" style={styles.phoneTitle}>工作区</Text>}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="添加工作区"
-          hitSlop={6}
           onPress={openAddWorkspaceFlow}
           style={({ pressed }) => [styles.toolbarIconBtn, pressed && styles.rowPressed]}
         >
-          <Icon name="folder.badge.plus" size={15} color={palette.textDim} />
+          <Icon name="folder.badge.plus" size={22} color={palette.accent} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="工作区更多操作"
-          hitSlop={6}
           onPress={() => {
             workspaceMenuNavigation.cancel();
             setWorkspaceMenuOpen(true);
           }}
           style={({ pressed }) => [styles.toolbarIconBtn, pressed && styles.rowPressed]}
         >
-          <Icon name="ellipsis.circle" size={15} color={palette.textDim} />
+          <Icon name="ellipsis.circle" size={21} color={palette.textDim} />
         </Pressable>
       </View>
+      {!splitLayout && searchField}
       {isSearching && (
         <View style={styles.workbenchTable}>
           {searchResults.length > 0 ? (
@@ -1376,40 +1378,46 @@ export function HomeDashboard({
             <View style={styles.phoneHeader}>
               {connectionBanner}
               {searchAndToolbar}
-              <View style={styles.filterChipRow}>
-                {(
-                  [
-                    { id: "all", label: `工作区 ${String(projects.length)}` },
-                    { id: "running", label: `运行中 ${String(stats.runningCount)}` },
-                    { id: "archived", label: `已归档 ${String(archivedSessionList.length)}` },
-                  ] as const
-                ).map((tab) => {
-                  const active = phoneFilter === tab.id;
-                  return (
-                    <Pressable
-                      key={tab.id}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => setPhoneFilter(tab.id)}
-                      style={({ pressed }) => [
-                        styles.filterChip,
-                        active && styles.filterChipActive,
-                        pressed && styles.rowPressed,
-                      ]}
-                    >
-                      <Text
-                        style={[styles.filterChipText, active && styles.filterChipTextActive]}
-                        numberOfLines={1}
+              {!isSearching && (
+                <View style={styles.filterChipRow}>
+                  {(
+                    [
+                      { id: "all", label: "全部" },
+                      { id: "running", label: `运行中 ${String(stats.runningCount)}` },
+                      { id: "archived", label: `已归档 ${String(archivedSessionList.length)}` },
+                    ] as const
+                  ).map((tab) => {
+                    const active = phoneFilter === tab.id;
+                    return (
+                      <Pressable
+                        key={tab.id}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => setPhoneFilter(tab.id)}
+                        style={({ pressed }) => [
+                          styles.filterChip,
+                          active && styles.filterChipActive,
+                          pressed && styles.rowPressed,
+                        ]}
                       >
-                        {tab.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              {inboxSection}
-              {recentChipStrip}
-              {pinnedSection}
+                        <Text
+                          style={[styles.filterChipText, active && styles.filterChipTextActive]}
+                          numberOfLines={1}
+                        >
+                          {tab.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+              {!isSearching && phoneFilter === "all" && (
+                <>
+                  {inboxSection}
+                  {pinnedSection}
+                  {recentChipStrip}
+                </>
+              )}
               {!isSearching && phoneFilter !== "all" && (
                 <View style={styles.workbenchTable}>
                   {(phoneFilter === "running" ? runningSessionList : archivedSessionList).length > 0 ? (
@@ -1744,36 +1752,19 @@ function createStyles(palette: ThemePalette) {
       paddingHorizontal: 6,
       paddingVertical: 2,
     },
-    sidebarSectionLabel: { color: palette.textFaint, fontSize: 11, fontWeight: "700", letterSpacing: 0.3 },
+    sidebarSectionLabel: { color: palette.textDim, fontSize: 13, fontWeight: "700", letterSpacing: 0.3 },
     sidebarCount: { color: palette.textFaint, fontSize: 11, fontVariant: ["tabular-nums"] },
 
-    toolbarBlock: { gap: 6 },
-    searchToolbarRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    phoneTitle: { flex: 1, color: palette.text, fontSize: 30, fontWeight: "700", letterSpacing: -0.6 },
+    toolbarBlock: { gap: 12 },
+    searchToolbarRow: { flexDirection: "row", alignItems: "center", minHeight: 48 },
     searchField: {
-      flex: 1,
-      minWidth: 0,
-      height: 32,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      paddingHorizontal: 8,
-      borderRadius: 8,
-      backgroundColor: palette.surfaceRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.border,
+      minHeight: 46, flexDirection: "row", alignItems: "center", gap: 8,
+      paddingHorizontal: 12, borderRadius: 14, backgroundColor: palette.surface,
     },
-    searchInput: { flex: 1, minWidth: 0, paddingVertical: 0, color: palette.text, fontSize: 12.5 },
-    searchClearBtn: { width: 20, height: 20, alignItems: "center", justifyContent: "center" },
-    toolbarIconBtn: {
-      width: 30,
-      height: 30,
-      borderRadius: 8,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: palette.surfaceRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.border,
-    },
+    searchInput: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 0, color: palette.text, fontSize: 16 },
+    searchClearBtn: { width: 28, height: 40, alignItems: "center", justifyContent: "center" },
+    toolbarIconBtn: { width: 46, height: 46, borderRadius: 22, alignItems: "center", justifyContent: "center" },
     searchEmptyText: { ...themedFont.meta, textAlign: "center", paddingVertical: 20 },
 
     inboxBadge: {
@@ -1858,7 +1849,7 @@ function createStyles(palette: ThemePalette) {
       borderLeftColor: palette.border,
     },
     treeSessionRow: {
-      minHeight: 30,
+      minHeight: 44,
       flexDirection: "row",
       alignItems: "center",
       gap: 6,
@@ -1867,8 +1858,8 @@ function createStyles(palette: ThemePalette) {
       borderRadius: 6,
     },
     treeSessionCopy: { flex: 1, minWidth: 0, gap: 1 },
-    treeSessionTitle: { flex: 1, minWidth: 0, color: palette.text, fontSize: 12.5, fontWeight: "500" },
-    treeSessionLabel: { color: palette.text, fontSize: 12.5, fontWeight: "500" },
+    treeSessionTitle: { flex: 1, minWidth: 0, color: palette.text, fontSize: 15, fontWeight: "500" },
+    treeSessionLabel: { color: palette.text, fontSize: 15, fontWeight: "500" },
     treeSessionMeta: { color: palette.textFaint, fontSize: 10.5, fontVariant: ["tabular-nums"], flexShrink: 0 },
     treeWorktreeSub: { marginTop: 4, gap: 1 },
     treeWorktreeSubTitle: {
@@ -1898,21 +1889,11 @@ function createStyles(palette: ThemePalette) {
 
     filterChipRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
     filterChip: {
-      minHeight: 28,
-      maxWidth: 160,
-      justifyContent: "center",
-      paddingHorizontal: 10,
-      borderRadius: 8,
-      backgroundColor: palette.surface,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.border,
+      minHeight: 44, justifyContent: "center", paddingHorizontal: 14, borderRadius: 22,
     },
-    filterChipActive: {
-      backgroundColor: palette.text,
-      borderColor: palette.text,
-    },
-    filterChipText: { color: palette.textDim, fontSize: 12, fontWeight: "600" },
-    filterChipTextActive: { color: palette.bg },
+    filterChipActive: { backgroundColor: palette.accentBg },
+    filterChipText: { color: palette.textDim, fontSize: 14, fontWeight: "600" },
+    filterChipTextActive: { color: palette.accent },
 
     recentStripWrap: { minHeight: 28 },
     recentStripContent: { alignItems: "center", gap: 6, paddingRight: 8 },
@@ -2032,10 +2013,10 @@ function createStyles(palette: ThemePalette) {
       paddingHorizontal: space.md,
       paddingTop: space.xs,
     },
-    phoneHeader: { gap: 10, paddingBottom: 10 },
-    phoneProjectGap: { height: 6 },
+    phoneHeader: { gap: 14, paddingBottom: 14 },
+    phoneProjectGap: { height: 10 },
     phoneWorkspaceBlock: {
-      borderRadius: 10,
+      borderRadius: 16,
       backgroundColor: palette.surface,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: palette.border,

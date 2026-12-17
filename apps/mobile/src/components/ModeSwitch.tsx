@@ -35,7 +35,7 @@ export function ModeSwitch({
         onPress={() => onChange("bot")}
         style={({ pressed }) => [styles.tab, mode === "bot" && styles.tabActive, pressed && styles.pressed]}
       >
-        <Text style={[styles.text, mode === "bot" && { color: assistantAccent }]}>助理</Text>
+        <Text maxFontSizeMultiplier={1.35} style={[styles.text, mode === "bot" && { color: assistantAccent }]}>助理</Text>
         {mode !== "bot" && assistantUnread && <View style={styles.unreadDot} />}
       </Pressable>
       <Pressable
@@ -46,7 +46,7 @@ export function ModeSwitch({
         onPress={() => onChange("work")}
         style={({ pressed }) => [styles.tab, mode === "work" && styles.tabActive, pressed && styles.pressed]}
       >
-        <Text style={[styles.text, mode === "work" && { color: base.accent }]}>编码</Text>
+        <Text maxFontSizeMultiplier={1.35} style={[styles.text, mode === "work" && { color: base.accent }]}>编码</Text>
       </Pressable>
     </>
   );
@@ -75,12 +75,12 @@ const useStyles = createThemedStyles((palette) =>
     },
     tab: {
       minWidth: 58,
-      height: 32,
+      minHeight: 38,
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "center",
       gap: 5,
-      paddingHorizontal: 14,
+      paddingHorizontal: 11,
       borderRadius: radius.pill,
     },
     tabActive: { backgroundColor: palette.pressed },

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
+import { Icon } from "@/components/Icon";
 import { ConversationFontControl } from "@/components/ConversationFontControl";
 import { DeviceConnectionRow } from "@/components/settings/DeviceConnectionRow";
 import {
@@ -38,6 +39,7 @@ export default function SettingsScreen() {
   const savedBusy = settings.quickReplies.busy.join("\n");
   const [idle, setIdle] = useState(savedIdle);
   const [busy, setBusy] = useState(savedBusy);
+  const [editingReplies, setEditingReplies] = useState(false);
   const [savingReplies, setSavingReplies] = useState(false);
   const [dirtyReplies, setDirtyReplies] = useState(false);
   const editedReplies = useRef(false);
@@ -147,57 +149,70 @@ export default function SettingsScreen() {
 
       <SettingsGroup
         title="快捷指令"
-        note="每行一条，留空可隐藏该组；最多 24 条、每条最多 500 字，点击会直接发送。"
+        note={editingReplies ? "每行一条，留空可隐藏该组。最多 24 条，每条最多 500 字。点按指令会直接发送。" : undefined}
       >
-        {(
-          [
-            { key: "idle", title: "空闲时", value: idle, set: setIdle, last: false },
-            { key: "busy", title: "运行中", value: busy, set: setBusy, last: true },
-          ] as const
-        ).map((group) => (
-          <View key={group.key} style={[localStyles.replySection, !group.last && localStyles.replySectionBorder]}>
-            <Text style={localStyles.replyLabel}>{group.title}</Text>
-            <TextInput
-              multiline
-              editable={!savingReplies}
-              value={group.value}
-              onChangeText={(value) => {
-                markRepliesDirty();
-                group.set(value);
-              }}
-              accessibilityLabel={`${group.title}的快捷指令，每行一条`}
-              placeholder="每行填写一条快捷指令"
-              placeholderTextColor={palette.textFaint}
-              textAlignVertical="top"
-              autoCorrect={false}
-              style={localStyles.replyInput}
-            />
-          </View>
-        ))}
-        <View style={localStyles.replyActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="保存快捷指令"
-            disabled={savingReplies || !dirtyReplies}
-            onPress={() => void saveQuickReplies()}
-            style={({ pressed }) => [
-              localStyles.replySaveBtn,
-              (savingReplies || !dirtyReplies) && localStyles.replyBtnDisabled,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={localStyles.replySaveText}>{savingReplies ? "正在保存…" : "保存"}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="恢复默认快捷指令"
-            disabled={savingReplies}
-            onPress={resetQuickReplies}
-            style={({ pressed }) => [localStyles.replyResetBtn, pressed && styles.pressed]}
-          >
-            <Text style={localStyles.replyResetText}>恢复默认</Text>
-          </Pressable>
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: editingReplies }}
+          onPress={() => setEditingReplies(!editingReplies)}
+          style={({ pressed }) => [localStyles.editReplies, pressed && styles.pressed]}
+        >
+          <Text style={localStyles.replyLabel}>{editingReplies ? "收起编辑" : "编辑快捷指令"}{dirtyReplies ? " · 未保存" : ""}</Text>
+          <Icon name={editingReplies ? "chevron.down" : "chevron.right"} size={15} color={palette.textDim} />
+        </Pressable>
+        {editingReplies && (
+          <>
+            {(
+              [
+                { key: "idle", title: "空闲时", value: idle, set: setIdle, last: false },
+                { key: "busy", title: "运行中", value: busy, set: setBusy, last: true },
+              ] as const
+            ).map((group) => (
+              <View key={group.key} style={[localStyles.replySection, !group.last && localStyles.replySectionBorder]}>
+                <Text style={localStyles.replyLabel}>{group.title}</Text>
+                <TextInput
+                  multiline
+                  editable={!savingReplies}
+                  value={group.value}
+                  onChangeText={(value) => {
+                    markRepliesDirty();
+                    group.set(value);
+                  }}
+                  accessibilityLabel={`${group.title}的快捷指令，每行一条`}
+                  placeholder="每行填写一条快捷指令"
+                  placeholderTextColor={palette.textFaint}
+                  textAlignVertical="top"
+                  autoCorrect={false}
+                  style={localStyles.replyInput}
+                />
+              </View>
+            ))}
+            <View style={localStyles.replyActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="保存快捷指令"
+                disabled={savingReplies || !dirtyReplies}
+                onPress={() => void saveQuickReplies()}
+                style={({ pressed }) => [
+                  localStyles.replySaveBtn,
+                  (savingReplies || !dirtyReplies) && localStyles.replyBtnDisabled,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={localStyles.replySaveText}>{savingReplies ? "正在保存…" : "保存"}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="恢复默认快捷指令"
+                disabled={savingReplies}
+                onPress={resetQuickReplies}
+                style={({ pressed }) => [localStyles.replyResetBtn, pressed && styles.pressed]}
+              >
+                <Text style={localStyles.replyResetText}>恢复默认</Text>
+              </Pressable>
+            </View>
+          </>
+        )}
       </SettingsGroup>
     </SettingsPage>
   );
@@ -205,6 +220,7 @@ export default function SettingsScreen() {
 
 function createLocalStyles(palette: ThemePalette) {
   return StyleSheet.create({
+    editReplies: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 52, paddingHorizontal: 14 },
     replySection: {
       paddingHorizontal: 14,
       paddingVertical: 12,

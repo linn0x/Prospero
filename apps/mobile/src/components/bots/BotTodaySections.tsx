@@ -12,17 +12,7 @@ import {
 import { useMobileTheme } from "@/lib/theme";
 import { GroupedRow as Row, GroupedSection as Section, useGroupedStyles } from "./grouped-list";
 
-function dispatchedStatusLabel(status: SessionInfo["status"] | undefined): string {
-  if (status === "running" || status === "starting") return "运行中";
-  if (status === "died") return "失败";
-  if (status === "waiting_approval" || status === "waiting_input") return "等待中";
-  return "已完成";
-}
-
-/**
- * 助理资料页里的「近况」分组：今天到点的提醒、任务跑出的结果、派给电脑的活。
- * 数据全部来自已有的 Bot 快照；三类都为空时什么也不渲染。
- */
+/** 资料页只列出提醒、更新和需要用户回应的对话。 */
 export function BotTodaySections({
   bot,
   sessions,
@@ -45,6 +35,10 @@ export function BotTodaySections({
   const styles = useGroupedStyles();
   const { palette } = useMobileTheme();
   const today = useMemo(() => buildMobileBotToday(bot, nowMs), [bot, nowMs]);
+  const waiting = bot.threads.filter((thread) => {
+    const status = sessions[thread.sessionId]?.status;
+    return status === "waiting_input" || status === "waiting_approval";
+  });
   return (
     <>
       {today.reminders.length > 0 && (
@@ -86,7 +80,7 @@ export function BotTodaySections({
       )}
 
       {today.results.length > 0 && (
-        <Section title="任务结果" styles={styles}>
+        <Section title="最近更新" styles={styles}>
           {today.results.map((notice, index) => (
             <Row key={notice.id} first={index === 0} styles={styles} onPress={() => onOpenNotice(notice)}>
               <View style={[styles.unreadDot, notice.read && styles.unreadDotHidden]} />
@@ -107,20 +101,20 @@ export function BotTodaySections({
         </Section>
       )}
 
-      {today.dispatched.length > 0 && (
-        <Section title="派给电脑的活" styles={styles}>
-          {today.dispatched.map((thread, index) => (
+      {waiting.length > 0 && (
+        <Section title="等你回应" styles={styles}>
+          {waiting.map((thread, index) => (
             <Row key={thread.id} first={index === 0} styles={styles} onPress={() => onOpenThread(thread)}>
               <View style={styles.iconTile}>
-                <Icon name="macbook" size={17} color={palette.accent} />
+                <Icon name="bubble.left.and.text.bubble.right" size={17} color={palette.accent} />
               </View>
               <View style={styles.rowBody}>
                 <View style={styles.rowHead}>
                   <Text style={styles.rowTitle} numberOfLines={1}>
-                    {thread.chatName || thread.title}
+                    {thread.isPrimary ? "主对话" : thread.chatName || thread.title}
                   </Text>
                   <Text style={styles.rowTime}>
-                    {dispatchedStatusLabel(sessions[thread.sessionId]?.status)}
+                    {sessions[thread.sessionId]?.status === "waiting_approval" ? "待确认" : "待回复"}
                   </Text>
                 </View>
                 <Text style={styles.rowSub} numberOfLines={1}>

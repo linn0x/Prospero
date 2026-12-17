@@ -24,6 +24,7 @@ import {
   type PublicBot,
   type SessionStatus,
 } from "@prospero/protocol";
+import { isReminderInstruction } from "./assistant-conversation";
 import { agentForSourceRoute } from "./session-model-sources";
 
 const CODE_AGENTS: readonly CodeAgentKind[] = ["claude", "codex", "opencode", "pi", "agy"];
@@ -109,6 +110,7 @@ export function sortMobileBotThreads(threads: readonly BotThread[]): BotThread[]
 export function formatMobileThreadPreview(thread: BotThread): string {
   const raw = thread.lastMessagePreview?.trim();
   if (!raw) return `${thread.messageCount} 条消息`;
+  if (isReminderInstruction(raw, thread.title)) return "查看提醒";
   const parsed = parseFeishuPromptHeader(raw);
   if (parsed.body) return parsed.body;
   return `${thread.messageCount} 条消息`;

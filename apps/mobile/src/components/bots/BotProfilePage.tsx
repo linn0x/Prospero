@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import type { BotProactiveNotice, BotTask, BotThread, PublicBot, SessionInfo } from "@prospero/protocol";
 import { Icon, type IconName } from "@/components/Icon";
@@ -17,7 +18,7 @@ const MEMORY_PREVIEW_LIMIT = 3;
 
 /**
  * 助理的资料页。对话是助理模式的首页，其余东西都收在这里：
- * 近况、例行任务、记忆、分支话题，以及 Harness / 模型 / 人设等设置。
+ * 近况、例行任务、记忆、历史对话，以及 Harness / 模型 / 人设等设置。
  */
 export function BotProfilePage({
   bot,
@@ -62,6 +63,7 @@ export function BotProfilePage({
   onCompleteReminder: (task: BotTask) => void;
   onSnoozeReminder: (task: BotTask) => void;
 }) {
+  const insets = useSafeAreaInsets();
   const list = useGroupedStyles();
   const styles = useStyles();
   const { palette } = useMobileTheme();
@@ -73,7 +75,7 @@ export function BotProfilePage({
   return (
     <ScrollView
       testID="bot-profile-page"
-      contentContainerStyle={list.scroll}
+      contentContainerStyle={[list.scroll, { paddingBottom: insets.bottom + 24 }]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
@@ -92,12 +94,10 @@ export function BotProfilePage({
         <View style={styles.avatar}>
           <Text style={styles.avatarEmoji}>{bot.avatar}</Text>
         </View>
-        <Text style={styles.name}>{bot.name}</Text>
-        {bot.description ? (
-          <Text style={styles.description} numberOfLines={3}>
-            {bot.description}
-          </Text>
-        ) : null}
+        <View style={styles.identity}>
+          <Text style={styles.name}>{bot.name}</Text>
+          {bot.description ? <Text style={styles.description}>{bot.description}</Text> : null}
+        </View>
       </View>
 
       <BotTodaySections
@@ -111,17 +111,13 @@ export function BotProfilePage({
         onSnoozeReminder={onSnoozeReminder}
       />
 
-      <Section
-        title="例行任务"
-        footer="也可以直接在对话里说「每天早上 8 点帮我…」，助理会自己建好。"
-        styles={list}
-      >
+      <Section title="定时安排" styles={list}>
         {routines.slice(0, ROUTINE_PREVIEW_LIMIT).map((task, index) => (
           <Row
             key={task.id}
             first={index === 0}
             styles={list}
-            accessibilityLabel={`例行任务：${task.name}`}
+            accessibilityLabel={`定时安排：${task.name}`}
             onPress={() => onOpenTask(task)}
           >
             <Tile icon="clock.fill" />
@@ -147,7 +143,7 @@ export function BotProfilePage({
         {routines.length > ROUTINE_PREVIEW_LIMIT || bot.tasks.length > routines.length ? (
           <Row first={routines.length === 0} styles={list} onPress={onOpenTasks}>
             <View style={list.rowBody}>
-              <Text style={list.rowTitle}>全部任务与提醒</Text>
+              <Text style={list.rowTitle}>管理定时安排</Text>
             </View>
             <Text style={list.rowValue}>{bot.tasks.length}</Text>
             <Chevron />
@@ -155,16 +151,12 @@ export function BotProfilePage({
         ) : null}
         <Row first={bot.tasks.length === 0} styles={list} onPress={onAddTask}>
           <View style={list.rowBody}>
-            <Text style={[list.rowTitle, { color: palette.accent }]}>添加任务</Text>
+            <Text style={[list.rowTitle, { color: palette.accent }]}>添加定时安排</Text>
           </View>
         </Row>
       </Section>
 
-      <Section
-        title="记忆"
-        footer="助理会在对话里自动记住重要的事。想改或想让它忘掉，直接跟它说，或者在这里编辑。"
-        styles={list}
-      >
+      <Section title="记忆" styles={list}>
         {memories.slice(0, MEMORY_PREVIEW_LIMIT).map((item, index) => (
           <Row key={item.id} first={index === 0} styles={list} onPress={onOpenMemory}>
             <View style={list.rowBody}>
@@ -188,7 +180,7 @@ export function BotProfilePage({
         <Row first styles={list} onPress={onOpenThreads}>
           <Tile icon="arrow.triangle.branch" />
           <View style={list.rowBody}>
-            <Text style={list.rowTitle}>分支话题</Text>
+            <Text style={list.rowTitle}>历史对话</Text>
           </View>
           <Text style={list.rowValue}>{sideThreads > 0 ? String(sideThreads) : ""}</Text>
           <Chevron />
@@ -199,7 +191,7 @@ export function BotProfilePage({
         <Row first styles={list} onPress={onOpenHarness}>
           <Tile icon="arrow.up.arrow.down" />
           <View style={list.rowBody}>
-            <Text style={list.rowTitle}>Harness 与模型源</Text>
+            <Text style={list.rowTitle}>运行环境</Text>
           </View>
           <Text style={list.rowValue} numberOfLines={1}>
             {harnessLabel}
@@ -226,7 +218,7 @@ export function BotProfilePage({
         <Row first={false} styles={list} onPress={onOpenBots}>
           <Tile icon="square.stack.3d.up" />
           <View style={list.rowBody}>
-            <Text style={list.rowTitle}>切换或新建 Bot</Text>
+            <Text style={list.rowTitle}>切换或新建助理</Text>
           </View>
           <Text style={list.rowValue}>{botCount > 1 ? String(botCount) : ""}</Text>
           <Chevron />
@@ -250,25 +242,24 @@ export function BotProfilePage({
 
 const useStyles = createThemedStyles((palette) =>
   StyleSheet.create({
-    back: { flexDirection: "row", alignItems: "center", gap: 3, alignSelf: "flex-start", paddingVertical: 4 },
+    back: { flexDirection: "row", alignItems: "center", gap: 3, alignSelf: "flex-start", minHeight: 44 },
     backText: { color: palette.accent, fontSize: 17 },
-    hero: { alignItems: "center", gap: 6, paddingBottom: 4 },
+    hero: { flexDirection: "row", alignItems: "center", gap: 14, paddingBottom: 4 },
+    identity: { flex: 1, gap: 4 },
     avatar: {
-      width: 92,
-      height: 92,
-      borderRadius: 46,
+      width: 60,
+      height: 60,
+      borderRadius: 30,
       alignItems: "center",
       justifyContent: "center",
       backgroundColor: palette.surface,
     },
-    avatarEmoji: { fontSize: 46 },
-    name: { color: palette.text, fontSize: 28, fontWeight: "700", letterSpacing: 0.3, marginTop: 6 },
+    avatarEmoji: { fontSize: 30 },
+    name: { color: palette.text, fontSize: 21, fontWeight: "700" },
     description: {
       color: palette.textDim,
       fontSize: 15,
       lineHeight: 20,
-      textAlign: "center",
-      paddingHorizontal: 24,
     },
   }),
 );

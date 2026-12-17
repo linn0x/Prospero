@@ -31,7 +31,7 @@ export function BotThreadsSheet({
   runAction: (action: BotAction) => Promise<BotActionResult>;
   onSelectThread: (threadId: string) => void;
   onClearSelectedThread: (botId: string) => void;
-  onBack: () => void;
+  onBack?: () => void;
   onClose: () => void;
 }) {
   const [creating, setCreating] = useState(false);
@@ -55,13 +55,14 @@ export function BotThreadsSheet({
 
   return (
     <>
-      <Pressable onPress={onBack} style={styles.backRow}>
-        <Icon name="chevron.left" size={14} color={accentColor} />
-        <Text style={styles.backRowText}>返回菜单</Text>
-      </Pressable>
+      {onBack && (
+        <Pressable onPress={onBack} style={styles.backRow}>
+          <Icon name="chevron.left" size={14} color={accentColor} />
+          <Text style={styles.backRowText}>返回菜单</Text>
+        </Pressable>
+      )}
       <SheetAction
-        label={creating ? "正在创建分支话题…" : "新建分支话题"}
-        detail="独立推进专项问题，不打乱主对话"
+        label={creating ? "正在创建对话…" : "新建对话"}
         symbol="plus"
         onPress={handleCreate}
       />
@@ -71,7 +72,7 @@ export function BotThreadsSheet({
             <SheetAction
               label={
                 thr.isPrimary
-                  ? `${thr.id === activeThread?.id ? "✓ " : ""}主对话（永续）`
+                  ? `${thr.id === activeThread?.id ? "✓ " : ""}主对话`
                   : `${thr.id === activeThread?.id ? "✓ " : ""}${thr.chatName || thr.title}`
               }
               detail={formatMobileThreadPreview(thr)}
@@ -95,10 +96,10 @@ export function BotThreadsSheet({
           {!thr.isPrimary && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`删除分支 ${thr.title}`}
+              accessibilityLabel={`删除对话 ${thr.title}`}
               disabled={archivingId === thr.id}
               onPress={() => {
-                Alert.alert("删除分支话题", `确定删除「${thr.chatName || thr.title}」吗？`, [
+                Alert.alert("删除对话", `确定删除「${thr.chatName || thr.title}」吗？`, [
                   { text: "取消", style: "cancel" },
                   {
                     text: "删除",
@@ -115,7 +116,7 @@ export function BotThreadsSheet({
                           if (activeThread?.id === thr.id) {
                             onClearSelectedThread(bot.id);
                           }
-                          toast("已删除分支话题");
+                          toast("已删除对话");
                         })
                         .catch((e) => toast(e instanceof Error ? e.message : "删除失败"))
                         .finally(() => setArchivingId(null));

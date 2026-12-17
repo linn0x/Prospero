@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -8,13 +9,14 @@ import {
   Text,
   View,
 } from "react-native";
-import { Stack } from "expo-router";
+import { Stack, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Attachment, BotTask, ModelSource, PublicBot, S2CMessage } from "@prospero/protocol";
 import { ChatView } from "@/components/ChatView";
 import { Icon } from "@/components/Icon";
 import { Sheet, SheetAction } from "@/components/Sheet";
 import { toast } from "@/components/Toast";
+import { draftKeyFor, editDraft, EMPTY_DRAFT, type Draft } from "@/lib/assistant-draft";
 import { pickFromLibrary, type PickedImage } from "@/lib/attach";
 import {
   mobileBotHarnessLabel,
@@ -51,21 +53,17 @@ type BotSheetState =
 type BotTab = "list" | "chat" | "profile" | "tasks" | "memory";
 
 /** 新对话里输入框上方的快捷短语，点一下填进输入框。 */
-const QUICK_PHRASES = ["提醒我", "记住：", "让电脑"];
-
-const STARTER_PROMPTS = [
-  "帮我梳理今天的核心事项与优先级",
-  "结合我的长期记忆，整理一份重点简报",
-  "帮我定一个每天早上 8 点的日报提醒",
-];
+const QUICK_PHRASES = ["梳理今天的安排", "总结最近的会议"];
 
 export function MobileBotWorkbench({
   hostId,
   embedded = false,
   onBotUnreadChange,
+  onDetailChange,
 }: {
   hostId: string | undefined;
   embedded?: boolean;
+  onDetailChange?: (detail: boolean) => void;
   onBotUnreadChange?: (count: number) => void;
 }) {
   const { host, conn, runtime } = useHostConnection(hostId);
@@ -90,8 +88,7 @@ export function MobileBotWorkbench({
   const [memoryRoute, setMemoryRoute] = useState<MemorySheetRoute>({ kind: "memory" });
   const tab: BotTab = embedded ? tabState : "chat";
 
-  const [draft, setDraft] = useState("");
-  const [images, setImages] = useState<PickedImage[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [sending, setSending] = useState(false);
   const [bannerBusy, setBannerBusy] = useState(false);
 
@@ -112,8 +109,7 @@ export function MobileBotWorkbench({
     setTabState("list");
     setTasksRoute({ kind: "tasks" });
     setMemoryRoute({ kind: "memory" });
-    setDraft("");
-    setImages([]);
+    setDrafts({});
     setActiveModelId(undefined);
     setActiveEffort(undefined);
     setModelOptions([]);
@@ -143,9 +139,37 @@ export function MobileBotWorkbench({
     return (
       (chosenId ? sorted.find((t) => t.id === chosenId) : undefined) ??
       sorted.find((t) => t.isPrimary) ??
-      sorted[0]
+      (embedded ? undefined : sorted[0])
     );
-  }, [activeBot, selectedThreadsByBot]);
+  }, [activeBot, embedded, selectedThreadsByBot]);
+
+  const draftKey = draftKeyFor(hostId, activeBot?.id, activeThread);
+  const currentDraft = drafts[draftKey] ?? EMPTY_DRAFT;
+  const { text: draft, images } = currentDraft;
+  const updateDraft = useCallback((edit: (prev: Draft) => Draft) => {
+    setDrafts((all) => editDraft(all, draftKey, edit));
+  }, [draftKey]);
+  const setDraft = (text: string) => updateDraft((prev) => ({ ...prev, text }));
+  const setImages = (edit: (images: PickedImage[]) => PickedImage[]) =>
+    updateDraft((prev) => ({ ...prev, images: edit(prev.images) }));
+
+  const detail = embedded && tab !== "list" && !!activeBot && !!conn && botsSupported && runtime.status === "connected";
+  useLayoutEffect(() => {
+    onDetailChange?.(detail);
+    return () => onDetailChange?.(false);
+  }, [detail, onDetailChange]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== "android" || !detail || activeSheet) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (tab === "tasks" && tasksRoute.kind !== "tasks") setTasksRoute({ kind: "tasks" });
+      else if (tab === "memory" && memoryRoute.kind !== "memory") setMemoryRoute({ kind: "memory" });
+      else setTabState(tab === "chat" ? "list" : tab === "profile" ? "chat" : "profile");
+      return true;
+    });
+    return () => subscription.remove();
+  }, [activeSheet, detail, memoryRoute.kind, tab, tasksRoute.kind]));
+
 
   // Clear stale session model selection when switching bot or thread.
   const modelScopeKey = `${activeBot?.id ?? ""}:${activeThread?.id ?? ""}`;
@@ -157,16 +181,16 @@ export function MobileBotWorkbench({
     setModelOptions([]);
   }
 
-  // Clear ensure-primary lock once threads exist so future resets can re-ensure cleanly.
+  // Clear ensure-primary lock once the primary exists so future resets can re-ensure cleanly.
   useEffect(() => {
-    if (activeBot && activeBot.threads.length > 0) {
+    if (activeBot?.threads.some((thread) => thread.isPrimary)) {
       ensuredPrimaryRef.current.delete(activeBot.id);
     }
   }, [activeBot]);
 
-  // Ensure Primary Thread on entering a Bot without threads.
+  // Opening a list or profile should not create a thread.
   useEffect(() => {
-    if (!activeBot || activeThread || !conn || runtime.status !== "connected") return;
+    if (tab !== "chat" || !activeBot || activeThread || !conn || runtime.status !== "connected") return;
     const ensured = ensuredPrimaryRef.current;
     if (ensured.has(activeBot.id)) return;
     ensured.add(activeBot.id);
@@ -189,7 +213,7 @@ export function MobileBotWorkbench({
         ensured.delete(activeBot.id);
       }
     };
-  }, [activeBot, activeThread, conn, runAction, runtime.status]);
+  }, [activeBot, activeThread, conn, runAction, runtime.status, tab]);
 
   useEffect(() => {
     if (tab !== "chat" || !activeBot || !activeThread || activeThread.unreadCount <= 0) return;
@@ -229,9 +253,9 @@ export function MobileBotWorkbench({
   );
 
   const sendMessage = useCallback(
-    async (explicitText?: string) => {
+    async () => {
       if (!conn || !activeBot || sending || isFeishuReadOnlyThread) return;
-      const body = (explicitText ?? draft).trim();
+      const body = draft.trim();
       if (!body && images.length === 0) return;
       setSending(true);
       try {
@@ -242,12 +266,6 @@ export function MobileBotWorkbench({
             botId: activeBot.id,
           });
           targetSessionId = ensured.thread?.sessionId;
-          if (ensured.thread) {
-            setSelectedThreadsByBot((prev) => ({
-              ...prev,
-              [activeBot.id]: ensured.thread!.id,
-            }));
-          }
         }
         if (!targetSessionId) {
           toast("未能建立主对话流，请重试");
@@ -266,16 +284,17 @@ export function MobileBotWorkbench({
           toast(deliveryFailureText(res));
           return;
         }
-        if (explicitText === undefined) setDraft("");
-        setImages([]);
-        setTabState("chat");
+        updateDraft((prev) => prev === currentDraft ? EMPTY_DRAFT : prev);
       } catch (err) {
         toast(err instanceof Error ? err.message : "发送失败");
       } finally {
         setSending(false);
       }
     },
-    [activeBot, activeThread, conn, draft, images, isFeishuReadOnlyThread, runAction, sending],
+    [
+      activeBot, activeThread, conn, draft, images, isFeishuReadOnlyThread,
+      runAction, sending, updateDraft, currentDraft,
+    ],
   );
 
   const handlePickImage = async () => {
@@ -426,22 +445,24 @@ export function MobileBotWorkbench({
   };
   const sessionStatus = mobileBotWorkingStatus(activeSession?.status);
   const harnessLabel = activeBot ? mobileBotHarnessLabel(activeBot) : "";
-  const headerStatus = sessionStatus
-    ? "正在处理…"
-    : activeThread && !activeThread.isPrimary
-      ? activeThread.chatName || activeThread.title
-      : harnessLabel;
+  const headerStatus = activeThread && !activeThread.isPrimary
+    ? activeThread.chatName || activeThread.title.replace(/^⏰\s*/, "")
+    : "主对话";
+  const assistant = useMemo(() => ({
+    name: activeBot?.name ?? "助理",
+    title: activeThread?.channel === "desktop" ? activeThread.title : undefined,
+  }), [activeBot?.name, activeThread?.channel, activeThread?.title]);
 
   const sheetTitle = useMemo(() => {
     switch (activeSheet?.kind) {
       case "bots":
-        return "切换或新建 Bot";
+        return "切换或新建助理";
       case "menu":
         return activeBot ? `${activeBot.avatar} ${activeBot.name}` : "个人 Bot 菜单";
       case "threads":
-        return "主对话与分支话题";
+        return "历史对话";
       case "tasks":
-        return "后台任务与提醒";
+        return "定时安排";
       case "taskAction":
         return activeBot?.tasks.find((t) => t.id === activeSheet.taskId)?.name ?? "任务详情";
       case "taskEditor":
@@ -461,7 +482,7 @@ export function MobileBotWorkbench({
       case "capabilities":
         return "能力与人设";
       case "botEditor":
-        return activeSheet.editingBotId ? "编辑个人 Bot" : "新建专职子 Bot";
+        return activeSheet.editingBotId ? "编辑助理" : "新建助理";
       case "harness":
         return "切换 Harness";
       case "models":
@@ -472,7 +493,7 @@ export function MobileBotWorkbench({
   }, [activeBot, activeSheet]);
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, detail && { paddingTop: insets.top }]}>
       {!embedded && (
         <Stack.Screen
           options={{
@@ -522,14 +543,13 @@ export function MobileBotWorkbench({
         <KeyboardAvoidingView
           style={styles.body}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
-          keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}
+          keyboardVerticalOffset={Platform.OS === "ios" ? (detail ? insets.top : 90) : 0}
         >
           {embedded && tab === "chat" && (
             <View style={styles.botTopBar}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="返回 Bot 列表"
-                hitSlop={8}
+                accessibilityLabel="返回对话列表"
                 onPress={() => setTabState("list")}
                 style={({ pressed }) => [styles.botBackBtn, pressed && styles.pressed]}
               >
@@ -553,7 +573,7 @@ export function MobileBotWorkbench({
                     <Icon name="chevron.right" size={11} color={palette.textFaint} weight="semibold" />
                   </View>
                   <Text
-                    style={[styles.botSelectorThread, sessionStatus ? { color: palette.accent } : null]}
+                    style={styles.botSelectorThread}
                     numberOfLines={1}
                   >
                     {headerStatus}
@@ -562,11 +582,11 @@ export function MobileBotWorkbench({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="分支话题"
+                accessibilityLabel="历史对话"
                 onPress={() => setActiveSheet({ kind: "threads" })}
                 style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
               >
-                <Icon name="arrow.triangle.branch" size={19} color={palette.text} />
+                <Icon name="clock.fill" size={20} color={palette.text} />
               </Pressable>
             </View>
           )}
@@ -632,7 +652,12 @@ export function MobileBotWorkbench({
                 sessions={runtime.sessions}
                 nowMs={nowMs}
                 bottomInset={insets.bottom}
-                onOpenBot={(botId) => {
+                onOpenBot={(botId, threadId) => {
+                  setSelectedThreadsByBot((prev) => ({ ...prev, [botId]: threadId ?? "" }));
+                  const notice = bots.find((bot) => bot.id === botId)?.latestProactiveNotice;
+                  if (notice && !notice.read && notice.threadId === threadId) {
+                    void runAction({ kind: "notices.ack", botId, noticeId: notice.id }).catch(() => undefined);
+                  }
                   setSelectedBotId(botId);
                   setTabState("chat");
                 }}
@@ -691,7 +716,7 @@ export function MobileBotWorkbench({
             ) : tab === "tasks" ? (
               <ScrollView
                 testID="bot-tasks-page"
-                contentContainerStyle={styles.pageScroll}
+                contentContainerStyle={[styles.pageScroll, { paddingBottom: insets.bottom + 24 }]}
                 keyboardShouldPersistTaps="handled"
               >
                 <BotTasksSheet
@@ -710,7 +735,7 @@ export function MobileBotWorkbench({
             ) : tab === "memory" ? (
               <ScrollView
                 testID="bot-memory-page"
-                contentContainerStyle={styles.pageScroll}
+                contentContainerStyle={[styles.pageScroll, { paddingBottom: insets.bottom + 24 }]}
                 keyboardShouldPersistTaps="handled"
               >
                 <BotMemorySheet
@@ -728,10 +753,12 @@ export function MobileBotWorkbench({
               </ScrollView>
             ) : activeThread ? (
               <ChatView
+                key={activeThread.sessionId}
+                assistant={assistant}
                 conn={conn}
                 sid={activeThread.sessionId}
                 agent={activeBot.agent}
-                workingStatus={mobileBotWorkingStatus(activeSession?.status)}
+                workingStatus={sessionStatus}
                 onInterrupt={() => conn.interrupt(activeThread.sessionId)}
               />
             ) : (
@@ -739,31 +766,19 @@ export function MobileBotWorkbench({
                 <Text style={styles.heroAvatar}>{activeBot.avatar}</Text>
                 <Text style={styles.heroTitle}>{activeBot.name}</Text>
                 <Text style={styles.heroDesc}>
-                  {activeBot.description || "永续对话 · 主动记忆 · 后台定时提醒"}
+                  {activeBot.description || "有什么可以帮你？"}
                 </Text>
-                <View style={styles.starterGrid}>
-                  {STARTER_PROMPTS.map((p) => (
-                    <Pressable
-                      key={p}
-                      onPress={() => void sendMessage(p)}
-                      style={({ pressed }) => [styles.starterCard, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.starterText}>{p}</Text>
-                    </Pressable>
-                  ))}
-                </View>
               </ScrollView>
             )}
           </View>
 
           {tab !== "chat" ? null : isFeishuReadOnlyThread ? (
             <View style={[styles.feishuReadOnlyNotice, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-              <Text style={styles.feishuReadOnlyText}>
-                当前为飞书 IM 同步只读会话，请直接在飞书聊天框内发送消息，桌面与手机端将实时同步。
-              </Text>
+              <Text style={styles.feishuReadOnlyText}>此对话仅供查看，请在飞书中回复。</Text>
             </View>
           ) : (
             <BotComposerBar
+              key={draftKey}
               styles={styles}
               placeholder={`给 ${activeBot.name} 发消息`}
               draft={draft}
@@ -792,13 +807,13 @@ export function MobileBotWorkbench({
         {activeSheet?.kind === "menu" && activeBot && (
           <>
             <SheetAction
-              label="切换或新建 Bot"
+              label="切换或新建助理"
               detail={`${activeBot.avatar} ${activeBot.name} · 共 ${bots.length} 个`}
               symbol="square.stack.3d.up"
               onPress={() => setActiveSheet({ kind: "bots" })}
             />
             <SheetAction
-              label="分支话题"
+              label="历史对话"
               detail={
                 activeThread?.isPrimary
                   ? `当前：主对话 · 共 ${activeBot.threads.length} 个话题`
@@ -848,12 +863,7 @@ export function MobileBotWorkbench({
             dangerColor={palette.danger}
             styles={styles}
             runAction={runAction}
-            onSelectThread={(threadId) =>
-              setSelectedThreadsByBot((prev) => ({
-                ...prev,
-                [activeBot.id]: threadId,
-              }))
-            }
+            onSelectThread={openThread}
             onClearSelectedThread={(botId) =>
               setSelectedThreadsByBot((prev) => {
                 const next = { ...prev };
@@ -861,7 +871,7 @@ export function MobileBotWorkbench({
                 return next;
               })
             }
-            onBack={() => setActiveSheet({ kind: "menu" })}
+            onBack={embedded ? undefined : () => setActiveSheet({ kind: "menu" })}
             onClose={() => setActiveSheet(null)}
           />
         )}

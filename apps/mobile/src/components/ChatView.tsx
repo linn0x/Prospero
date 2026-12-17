@@ -19,6 +19,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
+import { assistantConversation, isAssistantEvent } from "../lib/assistant-conversation";
 import { ConversationText as Text, useConversationFontScale } from "./ConversationTypography";
 import { scaleConversationTextStyle } from "@/lib/conversation-font-size";
 import {
@@ -99,6 +100,7 @@ interface Props {
   onOpenSubagent?: (subagentId: string) => void;
   /** DeepSeek 可在普通对话与完整执行轨迹之间切换。 */
   viewMode?: "chat" | "trajectory";
+  assistant?: { title?: string; name: string };
 }
 
 const PROJECT_IMAGE_CHUNK = 192 * 1024;
@@ -138,6 +140,7 @@ const ChatViewContent = memo(function ChatViewContent({
   subagentId,
   onOpenSubagent,
   viewMode = "chat",
+  assistant,
 }: Props) {
   const styles = useStyles();
   const { palette: color } = useMobileTheme();
@@ -229,6 +232,9 @@ const ChatViewContent = memo(function ChatViewContent({
     [conn, sid],
   );
 
+  // Adapters can reuse one message ID across commentary and the answer.
+  // Remove commentary before concatenating deltas, only in assistant mode.
+  const quiet = !!assistant;
   useFocusedSessionEffect(useCallback(() => subscribeFocusedChat({
     conn, sid, cursor: evSeqRef,
     snapshot: (events) => {
@@ -243,19 +249,19 @@ const ChatViewContent = memo(function ChatViewContent({
       setItems([]);
       InteractionManager.runAfterInteractions(() => {
         if (generation !== snapshotGeneration.current) return;
-        setItems(applyEvents([], events));
+        setItems(applyEvents([], quiet ? events.filter(isAssistantEvent) : events));
       });
     },
     events: (events) => {
       if (events.some((event) => event.kind === "user.message")) {
         setAcknowledgedPendingToken(pendingOutgoingRef.current?.token ?? null);
       }
-      setItems((previous) => applyEvents(previous, events));
+      setItems((previous) => applyEvents(previous, quiet ? events.filter(isAssistantEvent) : events));
     },
     toolOutput: (message) => setItems((previous) =>
       applyToolOutput(previous, message.callId, message.output, message.truncated === true)),
     unread: () => { if (!scrollFollow.current.following) setHasUnread(true); },
-  }), [conn, sid]));
+  }), [conn, sid, quiet]));
 
   useFocusedSessionEffect(useCallback(() => {
     if (!subagentId) return () => undefined;
@@ -279,7 +285,10 @@ const ChatViewContent = memo(function ChatViewContent({
 
   // 自动跟随只留 onContentSizeChange 一条路径。这里再排一次 rAF 会在同一帧里
   // 重复滚动,而且它跑在列表重新布局【之前】,量到的还是上一帧的内容高度。
-  const pendingCount = useMemo(() => pendingInteractions(scopedItems).length, [scopedItems]);
+  const pendingCount = useMemo(() => {
+    const requests = pendingInteractions(scopedItems);
+    return assistant ? requests.filter((item) => item.type !== "permission" || !item.auto).length : requests.length;
+  }, [assistant, scopedItems]);
   useEffect(() => {
     onPendingChange?.(pendingCount);
   }, [pendingCount, onPendingChange]);
@@ -334,6 +343,7 @@ const ChatViewContent = memo(function ChatViewContent({
   }, [onRetry]);
 
   const visible = useMemo(() => {
+    if (assistant) return assistantConversation(scopedItems, assistant.title);
     const source = viewMode === "trajectory"
       ? scopedItems.filter((item) =>
           item.type === "trajectory" ||
@@ -348,7 +358,7 @@ const ChatViewContent = memo(function ChatViewContent({
       return source.filter((i) => i.type !== "turn-end" && itemText(i).toLowerCase().includes(q));
     }
     return viewMode === "trajectory" ? source : agent === "codex" ? foldCodexTurns(source, turnExpansion) : foldChatItems(source);
-  }, [scopedItems, search, viewMode, agent, turnExpansion]);
+  }, [scopedItems, search, viewMode, agent, turnExpansion, assistant]);
   // The latest cells mount first at offset zero; no estimated long-history end is needed.
   const newestFirst = useMemo(() => newestChatItemsFirst(visible), [visible]);
 
@@ -385,6 +395,7 @@ const ChatViewContent = memo(function ChatViewContent({
               projectRoot={projectRoot}
               onOpenFile={onOpenFile}
               loadProjectImage={loadProjectImage}
+              compact={!!assistant}
               onSelectCopy={setSelectionSource}
               showFiles={agent === "codex" && item.done && item.text.length > 0}
               reasoningExpanded={agent === "codex"}
@@ -428,6 +439,7 @@ const ChatViewContent = memo(function ChatViewContent({
       onRetry,
       retry,
       toggleTurn,
+      assistant,
       agent,
       color,
       styles,
@@ -436,7 +448,13 @@ const ChatViewContent = memo(function ChatViewContent({
 
   const listEmpty = useMemo(
     () =>
-      workingStatus ? null : (
+      workingStatus ? null : assistant ? (
+        <View style={styles.empty}>
+          <Icon name="sparkles" size={32} color={color.accent} />
+          <Text style={styles.emptyTitle}>有什么想聊的？</Text>
+          <Text style={styles.emptyText}>给 {assistant.name} 发消息，开始对话。</Text>
+        </View>
+      ) : (
         <View style={styles.empty}>
           <View style={styles.emptyIcon}>
             <Icon
@@ -451,7 +469,7 @@ const ChatViewContent = memo(function ChatViewContent({
           </Text>
         </View>
       ),
-    [workingStatus, search, color.textFaint, styles],
+    [workingStatus, search, color.textFaint, color.accent, styles, assistant],
   );
 
   const activeWorkingStatus =
@@ -464,14 +482,27 @@ const ChatViewContent = memo(function ChatViewContent({
 
   const listHeader = useMemo(
     () =>
-      agent && activeWorkingStatus ? (
+      assistant && activeWorkingStatus ? (
+        pendingCount ? null : (
+          <View style={styles.assistantProgress} accessibilityLiveRegion="polite">
+            <ActivityIndicator size="small" color={color.textDim} />
+            <Text style={{ color: color.textDim, fontSize: 14 }}>正在回复…</Text>
+            {onInterrupt && (
+              <Pressable accessibilityRole="button" accessibilityLabel="停止回复" onPress={onInterrupt}
+                style={({pressed}) => [styles.assistantStop, pressed && styles.inlinePressed]}>
+                <Icon name="stop.circle" size={21} color={color.textDim} />
+              </Pressable>
+            )}
+          </View>
+        )
+      ) : agent && activeWorkingStatus ? (
         <AgentWorkingIndicator
           agent={agent}
           status={activeWorkingStatus}
           onInterrupt={onInterrupt}
         />
       ) : null,
-    [agent, activeWorkingStatus, onInterrupt],
+    [agent, activeWorkingStatus, onInterrupt, assistant, pendingCount, color.textDim, styles],
   );
   const listHeaderWithPending = useMemo(
     () => (
@@ -864,6 +895,7 @@ const AssistantBubble = memo(function AssistantBubble({
   onOpenFile,
   loadProjectImage,
   onSelectCopy,
+  compact = false,
   showFiles = false,
   reasoningExpanded = false,
 }: {
@@ -872,6 +904,7 @@ const AssistantBubble = memo(function AssistantBubble({
   onOpenFile?: (reference: ProjectFileReference) => void;
   loadProjectImage: ProjectImageLoader;
   onSelectCopy: (source: string) => void;
+  compact?: boolean;
   showFiles?: boolean;
   reasoningExpanded?: boolean;
 }) {
@@ -925,7 +958,22 @@ const AssistantBubble = memo(function AssistantBubble({
             .join(" · ")}
         </Text>
       )}
-      {item.text.length > 0 && (
+      {compact && item.text.length > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="复制回复"
+          accessibilityHint="长按选择部分内容"
+          accessibilityActions={[{ name: "selectText", label: "选择复制" }]}
+          onAccessibilityAction={({ nativeEvent }) => {
+            if (nativeEvent.actionName === "selectText") onSelectCopy(item.text);
+          }}
+          onPress={() => copy(item.text, "完整回复")}
+          onLongPress={() => onSelectCopy(item.text)}
+          style={({ pressed }) => [styles.assistantCopy, pressed && styles.inlinePressed]}
+        >
+          <Icon name="doc.on.doc" size={15} color={color.textDim} />
+        </Pressable>
+      ) : item.text.length > 0 && (
         <>
           <View style={styles.replyActions}>
             <Pressable
@@ -1753,6 +1801,9 @@ const useStyles = createThemedStyles((color) => StyleSheet.create({
   userAttachmentRetry: { borderWidth: 1, borderColor: color.text },
   userAttachmentLabel: { color: color.text, fontSize: 10.5, lineHeight: 14, textAlign: "center" },
 
+  assistantCopy: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  assistantProgress: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
+  assistantStop: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   assistantRow: { gap: 7, paddingHorizontal: 2 },
   thinkingRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
   thinkingDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: color.accent },
