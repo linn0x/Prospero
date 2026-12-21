@@ -1,3 +1,5 @@
+import { destinations, validateDispatch, workerBrief } from "./reminder-dispatch";
+import { outputLabel, type Dispatch } from "../shared/reminder-dispatch";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,6 +66,7 @@ export class BotWorkQueue {
     private root: string,
     private client: () => Client,
     private changed: (change?: WorkChange) => void,
+    private projects: () => string[] = () => [],
   ) {
     this.file = join(root, "bot-work-v1.json");
   }
@@ -106,11 +109,26 @@ export class BotWorkQueue {
     return { limit: this.limit, jobs };
   }
 
-  private async master(parent: string) {
-    const result = await this.client().bots({ type: "bot.action", requestId: randomUUID(), action: { kind: "list" } });
+  private async master(parent: string, dispatch?: Dispatch) {
+    const result = await this.client().bots({
+      type: "bot.action",
+      requestId: randomUUID(),
+      action: { kind: "list" },
+    });
     const bot = result.bots?.find((b) => b.kind === "master" && b.id === "master");
     if (!result.ok || !bot?.threads.some((t) => t.sessionId === parent && t.channel === "desktop"))
       throw new Error("Not a master Bot conversation");
+    if (dispatch) {
+      const thread = bot.threads.find((t) => t.sessionId === parent);
+      if (
+        !thread?.lastProactiveAt ||
+        !/^⏰ 工作提醒 · [a-f0-9]{12}$/.test(thread.title) ||
+        !bot.tasks.some((task) => "⏰ " + task.name === thread.title) ||
+        (dispatch.workspace && !bot.allowCrossWorkspace)
+      )
+        throw new Error("Unavailable reminder");
+      validateDispatch(dispatch, parent, destinations(this.root, this.projects()));
+    }
     const session = await this.client().session(parent);
     if (
       session.lifecycle !== "active" ||
@@ -128,21 +146,50 @@ export class BotWorkQueue {
     if (!this.loaded) throw new Error("Scheduler unavailable");
     if (typeof parent !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(parent)) throw new Error("Invalid parent");
     if (command.kind === "list") return this.view(parent);
-    if (command.kind === "submit") {
-      const files = inputs(command);
+    if (command.kind === "reminders") {
+      const jobs = this.jobs
+        .filter((j) => j.dispatch)
+        .map(({ agent, accountId, model, effort, attachments, attempt, result, ...job }) => job);
+      return { jobs, limit: this.limit, destinations: destinations(this.root, this.projects()) };
+    }
+    if (command.kind === "submit" || command.kind === "delegate") {
+      const dispatch = command.kind === "delegate" ? command.dispatch : undefined;
+      if (command.kind === "delegate" && !dispatch) throw new Error("Missing assignment");
+      const head = await this.master(parent, dispatch);
+      if (dispatch) {
+        if (
+          this.jobs.some(
+            (j) => j.dispatch?.item === dispatch.item && !["failed", "cancelled", "done"].includes(j.state),
+          )
+        )
+          throw new Error("Already running");
+      }
+      const request: Extract<WorkCommand, { kind: "submit" }> =
+        command.kind === "delegate"
+          ? {
+              kind: "submit" as const,
+              anchor: "",
+              prompt:
+                outputLabel[command.dispatch.deliverable] +
+                " · " +
+                command.dispatch.summary +
+                "\n" +
+                command.dispatch.instruction,
+            }
+          : command;
+      const files = inputs(request);
       if (
-        typeof command.prompt !== "string" ||
-        (!command.prompt.trim() && !files.length) ||
-        command.prompt.length > 60_000 ||
-        typeof command.anchor !== "string" ||
-        command.anchor.length > 400
+        typeof request.prompt !== "string" ||
+        (!request.prompt.trim() && !files.length) ||
+        request.prompt.length > 60_000 ||
+        typeof request.anchor !== "string" ||
+        request.anchor.length > 400
       )
         throw new Error("Invalid Bot task");
-      const head = await this.master(parent);
       if (
-        command.after !== undefined &&
+        request.after !== undefined &&
         !this.jobs.some(
-          (j) => j.id === command.after && j.parent === parent && j.accountId === (head.accountId ?? null),
+          (j) => j.id === request.after && j.parent === parent && j.accountId === (head.accountId ?? null),
         )
       )
         throw new Error("Unknown task");
@@ -151,8 +198,9 @@ export class BotWorkQueue {
         id: randomUUID(),
         number: (this.jobs.at(-1)?.number ?? 0) + 1,
         parent,
-        anchor: command.anchor,
-        prompt: command.prompt,
+        anchor: request.anchor,
+        prompt: request.prompt,
+        ...(dispatch ? { dispatch } : {}),
         createdAt: Date.now(),
         updatedAt: Date.now(),
         state: "queued",
@@ -162,7 +210,7 @@ export class BotWorkQueue {
         model: head.model ?? null,
         effort: head.effort ?? null,
         ...(files.length ? { attachments: files } : {}),
-        ...(command.after ? { after: command.after } : {}),
+        ...(request.after ? { after: request.after } : {}),
       };
       this.jobs.push(job);
       try {
@@ -172,7 +220,8 @@ export class BotWorkQueue {
         throw error;
       }
     } else if (command.kind === "limit") {
-      if (!Number.isInteger(command.value) || command.value < 1 || command.value > 8) throw new Error("Invalid limit");
+      if (!Number.isInteger(command.value) || command.value < 1 || command.value > 8)
+        throw new Error("Invalid limit");
       this.limit = command.value;
       this.persist();
     } else {
@@ -182,6 +231,7 @@ export class BotWorkQueue {
         (command.kind === "resume" && job.state === "paused") ||
         (command.kind === "retry" && job.state === "failed")
       ) {
+        if (job.dispatch && command.kind === "retry") throw new Error("Confirm a new assignment instead");
         delete job.worker;
         this.interrupted.delete(job.id);
         this.missing.delete(job.id);
@@ -225,6 +275,16 @@ export class BotWorkQueue {
     for (const job of this.jobs) {
       if (this.inFlight.has(job.id)) continue;
       if (job.state === "queued" && available > 0) {
+        if (
+          job.dispatch?.workspace &&
+          this.jobs.some(
+            (other) =>
+              occupiesSlot(other.state) &&
+              other.dispatch?.workspace === job.dispatch?.workspace &&
+              (other.dispatch?.deliverable === "code" || job.dispatch?.deliverable === "code"),
+          )
+        )
+          continue;
         const prior = job.after ? this.jobs.find((j) => j.id === job.after) : undefined;
         if (prior && prior.state !== "done") {
           if (["failed", "cancelled"].includes(prior.state)) this.update(job, "failed");
@@ -258,11 +318,12 @@ export class BotWorkQueue {
   }
 
   private async launch(job: Job, prior?: Job) {
-    const head = await this.master(job.parent);
+    const head = await this.master(job.parent, job.dispatch);
     if (head.agent !== job.agent || (head.accountId ?? null) !== job.accountId) throw new Error("Account changed");
     if (this.stopped(job)) return this.update(job, this.stopped(job)!);
-    const workspace = join(this.root, "bots", "master", "workspace", job.id, String(job.attempt));
-    mkdirSync(workspace, { recursive: true, mode: 0o700 });
+    const workspace =
+      job.dispatch?.workspace || join(this.root, "bots", "master", "workspace", job.id, String(job.attempt));
+    if (!job.dispatch?.workspace) mkdirSync(workspace, { recursive: true, mode: 0o700 });
     const child = await this.client().createAgentSession({
       agent: job.agent,
       title: "Prospero Bot",
@@ -277,12 +338,19 @@ export class BotWorkQueue {
     job.worker = child.id;
     this.persist();
     if (this.stopped(job)) return this.finish(job, this.stopped(job)!);
-    if (child.approvalPolicy !== "strict" || child.agent !== job.agent || (child.accountId ?? null) !== job.accountId)
+    if (
+      child.approvalPolicy !== "strict" ||
+      child.agent !== job.agent ||
+      (child.accountId ?? null) !== job.accountId
+    )
       return this.finish(job, "failed");
     const context = prior
-      ? "\n上一段对话（仅供参考）：\n" + JSON.stringify({ request: prior.prompt, answer: prior.result }).slice(0, 24000)
+      ? "\n上一段对话（仅供参考）：\n" +
+        JSON.stringify({ request: prior.prompt, answer: prior.result }).slice(0, 24000)
       : "";
-    const text = safety + context + "\n用户本次请求：\n" + (job.prompt || "请分析附件");
+    const text = job.dispatch
+      ? workerBrief(job.dispatch)
+      : safety + context + "\n用户本次请求：\n" + (job.prompt || "请分析附件");
     await this.client().agentSend(child.id, { text, attachments: job.attachments ?? [], delivery: null });
     if (!this.stopped(job)) this.update(job, "running");
   }
@@ -344,7 +412,8 @@ export class BotWorkQueue {
       return;
     }
     const answer = page.items.findLast(
-      (r) => r.turnId === end.turnId && r.body.kind === "message" && r.body.role === "assistant" && r.body.finalAnswer,
+      (r) =>
+        r.turnId === end.turnId && r.body.kind === "message" && r.body.role === "assistant" && r.body.finalAnswer,
     );
     if (!answer || ["failed", "error", "cancelled", "interrupted"].includes(end.body.finish))
       return this.finish(job, this.stopped(job) ?? "failed");

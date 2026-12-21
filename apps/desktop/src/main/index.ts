@@ -154,7 +154,7 @@ const runtime = RUST_BACKEND ? new RustRuntime(store,
 const botWork = new BotWorkQueue(store.home, () => {
   if (!(runtime instanceof RustRuntime)) throw new Error("Parallel tasks require the Rust daemon");
   return runtime.botWorkClient();
-}, change => sendToMainWindow("bots:work-changed", change));
+}, change => sendToMainWindow("bots:work-changed", change), () => store.snapshot().projects);
 
 const terminalStreamBridge = new TerminalStreamBridge((sessionId) => {
   if (!(runtime instanceof RustRuntime)) throw new Error("Terminal streaming is unavailable for this backend");

@@ -1,3 +1,4 @@
+import type { Destination, Dispatch } from "./reminder-dispatch";
 import type { AttachmentInput } from "@prospero/protocol/rust-daemon";
 
 export type WorkState =
@@ -21,17 +22,20 @@ export interface BotWork {
   createdAt: number;
   updatedAt: number;
   worker?: string;
+  dispatch?: Dispatch;
   after?: string;
   result?: string;
 }
 export type WorkControl = "pause" | "resume" | "cancel" | "retry";
 export type WorkCommand =
+  | { kind: "reminders" }
+  | { kind: "delegate"; dispatch: Dispatch }
   | { kind: "list" }
   | { kind: "limit"; value: number }
   | { kind: "submit"; prompt: string; anchor: string; after?: string; attachments?: AttachmentInput[] }
   | { kind: WorkControl; id: string };
 export type WorkChange = Pick<BotWork, "parent">;
-export type WorkView = { jobs: BotWork[]; limit: number };
+export type WorkView = { jobs: BotWork[]; limit: number; destinations?: Destination[] };
 export function occupiesSlot(state: WorkState): boolean {
   return ["starting", "running", "waiting", "pausing", "cancelling"].includes(state);
 }

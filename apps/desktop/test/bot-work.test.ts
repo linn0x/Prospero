@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { realpathSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BotWorkQueue } from "../src/main/bot-work";
@@ -29,7 +29,10 @@ const client = {
         id: "master",
         workspace: "main",
         agent: "codex",
+        allowCrossWorkspace: true,
+        tasks: [{ name: "工作提醒 · 0123456789ab" }],
         threads: [
+          { sessionId: "notice", channel: "desktop", title: "⏰ 工作提醒 · 0123456789ab", lastProactiveAt: 1 },
           { sessionId: parent, channel: "desktop" },
           { sessionId: "other", channel: "desktop" },
           { sessionId: "im", channel: "feishu_group" },
@@ -213,5 +216,88 @@ describe("desktop master task routing", () => {
     const [j] = (await submit("one")).jobs;
     await expect(queue.command("other", { kind: "cancel", id: j!.id })).rejects.toThrow();
     expect(readFileSync(join(dir, "bot-work-v1.json"), "utf8")).not.toContain("dataB64");
+  });
+});
+
+describe("confirmed reminder assignments", () => {
+  function sample() {
+    const workspace = join(realpathSync(dir), "demo");
+    mkdirSync(workspace);
+    writeFileSync(
+      join(dir, "reminder-projects.json"),
+      JSON.stringify([{ project: "demo", workspace, hints: ["Demo"] }]),
+    );
+    return {
+      item: "notice/1",
+      project: "demo",
+      workspace,
+      deliverable: "code" as const,
+      summary: "Demo test",
+      instruction: "Add unit tests",
+    };
+  }
+  it("separates local work from read-only chat, validates the destination and deduplicates", async () => {
+    const dispatch = sample();
+    await queue.command("master", { kind: "reminders" });
+    expect(workers.size).toBe(0);
+    const submit = () => queue.command("notice", { kind: "delegate", dispatch });
+    await submit();
+    await expect(submit()).rejects.toThrow();
+    await tick();
+    expect(client.createAgentSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspace: dispatch.workspace,
+        approvalPolicy: "strict",
+        autoApprove: false,
+      }),
+    );
+    expect(workers.get("test-1")?.text).toContain("本地测试");
+    expect(workers.get("test-1")?.text).toContain("Basic Memory");
+    finish("test-1", "checked");
+    await tick();
+    const view = await queue.command("notice", { kind: "list" });
+    expect(view.jobs[0]).toMatchObject({ state: "done", result: "checked", dispatch });
+    expect((await queue.command("master", { kind: "reminders" })).jobs[0]?.result).toBeUndefined();
+  });
+  it("rejects invalid paths, scope and source; does not execute a stale queued assignment", async () => {
+    const dispatch = sample();
+    for (const bad of [
+      { workspace: "/" },
+      { item: "other/1" },
+      { instruction: "  " },
+      { project: "", workspace: "" },
+    ]) {
+      await expect(
+        queue.command("notice", { kind: "delegate", dispatch: { ...dispatch, ...bad } }),
+      ).rejects.toThrow();
+    }
+    await expect(
+      queue.command(parent, { kind: "delegate", dispatch: { ...dispatch, item: "primary/0" } }),
+    ).rejects.toThrow();
+    await queue.command("notice", { kind: "delegate", dispatch });
+    await queue.command("notice", { kind: "delegate", dispatch: { ...dispatch, item: "notice/2" } });
+    await tick();
+    expect(workers.size).toBe(1);
+    rmSync(join(dir, "reminder-projects.json"));
+    finish("test-1", "ok");
+    await tick();
+    await tick();
+    expect(workers.size).toBe(1);
+    expect((await queue.command("notice", { kind: "list" })).jobs[1]?.state).toBe("failed");
+  });
+  it("runs independent read-only deliverables without granting local code edits", async () => {
+    const dispatch = sample();
+    for (const deliverable of ["draft", "analysis"] as const) {
+      await queue.command("notice", {
+        kind: "delegate",
+        dispatch: { ...dispatch, deliverable, item: "notice/" + (deliverable === "draft" ? 1 : 2) },
+      });
+    }
+    await tick();
+    expect(workers.size).toBe(2);
+    for (const worker of workers.values()) expect(worker.text).toContain("不能修改文件");
+    await submit("regular chat");
+    await tick();
+    expect(workers.get("test-3")?.text).toContain("仅做只读查询");
   });
 });

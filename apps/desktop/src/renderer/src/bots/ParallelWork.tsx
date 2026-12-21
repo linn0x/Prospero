@@ -13,7 +13,7 @@ export function mergeWork(items: ChatTimelineItem[], jobs: BotWork[]): ChatTimel
   const anchors = new Set(items.map((i) => i.key));
   const groups = new Map<string, BotWork[]>();
   for (const job of jobs) {
-    const key = anchors.has(job.anchor) ? job.anchor : "";
+    const key = job.dispatch ? items.at(-1)?.key ?? "" : anchors.has(job.anchor) ? job.anchor : "";
     const group = groups.get(key) ?? [];
     group.push(job);
     groups.set(key, group);

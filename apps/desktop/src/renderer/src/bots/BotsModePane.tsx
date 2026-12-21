@@ -27,6 +27,7 @@ import { ChatPane } from "../ChatPane";
 import { useLocale } from "../locale";
 import { displayError } from "../state";
 import { BotCapabilitiesPanel } from "./BotCapabilitiesPanel";
+import { ReminderSidebar } from "./ReminderSidebar";
 import { BotConversationList } from "./BotConversationList";
 import type { BotEditorSection } from "./BotEditorDialog";
 import { BotInspectorSheet, type BotStudioTab } from "./BotInspectorSheet";
@@ -401,6 +402,26 @@ export function BotsModePane({
     </section>
   );
 
+  const conversations = (
+    <BotConversationList
+      beforeList={routines}
+      afterList={sideTools}
+      botId={bot.id}
+      threads={bot.threads}
+      sessions={snapshot.daemon.sessions}
+      adminUsers={bot.feishu.adminUsers}
+      feishuEnabled={bot.feishu.enabled}
+      activeThreadId={activeThread?.id}
+      creatingThread={creatingThread}
+      onSelectThread={(botId, id) => {
+        setCompactListOpen(false);
+        onSelectThread(botId, id);
+      }}
+      onNewThread={() => void startNewThread()}
+      onArchiveThread={onArchiveThread}
+    />
+  );
+
   return (
     <div ref={paneRef} className="bots-pane" data-testid="bots-mode-pane">
       {(workbenchTab !== "chat" || !resolvedSession) && (
@@ -440,23 +461,12 @@ export function BotsModePane({
       ) : (
         <div className="bots-pane-split">
           {listOpen && (
-            <BotConversationList
-              beforeList={routines}
-              afterList={sideTools}
-              botId={bot.id}
-              threads={bot.threads}
-              sessions={snapshot.daemon.sessions}
-              adminUsers={bot.feishu.adminUsers}
-              feishuEnabled={bot.feishu.enabled}
-              activeThreadId={activeThread?.id}
-              creatingThread={creatingThread}
-              onSelectThread={(botId, id) => {
-                setCompactListOpen(false);
-                onSelectThread(botId, id);
-              }}
-              onNewThread={() => void startNewThread()}
-              onArchiveThread={onArchiveThread}
-            />
+            bot.kind === "master" && bot.tasks.some(task => /^工作提醒 · [a-f0-9]{12}$/.test(task.name))
+              ? <ReminderSidebar key={bot.id} bot={bot} onView={threadId => {
+                  setCompactListOpen(false);
+                  onSelectThread(bot.id,threadId);
+                }}>{conversations}</ReminderSidebar>
+              : conversations
           )}
 
           <div className="bots-pane-body">
