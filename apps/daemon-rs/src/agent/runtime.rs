@@ -3551,7 +3551,11 @@ impl Agents {
                     .await
             };
             match result {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    // Text that is still arriving must reach listeners by itself.
+                    self.publish();
+                    return Ok(());
+                }
                 Err(Error::Backpressure(_) | Error::Busy) => {
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 }

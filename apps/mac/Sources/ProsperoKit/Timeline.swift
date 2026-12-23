@@ -345,22 +345,26 @@ public final class TimelineStore {
       for record in items where record.isCut {
         let known = texts[record.id].flatMap { $0.generation == record.generation ? $0 : nil }
         if known?.bytes == record.bytes { continue }
+        let shown = texts[record.id]
         group.addTask { [session] in
-          var parts = known?.parts ?? [], read = known?.bytes ?? 0
-          var part: Int? = max(0, parts.count - 1)
-          parts = Array(parts.dropLast())
-          do {
-            while let index = part {
-              let page = try await client.text(session, record.id, part: index, generation: record.generation)
-              parts.append(page.text)
-              read = page.totalBytes
-              part = parts.reduce(0) { $0 + $1.utf8.count } < Self.longest ? page.nextPart : nil
-            }
-          } catch let error as DaemonError where error.status == 409 {
-            // Rewritten meanwhile; the change that says so is on its way.
-            parts = [record.preview]; read = 0
+          // An answer may be rewritten between two requests; then start over.
+          for attempt in 0..<3 {
+            var parts = attempt == 0 ? known?.parts ?? [] : [], generation = attempt == 0 ? known?.generation : nil, read = known?.bytes ?? 0
+            var part: Int? = max(0, parts.count - 1)
+            parts = Array(parts.dropLast())
+            do {
+              while let index = part {
+                let page = try await client.text(session, record.id, part: index, generation: generation)
+                generation = page.generation
+                parts.append(page.text)
+                read = page.totalBytes
+                part = parts.reduce(0) { $0 + $1.utf8.count } < Self.longest ? page.nextPart : nil
+              }
+              return (record.id, Text(parts: parts, bytes: read, generation: generation ?? record.generation))
+            } catch let error as DaemonError where error.status == 409 { continue }
           }
-          return (record.id, Text(parts: parts, bytes: read, generation: record.generation))
+          // The next change is already on its way.
+          return (record.id, shown ?? Text(parts: [record.preview], bytes: 0, generation: record.generation))
         }
       }
       var result: [String: Text] = [:]

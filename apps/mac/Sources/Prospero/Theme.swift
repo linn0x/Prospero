@@ -7,6 +7,7 @@ enum Theme {
     var canvas, sidebar, raised, popover, surface, sunken, secondary, strong: NSColor
     var border, borderStrong, text, muted, accent, accentHover, onAccent, accentSoft: NSColor
     var glow: [NSColor]
+    var isLight: Bool { text.brightnessComponent < 0.5 }
   }
   nonisolated(unsafe) private static var light = crystal.light
   nonisolated(unsafe) private static var dark = crystal.dark
@@ -47,6 +48,19 @@ enum Theme {
   static let hover = color(hex(0x141820, 0.07), hex(0xeceef3, 0.08))
   static let scrim = color(hex(0x141820, 0.32), hex(0x050810, 0.65))
   static let green = color(hex(0x16794c), hex(0x5fd19a))
+  /// Conversations.
+  static var bubble: NSColor { color { $0.accent.withAlphaComponent($0.isLight ? 0.09 : 0.13) } }
+  static var onBubble: NSColor { color { $0.text.blended(withFraction: $0.isLight ? 0.2 : 0.12, of: $0.accent) ?? $0.text } }
+  static var composer: NSColor { color { $0.isLight ? $0.surface : $0.surface.blended(withFraction: 0.62, of: $0.raised) ?? $0.surface } }
+  static let block = color(hex(0x141820, 0.04), hex(0xeceef3, 0.04))
+  static let codeKeyword = color(hex(0x8450b0), hex(0xd4a4fa))
+  static let codeString = color(hex(0x297646), hex(0x98cf9e))
+  static let codeName = color(hex(0x245dab), hex(0x94bdf5))
+  static let codeNumber = color(hex(0x995522), hex(0xeeb576))
+  static let added = color(hex(0x146c43), hex(0x72dbaa))
+  static let addedFill = color(hex(0xe3f6ec), hex(0x163326))
+  static let removed = color(hex(0xb4232c), hex(0xf599a0))
+  static let removedFill = color(hex(0xfdecec), hex(0x3b1f24))
   static let yellow = color(hex(0x9a5d0e), hex(0xf0b45a))
   static let red = color(hex(0xc03535), hex(0xf08080))
   /// The terminal's own background, from Ghostty/config.
@@ -193,6 +207,8 @@ final class IconButton: NSButton {
   var tint: NSColor { didSet { needsDisplay = true } }
   var chosen = false { didSet { needsDisplay = true } }
   var leftAligned = false
+  /// Shows that a menu opens.
+  var opens = false
   private let textFont: NSFont
   private var hovering = false { didSet { needsDisplay = true } }
 
@@ -224,7 +240,7 @@ final class IconButton: NSButton {
     NSAttributedString(string: showsLabel ? label : "", attributes: [.font: textFont, .foregroundColor: hovering || chosen ? Theme.text : tint])
   }
   private var gap: CGFloat { icon != nil && showsLabel && !label.isEmpty ? 6 : 0 }
-  var wantedWidth: CGFloat { ceil((icon?.size.width ?? 0) + gap + text.size().width) + 16 }
+  var wantedWidth: CGFloat { ceil((icon?.size.width ?? 0) + gap + text.size().width) + 16 + (opens ? 18 : 0) }
 
   override func draw(_ rect: NSRect) {
     let box = bounds, round = min(radius, box.height / 2)
@@ -234,11 +250,12 @@ final class IconButton: NSButton {
       NSBezierPath(roundedRect: box, xRadius: round, yRadius: round).fill()
     }
     let text = text, size = text.size(), mark = icon?.size ?? .zero
-    let total = mark.width + gap + size.width
+    let total = mark.width + gap + size.width + (opens ? 18 : 0)
     var x = leftAligned ? 6 : ((box.width - total) / 2).rounded()
     if let icon { icon.drawTemplate(in: NSRect(x: x, y: ((box.height - mark.height) / 2).rounded(), width: mark.width, height: mark.height), hovering || chosen ? Theme.text : tint, isEnabled ? 1 : 0.4) }
     x += mark.width + gap
     if size.width > 0 { text.draw(with: NSRect(x: x, y: ((box.height - size.height) / 2).rounded(), width: max(0, box.width - x - 4), height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]) }
+    if opens { Icon.image("chevron-down", 13).drawTemplate(in: NSRect(x: x + size.width + 5, y: ((box.height - 13) / 2).rounded(), width: 13, height: 13), tint) }
   }
 }
 

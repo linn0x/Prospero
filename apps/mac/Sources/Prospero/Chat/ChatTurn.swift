@@ -1,0 +1,689 @@
+import AppKit
+import ProsperoKit
+
+/// A filled button with a word on it.
+final class PillButton: NSButton {
+  enum Look { case primary, danger, plain }
+  private let run: () -> Void, look: Look, icon: NSImage?
+  var chosen = false { didSet { needsDisplay = true } }
+  /// Shows that a menu opens.
+  var opens = false
+  private var radius: CGFloat?
+  init(_ title: String, _ look: Look, icon: String? = nil, radius: CGFloat? = nil, _ run: @escaping () -> Void) {
+    self.run = run; self.look = look; self.radius = radius
+    self.icon = icon.map { Icon.image($0, 15) }
+    super.init(frame: .zero)
+    self.title = title
+    isBordered = false
+    font = .systemFont(ofSize: 14, weight: .medium)
+    setAccessibilityLabel(title)
+    refusesFirstResponder = true
+    target = self
+    action = #selector(fire)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  @objc private func fire() { run() }
+  override var title: String { didSet { needsDisplay = true } }
+  private var words: NSAttributedString {
+    let color = switch look { case .primary: Theme.onAccent; case .danger: Theme.red; case .plain: Theme.text }
+    return NSAttributedString(string: title, attributes: [.font: font!, .foregroundColor: color])
+  }
+  var wantedWidth: CGFloat { ceil(words.size().width) + 22 + (icon == nil ? 0 : 22) + (opens ? 18 : 0) }
+  override func draw(_ rect: NSRect) {
+    let round = radius ?? bounds.height / 2, path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: round, yRadius: round)
+    let faded: CGFloat = isEnabled ? isHighlighted ? 0.8 : 1 : 0.5
+    NSGraphicsContext.current?.cgContext.setAlpha(faded)
+    switch look {
+    case .primary: Theme.accent.setFill(); path.fill()
+    case .danger: Theme.red.withAlphaComponent(0.2).setFill(); path.fill()
+    case .plain:
+      (chosen ? Theme.accentSoft : Theme.field).setFill(); path.fill()
+      (chosen ? Theme.accent.withAlphaComponent(0.55) : Theme.border).setStroke(); path.stroke()
+    }
+    let words = words, size = words.size(), mark: CGFloat = icon == nil ? 0 : 22
+    let x = ((bounds.width - size.width - mark - (opens ? 18 : 0)) / 2).rounded()
+    icon?.drawTemplate(in: NSRect(x: x, y: ((bounds.height - 15) / 2).rounded(), width: 15, height: 15), look == .primary ? Theme.onAccent : Theme.text, 1)
+    words.draw(at: NSPoint(x: x + mark, y: ((bounds.height - size.height) / 2).rounded()))
+    if opens { Icon.image("chevron-down", 13).drawTemplate(in: NSRect(x: x + mark + size.width + 5, y: ((bounds.height - 13) / 2).rounded(), width: 13, height: 13), Theme.muted, 1) }
+  }
+}
+
+@MainActor private func label(_ text: String, _ size: CGFloat, _ color: NSColor = Theme.text, _ weight: NSFont.Weight = .regular) -> NSTextField {
+  let field = NSTextField(wrappingLabelWithString: text)
+  field.font = .systemFont(ofSize: size, weight: weight)
+  field.textColor = color
+  field.isSelectable = false
+  return field
+}
+extension NSTextField {
+  fileprivate func height(for width: CGFloat) -> CGFloat { ceil(cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height ?? 0) }
+}
+
+/// An icon that takes the colour of the text around it.
+private final class IconMark: NSView {
+  var name: String { didSet { needsDisplay = true } }
+  private let size: CGFloat, tint: NSColor, circle: Bool
+  init(_ name: String, _ size: CGFloat, _ tint: NSColor = Theme.muted, circle: Bool = false) { self.name = name; self.size = size; self.tint = tint; self.circle = circle; super.init(frame: .zero) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+  override func draw(_ rect: NSRect) {
+    if circle {
+      Theme.secondary.setFill()
+      let path = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))
+      path.fill()
+      Theme.hairline.setStroke()
+      path.stroke()
+    }
+    Icon.image(name, size).drawTemplate(in: NSRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size), tint, 1)
+  }
+}
+
+private final class UserMessage: Block {
+  private let avatar = IconMark("user-round", 16, circle: true), name = label(L("You", "你"), 12, Theme.muted)
+  private let bubble = Bubble()
+  private let text: RichText
+  private var chips: [NSView] = []
+
+  /// Three round corners and one small one, towards the speaker.
+  private final class Bubble: Block {
+    override func draw(_ rect: NSRect) {
+      let box = bounds.insetBy(dx: 0.5, dy: 0.5), r = min(18, box.height / 2), path = NSBezierPath()
+      path.move(to: NSPoint(x: box.minX + r, y: box.minY))
+      path.appendArc(from: NSPoint(x: box.maxX, y: box.minY), to: NSPoint(x: box.maxX, y: box.maxY), radius: r)
+      path.appendArc(from: NSPoint(x: box.maxX, y: box.maxY), to: NSPoint(x: box.minX, y: box.maxY), radius: 6)
+      path.appendArc(from: NSPoint(x: box.minX, y: box.maxY), to: NSPoint(x: box.minX, y: box.minY), radius: r)
+      path.appendArc(from: NSPoint(x: box.minX, y: box.minY), to: NSPoint(x: box.maxX, y: box.minY), radius: r)
+      path.close()
+      Theme.bubble.setFill(); path.fill()
+      Theme.edge.setStroke(); path.stroke()
+    }
+  }
+  override init(frame: NSRect) {
+    var style = ChatStyle.answer
+    style.color = Theme.onBubble
+    text = RichText(style)
+    super.init(frame: frame)
+    [avatar, name, bubble].forEach(addSubview)
+    bubble.addSubview(text)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  func show(_ content: String, _ attachments: [TimelineRecord.Attachment]) {
+    // Notes that the daemon adds for the agent are not the user's words.
+    text.show(content.replacing(/(?s)<prospero_memory_context>.*?(<\/prospero_memory_context>|$)\s*/, with: ""))
+    let names = attachments.enumerated().map { $1.name ?? L("Image \($0 + 1)", "图片 \($0 + 1)") }
+    guard names != chips.compactMap({ ($0 as? IconButton)?.label }) else { return }
+    chips.forEach { $0.removeFromSuperview() }
+    chips = names.map { let chip = IconButton("image", $0, title: $0, font: .systemFont(ofSize: 13), tint: Theme.onBubble) {}; bubble.addSubview(chip); return chip }
+    changed()
+  }
+
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    let most = min(680, width - 40) - 26
+    var inner = text.fit(most), wide = most
+    if let natural = text.naturalWidth, natural < most { wide = max(20, natural + 1); inner = text.fit(wide) }
+    text.isHidden = inner == 0
+    var y: CGFloat = 9 + inner + (inner > 0 && !chips.isEmpty ? 6 : 0)
+    for case let chip as IconButton in chips { wide = max(inner > 0 ? wide : 20, min(most, chip.wantedWidth)) }
+    text.frame = NSRect(x: 13, y: 9, width: wide, height: inner)
+    for case let chip as IconButton in chips { chip.frame = NSRect(x: 8, y: y, width: min(most, chip.wantedWidth), height: 26); y += 28 }
+    let height = y + 9
+    avatar.frame = NSRect(x: width - 32, y: 0, width: 32, height: 32)
+    name.alignment = .right
+    name.frame = NSRect(x: width - 152, y: 0, width: 100, height: 16)
+    bubble.frame = NSRect(x: width - 40 - wide - 26, y: 26, width: wide + 26, height: height)
+    bubble.needsDisplay = true
+    return 26 + height
+  }
+  override var texts: [ChatTextView] { text.texts }
+}
+
+private final class AgentMessage: Block {
+  private let avatar = IconMark("bot", 16, circle: true), name = label("Agent", 12, Theme.muted), text = RichText(.answer)
+  private var content = ""
+  private lazy var copy = IconButton("copy", L("Copy Message", "复制消息"), size: 13) { [weak self] in if let self { Clipboard.set(content) } }
+  override init(frame: NSRect) { super.init(frame: frame); [avatar, name, text, copy].forEach(addSubview) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func show(_ content: String) { self.content = content; text.show(content) }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    let height = text.fit(width - 42)
+    avatar.frame = NSRect(x: 0, y: 0, width: 32, height: 32)
+    name.frame = NSRect(x: 40, y: 0, width: 50, height: 16)
+    copy.frame = NSRect(x: 80, y: -4, width: 24, height: 24)
+    text.frame = NSRect(x: 41, y: 27, width: width - 42, height: height)
+    return max(32, 27 + height)
+  }
+  override var texts: [ChatTextView] { text.texts }
+}
+
+/// Text of the agent's work, or its thoughts behind a button.
+private final class TraceText: Block {
+  private let text = RichText(.trace), toggle: IconButton?
+  private var open: Bool
+  init(thoughts: Bool) {
+    var flip: (() -> Void)?
+    toggle = thoughts ? IconButton("chevron-right", L("Reasoning", "思考过程"), title: L("Reasoning", "思考过程"), size: 13, font: .systemFont(ofSize: 13)) { flip?() } : nil
+    open = !thoughts
+    super.init(frame: .zero)
+    toggle?.leftAligned = true
+    if let toggle { addSubview(toggle) }
+    addSubview(text)
+    flip = { [weak self] in
+      guard let self else { return }
+      open.toggle()
+      toggle?.icon = Icon.image(open ? "chevron-down" : "chevron-right", 13)
+      changed()
+      ChatView.of(self)?.resized()
+    }
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func show(_ content: String) { text.show(content) }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    let top: CGFloat = toggle == nil ? 0 : 26
+    toggle?.frame = NSRect(x: -6, y: 0, width: toggle!.wantedWidth, height: 24)
+    text.isHidden = !open
+    guard open else { return 24 }
+    let height = text.fit(width)
+    text.frame = NSRect(x: 0, y: top, width: width, height: height)
+    return top + height
+  }
+  override var texts: [ChatTextView] { open ? text.texts : [] }
+}
+
+private final class ToolView: Block {
+  private let mark = IconMark("code-xml", 15), name = label("", 14), state = label("", 12, Theme.muted), summary = Prose(.trace), line = Surface(Theme.hairline)
+  private var output: CodeBox?, record: TimelineRecord?, loading = false, shown = ""
+  private lazy var more = IconButton("external-link", L("Show output", "查看输出"), title: L("Show Output", "查看输出"), size: 13, font: .systemFont(ofSize: 12, weight: .medium), tint: Theme.text) { [weak self] in self?.toggle() }
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    [mark, name, state, summary, more, line].forEach(addSubview)
+    state.alignment = .right
+    name.maximumNumberOfLines = 1
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  func show(_ record: TimelineRecord, _ tool: String, _ status: TimelineRecord.ToolState, _ text: String) {
+    guard record != self.record else { return }
+    if self.record?.revision != record.revision, let output { output.removeFromSuperview(); self.output = nil }
+    self.record = record
+    name.stringValue = tool
+    state.stringValue = switch status { case .running: L("Running", "运行中"); case .success: L("Done", "已完成"); case .failed: L("Failed", "失败") }
+    state.textColor = status == .failed ? Theme.red : Theme.muted
+    let source = status == .running || !text.isEmpty ? text : record.preview
+    var lines = source.split(separator: "\n", maxSplits: 9, omittingEmptySubsequences: false).prefix(9).map { String($0.prefix(400)) }
+    if lines.count > 8 { lines[8] = "…" }
+    let short = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    if short != shown {
+      shown = short
+      summary.show(ChatRender.plain(ChatRender.code(short, size: 14, line: 22.4, color: Theme.muted), .trace))
+    }
+    changed()
+  }
+
+  private func toggle() {
+    if let output { output.removeFromSuperview(); self.output = nil; more.label = L("Show Output", "查看输出"); changed(); ChatView.of(self)?.resized(); return }
+    guard let record, !loading, let chat = ChatView.of(self) else { return }
+    loading = true
+    Task {
+      defer { loading = false }
+      let text: String
+      do { text = try await chat.body(of: record) } catch { text = error.localizedDescription }
+      let box = CodeBox(limit: 360)
+      box.show(text, language: "", title: L("Output", "输出"))
+      output = box
+      addSubview(box)
+      more.label = L("Hide Output", "收起输出")
+      changed()
+      chat.resized()
+    }
+  }
+
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    mark.frame = NSRect(x: 0, y: 3, width: 15, height: 15)
+    name.frame = NSRect(x: 21, y: 1, width: width - 121, height: 19)
+    state.frame = NSRect(x: width - 90, y: 3, width: 90, height: 16)
+    var y: CGFloat = 27
+    if !shown.isEmpty { let height = summary.fit(width); summary.frame = NSRect(x: 0, y: y, width: width, height: height); y += height + 6 }
+    summary.isHidden = shown.isEmpty
+    more.isHidden = (record?.bytes ?? 0) == 0
+    if !more.isHidden { more.frame = NSRect(x: 0, y: y, width: more.wantedWidth, height: 26); y += 30 }
+    if let output { let height = output.fit(width); output.frame = NSRect(x: 0, y: y, width: width, height: height); y += height + 8 }
+    y += 6
+    line.frame = NSRect(x: 0, y: y, width: width, height: 1)
+    return y + 1
+  }
+  override var texts: [ChatTextView] { summary.texts + (output?.texts ?? []) }
+}
+
+/// One line: something that was asked or done and needs nothing more.
+private final class NoteView: Block {
+  private let mark = IconMark("bot", 15), text = label("", 14, Theme.muted)
+  override init(frame: NSRect) { super.init(frame: frame); addSubview(mark); addSubview(text) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func show(_ icon: String, _ note: String) { mark.name = icon; if text.stringValue != note { text.stringValue = note; changed() } }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    let height = text.height(for: width - 23)
+    mark.frame = NSRect(x: 0, y: 1, width: 15, height: 15)
+    text.frame = NSRect(x: 23, y: 0, width: width - 23, height: height)
+    return height
+  }
+}
+
+/// A framed question to the user with its buttons at the bottom.
+private class Card: Block {
+  let box = Surface(Theme.block, line: Theme.hairline, radius: 12), foot = Surface(Theme.composer), line = Surface(Theme.hairline)
+  let mark: IconMark, title = label("", 16, Theme.text, .medium), note = label("", 14, Theme.muted), problem = label("", 13, Theme.red)
+  var buttons: [PillButton] = []
+  init(_ icon: String, tint: NSColor = Theme.text) {
+    mark = IconMark(icon, 16, tint)
+    super.init(frame: .zero)
+    box.clipsToBounds = true
+    addSubview(box)
+    foot.addSubview(line)
+    for view in [mark, title, note, foot] as [NSView] { box.addSubview(view) }
+    foot.addSubview(problem)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func arrangeBody(_ width: CGFloat, _ y: CGFloat) -> CGFloat { y }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    let inner = width - 32
+    var y: CGFloat = 16
+    let top = title.height(for: inner - 24)
+    mark.frame = NSRect(x: 16, y: y + 3, width: 16, height: 16)
+    title.frame = NSRect(x: 40, y: y, width: inner - 24, height: top)
+    y += top + 5
+    if !note.stringValue.isEmpty { let height = note.height(for: inner); note.frame = NSRect(x: 16, y: y, width: inner, height: height); y += height + 14 }
+    y = arrangeBody(inner, y)
+    foot.isHidden = buttons.isEmpty
+    if !buttons.isEmpty {
+      foot.frame = NSRect(x: 0, y: y, width: width, height: 60)
+      line.frame = NSRect(x: 0, y: 0, width: width, height: 1)
+      var x = width - 16
+      for button in buttons.reversed() {
+        if button.superview !== foot { foot.addSubview(button) }
+        let wide = button.wantedWidth
+        x -= wide
+        button.frame = NSRect(x: x, y: 15, width: wide, height: 30)
+        x -= 9
+      }
+      problem.frame = NSRect(x: 16, y: 21, width: max(0, x - 16), height: 18)
+      y += 60
+    }
+    box.frame = NSRect(x: 0, y: 0, width: width, height: y)
+    return y
+  }
+  /// Sends an answer once; the buttons come back only when it failed.
+  func send(_ work: @escaping @MainActor (ChatView) async throws -> Void) {
+    guard let chat = ChatView.of(self) else { return }
+    buttons.forEach { $0.isEnabled = false }
+    problem.stringValue = ""
+    Task {
+      do { try await work(chat) } catch { problem.stringValue = error.localizedDescription; problem.toolTip = error.localizedDescription; buttons.forEach { $0.isEnabled = true } }
+    }
+  }
+}
+
+private final class PermissionCard: Card {
+  private let field = Surface(Theme.secondary, radius: 8), tool = label("", 13)
+  init(_ request: String) {
+    super.init("shield-alert")
+    note.stringValue = L("Check whether this may go on.", "请确认这项操作是否可以继续。")
+    tool.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    box.addSubview(field)
+    field.addSubview(tool)
+    buttons = [PillButton(L("Deny", "拒绝"), .danger) { [weak self] in self?.send { try await $0.client().permit($0.id, request, false) } },
+      PillButton(L("Allow Once", "允许一次"), .primary) { [weak self] in self?.send { try await $0.client().permit($0.id, request, true) } }]
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func show(_ summary: String, _ name: String) {
+    let text = summary.isEmpty ? name : summary
+    guard title.stringValue != text || tool.stringValue != name else { return }
+    title.stringValue = text
+    tool.stringValue = name
+    changed()
+  }
+  override func arrangeBody(_ width: CGFloat, _ y: CGFloat) -> CGFloat {
+    let height = tool.height(for: width - 24)
+    field.frame = NSRect(x: 16, y: y, width: width, height: height + 24)
+    tool.frame = NSRect(x: 12, y: 12, width: width - 24, height: height)
+    return y + height + 40
+  }
+}
+
+private final class QuestionCard: Card {
+  private final class Choice: NSButton {
+    let option: AgentQuestion.Option
+    private let run: (Choice) -> Void
+    init(_ option: AgentQuestion.Option, _ run: @escaping (Choice) -> Void) {
+      self.option = option; self.run = run
+      super.init(frame: .zero)
+      title = ""
+      setButtonType(.pushOnPushOff)
+      isBordered = false
+      setAccessibilityLabel(option.label)
+      refusesFirstResponder = true
+      toolTip = option.preview
+      target = self
+      action = #selector(fire)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    @objc private func fire() { run(self); needsDisplay = true }
+    private var words: NSAttributedString {
+      let text = NSMutableAttributedString(string: option.label, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: Theme.text])
+      if let more = option.description, !more.isEmpty { text.append(NSAttributedString(string: "\n" + more, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.muted])) }
+      return text
+    }
+    func height(for width: CGFloat) -> CGFloat { ceil(words.boundingRect(with: NSSize(width: width - 24, height: 10_000), options: [.usesLineFragmentOrigin]).height) + 20 }
+    override func draw(_ rect: NSRect) {
+      let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+      (state == .on ? Theme.accentSoft : Theme.field).setFill(); path.fill()
+      (state == .on ? Theme.accent : Theme.border).setStroke(); path.stroke()
+      words.draw(with: bounds.insetBy(dx: 12, dy: 10), options: [.usesLineFragmentOrigin])
+    }
+  }
+  private let questions: [AgentQuestion]
+  private var parts: [(head: NSTextField, choices: [Choice], other: NSTextField?)] = []
+
+  init(_ request: String, _ questions: [AgentQuestion]) {
+    self.questions = questions
+    super.init("list-checks")
+    title.stringValue = L("The agent needs your choice", "Agent 需要你的选择")
+    for question in questions {
+      let head = label(question.question, 14, Theme.text, .medium)
+      box.addSubview(head)
+      var choices: [Choice] = []
+      choices = question.options.map { option in
+        Choice(option) { [weak self] chosen in
+          guard let self, let part = parts.first(where: { $0.choices.contains { $0 === chosen } }) else { return }
+          if !question.multiSelect, chosen.state == .on { for choice in part.choices where choice !== chosen { choice.state = .off; choice.needsDisplay = true }; part.other?.stringValue = "" }
+        }
+      }
+      choices.forEach(box.addSubview)
+      var other: NSTextField?
+      if question.allowOther || question.options.isEmpty {
+        let field = NSTextField()
+        field.placeholderString = question.options.isEmpty ? L("Your answer", "你的回答") : L("Other", "其他")
+        field.font = .systemFont(ofSize: 14)
+        field.bezelStyle = .roundedBezel
+        field.setAccessibilityLabel(field.placeholderString)
+        box.addSubview(field)
+        other = field
+      }
+      parts.append((head, choices, other))
+    }
+    buttons = [PillButton(L("Cancel Question", "取消问题"), .plain) { [weak self] in self?.send { try await $0.client().answer($0.id, request, nil) } },
+      PillButton(L("Submit", "提交回答"), .primary) { [weak self] in self?.submit(request) }]
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  private func submit(_ request: String) {
+    let answers = zip(questions, parts).map { question, part -> (id: String, values: [String]) in
+      let typed = part.other?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let chosen = part.choices.filter { $0.state == .on }.map(\.option.label)
+      return (question.id, question.multiSelect ? chosen + (typed.isEmpty ? [] : [typed]) : typed.isEmpty ? chosen : [typed])
+    }
+    guard answers.allSatisfy({ !$0.values.isEmpty }) else { problem.stringValue = L("Answer every question first.", "请先回答每个问题。"); return }
+    send { try await $0.client().answer($0.id, request, answers) }
+  }
+
+  override func arrangeBody(_ width: CGFloat, _ y: CGFloat) -> CGFloat {
+    var y = y + 6
+    let half = ((width - 8) / 2).rounded(.down)
+    for part in parts {
+      let height = part.head.height(for: width)
+      part.head.frame = NSRect(x: 16, y: y, width: width, height: height)
+      y += height + 8
+      for start in stride(from: 0, to: part.choices.count, by: 2) {
+        let row = part.choices[start..<min(start + 2, part.choices.count)], tall = row.map { $0.height(for: half) }.max()!
+        for (column, choice) in row.enumerated() { choice.frame = NSRect(x: 16 + CGFloat(column) * (half + 8), y: y, width: half, height: tall) }
+        y += tall + 8
+      }
+      if let other = part.other { other.frame = NSRect(x: 16, y: y, width: width, height: 28); y += 36 }
+      y += 8
+    }
+    return y + 4
+  }
+}
+
+private final class ErrorCard: Card {
+  init() { super.init("circle-alert", tint: Theme.red); title.stringValue = L("Agent error", "Agent 运行错误"); title.textColor = Theme.red }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func show(_ text: String) { if note.stringValue != text { note.stringValue = text; changed() } }
+}
+
+/// The files that a turn changed.
+private final class ChangesView: Block {
+  private let title = label("", 13, Theme.muted)
+  private var rows: [(diff: FileDiff, button: IconButton, count: NSTextField, box: CodeBox?)] = []
+  override init(frame: NSRect) { super.init(frame: frame); addSubview(title) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  func show(_ diffs: [FileDiff], _ workspace: String) {
+    guard diffs != rows.map(\.diff) else { return }
+    for row in rows { row.button.removeFromSuperview(); row.count.removeFromSuperview(); row.box?.removeFromSuperview() }
+    title.stringValue = L("\(diffs.count) files changed", "更改了 \(diffs.count) 个文件")
+    rows = diffs.map { diff in
+      let name = diff.path.hasPrefix(workspace + "/") ? String(diff.path.dropFirst(workspace.count + 1)) : diff.path
+      let button = IconButton("chevron-right", name, title: name, size: 13, font: .monospacedSystemFont(ofSize: 13, weight: .regular), tint: Theme.text) { [weak self] in self?.toggle(diff) }
+      button.leftAligned = true
+      let count = label("", 13), text = NSMutableAttributedString(string: "+\(diff.additions)", attributes: [.foregroundColor: Theme.added])
+      text.append(NSAttributedString(string: "  −\(diff.deletions)", attributes: [.foregroundColor: Theme.removed]))
+      text.addAttribute(.font, value: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular), range: NSRange(location: 0, length: text.length))
+      count.attributedStringValue = text
+      addSubview(button)
+      addSubview(count)
+      return (diff, button, count, nil)
+    }
+    changed()
+  }
+  private func toggle(_ diff: FileDiff) {
+    guard let index = rows.firstIndex(where: { $0.diff == diff }) else { return }
+    if let box = rows[index].box { box.removeFromSuperview(); rows[index].box = nil } else {
+      let box = CodeBox(limit: 480)
+      box.show(diff.patch + (diff.truncated == true ? "\n…" : ""), language: "diff")
+      addSubview(box)
+      rows[index].box = box
+    }
+    rows[index].button.icon = Icon.image(rows[index].box == nil ? "chevron-right" : "chevron-down", 13)
+    changed()
+    ChatView.of(self)?.resized()
+  }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    title.frame = NSRect(x: 0, y: 0, width: width, height: 18)
+    var y: CGFloat = 24
+    for row in rows {
+      let count = ceil(row.count.attributedStringValue.size().width) + 6
+      row.button.frame = NSRect(x: 0, y: y, width: min(row.button.wantedWidth, width - count - 10), height: 26)
+      row.count.frame = NSRect(x: row.button.frame.maxX + 6, y: y + 4, width: count, height: 18)
+      y += 28
+      if let box = row.box { let height = box.fit(width); box.frame = NSRect(x: 0, y: y, width: width, height: height); y += height + 8 }
+    }
+    return y
+  }
+}
+
+/// The line that says how much was done, and opens it.
+private final class ProcessButton: NSButton {
+  private let run: () -> Void
+  private let spinner = Spinner()
+  private var text = "", open = false, done = false
+  init(_ run: @escaping () -> Void) {
+    self.run = run
+    super.init(frame: .zero)
+    title = ""
+    isBordered = false
+    refusesFirstResponder = true
+    target = self
+    action = #selector(fire)
+    addSubview(spinner)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  @objc private func fire() { run() }
+  func show(_ count: Int, open: Bool, done: Bool) {
+    text = "\(done ? L("Work", "查看过程") : L("Working", "执行过程"))  \(count)"
+    self.open = open
+    self.done = done
+    spinner.isHidden = done
+    spinner.frame = NSRect(x: 11, y: 6, width: 16, height: 16)
+    setAccessibilityLabel(text)
+    needsDisplay = true
+  }
+  private var words: NSAttributedString { NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.8), .foregroundColor: Theme.muted]) }
+  var wantedWidth: CGFloat { ceil(words.size().width) + 62 }
+  override func draw(_ rect: NSRect) {
+    if isHighlighted { Theme.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill() }
+    if done { Icon.image("check", 15).drawTemplate(in: NSRect(x: 11, y: 6.5, width: 15, height: 15), Theme.muted, 1) }
+    let words = words
+    words.draw(at: NSPoint(x: 34, y: ((bounds.height - words.size().height) / 2).rounded()))
+    Icon.image(open ? "chevron-up" : "chevron-down", 14).drawTemplate(in: NSRect(x: bounds.width - 23, y: 7, width: 14, height: 14), Theme.muted, 1)
+  }
+}
+
+/// Turns in the render server, so waiting costs the app nothing.
+private final class Spinner: NSView {
+  private let ring = CAShapeLayer()
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    ring.fillColor = nil
+    ring.lineWidth = 1.5
+    ring.lineCap = .round
+    ring.strokeEnd = 0.75
+    layer?.addSublayer(ring)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var wantsUpdateLayer: Bool { true }
+  override func updateLayer() { ring.strokeColor = Theme.muted.cgColor }
+  override func layout() {
+    super.layout()
+    ring.frame = bounds
+    ring.path = CGPath(ellipseIn: bounds.insetBy(dx: 2, dy: 2), transform: nil)
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    ring.removeAllAnimations()
+    guard window != nil else { return }
+    let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+    turn.byValue = -2 * Double.pi
+    turn.duration = 1
+    turn.repeatCount = .infinity
+    ring.add(turn, forKey: "turn")
+  }
+}
+
+/// A question of the user with everything that followed.
+final class TurnView: Block {
+  private var views: [String: Block] = [:]
+  private var users: [Block] = [], trace: [Block] = [], outcomes: [Block] = []
+  private lazy var process = ProcessButton { [weak self] in self?.toggle() }
+  private let rail = Surface(Theme.borderStrong), status = label("", 12, Theme.muted)
+  private var dots: [Surface] = []
+  private var changes: ChangesView?
+  /// What the user chose; otherwise open while the turn runs.
+  private var chosen: Bool?
+  private var turn: Turn?
+  private var isOpen: Bool { chosen ?? !(turn?.completed ?? true) }
+
+  override init(frame: NSRect) { super.init(frame: frame); [process, rail, status].forEach(addSubview) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  func show(_ turn: Turn, _ store: TimelineStore, workspace: String) {
+    if self.turn?.completed == false, turn.completed { chosen = nil }
+    self.turn = turn
+    var used: Set<String> = []
+    func view<V: Block>(_ record: TimelineRecord, _ kind: String, _ make: () -> V) -> V {
+      let key = kind + record.id
+      used.insert(key)
+      if let known = views[key] as? V { return known }
+      let made = make()
+      made.identifier = .init(record.id)
+      views[key] = made
+      return made
+    }
+    func item(_ record: TimelineRecord, outcome: Bool) -> Block {
+      switch record.body {
+      case .message:
+        if outcome { let message = view(record, "a") { AgentMessage() }; message.show(store.text(record)); return message }
+        let text = view(record, "t") { TraceText(thoughts: false) }
+        text.show(store.text(record))
+        return text
+      case .reasoning: let text = view(record, "r") { TraceText(thoughts: true) }; text.show(store.text(record)); return text
+      case .tool(let name, let state, let summary, _): let tool = view(record, "c") { ToolView() }; tool.show(record, name, state, summary); return tool
+      case .permission(let request, let name, let resolved):
+        if resolved { let note = view(record, "n") { NoteView() }; note.show("shield-alert", L("Answered: ", "已处理的审批：") + (record.preview.isEmpty ? name : record.preview)); return note }
+        let card = view(record, "p") { PermissionCard(request) }
+        card.show(store.text(record), name)
+        return card
+      case .question(let request, let questions, let resolved):
+        if resolved { let note = view(record, "n") { NoteView() }; note.show("list-checks", L("Answered: ", "已回答：") + questions.map(\.question).joined(separator: " · ")); return note }
+        return view(record, "q") { QuestionCard(request, questions) }
+      case .subagent(_, let name, let role, let state, let summary):
+        let note = view(record, "s") { NoteView() }
+        let words = ["running": L("running", "运行中"), "starting": L("starting", "启动中"), "waiting_input": L("waiting", "等待输入"), "failed": L("failed", "失败")][state] ?? L("done", "已完成")
+        note.show("bot", "\(name)\(role.map { " · \($0)" } ?? "") · \(words)\(summary.isEmpty ? "" : "\n\(summary.prefix(400))")")
+        return note
+      default: let card = view(record, "e") { ErrorCard() }; card.show(store.text(record)); return card
+      }
+    }
+    users = turn.users.map { record in
+      let message = view(record, "u") { UserMessage() }
+      if case .message(_, _, let attachments) = record.body { message.show(store.text(record), attachments) }
+      return message
+    }
+    trace = isOpen ? turn.activity.map { item($0, outcome: false) } : []
+    outcomes = turn.outcomes.map { item($0, outcome: true) }
+    for (key, view) in views where !used.contains(key) {
+      // Folded work keeps what the user opened in it.
+      if turn.activity.contains(where: { key.hasSuffix($0.id) }) { view.removeFromSuperview() } else { view.removeFromSuperview(); views[key] = nil }
+    }
+    for view in users + trace + outcomes where view.superview !== self { addSubview(view) }
+    while dots.count < trace.count { let dot = Surface(Theme.muted, radius: 3.5); dots.append(dot); addSubview(dot) }
+    while dots.count > trace.count { dots.removeLast().removeFromSuperview() }
+    process.isHidden = turn.activity.isEmpty
+    process.show(turn.activity.count, open: isOpen, done: turn.completed)
+    if turn.completed, !turn.diffs.isEmpty {
+      let list = changes ?? ChangesView()
+      if changes == nil { changes = list; addSubview(list) }
+      list.show(turn.diffs, workspace)
+    } else { changes?.removeFromSuperview(); changes = nil }
+    status.stringValue = !turn.completed ? "" : turn.finish == "failed" ? L("Turn failed", "本轮失败") : turn.finish == "interrupted" ? L("Turn stopped", "本轮已停止") : L("Turn complete", "本轮完成")
+    changed()
+  }
+
+  private func toggle() {
+    chosen = !isOpen
+    ChatView.of(self)?.refresh(self)
+  }
+
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    var y: CGFloat = 0
+    func place(_ view: Block, x: CGFloat = 0, gap: CGFloat = 22) {
+      let height = view.fit(width - x)
+      view.frame = NSRect(x: x, y: y, width: width - x, height: height)
+      y += height + gap
+    }
+    users.forEach { place($0) }
+    if !process.isHidden { process.frame = NSRect(x: 0, y: y, width: process.wantedWidth, height: 28); y += 28 + (trace.isEmpty ? 22 : 16) }
+    rail.isHidden = trace.isEmpty
+    if !trace.isEmpty {
+      let top = y
+      for (index, view) in trace.enumerated() {
+        dots[index].frame = NSRect(x: 9, y: y + 7, width: 7, height: 7)
+        place(view, x: 33, gap: 18)
+      }
+      rail.frame = NSRect(x: 12, y: top - 8, width: 1, height: y - top - 6)
+      y += 4
+    }
+    outcomes.forEach { place($0) }
+    if let changes { place(changes) }
+    status.isHidden = status.stringValue.isEmpty
+    if !status.isHidden { status.frame = NSRect(x: 0, y: y, width: width, height: 19); y += 19 + 22 }
+    return y - 22
+  }
+
+  override var texts: [ChatTextView] { (users + trace + outcomes).flatMap(\.texts) }
+  /// The entry at a height, to keep it in place while others change.
+  func entry(at y: CGFloat) -> NSView? { (users + trace + outcomes).first { $0.frame.maxY > y } }
+  func entry(_ id: NSUserInterfaceItemIdentifier?) -> NSView? { id.flatMap { id in (users + trace + outcomes).first { $0.identifier == id } } }
+}

@@ -62,15 +62,16 @@ class Pane: NSView {
   private final class Shade: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
 }
 
-/// One session on screen: its terminal, plus a bar when it needs a decision.
+/// One session on screen: its terminal or conversation, plus a bar when it needs a decision.
 final class SessionPane: Pane {
   let runtime: String?
   private(set) var terminal: TerminalView?
+  private(set) var chat: ChatView?
   private let bar = Surface(Theme.popover, line: Theme.borderStrong, radius: 9)
   private let message = NSTextField(labelWithString: "")
   private lazy var button = IconButton(nil, "", font: .systemFont(ofSize: 12, weight: .medium), radius: 6, tint: Theme.accent) { [weak self] in self?.action?() }
   private var action: (() -> Void)?
-  override var focusTarget: NSView? { terminal }
+  override var focusTarget: NSView? { terminal ?? chat?.composer.field }
 
   init(_ session: Session, app: AppModel, onFocus: @escaping () -> Void) {
     runtime = session.nativeSession?.runtimeId
@@ -86,15 +87,12 @@ final class SessionPane: Pane {
       }
       view.onStatus = { [weak self] in self?.show($0, app) }
     } else {
-      let note = NSTextField(wrappingLabelWithString: L("Chat is not part of the native app yet. Open this session in the current Prospero app.",
-        "原生版还没有聊天页面，请在现有的 Prospero 里打开这个会话。"))
-      note.alignment = .center
-      note.textColor = Theme.muted
-      note.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(note)
-      NSLayoutConstraint.activate([note.centerXAnchor.constraint(equalTo: centerXAnchor), note.centerYAnchor.constraint(equalTo: centerYAnchor),
-        note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.7)])
-      ready = true
+      let view = ChatView(session, app: app)
+      chat = view
+      addSubview(view, positioned: .below, relativeTo: subviews.first)
+      view.onFocus = onFocus
+      view.onReady = { [weak self] in self?.becomeReady() }
+      view.onFind = { [weak self] total, at in self?.finder?.show(total == 0 ? L("Not found", "没有结果") : "\((at ?? 0) + 1) / \(total)") }
     }
     message.lineBreakMode = .byTruncatingTail
     message.font = .systemFont(ofSize: 12)
@@ -109,6 +107,7 @@ final class SessionPane: Pane {
   override func layout() {
     super.layout()
     terminal?.frame = bounds
+    chat?.frame = bounds
     // Beside the text, never over the line being typed; a note without a
     // button stays out of the way at the bottom.
     let action = button.isHidden ? 0 : button.wantedWidth
@@ -158,11 +157,11 @@ final class SessionPane: Pane {
     onReady?()
   }
 
-  override func close() { terminal?.close(); super.close() }
+  override func close() { terminal?.close(); chat?.close(); super.close() }
 
-  override func find(_ text: String) { terminal?.search(text) }
-  override func findNext(_ step: Int) { terminal?.searchNext(step) }
-  override func findEnded() { terminal?.endSearch() }
+  override func find(_ text: String) { terminal?.search(text); chat?.find(text) }
+  override func findNext(_ step: Int) { terminal?.searchNext(step); chat?.findNext(step) }
+  override func findEnded() { terminal?.endSearch(); chat?.clearFind() }
 }
 
 /// Lays out the current tab. Terminals of other tabs stay attached but hidden,

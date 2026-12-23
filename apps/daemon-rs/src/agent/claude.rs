@@ -389,6 +389,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stream_deltas_carry_the_block_so_far() {
+        let mut translator = Translator::default();
+        let mut out = Vec::new();
+        for event in [
+            serde_json::json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}),
+            serde_json::json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan"}}),
+            serde_json::json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"x"}}),
+            serde_json::json!({"type":"content_block_stop","index":0}),
+            serde_json::json!({"type":"content_block_start","index":1,"content_block":{"type":"text"}}),
+            serde_json::json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" "}}),
+            serde_json::json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hel"}}),
+            serde_json::json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"lo"}}),
+            serde_json::json!({"type":"content_block_stop","index":1}),
+        ] {
+            translator.translate_stream(&event, None, &mut out);
+        }
+        let seen: Vec<String> = out
+            .into_iter()
+            .map(|event| match event {
+                AdapterEvent::Thinking { text, .. } => format!("thinking {text}"),
+                AdapterEvent::Text { text, .. } => format!("text{text}"),
+                _ => "other".into(),
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                "thinking plan",
+                "thinking plan",
+                "text Hel",
+                "text Hello",
+                "text Hello"
+            ]
+        );
+    }
+
+    #[test]
     fn profile_tool_input_removes_task_model_override() {
         let input = serde_json::json!({"description":"review","prompt":"check","model":"opus"});
         assert_eq!(
@@ -2062,23 +2099,36 @@ impl Translator {
                             entry.push_str(text);
                         }
                     }
-                    _ => {}
+                    _ => return,
+                }
+                // Each event carries the block so far; the runtime joins those
+                // that arrive close together into one write.
+                if let Some(text) = self.blocks.get(&index).cloned() {
+                    let subagent = self.block_owners.get(&index).cloned();
+                    out.extend(Self::block_event(text, subagent));
                 }
             }
             Some("content_block_stop") => {
-                if let Some(mut text) = self.blocks.remove(&index) {
+                if let Some(text) = self.blocks.remove(&index) {
                     let subagent = self.block_owners.remove(&index);
-                    if text.starts_with("thinking:") {
-                        text.drain(.."thinking:".len());
-                        if !text.trim().is_empty() {
-                            out.push(AdapterEvent::Thinking { subagent, text });
-                        }
-                    } else if !text.trim().is_empty() {
-                        out.push(AdapterEvent::Text { subagent, text });
-                    }
+                    out.extend(Self::block_event(text, subagent));
                 }
             }
             _ => {}
+        }
+    }
+
+    fn block_event(mut text: String, subagent: Option<String>) -> Option<AdapterEvent> {
+        let thinking = text.starts_with("thinking:");
+        if thinking {
+            text.drain(.."thinking:".len());
+        }
+        if text.trim().is_empty() {
+            None
+        } else if thinking {
+            Some(AdapterEvent::Thinking { subagent, text })
+        } else {
+            Some(AdapterEvent::Text { subagent, text })
         }
     }
 }

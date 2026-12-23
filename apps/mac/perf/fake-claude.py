@@ -56,6 +56,7 @@ export async function redirectAfterLogin(target: string) {
 def long(parts): return "\n\n".join(f"## 第 {i + 1} 节\n\n" + "会话在重新连接后恢复历史记录，while the terminal keeps its own screen。" * 4 + (f"\n\n```swift\nlet value{i} = compute({i}, name: \"item\") // a comment\nprint(value{i})\n```" if i % 2 else "\n\n- one item\n- `another` item\n- **third**") for i in range(parts))
 
 emit({"type": "system", "subtype": "init", "session_id": next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--resume=")), "native-1")})
+turn = os.getpid() * 1000
 while True:
     line = sys.stdin.readline()
     if not line: break
@@ -66,23 +67,24 @@ while True:
         emit({"type": "control_response", "response": {"subtype": "success", "request_id": frame["request_id"], "response": {}}}); continue
     if frame.get("type") != "user": continue
     content = frame["message"]["content"]
+    turn += 1
     text = content if isinstance(content, str) else " ".join(p.get("text", "") for p in content)
     pictures = 0 if isinstance(content, str) else sum(p.get("type") == "image" for p in content)
     if "guide" in text:
         block("thinking", "先看看跳转发生在哪里，再确认会话写入的顺序。")
-        use("read", "Read", {"file_path": "src/login.ts"}); answer("read", "export function redirectAfterLogin() {}\n" * 3)
-        use("test", "Bash", {"command": "npm test"}); answer("test", "12 passed\n")
+        use(f"read{turn}", "Read", {"file_path": "src/login.ts"}); answer(f"read{turn}", "export function redirectAfterLogin() {}\n" * 3)
+        use(f"test{turn}", "Bash", {"command": "npm test"}); answer(f"test{turn}", "12 passed\n")
         block("text", GUIDE); done()
     elif "stream" in text: block("text", long(40), 60, 0.03); done()
     elif "turns" in text: block("text", long(4)); done()
     elif "approve" in text:
-        use("call", "Bash", {"command": "rm -rf build"}); reply = ask("permit", "Bash", {"command": "rm -rf build"})
+        use(f"call{turn}", "Bash", {"command": "rm -rf build"}); reply = ask(f"permit{turn}", "Bash", {"command": "rm -rf build"})
         allowed = bool(reply) and reply.get("behavior") == "allow"
-        answer("call", "removed" if allowed else "denied", not allowed); block("text", "allowed" if allowed else "refused"); done()
+        answer(f"call{turn}", "removed" if allowed else "denied", not allowed); block("text", "allowed" if allowed else "refused"); done()
     elif "question" in text:
         q = {"questions": [{"header": "方案", "question": "用哪种方案？", "multiSelect": False, "options": [{"label": "方案 A", "description": "改动小，更快"}, {"label": "方案 B", "description": "改动大，更稳"}]},
             {"header": "补充", "question": "还要做什么？", "multiSelect": True, "options": [{"label": "测试", "description": "补上单元测试"}, {"label": "文档", "description": "更新说明"}]}]}
-        use("ask", "AskUserQuestion", q); reply = ask("asked", "AskUserQuestion", q); answer("ask", "answered")
+        use(f"ask{turn}", "AskUserQuestion", q); reply = ask(f"asked{turn}", "AskUserQuestion", q); answer(f"ask{turn}", "answered")
         block("text", "answers " + json.dumps((reply or {}).get("updatedInput", {}).get("answers", {}), ensure_ascii=False) if reply and reply.get("behavior") == "allow" else "cancelled"); done()
     elif "wait" in text:
         block("text", "working")

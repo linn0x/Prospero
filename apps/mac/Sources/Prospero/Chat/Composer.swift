@@ -1,0 +1,252 @@
+import AppKit
+import ProsperoKit
+import UniformTypeIdentifiers
+
+/// The message field with its pictures and choices.
+final class Composer: NSView {
+  /// What was written and not sent.
+  struct Draft: Equatable { var text = ""; var pictures: [ChatAttachment] = [] }
+  static let longest = 20_000, mostPictures = 6, pictureBytes = 5 << 20, allPictureBytes = 10 << 20
+
+  private let box = Surface(Theme.composer, line: Theme.edge, radius: 22), line = Surface(Theme.hairline)
+  private let scroll = NSScrollView(), hint = NSTextField(labelWithString: ""), note = NSTextField(labelWithString: "")
+  let field = Field()
+  private var pictures: [ChatAttachment] = [], chips: [IconButton] = [], rows: [(item: QueuedMessage, view: QueueRow)] = []
+  private lazy var model: PillButton = PillButton(L("Model", "模型"), .plain, radius: 7) { [weak self] in self?.owner?.chooseModel(from: self!.model) }
+  private lazy var options: IconButton = IconButton(nil, L("Options", "选项"), font: .systemFont(ofSize: 13)) { [weak self] in self?.owner?.chooseOptions(from: self!.options) }
+  private lazy var queue = PillButton(L("Queue", "排队"), .plain, radius: 7) { [weak self] in self?.steers = false }
+  private lazy var steer = PillButton(L("Steer", "引导"), .plain, radius: 7) { [weak self] in self?.steers = true }
+  private lazy var attach = IconButton("paperclip", L("Attach pictures", "添加图片"), title: L("Attach", "附件"), font: .systemFont(ofSize: 13)) { [weak self] in self?.choosePictures() }
+  private lazy var send = PillButton(L("Send", "发送"), .primary, icon: "send") { [weak self] in self?.submit() }
+  weak var owner: ChatView?
+  private var steers = false { didSet { queue.chosen = !steers; steer.chosen = steers } }
+  var busy = false { didSet { if busy != oldValue { steers = false; needsLayout = true } } }
+  private var sending = false { didSet { refresh() } }
+
+  final class Field: NSTextView {
+    weak var composer: Composer?
+    override func keyDown(with event: NSEvent) {
+      // While an input method is composing, Return belongs to it.
+      if [36, 76].contains(event.keyCode), !hasMarkedText(), event.modifierFlags.intersection([.shift, .option]).isEmpty { composer?.submit(); return }
+      super.keyDown(with: event)
+    }
+    // The page keys move the conversation; the field is rarely longer than a page.
+    override func scrollPageUp(_ sender: Any?) { composer?.owner?.page(-1) }
+    override func scrollPageDown(_ sender: Any?) { composer?.owner?.page(1) }
+    override func scrollToBeginningOfDocument(_ sender: Any?) { composer?.owner?.page(-.infinity) }
+    override func scrollToEndOfDocument(_ sender: Any?) { composer?.owner?.jump() }
+    override func paste(_ sender: Any?) {
+      let board = NSPasteboard.shared
+      if composer?.take(from: board) == true { return }
+      if let text = board.string(forType: .string) { insertText(text, replacementRange: selectedRange()) }
+    }
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool { composer?.take(from: info.draggingPasteboard) == true || super.performDragOperation(info) }
+    override func becomeFirstResponder() -> Bool { composer?.owner?.onFocus?(); return super.becomeFirstResponder() }
+    override func didChangeText() { super.didChangeText(); composer?.edited() }
+  }
+
+  private final class QueueRow: NSView {
+    private let text: NSTextField, guide: IconButton, remove: IconButton
+    init(_ item: QueuedMessage, _ act: @escaping (Bool) -> Void) {
+      text = NSTextField(labelWithString: item.text.isEmpty ? L("Picture", "图片") : item.text.replacingOccurrences(of: "\n", with: " "))
+      guide = IconButton(nil, L("Send now to steer the agent", "现在引导"), title: L("Steer Now", "现在引导")) { act(true) }
+      remove = IconButton("x", L("Remove from the queue", "移出排队"), size: 13) { act(false) }
+      super.init(frame: .zero)
+      text.font = .systemFont(ofSize: 13)
+      text.textColor = Theme.muted
+      text.lineBreakMode = .byTruncatingTail
+      [text, guide, remove].forEach(addSubview)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override var isFlipped: Bool { true }
+    override func layout() {
+      super.layout()
+      remove.frame = NSRect(x: bounds.width - 32, y: 2, width: 26, height: 24)
+      guide.frame = NSRect(x: bounds.width - 36 - guide.wantedWidth, y: 2, width: guide.wantedWidth, height: 24)
+      text.frame = NSRect(x: 14, y: 6, width: max(0, guide.frame.minX - 20), height: 17)
+    }
+  }
+
+  init(_ draft: Draft) {
+    super.init(frame: .zero)
+    addSubview(box)
+    field.composer = self
+    field.font = .systemFont(ofSize: 16)
+    field.textColor = Theme.text
+    field.insertionPointColor = Theme.text
+    field.drawsBackground = false
+    field.isRichText = false
+    field.importsGraphics = false
+    field.allowsUndo = true
+    field.isAutomaticQuoteSubstitutionEnabled = false
+    field.isAutomaticDashSubstitutionEnabled = false
+    field.isAutomaticTextReplacementEnabled = false
+    field.isVerticallyResizable = true
+    field.autoresizingMask = .width
+    field.textContainerInset = NSSize(width: 6, height: 11)
+    field.setAccessibilityLabel(L("Message", "消息"))
+    field.registerForDraggedTypes([.fileURL, .png, .tiff])
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.scrollerStyle = .overlay
+    scroll.automaticallyAdjustsContentInsets = false
+    scroll.documentView = field
+    hint.stringValue = L("Send a message…", "发送消息…")
+    hint.font = .systemFont(ofSize: 16)
+    hint.textColor = Theme.muted
+    note.font = .systemFont(ofSize: 13)
+    note.textColor = Theme.red
+    note.lineBreakMode = .byTruncatingTail
+    note.isHidden = true
+    model.font = .systemFont(ofSize: 13)
+    queue.font = .systemFont(ofSize: 13)
+    steer.font = .systemFont(ofSize: 13)
+    queue.chosen = true
+    model.opens = true
+    options.opens = true
+    addSubview(note)
+    for view in [scroll, hint, line, model, options, queue, steer, attach, send] as [NSView] { box.addSubview(view) }
+    field.string = draft.text
+    pictures = draft.pictures
+    refresh()
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+
+  var draft: Draft { Draft(text: field.string, pictures: pictures) }
+  func setModel(_ name: String?) { model.title = name ?? L("Model", "模型"); needsLayout = true }
+  func setOptions(_ name: String) { options.label = name; needsLayout = true }
+  func report(_ problem: String?) { note.stringValue = problem ?? ""; note.toolTip = problem; note.isHidden = problem == nil; owner?.composerResized() }
+
+  func setQueue(_ items: [QueuedMessage]) {
+    guard items != rows.map(\.item) else { return }
+    rows.forEach { $0.view.removeFromSuperview() }
+    rows = items.map { item in
+      let view = QueueRow(item) { [weak self] guide in self?.owner?.changeQueue(item.id, guide: guide) }
+      box.addSubview(view)
+      return (item, view)
+    }
+    owner?.composerResized()
+  }
+
+  private func edited() { refresh(); owner?.composerResized(); owner?.keepDraft() }
+  private func refresh() {
+    hint.isHidden = !field.string.isEmpty
+    send.isEnabled = !sending && (!pictures.isEmpty || field.string.contains { !$0.isWhitespace })
+    if chips.map(\.label) != pictures.map({ $0.name ?? "" }) {
+      chips.forEach { $0.removeFromSuperview() }
+      chips = pictures.enumerated().map { index, picture in
+        let chip = IconButton("image", L("Remove \(picture.name ?? "")", "移除 \(picture.name ?? "")"), title: picture.name ?? "", font: .systemFont(ofSize: 13), tint: Theme.text) { [weak self] in
+          self?.pictures.remove(at: index); self?.edited()
+        }
+        box.addSubview(chip)
+        return chip
+      }
+    }
+    needsLayout = true
+  }
+
+  // MARK: Pictures
+
+  private func choosePictures() {
+    guard let window else { return }
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.png, .jpeg, .gif, .webP]
+    panel.allowsMultipleSelection = true
+    panel.beginSheetModal(for: window) { [weak self] answer in if answer == .OK { panel.urls.forEach { self?.add(file: $0) } } }
+  }
+  /// True when the pasteboard had pictures.
+  func take(from board: NSPasteboard) -> Bool {
+    let files = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []).filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
+    if !files.isEmpty { files.forEach(add(file:)); return true }
+    guard board.string(forType: .string) == nil else { return false }
+    if let png = board.data(forType: .png) { add(png, "image/png", L("Pasted picture.png", "粘贴的图片.png")); return true }
+    if let tiff = board.data(forType: .tiff), let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { add(png, "image/png", L("Pasted picture.png", "粘贴的图片.png")); return true }
+    return false
+  }
+  private func add(file: URL) {
+    let types: [(UTType, String)] = [(.png, "image/png"), (.jpeg, "image/jpeg"), (.gif, "image/gif"), (.webP, "image/webp")]
+    guard let type = UTType(filenameExtension: file.pathExtension), let mime = types.first(where: { type.conforms(to: $0.0) })?.1 else {
+      return report(L("Only PNG, JPEG, GIF and WebP pictures can be sent.", "只能发送 PNG、JPEG、GIF 和 WebP 图片。"))
+    }
+    guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= Self.pictureBytes, let data = try? Data(contentsOf: file) else {
+      return report(L("A picture can have 5 MB at most.", "每张图片最大 5 MB。"))
+    }
+    add(data, mime, String(file.lastPathComponent.prefix(200)))
+  }
+  private func add(_ data: Data, _ mime: String, _ name: String) {
+    guard pictures.count < Self.mostPictures else { return report(L("At most 6 pictures at a time.", "一次最多 6 张图片。")) }
+    let total = pictures.reduce(0) { $0 + $1.dataB64.utf8.count * 3 / 4 } + data.count
+    guard data.count <= Self.pictureBytes, total <= Self.allPictureBytes else { return report(L("5 MB per picture and 10 MB together at most.", "每张图片最大 5 MB，合计最大 10 MB。")) }
+    pictures.append(ChatAttachment(mimeType: mime, data: data, name: name))
+    report(nil)
+    edited()
+  }
+
+  // MARK: Sending
+
+  func submit() {
+    let sent = draft
+    guard !sending, send.isEnabled, let owner else { return }
+    guard sent.text.count <= Self.longest else { return report(L("A message can have 20,000 characters at most.", "一条消息最多 20,000 个字符。")) }
+    sending = true
+    report(nil)
+    field.string = ""
+    pictures = []
+    edited()
+    let steer = busy && steers
+    Task {
+      do { try await owner.say(sent, steer: steer) } catch {
+        // What was typed meanwhile stays, after the message that failed.
+        let typed = field.string
+        field.string = typed.isEmpty ? sent.text : sent.text + "\n\n" + typed
+        pictures = Array((sent.pictures + pictures).prefix(Self.mostPictures))
+        edited()
+        report(error.localizedDescription)
+      }
+      sending = false
+    }
+  }
+
+  // MARK: Layout
+
+  private var textHeight: CGFloat {
+    guard let layout = field.layoutManager, let container = field.textContainer else { return 64 }
+    layout.ensureLayout(for: container)
+    return min(220, max(64, ceil(layout.usedRect(for: container).height) + 22))
+  }
+  private var extra: CGFloat { CGFloat(rows.count) * 28 + (rows.isEmpty ? 0 : 6) + (chips.isEmpty ? 0 : 32) }
+  /// At the current width.
+  var wantedHeight: CGFloat { (note.isHidden ? 0 : 24) + extra + textHeight + 51 }
+
+  override func layout() {
+    super.layout()
+    let width = bounds.width, text = textHeight
+    var y: CGFloat = 0
+    if !note.isHidden { note.frame = NSRect(x: 8, y: 0, width: width - 16, height: 18); y = 24 }
+    box.frame = NSRect(x: 0, y: y, width: width, height: bounds.height - y)
+    y = 0
+    if !rows.isEmpty { y = 6; for row in rows { row.view.frame = NSRect(x: 0, y: y, width: width, height: 28); y += 28 } }
+    if !chips.isEmpty {
+      var x: CGFloat = 10
+      for chip in chips { let wide = min(180, chip.wantedWidth); chip.frame = NSRect(x: x, y: y + 6, width: wide, height: 26); x += wide + 4 }
+      y += 32
+    }
+    scroll.frame = NSRect(x: 1, y: y, width: width - 2, height: text)
+    hint.frame = NSRect(x: 10, y: y + 10, width: width - 22, height: 22)
+    y += text
+    line.frame = NSRect(x: 1, y: y, width: width - 2, height: 1)
+    var x: CGFloat = 11
+    let compact = width < 520
+    for (view, wide, shown) in [(model as NSView, model.wantedWidth, true), (options, options.wantedWidth, true), (queue, queue.wantedWidth, busy), (steer, steer.wantedWidth, busy)] {
+      view.isHidden = !shown
+      if shown { view.frame = NSRect(x: x, y: y + 11, width: wide, height: 28); x += wide + 8 }
+    }
+    attach.showsLabel = !compact
+    attach.frame = NSRect(x: x, y: y + 11, width: attach.wantedWidth, height: 28)
+    let wide = send.wantedWidth
+    send.frame = NSRect(x: width - wide - 12, y: y + 10, width: wide, height: 30)
+  }
+  override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
+}

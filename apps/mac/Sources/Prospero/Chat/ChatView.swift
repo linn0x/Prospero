@@ -1,0 +1,441 @@
+import AppKit
+import ProsperoKit
+
+/// A conversation: its turns below each other and the message field.
+final class ChatView: NSView {
+  let id: String
+  var onFocus: (() -> Void)?
+  var onReady: (() -> Void)?
+  var onFind: ((_ count: Int, _ at: Int?) -> Void)?
+  let composer: Composer
+  private let app: AppModel, store: TimelineStore
+  private let scroll = NSScrollView(), list = List(), fade = Fade(), notice = NSTextField(labelWithString: "")
+  private let nav = Nav()
+  private lazy var latest = PillButton(L("Jump to Latest", "回到最新"), .primary, radius: 6) { [weak self] in self?.jump() }
+  private var turns: [(turn: Turn, view: TurnView)] = [], views: [String: TurnView] = [:], tops: [CGFloat] = []
+  private var heights: [String: (width: CGFloat, height: CGFloat)] = [:]
+  private var watcher: Watcher?
+  private var revision: Int64 = -1, ready = false, arranging = false, refining = false
+  /// The newest text stays in view until the user scrolls away from it.
+  private var follows = true
+  private static var drafts: [String: Composer.Draft] = [:]
+
+  private final class List: NSView { override var isFlipped: Bool { true } }
+
+  /// The text ends softly above the message field.
+  private final class Fade: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func makeBackingLayer() -> CALayer { CAGradientLayer() }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { (layer as? CAGradientLayer)?.colors = [Theme.content.cgColor, Theme.content.withAlphaComponent(0).cgColor] }
+  }
+
+  /// A short line for every question; a click goes there.
+  private final class Nav: NSView {
+    var count = 0, current = 0
+    var go: ((Int) -> Void)?
+    override var isFlipped: Bool { true }
+    private var first: Int { max(0, count - shown) }
+    private var shown: Int { min(count, Int(bounds.height / 16)) }
+    private var top: CGFloat { (bounds.height - CGFloat(shown) * 16) / 2 }
+    override func draw(_ rect: NSRect) {
+      guard count > 1 else { return }
+      for index in 0..<shown {
+        let on = index + first == current, wide: CGFloat = on ? 16 : 8
+        (on ? Theme.accent : Theme.borderStrong).setFill()
+        NSBezierPath(roundedRect: NSRect(x: (bounds.width - wide) / 2, y: top + CGFloat(index) * 16 + 6.5, width: wide, height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+      }
+    }
+    override func mouseDown(with event: NSEvent) {
+      let index = Int((convert(event.locationInWindow, from: nil).y - top) / 16)
+      if count > 1, (0..<shown).contains(index) { go?(index + first) }
+    }
+  }
+
+  static func of(_ view: NSView) -> ChatView? {
+    var next = view.superview
+    while let view = next { if let chat = view as? ChatView { return chat }; next = view.superview }
+    return nil
+  }
+
+  init(_ session: Session, app: AppModel) {
+    id = session.id
+    self.app = app
+    store = TimelineStore(session.id, endpoint: app.endpoint)
+    composer = Composer(Self.drafts[session.id] ?? .init(text: app.preferences.values.drafts[session.id]?.text ?? ""))
+    super.init(frame: .zero)
+    wantsLayer = true
+    composer.owner = self
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.scrollerStyle = .overlay
+    scroll.automaticallyAdjustsContentInsets = false
+    scroll.documentView = list
+    scroll.contentView.postsBoundsChangedNotifications = true
+    notice.font = .systemFont(ofSize: 13)
+    notice.textColor = Theme.muted
+    notice.alignment = .center
+    latest.font = .systemFont(ofSize: 13, weight: .medium)
+    latest.isHidden = true
+    nav.go = { [weak self] in self?.show(turn: $0) }
+    fade.wantsLayer = true
+    [scroll, fade, nav, notice, composer, latest].forEach(addSubview)
+    NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    store.onChange = { [weak self] in self?.update() }
+    watcher = Watcher { [weak self] in self?.sessionChanged() }
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+  override var wantsUpdateLayer: Bool { true }
+  override func updateLayer() { layer?.backgroundColor = Theme.content.cgColor }
+
+  func close() { watcher?.stop(); store.stop(); NotificationCenter.default.removeObserver(self) }
+
+  // Only a conversation on screen listens for changes.
+  override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); listen() }
+  override func viewDidHide() { super.viewDidHide(); listen() }
+  override func viewDidUnhide() { super.viewDidUnhide(); listen() }
+  private func listen() { if window != nil, !isHiddenOrHasHiddenAncestor { store.start(); loadQueue() } else { store.stop() } }
+
+  // MARK: Data
+
+  private struct Offline: LocalizedError { var errorDescription: String? { L("The Prospero daemon is not running.", "Prospero 后台服务没有运行。") } }
+  func client() throws -> DaemonClient { guard let client = app.store.client else { throw Offline() }; return client }
+
+  private func sessionChanged() {
+    guard let session = app.store.sessions[id] else { return }
+    composer.busy = [.running, .waitingPermission, .waitingInput].contains(session.status)
+    composer.setModel(session.model.map { String($0.prefix(28)) })
+    composer.setOptions(L("Options", "选项") + " · " + Self.policy(session.approvalPolicy))
+    if session.revision != revision { revision = session.revision; loadQueue() }
+  }
+  private static func policy(_ name: String?) -> String {
+    switch name { case "yolo": L("Auto", "自动"); case "standard": L("Tiered", "分级"); default: L("Strict", "严格") }
+  }
+
+  private var queueLoads = 0
+  private func loadQueue() {
+    guard window != nil, !isHiddenOrHasHiddenAncestor else { return }
+    queueLoads += 1
+    let load = queueLoads
+    Task { if let items = try? await client().queue(id).items, load == queueLoads { composer.setQueue(items) } }
+  }
+  func changeQueue(_ item: String, guide: Bool) {
+    Task { do { try await client().queue(id, item, guide: guide) } catch { composer.report(error.localizedDescription) }; loadQueue() }
+  }
+
+  func say(_ draft: Composer.Draft, steer: Bool) async throws {
+    try await client().say(id, draft.text, steer: steer, attachments: draft.pictures)
+    loadQueue()
+    jump()
+  }
+
+  func keepDraft() {
+    let draft = composer.draft
+    Self.drafts[id] = draft == .init() ? nil : draft
+    var kept = app.preferences.values.drafts
+    let now = Date().timeIntervalSince1970
+    kept[id] = draft.text.isEmpty ? nil : .init(text: String(draft.text.prefix(Composer.longest)), at: now)
+    kept = kept.filter { now - $1.at < 7 * 86_400 }
+    while kept.count > 40, let oldest = kept.min(by: { $0.value.at < $1.value.at }) { kept[oldest.key] = nil }
+    app.preferences.values.drafts = kept
+  }
+
+  /// The whole text of an entry, up to a size that can still be shown well.
+  func body(of record: TimelineRecord) async throws -> String {
+    var text = "", part: Int? = 0
+    while let next = part, text.utf8.count < TimelineStore.longest {
+      let page = try await client().text(id, record.id, part: next, generation: nil)
+      text += page.text
+      part = page.nextPart
+    }
+    return part == nil ? text : text + "\n…"
+  }
+
+  func openLink(_ link: String) {
+    if let url = ChatLink.url(link) { NSWorkspace.shared.open(url) }
+    else if let folder = app.store.sessions[id]?.workspace, let file = ChatLink.file(link, in: folder) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+    else { composer.report(L("This link cannot be opened: ", "无法打开这个链接：") + link.prefix(200)) }
+  }
+
+  // MARK: Choices
+
+  private struct Models: Decodable {
+    struct Model: Decodable { var id, label: String; var supportedEfforts: [String] }
+    var models: [Model]
+    var currentModel, currentEffort: String?
+  }
+  private struct Modes: Decodable { struct Mode: Decodable { var id, label: String }; var modes: [Mode]; var currentMode: String }
+  private struct Ignored: Decodable {}
+
+  private func change(_ path: String, _ body: [String: String]) {
+    Task {
+      do { let _: Ignored = try await client().post("/v1/agent-sessions/\(id)/\(path)", body); composer.report(nil) } catch { composer.report(error.localizedDescription) }
+    }
+  }
+  private func pop(_ menu: NSMenu, _ view: NSView) { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4 - menu.size.height), in: view) }
+
+  func chooseModel(from view: PillButton) {
+    view.isEnabled = false
+    Task {
+      defer { view.isEnabled = true }
+      do {
+        let found: Models = try await client().get("/v1/agent-sessions/\(id)/models")
+        let menu = NSMenu()
+        for model in found.models {
+          let item = ActionItem(model.label) { [weak self] in self?.change("models", ["model": model.id]) }
+          item.state = model.id == found.currentModel ? .on : .off
+          if !model.supportedEfforts.isEmpty {
+            let efforts = NSMenu()
+            for effort in model.supportedEfforts {
+              let choice = ActionItem(effort) { [weak self] in self?.change("models", ["model": model.id, "effort": effort]) }
+              choice.state = model.id == found.currentModel && effort == found.currentEffort ? .on : .off
+              efforts.addItem(choice)
+            }
+            item.submenu = efforts
+          }
+          menu.addItem(item)
+        }
+        if found.models.isEmpty { menu.addItem(ActionItem(L("No models to choose from", "没有可选的模型"), enabled: false) {}) }
+        pop(menu, view)
+      } catch { composer.report(error.localizedDescription) }
+    }
+  }
+  func chooseOptions(from view: IconButton) {
+    Task {
+      let menu = NSMenu(), current = app.store.sessions[id]?.approvalPolicy ?? "strict"
+      menu.addItem(.sectionHeader(title: L("Approvals", "审批")))
+      for policy in ["strict", "standard", "yolo"] {
+        let item = ActionItem(Self.policy(policy)) { [weak self] in self?.change("approval-policy", ["policy": policy]) }
+        item.state = policy == current ? .on : .off
+        menu.addItem(item)
+      }
+      if let modes: Modes = try? await client().get("/v1/agent-sessions/\(id)/modes"), !modes.modes.isEmpty {
+        menu.addItem(.sectionHeader(title: L("Mode", "模式")))
+        for mode in modes.modes {
+          let item = ActionItem(mode.label) { [weak self] in self?.change("modes", ["mode": mode.id]) }
+          item.state = mode.id == modes.currentMode ? .on : .off
+          menu.addItem(item)
+        }
+      }
+      pop(menu, view)
+    }
+  }
+
+  // MARK: Turns
+
+  private func update() {
+    let workspace = app.store.sessions[id]?.workspace ?? "", old = Dictionary(uniqueKeysWithValues: turns.map { ($0.turn.id, $0.turn) })
+    keepingPlace {
+      var kept: Set<String> = []
+      turns = store.turns.map { turn in
+        let view = views[turn.id] ?? TurnView()
+        views[turn.id] = view
+        kept.insert(turn.id)
+        if old[turn.id] != turn { view.show(turn, store, workspace: workspace); heights[turn.id] = nil }
+        return (turn, view)
+      }
+      for (id, view) in views where !kept.contains(id) { view.removeFromSuperview(); views[id] = nil; heights[id] = nil }
+    }
+    notice.stringValue = store.problem != nil ? L("Reconnecting to the conversation…", "正在重新连接会话…") : store.loaded && turns.isEmpty ? L("Say what you want to do.", "说说你想做什么。") : ""
+    notice.isHidden = notice.stringValue.isEmpty
+    needsLayout = true
+    if store.loaded, !ready { ready = true; onReady?() }
+  }
+
+  /// After something in a turn was opened or closed.
+  func refresh(_ view: TurnView) {
+    guard let turn = turns.first(where: { $0.view === view })?.turn else { return }
+    follows = false
+    keepingPlace { view.show(turn, store, workspace: app.store.sessions[id]?.workspace ?? ""); heights[turn.id] = nil }
+  }
+  func resized() { follows = false; keepingPlace { for item in turns where item.view.superview != nil { heights[item.turn.id] = nil } } }
+
+  private var column: (x: CGFloat, width: CGFloat) {
+    let gutter = min(64, max(28, bounds.width * 0.05)), width = max(120, min(840, bounds.width - 2 * gutter)).rounded(.down)
+    return (((bounds.width - width) / 2).rounded(.down), width)
+  }
+  private var bottom: CGFloat { max(0, list.frame.height - scroll.contentView.bounds.height) }
+
+  /// Changes the turns so that what the user reads does not move.
+  private func keepingPlace(_ change: () -> Void) {
+    let y = scroll.contentView.bounds.minY
+    var anchor: (turn: String, entry: NSUserInterfaceItemIdentifier?, offset: CGFloat)?
+    if !follows, let index = tops.indices.last(where: { tops[$0] <= y }) ?? tops.indices.first {
+      let item = turns[index], entry = item.view.entry(at: y - tops[index])
+      anchor = (item.turn.id, entry?.identifier, y - tops[index] - (entry?.frame.minY ?? 0))
+    }
+    change()
+    arrange(near: anchor?.turn)
+    arranging = true
+    if follows { scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom)) }
+    else if let anchor, let index = turns.firstIndex(where: { $0.turn.id == anchor.turn }) {
+      let entry = turns[index].view.entry(anchor.entry)
+      // An entry that was folded away leaves its turn in view.
+      let target = tops[index] + (entry.map { $0.frame.minY + anchor.offset } ?? min(anchor.offset, turns[index].view.frame.height - 40))
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: min(bottom, max(0, target))))
+    }
+    scroll.reflectScrolledClipView(scroll.contentView)
+    arranging = false
+    reveal()
+  }
+
+  /// Turns far from the screen keep their old height until there is time.
+  private func arrange(near anchor: String?) {
+    let (x, width) = column, seen = scroll.contentView.bounds.height + 600
+    let center = anchor.flatMap { id in turns.firstIndex { $0.turn.id == id } } ?? turns.count - 1
+    func measure(_ index: Int) -> CGFloat {
+      let item = turns[index], height = item.view.fit(width)
+      item.view.setFrameSize(NSSize(width: width, height: height))
+      heights[item.turn.id] = (width, height)
+      return height
+    }
+    var room = seen
+    for index in stride(from: center, through: 0, by: -1) where room > 0 { room -= measure(index) }
+    room = seen
+    for index in stride(from: center + 1, to: turns.count, by: 1) where room > 0 { room -= measure(index) }
+    var y: CGFloat = 28
+    tops = []
+    var late = false
+    for item in turns {
+      let known = heights[item.turn.id]
+      if known?.width != width { late = true }
+      tops.append(y)
+      item.view.setFrameOrigin(NSPoint(x: x, y: y))
+      y += (known?.height ?? 200) + 40
+    }
+    list.setFrameSize(NSSize(width: bounds.width, height: max(scroll.contentView.bounds.height, turns.isEmpty ? 0 : y - 8)))
+    if late { refine() }
+  }
+
+  /// Measures the other turns a few milliseconds at a time.
+  private func refine() {
+    guard !refining else { return }
+    refining = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+      guard let self else { return }
+      refining = false
+      let width = column.width, end = CACurrentMediaTime() + 0.006
+      keepingPlace {
+        for item in turns.reversed() where heights[item.turn.id]?.width != width {
+          heights[item.turn.id] = (width, item.view.fit(width))
+          item.view.setFrameSize(NSSize(width: width, height: heights[item.turn.id]!.height))
+          if CACurrentMediaTime() > end { break }
+        }
+      }
+    }
+  }
+
+  /// Only turns near the screen are in the window.
+  private func reveal() {
+    let clip = scroll.contentView.bounds.insetBy(dx: 0, dy: -800)
+    var current = 0
+    for (index, item) in turns.enumerated() {
+      let near = item.view.frame.intersects(clip)
+      if near, heights[item.turn.id]?.width != column.width { refine() }
+      if near { if item.view.superview == nil { list.addSubview(item.view) } }
+      else if item.view.superview != nil, (window?.firstResponder as? NSView)?.isDescendant(of: item.view) != true { item.view.removeFromSuperview() }
+      if tops[index] <= clip.minY + 900 { current = index }
+    }
+    let away = bottom - scroll.contentView.bounds.minY > 48
+    if latest.isHidden == away { latest.isHidden = !away }
+    if nav.count != turns.count || nav.current != current { nav.count = turns.count; nav.current = current; nav.needsDisplay = true }
+  }
+
+  @objc private func scrolled() {
+    guard !arranging else { return }
+    follows = bottom - scroll.contentView.bounds.minY <= 48
+    reveal()
+    if scroll.contentView.bounds.minY < 600, store.hasOlder { store.loadOlder() }
+  }
+
+  func page(_ pages: CGFloat) {
+    let clip = scroll.contentView.bounds, y = pages == -.infinity ? 0 : clip.minY + pages * (clip.height - 60)
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: min(bottom, max(0, y))))
+    scroll.reflectScrolledClipView(scroll.contentView)
+  }
+  func jump() { follows = true; keepingPlace {} }
+  private func show(turn index: Int) {
+    guard tops.indices.contains(index) else { return }
+    follows = false
+    arranging = true
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: min(bottom, tops[index] - 16)))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    arranging = false
+    keepingPlace {}
+  }
+
+  // MARK: Layout
+
+  func composerResized() { needsLayout = true }
+  private var laidOut = NSSize.zero
+  /// Text stops short of the rounded corners.
+  private static let inset: CGFloat = 16
+
+  override func layout() {
+    super.layout()
+    let (x, width) = column
+    if composer.frame.width != width { composer.setFrameSize(NSSize(width: width, height: composer.frame.height)); composer.layoutSubtreeIfNeeded() }
+    let height = min(composer.wantedHeight, max(115, bounds.height - 60)), top = bounds.height - 16 - height
+    composer.frame = NSRect(x: x, y: top, width: width, height: height)
+    composer.needsLayout = true
+    let size = NSSize(width: bounds.width, height: max(0, top - 8 - Self.inset))
+    if size != laidOut {
+      laidOut = size
+      keepingPlace { scroll.frame = NSRect(origin: NSPoint(x: 0, y: Self.inset), size: size) }
+    }
+    fade.frame = NSRect(x: 0, y: size.height + Self.inset - 28, width: bounds.width - 12, height: 28)
+    nav.frame = NSRect(x: 4, y: 40, width: 24, height: max(0, size.height - 80))
+    let wide = latest.wantedWidth
+    latest.frame = NSRect(x: ((bounds.width - wide) / 2).rounded(), y: size.height - 40, width: wide, height: 28)
+    notice.frame = turns.isEmpty ? NSRect(x: 20, y: size.height / 2 - 10, width: bounds.width - 40, height: 20) : NSRect(x: 20, y: 6, width: bounds.width - 40, height: 20)
+  }
+
+  /// A key pressed while text of the conversation has the focus.
+  func type(_ event: NSEvent) { window?.makeFirstResponder(composer.field); composer.field.keyDown(with: event) }
+
+  // MARK: Find
+
+  private var matches: [(view: ChatTextView, range: NSRange)] = [], match = 0
+  private var marked: [ChatTextView] = []
+
+  func find(_ text: String) {
+    clearFind()
+    guard !text.isEmpty else { return onFind?(0, nil) ?? () }
+    for item in turns {
+      for view in item.view.texts {
+        let string = view.string as NSString
+        var from = 0
+        while from < string.length, matches.count < 5000 {
+          let range = string.range(of: text, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: from, length: string.length - from))
+          guard range.length > 0 else { break }
+          matches.append((view, range))
+          view.layoutManager?.addTemporaryAttribute(.backgroundColor, value: Theme.yellow.withAlphaComponent(0.35), forCharacterRange: range)
+          if marked.last !== view { marked.append(view) }
+          from = NSMaxRange(range)
+        }
+      }
+    }
+    match = max(0, matches.count - 1)
+    showMatch()
+  }
+  func findNext(_ step: Int) { guard !matches.isEmpty else { return }; match = (match - step + matches.count) % matches.count; showMatch() }
+  func clearFind() {
+    for view in marked { view.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (view.string as NSString).length)) }
+    marked = []
+    matches = []
+  }
+  private func showMatch() {
+    guard matches.indices.contains(match) else { return onFind?(0, nil) ?? () }
+    let (view, range) = matches[match]
+    guard let turn = turns.first(where: { view.isDescendant(of: $0.view) }), let layout = view.layoutManager, let container = view.textContainer, NSMaxRange(range) <= (view.string as NSString).length else { return find("") }
+    if turn.view.superview == nil { list.addSubview(turn.view) }
+    let rect = view.convert(layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: container), to: list)
+    follows = false
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: min(bottom, max(0, rect.midY - scroll.contentView.bounds.height / 2))))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    view.showFindIndicator(for: range)
+    onFind?(matches.count, matches.count - 1 - match)
+  }
+}

@@ -4,6 +4,11 @@ import Observation
 /// What this Mac remembers. The daemon's data stays in the daemon.
 @MainActor @Observable
 public final class Preferences {
+  public struct Draft: Codable, Equatable, Sendable {
+    public var text: String
+    public var at: Double
+    public init(text: String, at: Double) { self.text = text; self.at = at }
+  }
   public struct Values: Codable, Equatable, Sendable {
     public var projects: [String] = []
     /// Display names by lowercased path.
@@ -29,6 +34,8 @@ public final class Preferences {
     public var windows: [WindowLayout] = []
     /// Addresses of the browser pages in `windows`, by page id.
     public var pages: [String: String] = [:]
+    /// Messages that were written and not sent, by session.
+    public var drafts: [String: Draft] = [:]
     public init() {}
   }
 
