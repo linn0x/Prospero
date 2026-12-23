@@ -1,0 +1,63 @@
+import Foundation
+import Observation
+
+/// What this Mac remembers. The daemon's data stays in the daemon.
+@MainActor @Observable
+public final class Preferences {
+  public struct Values: Codable, Equatable, Sendable {
+    public var projects: [String] = []
+    /// Display names by lowercased path.
+    public var projectNames: [String: String] = [:]
+    public var pinnedProjects: Set<String> = []
+    public var pinnedSessions: Set<String> = []
+    public var unreadSessions: Set<String> = []
+    public var collapsed: Set<String> = []
+    public var sortByName = false
+    public var sidebarWidth = 240.0
+    public var sidebarHidden = false
+    public var terminalFontSize = 13.0
+    public var newSessionAgent = "claude"
+    public var windows: [WindowLayout] = []
+    public init() {}
+  }
+
+  public var values: Values { didSet { if values != oldValue { saveSoon() } } }
+  @ObservationIgnored private let file: URL
+  @ObservationIgnored private var saving: Task<Void, Never>?
+
+  public init(home: URL) {
+    file = home.appendingPathComponent("desktop/native.json")
+    values = Self.read(file)
+  }
+
+  /// Fields missing from an older file take their defaults. A file that cannot
+  /// be read is set aside, never overwritten.
+  private static func read(_ file: URL) -> Values {
+    guard let data = try? Data(contentsOf: file) else { return Values() }
+    if let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let defaults = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Values())) as? [String: Any],
+      let merged = try? JSONSerialization.data(withJSONObject: defaults.merging(saved) { $1 }),
+      let values = try? JSONDecoder().decode(Values.self, from: merged) { return values }
+    try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))"))
+    return Values()
+  }
+
+  private func saveSoon() {
+    guard saving == nil else { return }
+    saving = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(300))
+      self?.save()
+    }
+  }
+
+  public func save() {
+    saving?.cancel()
+    saving = nil
+    guard let data = try? JSONEncoder().encode(values) else { return }
+    let folder = file.deletingLastPathComponent()
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let next = folder.appendingPathComponent(".native.json.\(getpid())")
+    guard FileManager.default.createFile(atPath: next.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
+    if rename(next.path, file.path) != 0 { try? FileManager.default.removeItem(at: next) }
+  }
+}
