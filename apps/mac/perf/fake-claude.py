@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Stands in for the claude command in tests: no account, no network.
+What it does depends on words in the message it gets."""
+import json, os, sys, time
+
+def emit(value): sys.stdout.write(json.dumps(value) + "\n"); sys.stdout.flush()
+def event(value): emit({"type": "stream_event", "event": value})
+count = 0
+def block(kind, text, step=0, pause=0.0):
+    global count
+    index = count; count += 1
+    field = "thinking" if kind == "thinking" else "text"
+    event({"type": "content_block_start", "index": index, "content_block": {"type": kind, field: ""}})
+    for at in range(0, len(text), step or max(1, len(text))):
+        event({"type": "content_block_delta", "index": index, "delta": {"type": field + "_delta", field: text[at:at + (step or len(text))]}})
+        if pause: time.sleep(pause)
+    event({"type": "content_block_stop", "index": index})
+def use(id, name, input): emit({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+def answer(id, text, bad=False): emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": bad, "content": text}]}})
+def ask(id, name, input):
+    emit({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": name, "input": input}})
+    while True:
+        line = sys.stdin.readline()
+        if not line: sys.exit(0)
+        frame = json.loads(line)
+        if frame.get("type") == "control_response": return frame["response"]["response"]
+        if '"interrupt"' in line: return None
+def done(**more): emit({"type": "result", "subtype": "success", "is_error": False, "usage": {"input_tokens": 12, "output_tokens": 340}, **more})
+
+GUIDE = """## 登录跳转已修复
+
+问题出在 `redirectAfterLogin()`：它在会话写入**之前**就跳转了。现在先等写入完成，再跳到原来的页面。
+
+- 保留原来的查询参数
+- 只允许跳转到本站地址，参见 [说明](https://example.com/docs)
+- 过期的会话会回到登录页
+
+```ts
+export async function redirectAfterLogin(target: string) {
+  await session.save(); // 先保存
+  const url = new URL(target, location.origin);
+  return url.origin === location.origin ? url.pathname : "/";
+}
+```
+
+1. 运行 `npm test`
+2. 检查登录页面
+
+| 场景 | 之前 | 现在 |
+|---|---|---|
+| 正常登录 | 偶尔回到首页 | 回到原页面 |
+| 外部地址 | 直接跳转 | 回到首页 |
+
+> 旧链接仍然可用，不需要迁移。
+"""
+def long(parts): return "\n\n".join(f"## 第 {i + 1} 节\n\n" + "会话在重新连接后恢复历史记录，while the terminal keeps its own screen。" * 4 + (f"\n\n```swift\nlet value{i} = compute({i}, name: \"item\") // a comment\nprint(value{i})\n```" if i % 2 else "\n\n- one item\n- `another` item\n- **third**") for i in range(parts))
+
+emit({"type": "system", "subtype": "init", "session_id": next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--resume=")), "native-1")})
+while True:
+    line = sys.stdin.readline()
+    if not line: break
+    frame = json.loads(line)
+    if frame.get("type") == "control_request":
+        if frame["request"].get("subtype") == "initialize":
+            emit({"type": "control_response", "response": {"subtype": "success", "request_id": frame["request_id"], "response": {"models": []}}}); sys.exit(0)
+        emit({"type": "control_response", "response": {"subtype": "success", "request_id": frame["request_id"], "response": {}}}); continue
+    if frame.get("type") != "user": continue
+    content = frame["message"]["content"]
+    text = content if isinstance(content, str) else " ".join(p.get("text", "") for p in content)
+    pictures = 0 if isinstance(content, str) else sum(p.get("type") == "image" for p in content)
+    if "guide" in text:
+        block("thinking", "先看看跳转发生在哪里，再确认会话写入的顺序。")
+        use("read", "Read", {"file_path": "src/login.ts"}); answer("read", "export function redirectAfterLogin() {}\n" * 3)
+        use("test", "Bash", {"command": "npm test"}); answer("test", "12 passed\n")
+        block("text", GUIDE); done()
+    elif "stream" in text: block("text", long(40), 60, 0.03); done()
+    elif "turns" in text: block("text", long(4)); done()
+    elif "approve" in text:
+        use("call", "Bash", {"command": "rm -rf build"}); reply = ask("permit", "Bash", {"command": "rm -rf build"})
+        allowed = bool(reply) and reply.get("behavior") == "allow"
+        answer("call", "removed" if allowed else "denied", not allowed); block("text", "allowed" if allowed else "refused"); done()
+    elif "question" in text:
+        q = {"questions": [{"header": "方案", "question": "用哪种方案？", "multiSelect": False, "options": [{"label": "方案 A", "description": "改动小，更快"}, {"label": "方案 B", "description": "改动大，更稳"}]},
+            {"header": "补充", "question": "还要做什么？", "multiSelect": True, "options": [{"label": "测试", "description": "补上单元测试"}, {"label": "文档", "description": "更新说明"}]}]}
+        use("ask", "AskUserQuestion", q); reply = ask("asked", "AskUserQuestion", q); answer("ask", "answered")
+        block("text", "answers " + json.dumps((reply or {}).get("updatedInput", {}).get("answers", {}), ensure_ascii=False) if reply and reply.get("behavior") == "allow" else "cancelled"); done()
+    elif "wait" in text:
+        block("text", "working")
+        while True:
+            line = sys.stdin.readline()
+            if not line: sys.exit(0)
+            if '"interrupt"' in line: done(terminal_reason="aborted_streaming"); break
+    elif "fail" in text: emit({"type": "result", "subtype": "success", "is_error": True, "errors": ["boom"]})
+    else: block("text", f"echo {text}" + (f" +{pictures} pictures" if pictures else "")); done()

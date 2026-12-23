@@ -1,0 +1,132 @@
+import XCTest
+@testable import ProsperoKit
+
+final class ChatTests: XCTestCase {
+  private var next: Int64 = 0
+  private func record(_ id: String, _ body: TimelineRecord.Body, _ text: String = "") -> TimelineRecord { next += 1; return .init(id: id, position: next, body: body, preview: text) }
+  private func user(_ id: String) -> TimelineRecord { record(id, .message(user: true, final: false, attachments: []), id) }
+  private func said(_ id: String, final: Bool = false) -> TimelineRecord { record(id, .message(user: false, final: final, attachments: []), id) }
+  private func end(_ finish: String = "end", _ diffs: [FileDiff]? = nil) -> TimelineRecord { record("end\(next)", .turnEnd(finish: finish, diffs: diffs)) }
+
+  func testTurnKeepsItsNameAndFoldsWhatIsDone() {
+    let items = [user("first"), said("progress"), record("r", .reasoning), user("also"), said("answer", final: true)]
+    let running = Turn.group(items)
+    XCTAssertEqual(running.count, 1)
+    XCTAssertEqual(running[0].users.map(\.id), ["first", "also"])
+    XCTAssertFalse(running[0].completed)
+    let turns = Turn.group(items + [end(), user("next")])
+    XCTAssertEqual(turns.map(\.id), ["first", "next"])
+    XCTAssertEqual(turns[0].final?.id, "answer")
+    XCTAssertEqual(turns[0].activity.map(\.id), ["progress", "r"])
+    XCTAssertEqual(turns[0].outcomes.map(\.id), ["answer"])
+  }
+
+  func testOpenRequestsAndFailuresStayVisible() {
+    let turn = Turn.group([record("done", .permission(request: "a", tool: "Bash", resolved: true)), record("open", .permission(request: "b", tool: "Bash", resolved: false)),
+      record("q", .question(request: "c", questions: [], resolved: false)), record("bad", .tool(name: "Bash", state: .failed, summary: "", diff: nil)), record("e", .error, "boom"), end("failed")])[0]
+    XCTAssertEqual(turn.activity.map(\.id), ["done"])
+    XCTAssertEqual(turn.outcomes.map(\.id), ["open", "q", "bad", "e"])
+    XCTAssertEqual(turn.finish, "failed")
+    XCTAssertNil(turn.final)
+  }
+
+  func testChangesOfATurn() {
+    let ok = FileDiff(path: "a", patch: "+a", additions: 1, deletions: 0), bad = FileDiff(path: "b", patch: "+b", additions: 1, deletions: 0)
+    let tools = [record("1", .tool(name: "Edit", state: .success, summary: "", diff: ok)), record("2", .tool(name: "Edit", state: .failed, summary: "", diff: bad))]
+    XCTAssertEqual(Turn.group(tools)[0].diffs, [ok])
+    XCTAssertEqual(Turn.group(tools + [end()])[0].diffs, [ok])
+    XCTAssertEqual(Turn.group(tools + [end("end", [])])[0].diffs, [], "none is an answer")
+  }
+
+  func testUnmarkedAnswerIsTheLastTextOnceDone() {
+    let items = [user("u"), said("a"), said("b")]
+    XCTAssertNil(Turn.group(items)[0].final)
+    XCTAssertEqual(Turn.group(items + [end()])[0].final?.id, "b")
+  }
+
+  func testDecodesRecordsAndUnknownKinds() throws {
+    let json = #"{"items":[{"id":"a","turnId":"t","position":1,"revision":2,"body":{"kind":"tool","name":"Bash","state":"success","summary":"ls","diff":null},"preview":"x","bytes":1,"generation":1,"truncated":false},{"id":"b","turnId":"t","position":2,"revision":1,"body":{"kind":"later"},"preview":"","bytes":0,"generation":1,"truncated":false}],"older":null,"newer":null,"latestPosition":2,"revision":9}"#
+    let page = try JSONDecoder().decode(TimelinePage.self, from: Data(json.utf8))
+    XCTAssertEqual(page.items[0].body, .tool(name: "Bash", state: .success, summary: "ls", diff: nil))
+    XCTAssertEqual(page.items[1].body, .unknown("later"))
+  }
+
+  @MainActor func testMergeTakesOnlyNewerVersions() {
+    let store = TimelineStore("s") { nil }
+    var a = user("a")
+    store.merge([a, said("b")])
+    a.revision = 3; a.preview = "new"
+    store.merge([a])
+    a.revision = 2; a.preview = "old"
+    store.merge([a])
+    XCTAssertEqual(store.records.map(\.preview), ["new", "b"])
+  }
+
+  func testBlocks() {
+    let text = """
+    # Title ##
+    One line
+    next line
+
+    ```swift title
+    let a = 1
+
+    }
+    ```
+    1. first
+    2. second
+       more
+       - inner
+    - [x] done
+
+    | A | B |
+    |:--|--:|
+    | `a|b` | 2 |
+    | only |
+
+    > quoted
+    still
+    ***
+    end
+    """
+    XCTAssertEqual(Markdown(text).blocks, [
+      .heading(1, "Title"), .paragraph("One line\nnext line"), .code(language: "swift", text: "let a = 1\n\n}", closed: true),
+      .list([.init(depth: 0, marker: "1.", checked: nil, text: "first"), .init(depth: 0, marker: "2.", checked: nil, text: "second\nmore"),
+        .init(depth: 1, marker: "•", checked: nil, text: "inner"), .init(depth: 0, marker: "•", checked: true, text: "done")]),
+      .table(header: ["A", "B"], align: [.left, .right], rows: [["`a|b`", "2"], ["only", ""]]),
+      .quote([.paragraph("quoted\nstill")]), .rule, .paragraph("end"),
+    ])
+  }
+
+  /// Text that arrives in pieces ends as the same blocks as text read at once.
+  func testStreamedTextEqualsWholeText() {
+    let text = "## 标题\n\n段落 one\ntwo\n\n- a\n\n- b\n  ```sh\n  ls\n  ```\n- c\n\n\n1. x\n\ntext\n---\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> q\n\n~~~\ncode\n~~~\n\nend 😀 done"
+    for size in [1, 2, 3, 7, 20] {
+      var streamed = Markdown(), at = text.startIndex
+      while at < text.endIndex { at = text.index(at, offsetBy: size, limitedBy: text.endIndex) ?? text.endIndex; streamed.update(String(text[..<at])) }
+      XCTAssertEqual(streamed.blocks, Markdown(text).blocks, "in steps of \(size)")
+    }
+    var changed = Markdown("one\n\ntwo")
+    changed.update("other")
+    XCTAssertEqual(changed.blocks, [.paragraph("other")])
+  }
+
+  func testLinks() throws {
+    XCTAssertNotNil(ChatLink.url("https://example.com/a"))
+    for bad in ["javascript:alert(1)", "file:///etc/passwd", "x-apple.systempreferences:", "src/a.ts"] { XCTAssertNil(ChatLink.url(bad), bad) }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Data().write(to: root.appendingPathComponent("a.ts"))
+    XCTAssertEqual(ChatLink.file("a.ts:12", in: root.path)?.lastPathComponent, "a.ts")
+    XCTAssertNil(ChatLink.file("../../etc/passwd", in: root.path))
+    XCTAssertNil(ChatLink.file("%2e%2e/%2e%2e/%2e%2e/%2e%2e/etc/hosts", in: root.path))
+  }
+
+  func testCodeColours() {
+    let code = #"let a = f("x") // b"#
+    let kinds = CodeColor.scan(code, language: "swift").map { ((code as NSString).substring(with: $0.0), $0.1) }
+    XCTAssertEqual(kinds.map(\.0), ["let", "f", "\"x\"", "// b"])
+    XCTAssertTrue(CodeColor.scan("it's fine", language: "text").isEmpty)
+  }
+}
