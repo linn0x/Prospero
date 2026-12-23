@@ -38,6 +38,9 @@ public final class Preferences {
     public var pages: [String: String] = [:]
     /// Messages that were written and not sent, by session.
     public var drafts: [String: Draft] = [:]
+    /// The tools panel by session. The width is 0 until it was dragged.
+    public var docks: [String: ToolsDock] = [:]
+    public var toolsWidth = 0.0
     public init() {}
   }
 

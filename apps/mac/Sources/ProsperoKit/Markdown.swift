@@ -243,6 +243,10 @@ public enum ChatLink {
       let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return nil }
     return url
   }
+  /// The line a link names, as in "a.swift:12" or "a.swift#L12".
+  public static func line(_ text: String) -> Int? {
+    (text.firstMatch(of: /#L(\d+)/)?.1 ?? text.firstMatch(of: /:(\d+)(?::\d+)?$/)?.1).flatMap { Int($0) }
+  }
   /// A file of the workspace, never one outside it.
   public static func file(_ text: String, in workspace: String) -> URL? {
     guard let path = (text.components(separatedBy: "#")[0]).removingPercentEncoding, !path.isEmpty else { return nil }
