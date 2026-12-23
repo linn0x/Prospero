@@ -94,6 +94,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   }
 
   func takeControl() { io.stream.takeControl() }
+  func interrupt() { io.stream.input(Data([3])) }
 
   private func apply(_ new: TerminalStatus) {
     status = new

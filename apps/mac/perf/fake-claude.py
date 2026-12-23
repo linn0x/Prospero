@@ -55,7 +55,7 @@ export async function redirectAfterLogin(target: string) {
 """
 def long(parts): return "\n\n".join(f"## 第 {i + 1} 节\n\n" + "会话在重新连接后恢复历史记录，while the terminal keeps its own screen。" * 4 + (f"\n\n```swift\nlet value{i} = compute({i}, name: \"item\") // a comment\nprint(value{i})\n```" if i % 2 else "\n\n- one item\n- `another` item\n- **third**") for i in range(parts))
 
-emit({"type": "system", "subtype": "init", "session_id": next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--resume=")), "native-1")})
+emit({"type": "system", "subtype": "init", "session_id": next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--resume=")), f"native-{os.getpid()}")})
 turn = os.getpid() * 1000
 while True:
     line = sys.stdin.readline()

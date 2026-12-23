@@ -60,7 +60,7 @@ public struct Account: Decodable, Identifiable, Hashable, Sendable {
   public var usable: Bool { status != "unavailable" && status != "signed_out" }
   /// An account made for one agent can drive another one.
   public var runs: String { engine ?? agent.rawValue }
-  public var opensTerminals: Bool { capabilities?.sessionKinds?.contains("pty") ?? true }
+  public func opens(_ kind: String) -> Bool { capabilities?.sessionKinds?.contains(kind) ?? true }
 }
 
 public struct Conversation: Decodable, Identifiable, Hashable, Sendable {

@@ -22,6 +22,8 @@ public final class Preferences {
     public var sidebarHidden = false
     public var terminalFontSize = 14.0
     public var newSessionAgent = "claude"
+    /// What was last chosen for each agent, "structured" or "pty".
+    public var newSessionKinds: [String: String] = [:]
     /// "zh" or "en".
     public var language = "zh"
     /// "system", "light" or "dark".

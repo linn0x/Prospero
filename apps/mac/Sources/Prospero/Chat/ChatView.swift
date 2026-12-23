@@ -25,9 +25,7 @@ final class ChatView: NSView {
   /// The text ends softly above the message field.
   private final class Fade: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func makeBackingLayer() -> CALayer { CAGradientLayer() }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { (layer as? CAGradientLayer)?.colors = [Theme.content.cgColor, Theme.content.withAlphaComponent(0).cgColor] }
+    override func draw(_ rect: NSRect) { NSGradient(starting: Theme.content, ending: Theme.content.withAlphaComponent(0))?.draw(in: bounds, angle: 90) }
   }
 
   /// A short line for every question; a click goes there.
@@ -106,6 +104,7 @@ final class ChatView: NSView {
   private func sessionChanged() {
     guard let session = app.store.sessions[id] else { return }
     composer.busy = [.running, .waitingPermission, .waitingInput].contains(session.status)
+    composer.archived = session.isArchived
     composer.setModel(session.model.map { String($0.prefix(28)) })
     composer.setOptions(L("Options", "选项") + " · " + Self.policy(session.approvalPolicy))
     if session.revision != revision { revision = session.revision; loadQueue() }
@@ -124,6 +123,8 @@ final class ChatView: NSView {
   func changeQueue(_ item: String, guide: Bool) {
     Task { do { try await client().queue(id, item, guide: guide) } catch { composer.report(error.localizedDescription) }; loadQueue() }
   }
+
+  func resume() { if let session = app.store.sessions[id] { app.setArchived(session, false) } }
 
   func say(_ draft: Composer.Draft, steer: Bool) async throws {
     try await client().say(id, draft.text, steer: steer, attachments: draft.pictures)
@@ -241,7 +242,13 @@ final class ChatView: NSView {
     notice.stringValue = store.problem != nil ? L("Reconnecting to the conversation…", "正在重新连接会话…") : store.loaded && turns.isEmpty ? L("Say what you want to do.", "说说你想做什么。") : ""
     notice.isHidden = notice.stringValue.isEmpty
     needsLayout = true
-    if store.loaded, !ready { ready = true; onReady?() }
+    if store.loaded, !ready {
+      ready = true
+      onReady?()
+      #if BENCH
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.startBench() }
+      #endif
+    }
   }
 
   /// After something in a turn was opened or closed.
@@ -365,6 +372,11 @@ final class ChatView: NSView {
     arranging = false
     keepingPlace {}
   }
+
+  #if BENCH
+  private lazy var bench = ChatBench(self, scroll)
+  func startBench() { bench.start() }
+  #endif
 
   // MARK: Layout
 

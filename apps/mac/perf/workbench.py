@@ -66,12 +66,13 @@ try:
     open_quickly(19); until(lambda: current() == b, "second"); key(123, "tc"); until(lambda: current() == a, "back"); key(124, "tc"); until(lambda: current() == b, "forward")
     key(123, "tc"); until(lambda: current() == a, "back again"); key(22); key(36); until(lambda: (work / "typed-a").read_text().endswith("\n6\n"), "typing after Back"); ok("back and forward")
 
+    e = session("444", f"trap 'echo stopped >> {work}/stopped' INT; while true; do sleep .1; done"); time.sleep(.5); open_quickly(21); until(lambda: current() == e, "the busy one"); until(lambda: press("Stop the current turn"), "stop button"); until(lambda: (work / "stopped").read_text() == "stopped\n", "Control-C arrives"); ok("the stop button interrupts a terminal"); call(f"/v1/sessions/{e}/archive", {}); time.sleep(.5); open_quickly(18); until(lambda: current() == a, "back to the first")
     os.kill(first, signal.SIGKILL); until(lambda: connection()["pid"] != first and call("/v1/health")["status"], "a killed daemon comes back", 20)
     until(lambda: not any("econnect" in t for t in texts()), "terminal reattached"); time.sleep(.5); key(28); key(36); until(lambda: (work / "typed-a").read_text().endswith("\n8\n"), "the same session goes on"); ok("a killed daemon is started again, sessions go on")
 
     call(f"/v1/sessions/{b}/archive", {}); c = call("/v1/terminals", {"title": "333", "agent": "shell", "workspace": str(project), "size": {"cols": 80, "rows": 24}})["id"]; time.sleep(.8); call(f"/v1/sessions/{c}/archive", {})
-    until(lambda: call("/v1/sessions/summary")["archived"] == 2, "archived"); time.sleep(.5); assert press("Archived Sessions…"); time.sleep(.6); shot("archived"); key(36)
-    until(lambda: current() == c, "opens an archived session"); time.sleep(1); shot("archived-open"); until(lambda: press("Resume"), "resume button"); until(lambda: call("/v1/sessions/summary")["archived"] == 1, "resumed"); time.sleep(1)
+    until(lambda: call("/v1/sessions/summary")["archived"] == 3, "archived"); time.sleep(.5); assert press("Archived Sessions…"); time.sleep(.6); shot("archived"); key(36)
+    until(lambda: current() == c, "opens an archived session"); time.sleep(1); shot("archived-open"); until(lambda: press("Resume"), "resume button"); until(lambda: call("/v1/sessions/summary")["archived"] == 2, "resumed"); time.sleep(1)
     key(25); key(36); until(lambda: any("9" in l for l in screen()), "typing in the resumed session"); ok("archived list, open and resume")
 
     key(45, "c"); time.sleep(2.5); shot("new-session"); key(53); time.sleep(.3)

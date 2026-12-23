@@ -8,7 +8,7 @@ final class Composer: NSView {
   struct Draft: Equatable { var text = ""; var pictures: [ChatAttachment] = [] }
   static let longest = 20_000, mostPictures = 6, pictureBytes = 5 << 20, allPictureBytes = 10 << 20
 
-  private let box = Surface(Theme.composer, line: Theme.edge, radius: 22), line = Surface(Theme.hairline)
+  private let box = Raised(Theme.composer, line: Theme.edge, radius: 22), line = Surface(Theme.hairline)
   private let scroll = NSScrollView(), hint = NSTextField(labelWithString: ""), note = NSTextField(labelWithString: "")
   let field = Field()
   private var pictures: [ChatAttachment] = [], chips: [IconButton] = [], rows: [(item: QueuedMessage, view: QueueRow)] = []
@@ -21,7 +21,29 @@ final class Composer: NSView {
   weak var owner: ChatView?
   private var steers = false { didSet { queue.chosen = !steers; steer.chosen = steers } }
   var busy = false { didSet { if busy != oldValue { steers = false; needsLayout = true } } }
+  /// An archived conversation can be read; to go on, it is resumed first.
+  var archived = false { didSet { if archived != oldValue {
+    field.isEditable = !archived
+    hint.stringValue = archived ? L("This conversation is archived.", "这个会话已归档。") : L("Send a message…", "发送消息…")
+    send.title = archived ? L("Resume", "恢复") : L("Send", "发送")
+    send.setAccessibilityLabel(send.title)
+    refresh()
+  } } }
   private var sending = false { didSet { refresh() } }
+
+  /// Floats a little above the conversation.
+  private final class Raised: Surface {
+    override func updateLayer() {
+      super.updateLayer()
+      let dark = effectiveAppearance.isDark
+      layer?.shadowColor = dark ? NSColor.black.cgColor : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 1).cgColor
+      layer?.shadowOpacity = dark ? 0.36 : 0.09
+      layer?.shadowRadius = dark ? 18 : 14
+      layer?.shadowOffset = CGSize(width: 0, height: dark ? 14 : 10)
+      layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
+    override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); needsDisplay = true }
+  }
 
   final class Field: NSTextView {
     weak var composer: Composer?
@@ -133,7 +155,7 @@ final class Composer: NSView {
   private func edited() { refresh(); owner?.composerResized(); owner?.keepDraft() }
   private func refresh() {
     hint.isHidden = !field.string.isEmpty
-    send.isEnabled = !sending && (!pictures.isEmpty || field.string.contains { !$0.isWhitespace })
+    send.isEnabled = archived || !sending && (!pictures.isEmpty || field.string.contains { !$0.isWhitespace })
     if chips.map(\.label) != pictures.map({ $0.name ?? "" }) {
       chips.forEach { $0.removeFromSuperview() }
       chips = pictures.enumerated().map { index, picture in
@@ -187,6 +209,7 @@ final class Composer: NSView {
   // MARK: Sending
 
   func submit() {
+    if archived { owner?.resume(); return }
     let sent = draft
     guard !sending, send.isEnabled, let owner else { return }
     guard sent.text.count <= Self.longest else { return report(L("A message can have 20,000 characters at most.", "一条消息最多 20,000 个字符。")) }

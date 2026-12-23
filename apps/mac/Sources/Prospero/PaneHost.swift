@@ -189,6 +189,7 @@ final class PaneHost: NSView {
   var currentPane: Pane? { model.current.flatMap { panes[$0] } }
   var browserPane: BrowserPane? { model.current.flatMap { panes[$0] as? BrowserPane } }
 
+  func terminal(_ id: String) -> TerminalView? { (panes[id] as? SessionPane)?.terminal }
   func setFont(_ size: Double) { for case let pane as SessionPane in panes.values { pane.terminal?.setFont(size) } }
 
   func update() {

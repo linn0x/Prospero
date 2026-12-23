@@ -235,6 +235,8 @@ final class AppModel {
 
   /// Ends the current turn: Control-C in a terminal, a request to an agent.
   func interrupt(_ session: Session) {
+    // An open terminal owns its input; the daemon refuses anyone else's.
+    if session.kind == .pty, let terminal = windows.lazy.compactMap({ $0.terminal(session.id) }).first(where: \.status.acceptsInput) { return terminal.interrupt() }
     perform(L("Could not stop", "无法停止")) { client in
       if session.kind == .pty { try await client.input(session.id, Data([3])) } else { try await client.interrupt(session.id) }
     }

@@ -75,6 +75,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   }
 
   func dim(_ on: Bool) { root.dim(on) }
+  func terminal(_ id: String) -> TerminalView? { content.host.terminal(id) }
   func setTerminalFont(_ size: Double) { content.host.setFont(size) }
 
   func focusTerminal() {

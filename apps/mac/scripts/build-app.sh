@@ -5,11 +5,13 @@ set -e
 cd "${0:A:h}/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 CONFIG=${CONFIG:-release}
-swift build -c $CONFIG --product Prospero
-APP=.build/ProsperoDev.app
+# BENCH=1 builds a copy that measures itself, for perf/chat-bench.py.
+FLAGS=(); [[ -n $BENCH ]] && FLAGS=(-Xswiftc -DBENCH --scratch-path .build/bench)
+swift build -c $CONFIG $FLAGS --product Prospero
+APP=.build/${BENCH:+bench/}ProsperoDev.app
 rm -rf $APP
 mkdir -p $APP/Contents/{MacOS,Resources}
-cp "$(swift build -c $CONFIG --show-bin-path)/Prospero" $APP/Contents/MacOS/Prospero
+cp "$(swift build -c $CONFIG $FLAGS --show-bin-path)/Prospero" $APP/Contents/MacOS/Prospero
 cp Ghostty/config $APP/Contents/Resources/terminal.conf
 cp -R .ghostty/resources $APP/Contents/Resources/ghostty
 cp .ghostty/GHOSTTY-LICENSE Ghostty/LUCIDE-LICENSE $APP/Contents/Resources/

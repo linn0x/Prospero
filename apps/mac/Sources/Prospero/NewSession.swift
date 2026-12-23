@@ -11,6 +11,8 @@ struct NewSessionForm: View {
     var models: [Model]
   }
   @State private var agent = "claude"
+  /// "structured" is a conversation, "pty" the agent's own terminal interface.
+  @State private var kind = "pty"
   @State private var policy = "standard"
   @State private var model = ""
   @State private var effort = ""
@@ -20,10 +22,14 @@ struct NewSessionForm: View {
   @State private var creating = false
   @State private var error: String?
 
-  private static let agents = ["claude", "codex", "agy", "pi", "opencode", "grok", "trae", "shell"]
+  private static let agents = ["claude", "codex", "agy", "pi", "opencode", "grok", "trae", "deepseek", "shell"]
+  private static let converse = ["claude", "codex", "agy", "pi", "opencode", "deepseek"]
+  private var kinds: [(String, String)] {
+    (Self.converse.contains(agent) ? [("structured", L("Conversation", "对话"))] : []) + (agent == "deepseek" ? [] : [("pty", agent == "shell" ? L("Terminal", "终端") : L("Agent TUI · Terminal", "终端 (Agent TUI)"))])
+  }
   /// These accept a model and effort at launch.
-  private var choosesModel: Bool { ["claude", "codex", "agy", "pi"].contains(agent) }
-  private var choices: [Account] { accounts.filter { $0.runs == agent && $0.opensTerminals } }
+  private var choosesModel: Bool { ["claude", "codex", "agy", "pi", "deepseek"].contains(agent) }
+  private var choices: [Account] { accounts.filter { $0.runs == agent && $0.opens(kind) } }
   private var efforts: [String] { catalog?.models.first { $0.id == model }?.supportedEfforts ?? [] }
 
   private static let policies: [(String, String, String)] = [
@@ -56,9 +62,10 @@ struct NewSessionForm: View {
             }.buttonStyle(.plain).help(L("Add Workspace", "新增工作区")).accessibilityLabel(L("Add Workspace", "新增工作区"))
           }
         }
-        field("Agent", note: L("The agent that works in this terminal.", "选择在这个终端里执行代码和工具操作的 Agent。")) {
+        field("Agent", note: L("Choose the agent that runs code and tools.", "选择负责执行代码和工具操作的 Agent。")) {
           Choice(value: $agent, options: Self.agents.map { ($0, Session.agentNames[$0] ?? $0) }, name: "Agent")
         }
+        field(L("Session type", "会话类型")) { Choice(value: $kind, options: kinds, name: L("Session type", "会话类型")).disabled(kinds.count < 2) }
         if choosesModel || choices.count > 1 {
           VStack(alignment: .leading, spacing: 14) {
             Text(L("Account and model", "账号与模型")).font(.system(size: 13, weight: .semibold))
@@ -98,10 +105,11 @@ struct NewSessionForm: View {
     .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent))
     .frame(width: 600).background(Color(Theme.popover))
     .disabled(creating)
-    .onAppear { agent = app.preferences.values.newSessionAgent }
+    .onAppear { agent = app.preferences.values.newSessionAgent; chooseKind() }
+    .onChange(of: kind) { chooseAccount() }
     .onChange(of: model) { effort = "" }
     .task { accounts = (try? await app.store.client?.accounts()) ?? []; chooseAccount() }
-    .onChange(of: agent) { chooseAccount() }
+    .onChange(of: agent) { chooseKind(); chooseAccount() }
     .task(id: agent + account) {
       model = ""; catalog = nil
       guard choosesModel, let client = app.store.client else { return }
@@ -109,17 +117,32 @@ struct NewSessionForm: View {
     }
   }
 
+  private func chooseKind() {
+    let wanted = app.preferences.values.newSessionKinds[agent] ?? (agent == "opencode" ? "pty" : "structured")
+    kind = kinds.first { $0.0 == wanted }?.0 ?? kinds[0].0
+  }
   private func chooseAccount() { account = (choices.first { $0.isDefault } ?? choices.first)?.id ?? "" }
 
   private func create() {
     creating = true
     error = nil
     app.preferences.values.newSessionAgent = agent
+    app.preferences.values.newSessionKinds[agent] = kind
     Task {
       do {
         guard let client = app.store.client else { throw URLError(.cannotConnectToHost) }
         let name = Session.agentNames[agent] ?? agent
-        var request = NewTerminal(title: agent == "shell" ? "Terminal" : "\(name) · \((project as NSString).lastPathComponent)",
+        let title = agent == "shell" ? "Terminal" : "\(name) · \((project as NSString).lastPathComponent)"
+        if kind == "structured" {
+          var request = NewAgentSession(agent: AgentKind(rawValue: agent), title: title, workspace: project, approvalPolicy: policy)
+          request.accountId = account.isEmpty ? nil : account
+          request.model = model.isEmpty ? nil : model
+          request.effort = effort.isEmpty ? nil : effort
+          let session = try await client.create(request)
+          app.store.adopt(session)
+          return done(session)
+        }
+        var request = NewTerminal(title: title,
           workspace: project, agent: AgentKind(rawValue: agent))
         request.approvalPolicy = policy
         request.accountId = account.isEmpty ? nil : account

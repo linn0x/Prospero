@@ -87,8 +87,15 @@ try:
     say("stream"); until(lambda: "第 40 节" in texts(), "a long answer to its end", 60); until(idle, "idle"); assert "item" in texts(); ok("answer longer than a preview")
     key(3, "c"); time.sleep(.2); [key(c) for c in (20, 20, 20)]; until(lambda: re.search(r"\n1 / [1-9]\d*\n", texts()), "find"); key(36); shot("chat-find"); key(53); ok("find")
 
+    key(45, "c"); until(lambda: T("Create Session", "创建会话") in run("press", app.pid, "-").stdout, "the form"); time.sleep(1); shot("chat-new"); before = call("/v1/sessions/summary")["active"]; key(36)
+    until(lambda: call("/v1/sessions/summary")["active"] == before + 1 and T("Say what", "说说你想") in texts(), "a conversation from the form", 20); say("444"); until(lambda: "echo 444" in texts(), "its first answer"); key(13, "c"); until(lambda: "echo 333 again" in texts() or "第 40 节" in texts(), "back"); ok("new conversation from the form")
     paste("333 draft"); until(lambda: json.loads((work / "desktop/native.json").read_text())["drafts"][s]["text"] == "333 draft", "draft is kept")
     app.terminate(); app.wait(10); app = launch(); until(lambda: "333 draft" in texts(), "draft and conversation return", 20); ok("draft after a restart")
+    call(f"/v1/sessions/{s}/archive", {"nativeId": call("/v1/sessions/" + s)["nativeSession"]["nativeId"]})
+    time.sleep(1)
+    if "333 draft" not in texts(): assert press(T("Archived Sessions…", "已归档的会话…")); time.sleep(.6); key(36)
+    until(lambda: call("/v1/sessions/" + s)["lifecycle"] == "archived" and T("Resume", "恢复") in run("press", app.pid, "-").stdout.split("\n"), "an archived conversation can still be read"); shot("chat-archived"); assert press(T("Resume", "恢复")); until(lambda: call("/v1/sessions/" + s)["lifecycle"] != "archived" and T("Send", "发送") in run("press", app.pid, "-").stdout.split("\n"), "resumed", 20)
+    until(lambda: "333 draft" in texts(), "the draft is still there"); time.sleep(.5); key(36); until(lambda: "echo 333 draft" in texts(), "and can be sent", 20); ok("resume from the conversation")
     print("all", len(done), "passed")
 finally:
     app.terminate(); app.wait(10)
