@@ -649,7 +649,6 @@ async fn run_cli(c: Arc<Context>, root: &Path, base: &str) -> ProbeResult<(Strin
             .env("OPENCODE_CONFIG", file)
             .args([
                 "run",
-                "--pure",
                 "--format",
                 "json",
                 "--model",

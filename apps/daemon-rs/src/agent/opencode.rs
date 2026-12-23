@@ -101,7 +101,6 @@ async fn start_process(
         .kill_on_drop(false);
     if isolated {
         command
-            .arg("--pure")
             .current_dir(workspace)
             .env_remove("OPENCODE_CONFIG")
             .env_remove("OPENCODE_CONFIG_CONTENT")
