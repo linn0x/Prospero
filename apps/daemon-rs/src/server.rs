@@ -524,6 +524,7 @@ impl Api {
                 get(workspace_summary),
             )
             .route("/v1/sessions/{id}/fs/list", get(fs_list))
+            .route("/v1/sessions/{id}/fs/files", get(fs_files))
             .route("/v1/sessions/{id}/fs/read", get(fs_read))
             .route("/v1/sessions/{id}/fs/write", post(fs_write))
             .route("/v1/sessions/{id}/fs/get", get(fs_get))
@@ -534,6 +535,7 @@ impl Api {
             .route("/v1/sessions/{id}/search", post(project_search))
             .route("/v1/sessions/{id}/git/status", get(git_status))
             .route("/v1/sessions/{id}/git/diff", get(git_diff))
+            .route("/v1/sessions/{id}/git/patch", get(git_patch))
             .route("/v1/sessions/{id}/git/history", get(git_history))
             .route("/v1/sessions/{id}/git/stage", post(git_stage))
             .route("/v1/sessions/{id}/git/discard", post(git_discard))
@@ -7206,6 +7208,15 @@ async fn fs_list(
     }))
 }
 
+/// Every file of the project by name, for opening one quickly.
+async fn fs_files(State(api): State<Api>, Path(id): Path<String>) -> JsonResult<serde_json::Value> {
+    let root = session_workspace(&api, &id).await?;
+    let (items, truncated) = crate::project::all_files(root).await?;
+    Ok(Json(
+        serde_json::json!({ "items": items, "truncated": truncated }),
+    ))
+}
+
 async fn fs_read(
     State(api): State<Api>,
     Path(id): Path<String>,
@@ -7398,6 +7409,20 @@ async fn git_diff(
     let root = session_workspace(&api, &id).await?;
     Ok(Json(
         crate::project::git_diff(id, root, query.path, query.staged).await?,
+    ))
+}
+
+/// The diff as git wrote it, with its line numbers.
+async fn git_patch(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    query: std::result::Result<Query<GitDiffQuery>, axum::extract::rejection::QueryRejection>,
+) -> JsonResult<serde_json::Value> {
+    let Query(query) = query.map_err(|_| Error::Invalid("invalid git diff query".into()))?;
+    let root = session_workspace(&api, &id).await?;
+    let (patch, truncated) = crate::project::git_patch(root, query.path, query.staged).await?;
+    Ok(Json(
+        serde_json::json!({ "patch": patch, "truncated": truncated }),
     ))
 }
 

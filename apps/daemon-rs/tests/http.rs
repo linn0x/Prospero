@@ -83,6 +83,8 @@ async fn every_endpoint_requires_auth_and_rejects_browser_origins() {
         "/v1/sessions/example/search",
         "/v1/sessions/example/git/status",
         "/v1/sessions/example/git/diff?path=file.txt&staged=false",
+        "/v1/sessions/example/git/patch?path=file.txt&staged=false",
+        "/v1/sessions/example/fs/files",
         "/v1/sessions/example/git/history",
         "/v1/events?scope=sessions",
         "/unknown",

@@ -810,6 +810,84 @@ pub async fn project_search(
         .map_err(|_| Error::Closed)?
 }
 
+const MAX_FILE_NAMES: usize = 20_000;
+
+fn walk_names(root: &Path) -> (Vec<String>, bool) {
+    let mut names = Vec::new();
+    let mut folders = vec![(String::new(), 0_usize)];
+    let mut visited = 0_usize;
+    while let Some((folder, depth)) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(root.join(&folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_FILE_NAMES {
+                return (names, true);
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if search_ignored(&name) || kind.is_symlink() {
+                continue;
+            }
+            let path = if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            };
+            if kind.is_file() {
+                names.push(path);
+            } else if kind.is_dir() && depth < 30 {
+                folders.push((path, depth + 1));
+            }
+        }
+    }
+    (names, false)
+}
+
+/// Paths of the project's files: what git knows or would add, else a walk.
+pub async fn all_files(root: PathBuf) -> Result<(Vec<String>, bool)> {
+    let listed = git(
+        root.clone(),
+        vec![
+            "ls-files".into(),
+            "--cached".into(),
+            "--others".into(),
+            "--exclude-standard".into(),
+            "-z".into(),
+        ],
+        false,
+    )
+    .await;
+    tokio::task::spawn_blocking(move || {
+        let (mut names, mut truncated) = match listed {
+            Ok(output) => {
+                let cut = output.len() >= MAX_GIT_OUTPUT;
+                let mut names = output
+                    .split('\0')
+                    .filter(|name| !name.is_empty() && !name.split('/').any(search_ignored))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                if cut {
+                    names.pop();
+                }
+                (names, cut)
+            }
+            Err(_) => walk_names(&root),
+        };
+        names.sort();
+        // A file in conflict is listed once for each side.
+        names.dedup();
+        truncated |= names.len() > MAX_FILE_NAMES;
+        names.truncate(MAX_FILE_NAMES);
+        Ok((names, truncated))
+    })
+    .await
+    .map_err(|_| Error::Closed)?
+}
+
 pub async fn workspace_branch(root: PathBuf) -> Result<Option<String>> {
     match git(
         root.clone(),
@@ -835,6 +913,18 @@ pub async fn workspace_branch(root: PathBuf) -> Result<Option<String>> {
             Err(_) => Ok(None),
         },
     }
+}
+
+/// The top of the repository. Git reports changed files from there, also when
+/// the project is a folder inside it, so commands on those paths run there.
+async fn git_top(root: PathBuf) -> Result<PathBuf> {
+    let top = git(
+        root,
+        vec!["rev-parse".into(), "--show-toplevel".into()],
+        false,
+    )
+    .await?;
+    Ok(PathBuf::from(top.trim_end_matches(['\r', '\n'])))
 }
 
 pub async fn git_status(sid: String, root: PathBuf) -> Result<GitStatusResult> {
@@ -987,23 +1077,20 @@ fn to_patch_body(raw: &str) -> String {
     out.join("\n")
 }
 
-pub async fn git_diff(
-    sid: String,
-    root: PathBuf,
-    rel: String,
-    staged: bool,
-) -> Result<GitDiffResult> {
+/// What git prints for one changed file, and whether that was cut off.
+pub async fn git_patch(root: PathBuf, rel: String, staged: bool) -> Result<(String, bool)> {
     validate_desktop_rel_path(&rel, false)?;
-    let status = git_status(sid.clone(), root.clone()).await?;
+    let status = git_status(String::new(), root.clone()).await?;
     let Some(entry) = status.files.iter().find(|entry| entry.path == rel) else {
-        return Ok(GitDiffResult {
-            r#type: "git.diff.result".into(),
-            sid,
-            path: rel,
-            patch: String::new(),
-        });
+        return Ok((String::new(), false));
     };
-    let mut args = vec!["diff".into(), "--no-color".into(), "--no-ext-diff".into()];
+    let root = git_top(root).await?;
+    let mut args = vec![
+        "diff".into(),
+        "--no-color".into(),
+        "--no-ext-diff".into(),
+        "--no-textconv".into(),
+    ];
     if staged {
         args.push("--cached".into());
     }
@@ -1013,52 +1100,43 @@ pub async fn git_diff(
         validate_desktop_rel_path(original, false)?;
         args.push(original.clone());
     }
-    let output = git(root.clone(), args, false).await?;
-    let patch = if output.trim().is_empty() && !staged {
-        let untracked = git(
-            root.clone(),
+    let mut output = git(root.clone(), args, false).await?;
+    if output.trim().is_empty() && !staged && entry.untracked {
+        output = git(
+            root,
             vec![
-                "ls-files".into(),
-                "--others".into(),
-                "--exclude-standard".into(),
-                "-z".into(),
+                "diff".into(),
+                "--no-index".into(),
+                "--no-color".into(),
+                "--no-ext-diff".into(),
                 "--".into(),
-                rel.clone(),
+                "/dev/null".into(),
+                rel,
             ],
-            false,
+            true,
         )
         .await?;
-        if untracked.split('\0').any(|path| path == rel) {
-            to_patch_body(
-                &git(
-                    root,
-                    vec![
-                        "diff".into(),
-                        "--no-index".into(),
-                        "--no-color".into(),
-                        "--".into(),
-                        "/dev/null".into(),
-                        rel.clone(),
-                    ],
-                    true,
-                )
-                .await?,
-            )
-        } else {
-            String::new()
-        }
-    } else {
-        to_patch_body(&output)
-    };
+    }
+    let truncated = output.len() >= MAX_GIT_OUTPUT;
+    Ok((output, truncated))
+}
+
+pub async fn git_diff(
+    sid: String,
+    root: PathBuf,
+    rel: String,
+    staged: bool,
+) -> Result<GitDiffResult> {
+    let (raw, _) = git_patch(root, rel.clone(), staged).await?;
     Ok(GitDiffResult {
         r#type: "git.diff.result".into(),
         sid,
         path: rel,
-        patch,
+        patch: to_patch_body(&raw),
     })
 }
 
-pub async fn git_stage(root: PathBuf, rels: Vec<String>, unstage: bool) -> Result<()> {
+pub async fn git_stage(root: PathBuf, mut rels: Vec<String>, unstage: bool) -> Result<()> {
     if rels.is_empty() || rels.len() > 500 {
         return Err(Error::Invalid("invalid path".into()));
     }
@@ -1074,6 +1152,22 @@ pub async fn git_stage(root: PathBuf, rels: Vec<String>, unstage: bool) -> Resul
     if rels.iter().any(|rel| !allowed.contains(rel)) {
         return Err(Error::Conflict);
     }
+    if !unstage {
+        // The old name of a staged rename is gone from the index and the
+        // folder, and `git add` refuses a path it finds in neither.
+        let gone = status
+            .files
+            .iter()
+            .filter(|file| file.index == "R")
+            .filter_map(|file| file.original_path.as_ref())
+            .filter(|old| !status.files.iter().any(|file| file.path == **old))
+            .collect::<HashSet<_>>();
+        rels.retain(|rel| !gone.contains(rel));
+        if rels.is_empty() {
+            return Ok(());
+        }
+    }
+    let root = git_top(root).await?;
     let mut args = if unstage {
         let has_head = git(
             root.clone(),
@@ -1106,7 +1200,7 @@ pub async fn git_discard(root: PathBuf, rel: String) -> Result<()> {
         return Err(Error::Conflict);
     }
     git(
-        root,
+        git_top(root).await?,
         vec!["restore".into(), "--worktree".into(), "--".into(), rel],
         false,
     )
