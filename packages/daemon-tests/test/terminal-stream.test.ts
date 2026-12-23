@@ -63,6 +63,11 @@ class Peer {
     this.send(kind, sequence, payload);
     return body(await this.wait(frame => frame.kind === K.Result && frame.sequence === sequence));
   }
+  /** The program printed READY, so echo is off and it reads what is typed next. */
+  async started() {
+    for (let n = 0; n < 500 && !this.output.includes("READY"); n++) await sleep(20);
+    expect(this.output).toContain("READY");
+  }
   get output() { return this.frames.filter(f => f.kind === K.Output || f.kind === K.Snapshot).map(f => new TextDecoder().decode(f.payload)).join(""); }
 }
 
@@ -176,6 +181,7 @@ it("retains the host epoch and ownership across a control-daemon restart", async
   const created = await request("/v1/terminals", { title: "host authority", agent: "custom", size: { cols: 80, rows: 24 }, command: "stty raw -echo; printf READY; cat" });
   expect(created.ok).toBe(true); const session = await created.json();
   const owner = await connectOwner(session.id); const hello = body(await owner.wait(f => f.kind === K.Hello)); await owner.wait(f => f.kind === K.Ready);
+  await owner.started();
   await restart();
   expect((await request(`/v1/terminals/${session.id}/input`, { dataB64: Buffer.from("bypass-after-restart").toString("base64") })).status).toBe(409);
   const observer = await connect(session.id, { wantControl: false }); const resumed = body(await observer.wait(f => f.kind === K.Hello));
@@ -190,6 +196,7 @@ it("resumes only after the committed cursor and rejects stale epochs, duplicate 
   const created = await request("/v1/terminals", { title: "stream continuity", agent: "custom", size: { cols: 80, rows: 24 }, command: "stty raw -echo; printf READY; cat" });
   expect(created.ok).toBe(true); const session = await created.json();
   const owner = await connect(session.id); const hello = body(await owner.wait(f => f.kind === K.Hello)); await owner.wait(f => f.kind === K.Ready);
+  await owner.started();
   expect((await owner.operation(K.Input, new TextEncoder().encode("BEFORE"))).ok).toBe(true);
   for (let n=0;n<100&&!owner.output.includes("BEFORE");n++) await sleep(20);
   expect(owner.output).toContain("BEFORE");
