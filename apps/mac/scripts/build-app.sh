@@ -1,0 +1,32 @@
+#!/bin/zsh
+# Builds the development app. It has its own bundle id, so it never shares
+# preferences or single-instance state with the installed Prospero.
+set -e
+cd "${0:A:h}/.."
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+CONFIG=${CONFIG:-release}
+swift build -c $CONFIG --product Prospero
+APP=.build/ProsperoDev.app
+rm -rf $APP
+mkdir -p $APP/Contents/{MacOS,Resources}
+cp "$(swift build -c $CONFIG --show-bin-path)/Prospero" $APP/Contents/MacOS/Prospero
+cp Ghostty/config $APP/Contents/Resources/terminal.conf
+cp -R .ghostty/resources $APP/Contents/Resources/ghostty
+cp .ghostty/GHOSTTY-LICENSE $APP/Contents/Resources/
+cat > $APP/Contents/Info.plist <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Prospero</string>
+<key>CFBundleIdentifier</key><string>ai.prospero.desktop.dev</string>
+<key>CFBundleName</key><string>Prospero Dev</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict></plist>
+P
+codesign --force --sign "${SIGN_IDENTITY:--}" $APP
+echo "$PWD/$APP"

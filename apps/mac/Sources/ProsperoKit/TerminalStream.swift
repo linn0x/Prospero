@@ -1,0 +1,300 @@
+import Foundation
+import Network
+
+public struct DaemonEndpoint: Codable, Equatable, Sendable {
+  public var baseUrl: String
+  public var token: String
+  public init(baseUrl: String, token: String) { self.baseUrl = baseUrl; self.token = token }
+}
+
+public struct TerminalStatus: Equatable, Sendable {
+  public enum Phase: Equatable, Sendable { case connecting, live, reconnecting(String), exited(Int?), failed(String) }
+  public var phase: Phase = .connecting
+  /// Another client owns the keyboard and the grid.
+  public var observing = false
+  public init() {}
+  public var acceptsInput: Bool { phase == .live && !observing }
+}
+
+/// One attachment to a session's terminal. Network, parsing and acknowledgement
+/// all run on `queue`, so output never waits for the main thread.
+public final class TerminalStream: @unchecked Sendable {
+  public struct Handlers: Sendable {
+    /// Draw bytes. Runs on the stream's queue; the pointer is valid during the call.
+    public var feed: @Sendable (UnsafeBufferPointer<UInt8>) -> Void
+    /// The session's real grid. Runs on the stream's queue, before the bytes drawn for it.
+    public var grid: @Sendable (TerminalSize) -> Void
+    public var status: @Sendable (TerminalStatus) -> Void
+    public init(
+      feed: @escaping @Sendable (UnsafeBufferPointer<UInt8>) -> Void,
+      grid: @escaping @Sendable (TerminalSize) -> Void,
+      status: @escaping @Sendable (TerminalStatus) -> Void
+    ) { self.feed = feed; self.grid = grid; self.status = status }
+  }
+
+  private let queue = DispatchQueue(label: "ai.prospero.terminal", qos: .userInteractive)
+  private let session: String
+  private let endpoint: @Sendable () -> DaemonEndpoint?
+  private let handlers: Handlers
+  private var connection: NWConnection?
+  private var filter = TerminalQueryFilter()
+  private var status = TerminalStatus()
+  private var closed = false
+  private var retry = 0
+  private var clientID: String?
+  private var epoch: String?
+  private var cursor: UInt64?
+  private var ready = false
+  private var wantControl = true
+  private var operation: UInt64 = 0
+  private var resizeOperation: UInt64?
+  private var desired: TerminalSize?
+  private var granted: TerminalSize?
+  private var unacknowledged = 0
+
+  public init(session: String, endpoint: @escaping @Sendable () -> DaemonEndpoint?, handlers: Handlers) {
+    self.session = session
+    self.endpoint = endpoint
+    self.handlers = handlers
+  }
+
+  public func open() { queue.async { self.connect() } }
+
+  /// `done` runs on the main thread once no handler can run again.
+  public func close(done: @escaping @MainActor @Sendable () -> Void) {
+    queue.async {
+      self.closed = true
+      self.connection?.cancel()
+      self.connection = nil
+      DispatchQueue.main.async(execute: done)
+    }
+  }
+
+  public func input(_ bytes: Data) {
+    queue.async {
+      guard self.ready, self.status.acceptsInput else { return }
+      var rest = bytes[...]
+      while !rest.isEmpty {
+        self.request(.input, Data(rest.prefix(TerminalFrame.maxInput)))
+        rest = rest.dropFirst(TerminalFrame.maxInput)
+      }
+    }
+  }
+
+  public func resize(_ size: TerminalSize) {
+    guard size.isAcceptable else { return }
+    queue.async {
+      self.desired = size
+      self.flushResize()
+    }
+  }
+
+  public func takeControl() {
+    queue.async {
+      self.wantControl = true
+      if self.ready { self.request(.acquire, Data(#"{"takeover":true}"#.utf8)) }
+    }
+  }
+
+  // MARK: Connection
+
+  private func connect() {
+    guard !closed else { return }
+    guard let endpoint = endpoint(),
+      let url = URL(string: endpoint.baseUrl.replacingOccurrences(of: "http", with: "ws", options: .anchored)
+        + "/v1/terminals/\(session)/stream")
+    else { return reconnect("Daemon is not running") }
+    connection?.cancel()
+    ready = false
+    clientID = nil
+    resizeOperation = nil
+    granted = nil
+    unacknowledged = 0
+    filter.reset()
+
+    let socket = NWProtocolWebSocket.Options()
+    socket.autoReplyPing = true
+    socket.maximumMessageSize = TerminalFrame.maxPayload + TerminalFrame.headerBytes
+    socket.setAdditionalHeaders([("Authorization", "Bearer \(endpoint.token)")])
+    let tcp = NWProtocolTCP.Options()
+    tcp.noDelay = true
+    let parameters = NWParameters(tls: nil, tcp: tcp)
+    parameters.preferNoProxies = true
+    parameters.defaultProtocolStack.applicationProtocols.insert(socket, at: 0)
+
+    let connection = NWConnection(to: .url(url), using: parameters)
+    self.connection = connection
+    connection.stateUpdateHandler = { [weak self, weak connection] state in
+      guard let self, let connection, self.connection === connection else { return }
+      switch state {
+      case .ready: self.attach()
+      case .failed(let error), .waiting(let error): self.reconnect(error.localizedDescription)
+      default: break
+      }
+    }
+    connection.start(queue: queue)
+    receive(connection)
+  }
+
+  private func reconnect(_ reason: String) {
+    connection?.cancel()
+    connection = nil
+    ready = false
+    if closed { return }
+    if case .exited = status.phase { return }
+    if case .failed = status.phase { return }
+    publish { $0.phase = .reconnecting(reason) }
+    let delay = min(5, 0.1 * pow(2, Double(retry)))
+    retry += 1
+    queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self, self.connection == nil else { return }
+      self.connect()
+    }
+  }
+
+  private func attach() {
+    var body: [String: Any] = ["wantControl": wantControl]
+    if let cursor { body["afterSeq"] = cursor }
+    if let epoch { body["epoch"] = epoch }
+    send(TerminalFrame(.attach, 0, (try? JSONSerialization.data(withJSONObject: body)) ?? Data()))
+  }
+
+  private func receive(_ connection: NWConnection) {
+    connection.receiveMessage { [weak self, weak connection] data, _, _, error in
+      guard let self, let connection, self.connection === connection else { return }
+      if let error { return self.reconnect(error.localizedDescription) }
+      guard let data, !data.isEmpty else { return self.reconnect("Terminal stream closed") }
+      do { try self.handle(TerminalFrame(server: data)) } catch { return self.reconnect("Malformed terminal stream") }
+      if self.connection === connection { self.receive(connection) }
+    }
+  }
+
+  // MARK: Frames
+
+  private struct Control: Decodable {
+    var epoch, clientId, controllerId, code, message: String?
+    var cols, rows: UInt16?
+    var readOnly, exited, recoverable, ok: Bool?
+    var exitCode: Int?
+  }
+
+  private func handle(_ frame: TerminalFrame) throws {
+    switch frame.kind {
+    case .hello:
+      let hello = try control(frame)
+      if let epoch, epoch != hello.epoch { return restart() }
+      epoch = hello.epoch
+      clientID = hello.clientId
+      if let cols = hello.cols, let rows = hello.rows {
+        granted = TerminalSize(cols: cols, rows: rows)
+        handlers.grid(TerminalSize(cols: cols, rows: rows))
+      }
+      publish { $0.observing = hello.controllerId != hello.clientId || hello.readOnly == true }
+    case .snapshot:
+      filter.reset()
+      draw(Data([27, UInt8(ascii: "c")]))
+      draw(frame.payload)
+      commit(frame)
+    case .output:
+      guard frame.sequence == (cursor ?? 0) + 1 else { return restart() }
+      draw(frame.payload)
+      commit(frame)
+    case .resize:
+      if let size = TerminalSize(frame.payload) {
+        granted = size
+        handlers.grid(size)
+      }
+      commit(frame)
+    case .ready:
+      ready = true
+      retry = 0
+      if cursor == nil { cursor = frame.sequence }
+      publish { $0.phase = .live }
+      flushResize()
+    case .state:
+      let state = try control(frame)
+      publish { $0.observing = state.controllerId != self.clientID || state.readOnly == true }
+      flushResize()
+    case .exit:
+      let code = try control(frame).exitCode
+      acknowledge()
+      ready = false
+      publish { $0.phase = .exited(code) }
+    case .error:
+      let failure = try control(frame)
+      switch failure.code {
+      case "history_gap", "history_truncated", "epoch_mismatch": restart()
+      default:
+        if failure.recoverable == true { return }
+        publish { $0.phase = .failed(failure.message ?? "Terminal stream error") }
+        connection?.cancel()
+        connection = nil
+      }
+    case .result:
+      if frame.sequence == resizeOperation {
+        resizeOperation = nil
+        if try control(frame).ok != true { granted = nil } else { flushResize() }
+      }
+    default: throw TerminalFrame.Invalid(reason: "direction")
+    }
+  }
+
+  private func control(_ frame: TerminalFrame) throws -> Control {
+    try JSONDecoder().decode(Control.self, from: frame.payload)
+  }
+
+  /// The missing output cannot be recovered. Attach again from a full snapshot.
+  private func restart() {
+    cursor = nil
+    epoch = nil
+    connection?.cancel()
+    connection = nil
+    draw(Data([27, UInt8(ascii: "c")]))
+    connect()
+  }
+
+  private func draw(_ data: Data) { filter.push(data, emit: handlers.feed) }
+
+  /// The daemon allows 256 KiB in flight. Acknowledge often enough that it
+  /// never stalls, without answering every small frame during a burst.
+  private func commit(_ frame: TerminalFrame) {
+    cursor = frame.sequence
+    let first = unacknowledged == 0
+    unacknowledged += max(1, frame.payload.count)
+    if unacknowledged >= 48 * 1024 { acknowledge() }
+    else if first { queue.async { [weak self] in self?.acknowledge() } }
+  }
+
+  private func acknowledge() {
+    guard unacknowledged > 0, let cursor else { return }
+    unacknowledged = 0
+    send(TerminalFrame(.applied, cursor))
+  }
+
+  /// Keep one resize in flight; a drag then settles on its last size.
+  private func flushResize() {
+    guard ready, status.acceptsInput, resizeOperation == nil, let desired, desired != granted else { return }
+    granted = desired
+    operation += 1
+    resizeOperation = operation
+    send(.resizeRequest(operation, desired))
+  }
+
+  private func request(_ kind: TerminalFrame.Kind, _ payload: Data) {
+    operation += 1
+    send(TerminalFrame(kind, operation, payload))
+  }
+
+  private func send(_ frame: TerminalFrame) {
+    guard let connection else { return }
+    let context = NWConnection.ContentContext(
+      identifier: "frame", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)])
+    connection.send(content: frame.encoded(), contentContext: context, isComplete: true, completion: .contentProcessed { _ in })
+  }
+
+  private func publish(_ change: (inout TerminalStatus) -> Void) {
+    let old = status
+    change(&status)
+    if status != old { handlers.status(status) }
+  }
+}
