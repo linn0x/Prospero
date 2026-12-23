@@ -108,6 +108,7 @@ final class AppModel {
     alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { done() } }
   }
   @ObservationIgnored private(set) lazy var providers = Providers(self)
+  @ObservationIgnored private(set) lazy var remotes = Remotes(self)
   var daemonProblem: String? { if case .failed(let reason) = daemonState { reason } else { nil } }
 
   // MARK: Project tools
@@ -173,7 +174,7 @@ final class AppModel {
     preferences.values.windows = layouts
   }
 
-  func name(_ id: String) -> String? { store.sessions[id]?.label ?? browser.pages[id]?.name }
+  func name(_ id: String) -> String? { store.sessions[id]?.label ?? browser.pages[id]?.name ?? remotes.name(id) }
 
   /// A session in the front window, or any window that shows it.
   func reveal(_ id: String) {
@@ -205,15 +206,16 @@ final class AppModel {
 
   /// Tells the daemon which tabs are open here. Rapid changes send one request.
   func publishTabs(_ workspace: String) {
+    if RemoteWorkspace.isRemote(workspace) { return }
     let ticket = (publishing[workspace] ?? 0) + 1
     publishing[workspace] = ticket
     Task {
       try? await Task.sleep(for: .milliseconds(60))
       guard publishing[workspace] == ticket else { return }
       var seen = Set<String>()
-      let open = windows.flatMap { $0.model.layout.groups[workspace]?.sessions ?? [] }.filter { !WindowLayout.isPage($0) && seen.insert($0).inserted }
+      let open = windows.flatMap { $0.model.layout.groups[workspace]?.sessions ?? [] }.filter { !WindowLayout.isLocal($0) && seen.insert($0).inserted }
       let active = front?.model.layout.groups[workspace]?.current?.focused
-      let shown = active.flatMap { WindowLayout.isPage($0) ? nil : $0 }
+      let shown = active.flatMap { WindowLayout.isLocal($0) ? nil : $0 }
       let entry = try? await store.client?.setTabs(workspace: workspace, open: open, active: shown)
       guard publishing[workspace] == ticket else { return }
       publishing[workspace] = nil
@@ -299,25 +301,31 @@ final class AppModel {
 
   /// Runs a request and shows its error over the window that asked for it.
   func perform(_ title: String, in window: NSWindow? = nil, _ work: @escaping @MainActor (DaemonClient) async throws -> Void) {
+    perform(title, in: window) { [store] in
+      guard let client = store.client else { throw DaemonError(status: 0, code: "offline",
+        message: L("The Prospero daemon is not running.", "Prospero 后台服务没有运行。"), retryable: true) }
+      try await work(client)
+    }
+  }
+  /// The same for work that does not need the daemon.
+  func perform(_ title: String, in window: NSWindow? = nil, _ work: @escaping @MainActor () async throws -> Void) {
     Task {
-      do {
-        guard let client = store.client else { throw DaemonError(status: 0, code: "offline",
-          message: L("The Prospero daemon is not running.", "Prospero 后台服务没有运行。"), retryable: true) }
-        try await work(client)
-      } catch {
+      do { try await work() } catch {
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = error.localizedDescription
+        alert.informativeText = (error as? RemoteProblem).map(Remotes.describe) ?? error.localizedDescription
         if let window = window ?? front?.window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
       }
     }
   }
 
-  func newTerminal(in workspace: String, _ show: @escaping @MainActor (Session) -> Void) {
+  /// `show` gets the id of the new terminal.
+  func newTerminal(in workspace: String, _ show: @escaping @MainActor (String) -> Void) {
+    if let remote = remotes.workspace(workspace) { return remotes.open(remote, new: true, show) }
     perform(L("Could not open a terminal", "无法打开终端")) { client in
       let session = try await client.create(NewTerminal(title: "Terminal", workspace: workspace, agent: .shell))
       self.store.adopt(session)
-      show(session)
+      show(session.id)
     }
   }
 
@@ -367,7 +375,7 @@ final class AppModel {
 
   func renameProject(_ path: String, in window: NSWindow?) {
     ask(L("Project name", "项目名称"), value: projectName(path), limit: 80, in: window) { name in
-      self.preferences.values.projectNames[path.lowercased()] = name == (path as NSString).lastPathComponent ? nil : name
+      self.preferences.values.projectNames[path.lowercased()] = name == (self.remotes.workspace(path)?.name ?? (path as NSString).lastPathComponent) ? nil : name
     }
   }
 
@@ -409,15 +417,20 @@ final class AppModel {
   // MARK: Projects
 
   func projectName(_ path: String) -> String {
-    preferences.values.projectNames[path.lowercased()] ?? (path as NSString).lastPathComponent
+    preferences.values.projectNames[path.lowercased()] ?? remotes.workspace(path)?.name ?? (path as NSString).lastPathComponent
   }
 
   /// Pinned projects first, then the most recently used or by name.
-  var projects: [String] {
+  var projects: [String] { listed(remote: false) }
+  /// Together with the folders of other computers.
+  var places: [String] { listed(remote: true) }
+  private func listed(remote: Bool) -> [String] {
     var recent: [String: Int64] = [:]
     for session in store.sessions.values { recent[session.workspace] = max(recent[session.workspace] ?? 0, session.updatedAt) }
     var seen = Set<String>()
-    let all = (preferences.values.projects + store.workspaces.map(\.workspace)).filter { seen.insert($0.lowercased()).inserted }
+    let others = remote ? remotes.workspaces : []
+    for workspace in others { recent[workspace.id] = remotes.terminals(in: workspace).first?.createdAt }
+    let all = (preferences.values.projects + store.workspaces.map(\.workspace) + others.map(\.id)).filter { seen.insert($0.lowercased()).inserted }
     let pinned = preferences.values.pinnedProjects, byName = preferences.values.sortByName
     return all.sorted { a, b in
       if pinned.contains(a) != pinned.contains(b) { return pinned.contains(a) }
@@ -472,6 +485,8 @@ final class WindowModel {
   var session: Session? { current.flatMap { app.store.sessions[$0] } }
   /// Where a new session goes when nothing else is said.
   var workspace: String? { layout.workspace ?? app.projects.first }
+  /// The same, but never on another computer.
+  var folder: String? { workspace.flatMap { RemoteWorkspace.isRemote($0) ? nil : $0 } ?? app.projects.first }
 
   // MARK: Tools
 
@@ -491,9 +506,10 @@ final class WindowModel {
   /// Set by the layout: the panel lies over the session; the list is beside the file.
   var toolsOver = false
   var toolsBeside = false
-  var root: String? { session?.workspace ?? current.flatMap(workspace(of:)) ?? workspace }
+  var root: String? { (session?.workspace ?? current.flatMap(workspace(of:)) ?? workspace).flatMap { RemoteWorkspace.isRemote($0) ? nil : $0 } }
+  var isRemote: Bool { workspace.map(RemoteWorkspace.isRemote) == true }
   var tools: ProjectTools? { root.map(app.tools) }
-  var showsTools: Bool { dock.visible && !focusMode && page == nil }
+  var showsTools: Bool { dock.visible && !focusMode && page == nil && !isRemote }
   func widened(_ on: Bool) { toolsWide = on }
   func toggleTools() { if focusMode { focusMode = false; dock.visible = true } else { dock.visible.toggle() } }
   func showTool(_ tool: ToolsDock.Tool) {
@@ -515,7 +531,7 @@ final class WindowModel {
   func workspace(of id: String) -> String? { layout.groups.first { $0.value.sessions.contains(id) }?.key }
 
   @ObservationIgnored private var visits = Visits()
-  private func exists(_ id: String) -> Bool { app.store.sessions[id] != nil || app.browser.pages[id] != nil }
+  private func exists(_ id: String) -> Bool { app.store.sessions[id] != nil || app.browser.pages[id] != nil || RemoteSession.parse(id) != nil && workspace(of: id) != nil }
   func canGo(_ step: Int) -> Bool { visits.peek(step, where: exists) != nil }
   func go(_ step: Int) {
     if let current { visits.visit(current) }
@@ -543,9 +559,15 @@ final class WindowModel {
   }
 
   func open(_ id: String) {
-    guard let session = app.store.sessions[id] else { return }
-    change { $0.open(id, in: session.workspace) }
+    guard let workspace = app.store.sessions[id]?.workspace ?? app.remotes.workspace(of: id) ?? workspace(of: id) else { return }
+    change { $0.open(id, in: workspace) }
   }
+  /// A folder on another computer: its open tabs, its newest terminal, or a new one.
+  func open(_ remote: RemoteWorkspace) {
+    if let last = layout.groups[remote.id]?.current?.focused { return open(last) }
+    app.remotes.open(remote) { id in self.change { $0.open(id, in: remote.id) } }
+  }
+  func leave(_ workspace: String) { let shown = page; change { $0.leave(workspace) }; page = shown }
   func close(_ id: String) { change { $0.close(id) } }
   func closeTab(_ tab: SessionTab) { change { layout in tab.tree.sessions.forEach { layout.close($0) } } }
   func focus(_ id: String) { if current != id { change { $0.focus(id) } } }
@@ -561,7 +583,7 @@ final class WindowModel {
 
   func split(_ edge: PaneTree.Edge) {
     guard layout.tab != nil, let workspace = session?.workspace ?? layout.workspace else { return }
-    app.newTerminal(in: workspace) { new in self.change { $0.split(new.id, at: edge) } }
+    app.newTerminal(in: workspace) { new in self.change { $0.split(new, at: edge) } }
   }
   func show(page id: String, in workspace: String) { change { $0.open(id, in: workspace) } }
   func place(page id: String, beside other: String?, in workspace: String, focus: Bool) {
@@ -576,7 +598,7 @@ final class WindowModel {
     app.browser.open(nil, focus: true)
   }
   func newTerminal() {
-    guard let workspace else { return app.chooseProject(in: nil) { path in self.app.newTerminal(in: path) { self.open($0.id) } } }
-    app.newTerminal(in: workspace) { self.open($0.id) }
+    guard let workspace else { return app.chooseProject(in: nil) { path in self.app.newTerminal(in: path) { self.open($0) } } }
+    app.newTerminal(in: workspace) { self.open($0) }
   }
 }

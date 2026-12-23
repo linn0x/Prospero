@@ -54,6 +54,8 @@ public struct WindowLayout: Codable, Hashable, Sendable {
   public static func newPage() -> String { pagePrefix + UUID().uuidString.lowercased() }
   public static func isPage(_ id: String) -> Bool { id.hasPrefix(pagePrefix) }
   private static let pagePrefix = "browser:"
+  /// Pages and the terminals of other computers mean nothing to this Mac's daemon.
+  public static func isLocal(_ id: String) -> Bool { isPage(id) || RemoteSession.parse(id) != nil }
 
   /// Adds a page without changing what has the keyboard: beside `session` if
   /// that is alone in its tab, or else in a tab of its own.
@@ -106,6 +108,12 @@ public struct WindowLayout: Codable, Hashable, Sendable {
     }
   }
 
+  /// Forgets a project and its tabs.
+  public mutating func leave(_ workspace: String) {
+    groups[workspace] = nil
+    if self.workspace == workspace { self.workspace = nil }
+  }
+
   public mutating func focus(_ session: String) {
     edit { group in
       guard let index = group.index(of: session) else { return }
@@ -147,7 +155,7 @@ public struct WindowLayout: Codable, Hashable, Sendable {
   /// list last seen from the daemon: only a session that has left it was closed
   /// elsewhere. Splits and tab order here are this window's own.
   public mutating func merge(workspace: String, open: [String], known: [String], adding: Bool) {
-    for session in Set(known).subtracting(open) where !Self.isPage(session) && groups[workspace]?.index(of: session) != nil { close(session) }
+    for session in Set(known).subtracting(open) where !Self.isLocal(session) && groups[workspace]?.index(of: session) != nil { close(session) }
     guard adding else { return }
     for session in open where !sessions.contains(session) {
       let tab = SessionTab(session)
@@ -159,7 +167,8 @@ public struct WindowLayout: Codable, Hashable, Sendable {
 
 extension Session {
   /// The title without the project and agent names that the daemon puts in it.
-  public var label: String {
+  public var label: String { Self.label(title, agent: agent, workspace: workspace) }
+  public static func label(_ title: String, agent: AgentKind, workspace: String) -> String {
     let agentName = Self.agentNames[agent.rawValue] ?? agent.rawValue.capitalized
     var text = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let separators = CharacterSet(charactersIn: "·:—- ")

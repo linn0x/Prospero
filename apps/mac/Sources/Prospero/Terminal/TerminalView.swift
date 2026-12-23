@@ -5,7 +5,7 @@ import ProsperoKit
 /// Carries bytes between Ghostty's IO thread and the stream. It outlives the
 /// surface, which is freed only after the stream has stopped feeding it.
 private final class SurfaceIO: @unchecked Sendable {
-  var stream: TerminalStream!
+  var stream: (any TerminalSource)!
   /// Set once, before the stream opens.
   var surface: ghostty_surface_t?
   weak var view: TerminalView?
@@ -31,17 +31,21 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   func setFont(_ size: Double) { binding("set_font_size:\(size)") }
 
-  init(session: String, endpoint: @escaping @Sendable () -> DaemonEndpoint?, fontSize: Float = 0) {
+  /// Files of this Mac mean nothing to a terminal on another computer.
+  private let isRemote: Bool
+
+  init(session: String, remote: Bool = false, fontSize: Float = 0, source: (TerminalStream.Handlers) -> any TerminalSource) {
     self.session = session
+    isRemote = remote
     super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     wantsLayer = true
-    registerForDraggedTypes([.fileURL])
+    if !remote { registerForDraggedTypes([.fileURL]) }
     setAccessibilityElement(true)
     setAccessibilityRole(.textArea)
     setAccessibilityLabel("Terminal")
     io.view = self
     let io = io
-    io.stream = TerminalStream(session: session, endpoint: endpoint, handlers: .init(
+    io.stream = source(.init(
       feed: { bytes in ghostty_surface_feed(io.surface, bytes.baseAddress, bytes.count) },
       grid: { size in ghostty_surface_feed_grid(io.surface, size.cols, size.rows) },
       status: { status in DispatchQueue.main.async { io.view?.apply(status) } }))
@@ -294,7 +298,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   func completePaste(_ state: UnsafeMutableRawPointer?) -> Bool {
     guard let surface else { return false }
     let board = NSPasteboard.shared
-    let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    let files = isRemote ? [] : board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     // Copied text that carries a picture of itself, as from a spreadsheet, is text.
     let text = files.isEmpty ? board.string(forType: .string) ?? savePicture(board)?.shellQuoted ?? "" : files.map(\.path.shellQuoted).joined(separator: " ")
     text.withCString { ghostty_surface_complete_clipboard_request(surface, $0, state, false) }

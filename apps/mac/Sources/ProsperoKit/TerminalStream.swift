@@ -16,9 +16,19 @@ public struct TerminalStatus: Equatable, Sendable {
   public var acceptsInput: Bool { phase == .live && !observing }
 }
 
+/// Where a terminal view gets its output and sends its input.
+public protocol TerminalSource: AnyObject, Sendable {
+  func open()
+  /// `done` runs on the main thread once no handler can run again.
+  func close(done: @escaping @MainActor @Sendable () -> Void)
+  func input(_ bytes: Data)
+  func resize(_ size: TerminalSize)
+  func takeControl()
+}
+
 /// One attachment to a session's terminal. Network, parsing and acknowledgement
 /// all run on `queue`, so output never waits for the main thread.
-public final class TerminalStream: @unchecked Sendable {
+public final class TerminalStream: TerminalSource, @unchecked Sendable {
   public struct Handlers: Sendable {
     /// Draw bytes. Runs on the stream's queue; the pointer is valid during the call.
     public var feed: @Sendable (UnsafeBufferPointer<UInt8>) -> Void
@@ -61,7 +71,6 @@ public final class TerminalStream: @unchecked Sendable {
 
   public func open() { queue.async { self.connect() } }
 
-  /// `done` runs on the main thread once no handler can run again.
   public func close(done: @escaping @MainActor @Sendable () -> Void) {
     queue.async {
       self.closed = true

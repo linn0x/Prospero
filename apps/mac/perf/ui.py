@@ -12,7 +12,7 @@ class App:
         self.board = "prospero-test-" + self.work.name; self.done = []
         self.shots = pathlib.Path(os.environ["SHOTS"]) if "SHOTS" in os.environ else None
         if self.shots: self.shots.mkdir(parents=True, exist_ok=True)
-        for tool in ("key", "press", "board", "pointer"):
+        for tool in ("key", "press", "board", "pointer", "type"):
             out = mac / f".build/{tool}"
             if not out.exists() or out.stat().st_mtime < (here / f"{tool}.swift").stat().st_mtime: subprocess.run(["swiftc", "-O", str(here / f"{tool}.swift"), "-o", str(out)], check=True)
         self.project = self.work / "website"
@@ -50,6 +50,9 @@ class App:
     def fill(self, label, text, enter=True):
         self.press(f"~{label}"); self.press(f":{label}={text}")
         if enter: self.run("key", self.app.pid, 36, ""); time.sleep(.15)
+    def type(self, text):
+        """Into the terminal on screen, with Return."""
+        self.press("~Terminal"); self.run("type", self.app.pid, text); time.sleep(.1)
     def choose(self, menu, item):
         # A menu asked for while its row is being replaced does not open.
         def go(): self.run("press", self.app.pid, menu); time.sleep(.4); return any(self.run("press", self.app.pid, item).returncode == 0 or time.sleep(.2) for _ in range(5))

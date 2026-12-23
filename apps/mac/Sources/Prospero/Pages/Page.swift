@@ -3,13 +3,13 @@ import SwiftUI
 
 /// The settings, shown in place of the sessions.
 enum Page: CaseIterable {
-  case general, appearance, terminal, accounts, sources, skills, mobile, service
+  case general, appearance, terminal, accounts, sources, skills, computers, mobile, service
 
   /// The list at the side, in groups.
   static var groups: [(String, [Page])] { [
     ("", [.general, .appearance, .terminal]),
     (L("Agents", "Agent"), [.accounts, .sources, .skills]),
-    (L("Connections", "连接"), [.mobile]),
+    (L("Connections", "连接"), [.computers, .mobile]),
     (L("System", "系统"), [.service]),
   ] }
   var title: String {
@@ -20,6 +20,7 @@ enum Page: CaseIterable {
     case .accounts: L("Accounts", "账号")
     case .sources: L("Model Sources", "模型源")
     case .skills: L("Skills", "技能")
+    case .computers: L("Computers", "远程电脑")
     case .mobile: L("Phones", "手机")
     case .service: L("Service", "后台服务")
     }
@@ -27,7 +28,7 @@ enum Page: CaseIterable {
   var icon: String {
     switch self {
     case .general: "settings-2"; case .appearance: "palette"; case .terminal: "terminal"
-    case .accounts: "user-round"; case .sources: "boxes"; case .skills: "book-open"; case .mobile: "smartphone"; case .service: "server"
+    case .accounts: "user-round"; case .sources: "boxes"; case .skills: "book-open"; case .computers: "monitor"; case .mobile: "smartphone"; case .service: "server"
     }
   }
 }
@@ -76,7 +77,8 @@ struct PageView: View {
     case .terminal: TerminalPage(app: app)
     case .accounts: AccountsPage(window: model)
     case .sources: SourcesPage(window: model)
-    case .skills: SkillsPage(app: app, folder: model.workspace ?? "")
+    case .skills: SkillsPage(app: app, folder: model.folder ?? "")
+    case .computers: ComputersPage(window: model)
     case .mobile: MobilePage(app: app)
     case .service: ServicePage(app: app)
     case nil: EmptyView()

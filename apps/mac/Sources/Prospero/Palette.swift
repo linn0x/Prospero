@@ -136,7 +136,11 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
       for session in app.sorted(app.store.sessions.values.filter { !$0.isArchived }) {
         all.append(Entry(title: session.label, detail: app.projectName(session.workspace), symbol: "agent-" + session.agent.rawValue) { model.open(session.id) })
       }
-      for path in app.projects {
+      for path in app.places {
+        if let remote = app.remotes.workspace(path) {
+          all.append(Entry(title: app.projectName(path), detail: "\(app.remotes.host(remote.host)?.name ?? "") · \(remote.cwd)", symbol: "monitor") { model.open(remote) })
+          continue
+        }
         all.append(Entry(title: app.projectName(path), detail: (path as NSString).abbreviatingWithTildeInPath, symbol: "folder") { [controller] in
           let sessions = app.store.sessions.values.filter { $0.workspace == path && !$0.isArchived }
           if let last = model.layout.groups[path]?.current?.focused ?? sessions.max(by: { $0.updatedAt < $1.updatedAt })?.id { model.open(last) }

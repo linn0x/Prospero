@@ -11,6 +11,8 @@ public final class Preferences {
   }
   public struct Values: Codable, Equatable, Sendable {
     public var projects: [String] = []
+    /// Folders of other computers.
+    public var remoteWorkspaces: [RemoteWorkspace] = []
     /// Display names by lowercased path.
     public var projectNames: [String: String] = [:]
     public var pinnedProjects: Set<String> = []

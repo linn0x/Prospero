@@ -1,0 +1,168 @@
+import Foundation
+import Testing
+@testable import ProsperoKit
+
+private func text(_ value: String) -> Data { Data(value.utf8) }
+
+@Test func remoteCryptoMatchesThePhone() throws {
+  // Made with packages/protocol's crypto.ts.
+  let answer = #"{"seph":"MDWnrXnY3DDHUGrIWVVg8HwF2/QdlO42YBJJk+e7hWI=","p":"gjqpEFfAy+FFn12qIUgdOjlZUVtvje6BOu+SzDYPb0kHoMEsEmiw5wtQV4lfCudDhdPbTU/qMRbSfpgS9PmU/6ajfLnWtbFo+FGnOAsZyqdrdCS7/xk=","v":16,"cv":1}"#
+  let daemon = Data(base64Encoded: "V9tLNZ8jrl4Ubk4lEgVnBHIlBjSMFQwUdT0Mkz0E1CE=")!
+  let greeting = SecureChannel.Greeting(keys: NaClBox.keys(secret: Data(repeating: 3, count: 32)))
+  #expect(greeting.frame == text(#"{"v":16,"eph":"Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI=","cv":1,"minV":5,"maxV":16}"#))
+  var channel = try greeting.finish(text(answer), daemon: daemon)
+  #expect(channel.seal(text(#"{"n":1}"#)) == text(#"{"c":"dCp9CtfOZ0RMFkiJA5hx/ppotMeZsAs="}"#))
+  #expect(channel.seal(text(#"{"n":2}"#)) == text(#"{"c":"4SEh3ULVkJ1vS/oUtOvPp8fNl20nfMI="}"#))
+  let first = text(#"{"c":"X15nrXCwRFxwXXGRoz0mKuUj2AIX/R5Lf9I/vp3Uug=="}"#)
+  #expect(try channel.open(first) == text(#"{"hi":"世界"}"#))
+  // The same message again, as from someone who recorded it.
+  #expect(throws: SecureChannel.Failure.damaged) { try channel.open(first) }
+  #expect(try channel.open(text(#"{"c":"3ruMlhG0C9fc3JUPc7/wV7JnsaAd/2s="}"#)) == text(#"{"n":2}"#))
+
+  #expect(throws: SecureChannel.Failure.untrusted) { try greeting.finish(text(answer), daemon: NaClBox.keys().publicKey) }
+  #expect(throws: SecureChannel.Failure.version) { try greeting.finish(text(answer.replacingOccurrences(of: #""v":16"#, with: #""v":15"#)), daemon: daemon) }
+  #expect(throws: SecureChannel.Failure.untrusted) { try SecureChannel.Greeting().finish(text(answer), daemon: daemon) }
+}
+
+private func code(_ change: (inout [String: Any]) -> Void = { _ in }) throws -> String {
+  var value: [String: Any] = ["v": 7, "name": "Studio", "addrs": ["192.168.1.2", "fd00::1", "192.168.1.2"], "port": 4343, "token": "0123456789abcdef", "pubKey": Data(repeating: 250, count: 32).base64EncodedString()]
+  change(&value)
+  let data = try JSONSerialization.data(withJSONObject: value)
+  return "prospero://pair?d=" + data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+}
+
+@Test func pairingCodes() throws {
+  let host = try RemoteHost(code: " \(try code())\n")
+  #expect(host.name == "Studio" && host.id == "vr6vr6vr6vr6" && host.keys.publicKey.count == 32)
+  #expect(host.routes.map(\.absoluteString) == ["ws://192.168.1.2:4343/ws", "ws://[fd00::1]:4343/ws"])
+  #expect(throws: RemoteHost.BadCode.notACode) { try RemoteHost(code: "https://example.com") }
+  #expect(throws: RemoteHost.BadCode.newer) { try RemoteHost(code: code { $0["v"] = 8 }) }
+  #expect(throws: RemoteHost.BadCode.damaged) { try RemoteHost(code: code { $0["addrs"] = [String]() }) }
+  #expect(throws: RemoteHost.BadCode.damaged) { try RemoteHost(code: code { $0["pubKey"] = "AAAA" }) }
+  let relay = ["v": 1, "url": "wss://r.example/base/v1", "routeId": "r", "deviceId": "d", "token": "t"] as [String: Any]
+  #expect(try RemoteHost(code: code { $0["addrs"] = [String](); $0["relay"] = relay }).relay?.routeId == "r")
+  #expect(throws: RemoteHost.BadCode.damaged) { try RemoteHost(code: code { $0["relay"] = relay.merging(["url": "ws://r.example"]) { $1 } }) }
+  #expect(RemoteHost.relayAddress("wss://r.example/base/v1/")?.absoluteString == "wss://r.example/base/v1/client")
+  #expect(RemoteHost.relayAddress("wss://r.example")?.absoluteString == "wss://r.example/v1/client")
+}
+
+@Test func remoteFolders() {
+  #expect(RemoteWorkspace(host: "a", cwd: "/home/me/app/").id == RemoteWorkspace(host: "a", cwd: "/home/me/app").id)
+  #expect(RemoteWorkspace(host: "a", cwd: "/x").id != RemoteWorkspace(host: "b", cwd: "/x").id)
+  #expect(RemoteWorkspace(host: "a", cwd: "c:/Users/me/app/").cwd == "C:\\Users\\me\\app" && RemoteWorkspace(host: "a", cwd: "c:/Users/me/app/").name == "app")
+  #expect(RemoteWorkspace(host: "a", cwd: "/").cwd == "/" && RemoteWorkspace(host: "a", cwd: "C:\\").cwd == "C:\\")
+  #expect(RemotePlace().entering("a").entering("b") == RemotePlace(path: "a/b") && RemotePlace(path: "a/b").parent == RemotePlace(path: "a") && RemotePlace().parent == nil)
+  #expect(RemotePlace(root: "computer").entering("d:") == RemotePlace(root: "D:") && RemotePlace(root: "D:").parent == RemotePlace(root: "computer"))
+  let id = RemoteSession.id("s1", on: "host")
+  #expect(RemoteSession.parse(id)?.host == "host" && RemoteSession.parse(id)?.session == "s1" && RemoteSession.parse("s1") == nil)
+}
+
+// MARK: Against a real daemon
+
+/// Runs with PROSPERO_TEST_DAEMON set to a built prosperod-rs, on data of its own.
+private let binary = ProcessInfo.processInfo.environment["PROSPERO_TEST_DAEMON"]
+
+private final class Log: @unchecked Sendable {
+  private let lock = NSLock()
+  private var bytes = Data(), grids: [TerminalSize] = [], last = TerminalStatus(), states: [RemoteLink.State] = [], sessions: [String: RemoteSession] = [:]
+  private func locked<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
+  var output: String { locked { String(decoding: bytes, as: UTF8.self) } }
+  var status: TerminalStatus { locked { last } }
+  var grid: TerminalSize? { locked { grids.last } }
+  var state: RemoteLink.State? { locked { states.last } }
+  var history: [RemoteLink.State] { locked { states } }
+  var list: [String: RemoteSession] { locked { sessions } }
+  var terminal: TerminalStream.Handlers { .init(feed: { part in self.locked { self.bytes.append(contentsOf: part) } }, grid: { size in self.locked { self.grids.append(size) } }, status: { status in self.locked { self.last = status } }) }
+  var link: RemoteLink.Handlers { .init(state: { state in self.locked { self.states.append(state) } }, sessions: { next in self.locked { self.sessions = next } }) }
+}
+private func until(_ what: String, seconds: Double = 15, seen: () -> String = { "" }, _ test: () async -> Bool) async throws {
+  let end = Date().addingTimeInterval(seconds)
+  while Date() < end { if await test() { return }; try await Task.sleep(for: .milliseconds(30)) }
+  struct TimedOut: Error { var what, seen: String }
+  throw TimedOut(what: what, seen: seen())
+}
+
+@Test(.enabled(if: binary != nil)) func remoteTerminal() async throws {
+  let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("prospero-remote-\(UUID().uuidString.prefix(8))")
+  let data = folder.appendingPathComponent("daemon"), home = folder.appendingPathComponent("home")
+  for path in ["home/work/inner", "home/.hidden", "daemon"] { try FileManager.default.createDirectory(at: folder.appendingPathComponent(path), withIntermediateDirectories: true) }
+  try text("x").write(to: home.appendingPathComponent("file"))
+  try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: data.path)
+  let port = UInt16.random(in: 20000..<40000)
+  try text(#"{"port":\#(port),"bind":"127.0.0.1"}"#).write(to: data.appendingPathComponent("config.json"))
+  func daemon() throws -> Process {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: binary!)
+    process.arguments = ["serve", "--data-dir", data.path, "--remote-ws"]
+    process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/sh", "PROSPERO_RUST_HOME": folder.path, "TMPDIR": NSTemporaryDirectory()]
+    process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
+    try process.run()
+    return process
+  }
+  func endpoint() -> DaemonEndpoint? { (try? Data(contentsOf: data.appendingPathComponent("connection.json"))).flatMap { try? JSONDecoder().decode(DaemonEndpoint.self, from: $0) } }
+  func ready() async -> Bool { if let endpoint = endpoint() { (try? await DaemonClient(endpoint).health()) != nil } else { false } }
+  var process = try daemon()
+  defer { if process.isRunning { process.terminate(); process.waitUntilExit() }; try? FileManager.default.removeItem(at: folder) }
+  try await until("the daemon") { await ready() }
+
+  var host = try RemoteHost(code: await DaemonClient(endpoint()!).pair(name: "test", shell: true, orchestration: false))
+  // The daemon offers its addresses on the network; it listens only here.
+  host.addrs = ["127.0.0.1"]
+  let log = Log(), link = RemoteLink(host, handlers: log.link)
+  let top = try await link.folder(RemotePlace())
+  #expect(top.folders.contains("work") && !top.folders.contains("file") && top.cwd == home.path + "/" || top.cwd == home.path)
+  #expect(try await link.folder(RemotePlace(path: "work")).folders == ["inner"])
+  await #expect(throws: RemoteProblem.self) { try await link.folder(RemotePlace(path: "nothing")) }
+  #expect(log.state == .online(relay: false))
+
+  let session = try await link.create(in: home.path + "/work")
+  #expect(session.cwd.hasSuffix(home.path + "/work"))
+  try await until("the list") { log.list[session.id] != nil }
+  let first = Log(), terminal = RemoteTerminal(session: session.id, link: link, handlers: first.terminal)
+  terminal.resize(TerminalSize(cols: 91, rows: 27))
+  terminal.open()
+  try await until("live") { first.status.phase == .live }
+  terminal.input(text("stty size; pwd; echo a$((40+2))b\r"))
+  try await until("the answer", seconds: 6, seen: { "\(first.output.suffix(600)) \(String(describing: first.grid)) \(session.cwd)" }) { first.output.contains("a42b") && first.output.contains("27 91") && first.grid == TerminalSize(cols: 91, rows: 27) }
+
+  terminal.input(text("i=0; while [ $i -lt 60000 ]; do i=$((i+1)); echo \"line $i of many\"; done; echo fin$((1+1))\r"))
+  try await until("the flood", seconds: 60) { first.output.contains("fin2") }
+  // When it falls behind it gets the screen and what is above it instead; nothing is missing from there on.
+  let last = (first.output.components(separatedBy: "\u{1b}c").last ?? "").replacingOccurrences(of: "\u{1b}\\[[?0-9;]*[A-Za-z]", with: "", options: .regularExpression)
+  let lines = last.split(whereSeparator: \.isNewline).compactMap { $0.hasPrefix("line ") && $0.contains(" of many") ? Int($0.split(separator: " ")[1]) : nil }
+  #expect(lines.count > 1000 && lines.last == 60000 && lines == Array(lines[0]...60000), "\(lines.count) lines from \(lines.first ?? 0) to \(lines.last ?? 0): \(zip(lines, lines.dropFirst()).filter { $1 != $0 + 1 }.prefix(5).map { $0 })")
+
+  // A second view of it sees what is on the screen.
+  let second = Log(), other = RemoteTerminal(session: session.id, link: link, handlers: second.terminal)
+  other.open()
+  try await until("the second view") { second.output.contains("fin2") }
+  await withCheckedContinuation { done in other.close { done.resume() } }
+
+  // The daemon restarts; the terminal lives on and comes back without a gap.
+  terminal.input(text("sleep 1; echo while$((2+1))away\r"))
+  try await until("typing") { first.output.contains("+1))away") }
+  process.terminate(); process.waitUntilExit()
+  try await until("noticing") { if case .reconnecting = first.status.phase { true } else { false } }
+  process = try daemon()
+  try await until("coming back", seconds: 30) { first.status.phase == .live && log.state == .online(relay: false) }
+  try await until("what was missed", seen: { String(first.output.suffix(500)) }) { first.output.contains("while3away") }
+  terminal.input(text("echo still$((3+1))\r"))
+  try await until("input again") { first.output.contains("still4") }
+
+  link.end(session.id)
+  try await until("the end") { if case .exited = first.status.phase { log.list[session.id] == nil } else { false } }
+  await withCheckedContinuation { done in terminal.close { done.resume() } }
+
+  // Another computer at the same address, and a pairing that was revoked.
+  var wrong = host
+  wrong.daemonKey = NaClBox.keys().publicKey
+  await #expect(throws: RemoteProblem.untrusted) { try await RemoteLink(wrong, handlers: Log().link).connect() }
+  wrong = host; wrong.token = "0000000000000000"
+  await #expect(throws: RemoteProblem.unpaired) { try await RemoteLink(wrong, handlers: Log().link).connect() }
+  wrong = host; wrong.port = 1
+  await #expect(throws: RemoteProblem.unreachable) { try await RemoteLink(wrong, handlers: Log().link).connect() }
+  let client = DaemonClient(endpoint()!)
+  try await client.revoke(device: client.devices()[0].id)
+  try await until("being turned away") { if case .failed(.unpaired) = log.state { true } else { false } }
+  link.disconnect()
+}

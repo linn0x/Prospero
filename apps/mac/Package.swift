@@ -28,7 +28,8 @@ let package = Package(
   name: "Prospero",
   platforms: [.macOS(.v14)],
   targets: [
-    .target(name: "ProsperoKit"),
+    .target(name: "NaClC"),
+    .target(name: "ProsperoKit", dependencies: ["NaClC"]),
     .testTarget(name: "ProsperoKitTests", dependencies: ["ProsperoKit"]),
   ] + app
 )

@@ -82,6 +82,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     menu.addItem(.sectionHeader(title: L("Workspaces", "工作区")))
     menu.addItem(ActionItem(L("Archived Sessions", "已归档聊天"), icon: "archive") { [weak self] in self?.controller?.showArchived(nil) })
     menu.addItem(ActionItem(L("Add Workspace", "添加工作区"), icon: "folder-plus") { [weak self] in if let self { app.chooseProject(in: view.window) } })
+    menu.addItem(ActionItem(L("Add Remote Folder", "添加远程文件夹"), icon: "monitor") { [model] in model.show(.computers) })
     menu.addItem(ActionItem(L("Expand All", "全部展开"), icon: "chevrons-up-down") { [weak self] in self?.expandAll(true) })
     menu.addItem(ActionItem(L("Collapse All", "全部折叠"), icon: "chevrons-down-up") { [weak self] in self?.expandAll(false) })
     menu.addItem(.separator())
@@ -95,7 +96,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   }
 
   private func expandAll(_ open: Bool) {
-    let keys = Set(app.projects.map { "project/\($0)" })
+    let keys = Set(app.places.map { "project/\($0)" })
     if open { app.preferences.values.collapsed.subtract(keys) } else { app.preferences.values.collapsed.formUnion(keys) }
     for root in roots where !root.children.isEmpty { if open { outline.expandItem(root) } else { outline.collapseItem(root) } }
     outline.enumerateAvailableRowViews { row, _ in self.configure(row) }
@@ -147,8 +148,11 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       // The heading above the list is enough when nothing comes before the workspaces.
       if !next.isEmpty { next.append(node("h/projects", .header(L("Workspaces", "工作区")))) }
       let byProject = Dictionary(grouping: live) { $0.workspace }
-      let projects = app.projects
+      let projects = app.places
       next += projects.map { path in
+        if let remote = app.remotes.workspace(path) {
+          return node("project/\(path)", .project(path), app.remotes.terminals(in: remote).map { node("project/\(path)/\($0.id)", .session(RemoteSession.id($0.id, on: remote.host))) })
+        }
         let all = byProject[path] ?? []
         let important = all.prefix { $0.needsAttention || values.unreadSessions.contains($0.id) || $0.status == .running || values.pinnedSessions.contains($0.id) }.count
         let count = expandedLists.contains(path) ? all.count : min(all.count, max(important, Self.preview))
@@ -252,7 +256,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     case .session(let id):
       model.open(id)
       controller?.focusTerminal()
-    case .project: toggle(node)
+    case .project(let path):
+      if node.children.isEmpty, let remote = app.remotes.workspace(path) { model.open(remote) } else { toggle(node) }
     case .more(let path, _): expandedLists.insert(path); rebuild()
     case .header, .note: break
     }
@@ -269,6 +274,9 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     guard let node = outline.item(atRow: row) as? Node else { return nil }
     let menu = NSMenu()
     switch node.kind {
+    case .session(let id) where RemoteSession.parse(id) != nil:
+      menu.addItem(.sectionHeader(title: app.name(id) ?? ""))
+      menu.addItem(ActionItem(L("End Terminal…", "结束终端…"), icon: "circle-stop") { [app] in app.remotes.end(id) })
     case .session(let id):
       guard let session = app.store.sessions[id] else { return nil }
       let unread = app.preferences.values.unreadSessions.contains(id), pinned = app.preferences.values.pinnedSessions.contains(id)
@@ -291,13 +299,19 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     case .project(let path):
       let pinned = app.preferences.values.pinnedProjects.contains(path)
       menu.addItem(.sectionHeader(title: app.projectName(path)))
-      menu.addItem(ActionItem(L("New Session…", "新建会话"), icon: "message-square") { [weak self] in self?.controller?.newSession(in: path) })
-      menu.addItem(ActionItem(L("New Terminal", "新建终端"), icon: "square-terminal") { [model] in model.app.newTerminal(in: path) { model.open($0.id) } })
+      let remote = app.remotes.workspace(path)
+      if remote == nil { menu.addItem(ActionItem(L("New Session…", "新建会话"), icon: "message-square") { [weak self] in self?.controller?.newSession(in: path) }) }
+      menu.addItem(ActionItem(L("New Terminal", "新建终端"), icon: "square-terminal") { [model] in model.app.newTerminal(in: path) { model.open($0) } })
+      if let remote {
+        if app.remotes.state(remote.host) != .idle { menu.addItem(ActionItem(L("Disconnect", "断开连接"), icon: "unplug") { [app] in app.remotes.disconnect(remote.host) }) }
+      } else {
       menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示"), icon: "folder-open") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) })
       menu.addItem(ActionItem(L("Open in Terminal", "在终端中打开"), icon: "terminal") { [app] in app.openInTerminal(path) })
+      }
       menu.addItem(.separator())
       menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in self?.app.renameProject(path, in: self?.view.window) })
       menu.addItem(ActionItem(pinned ? L("Unpin Workspace", "取消置顶工作区") : L("Pin Workspace", "置顶工作区"), icon: pinned ? "pin-off" : "pin") { [app] in app.togglePin(project: path) })
+      if let remote { menu.addItem(ActionItem(L("Remove from List", "从列表移除"), icon: "x") { [app] in app.remotes.forget(remote) }) }
     default: return nil
     }
     return menu
@@ -338,11 +352,20 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     case .header(let title): cell.show(title, style: .header)
     case .note(let title): cell.show(title, style: .note)
     case .more(_, let count): cell.show(L("Show \(count) more", "再显示 \(count) 个"), style: .more)
+    case .project(let path) where RemoteWorkspace.isRemote(path):
+      guard let remote = app.remotes.workspace(path) else { return }
+      let state = app.remotes.state(remote.host), busy = app.remotes.opening.contains(path)
+      cell.show(app.projectName(path), style: .project, icon: Icon.image("monitor", 16), detail: busy ? "…" : node.children.isEmpty ? "" : String(node.children.count),
+        tip: "\(app.remotes.host(remote.host)?.name ?? "") · \(remote.cwd)\n\(app.remotes.describe(remote.host))")
+      cell.faded = !state.isOnline
+      cell.actions = [("plus", L("New terminal in \(app.projectName(path))", "在 \(app.projectName(path)) 中新建终端"), false, { [model] in model.app.newTerminal(in: path) { model.open($0) } })]
     case .project(let path):
       let active = app.store.workspaces.first { $0.workspace == path }?.summary.active ?? 0
       cell.show(app.projectName(path), style: .project, icon: Icon.image(outline.isItemExpanded(node) ? "folder-open" : "folder", 16),
         detail: active > 0 ? String(active) : "", tip: path)
       cell.actions = [("plus", L("New session in \(app.projectName(path))", "在 \(app.projectName(path)) 中新建会话"), false, { [weak self] in self?.controller?.newSession(in: path) })]
+    case .session(let id) where RemoteSession.parse(id) != nil:
+      cell.show(app.name(id) ?? "", style: .nested, icon: Icon.agent(app.remotes.session(id)?.agent.rawValue ?? "shell"), tip: app.remotes.session(id)?.cwd)
     case .session(let id):
       guard let session = app.store.sessions[id] else { return }
       let nested = node.key.hasPrefix("project/"), values = app.preferences.values
@@ -537,6 +560,8 @@ final class SidebarRow: NSTableCellView {
   private var icon: NSImage?
   private var style = Style.note
   private var hovering = false { didSet { if hovering != oldValue { updateHover() } } }
+  /// A computer that is not connected.
+  var faded = false { didSet { title.alphaValue = faded ? 0.6 : 1 } }
   var selected = false { didSet { if selected != oldValue { needsDisplay = true } } }
   var actions: [(symbol: String, label: String, always: Bool, action: () -> Void)] = [] { didSet { updateHover() } }
 
@@ -557,6 +582,7 @@ final class SidebarRow: NSTableCellView {
   func show(_ text: String, style: Style, icon: NSImage? = nil, detail more: String = "", mark: Mark = .none, unread: Bool = false, tip: String? = nil) {
     self.style = style
     self.icon = icon
+    faded = false
     actions = []
     title.stringValue = text
     detail.stringValue = more

@@ -67,7 +67,13 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   }
 
   private func update() {
-    let name = model.page.map { L("Settings", "设置") + " — " + $0.title } ?? model.session.map { "\($0.label) — \(model.app.projectName($0.workspace))" } ?? model.current.flatMap(model.app.name) ?? "Prospero"
+    var name = "Prospero"
+    if let page = model.page { name = L("Settings", "设置") + " — " + page.title }
+    else if let session = model.session { name = "\(session.label) — \(model.app.projectName(session.workspace))" }
+    else if let current = model.current.flatMap(model.app.name) {
+      name = current
+      if model.isRemote, let workspace = model.workspace { name += " — " + model.app.projectName(workspace) }
+    }
     if window?.title != name { window?.title = name }
     // A new terminal must see its final size, or its session is resized twice.
     root.update()
@@ -283,9 +289,10 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   }
 
   func newSession(in project: String?, source: SourceChoice? = nil) {
+    if let project, RemoteWorkspace.isRemote(project) { return model.app.newTerminal(in: project) { [model] in model.open($0) } }
     guard let window, window.attachedSheet == nil else { return }
     let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-    let form = NewSessionForm(app: model.app, project: project ?? model.workspace ?? "", source: source,
+    let form = NewSessionForm(app: model.app, project: project ?? model.folder ?? "", source: source,
       done: { [weak self, weak sheet] session in
         if let sheet { self?.window?.endSheet(sheet) }
         if let session { self?.model.open(session.id) }

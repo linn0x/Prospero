@@ -73,19 +73,17 @@ final class SessionPane: Pane {
   private var action: (() -> Void)?
   override var focusTarget: NSView? { terminal ?? chat?.composer.field }
 
+  /// The computer that a remote terminal runs on.
+  private let host: String?
+
   init(_ session: Session, app: AppModel, onFocus: @escaping () -> Void) {
     runtime = session.nativeSession?.runtimeId
+    host = nil
     super.init(session.id)
     if session.kind == .pty {
-      let view = TerminalView(session: session.id, endpoint: app.endpoint, fontSize: Float(app.preferences.values.terminalFontSize))
-      terminal = view
-      addSubview(view, positioned: .below, relativeTo: subviews.first)
-      view.onFocus = onFocus
+      let view = TerminalView(session: session.id, fontSize: Float(app.preferences.values.terminalFontSize)) { TerminalStream(session: session.id, endpoint: app.endpoint, handlers: $0) }
       view.attachments = app.attachments(session.id)
-      view.onSearch = { [weak self] total, selected in
-        self?.finder?.show(total == 0 ? L("Not found", "没有结果") : selected.map { "\($0 + 1) / \(total)" } ?? "\(total)")
-      }
-      view.onStatus = { [weak self] in self?.show($0, app) }
+      show(view, app, onFocus)
     } else {
       let view = ChatView(session, app: app)
       chat = view
@@ -94,6 +92,29 @@ final class SessionPane: Pane {
       view.onReady = { [weak self] in self?.becomeReady() }
       view.onFind = { [weak self] total, at in self?.finder?.show(total == 0 ? L("Not found", "没有结果") : "\((at ?? 0) + 1) / \(total)") }
     }
+    addBar()
+  }
+
+  init(remote id: String, session: String, on host: String, _ link: RemoteLink, app: AppModel, onFocus: @escaping () -> Void) {
+    runtime = nil
+    self.host = host
+    super.init(id)
+    show(TerminalView(session: id, remote: true, fontSize: Float(app.preferences.values.terminalFontSize)) { RemoteTerminal(session: session, link: link, handlers: $0) }, app, onFocus)
+    addBar()
+    show(TerminalStatus(), app)
+  }
+
+  private func show(_ view: TerminalView, _ app: AppModel, _ onFocus: @escaping () -> Void) {
+    terminal = view
+    addSubview(view, positioned: .below, relativeTo: subviews.first)
+    view.onFocus = onFocus
+    view.onSearch = { [weak self] total, selected in
+      self?.finder?.show(total == 0 ? L("Not found", "没有结果") : selected.map { "\($0 + 1) / \(total)" } ?? "\(total)")
+    }
+    view.onStatus = { [weak self] in self?.show($0, app) }
+  }
+
+  private func addBar() {
     message.lineBreakMode = .byTruncatingTail
     message.font = .ui(ofSize: 12)
     message.textColor = Theme.text
@@ -122,7 +143,7 @@ final class SessionPane: Pane {
     if CommandLine.arguments.count > 0, ProcessInfo.processInfo.environment["PROSPERO_ATTACH"] != nil { print("[status]", status) }
     var text: String?, title: String?
     switch status.phase {
-    case .connecting: break
+    case .connecting: if let host { text = L("Connecting to \(app.remotes.host(host)?.name ?? "…")…", "正在连接 \(app.remotes.host(host)?.name ?? "")…") }
     case .live:
       if !ready {
         // One more refresh gives Ghostty time to draw what just arrived.
@@ -133,14 +154,21 @@ final class SessionPane: Pane {
         title = L("Take Control", "接管")
         action = { [weak self] in self?.terminal?.takeControl() }
       }
-    case .reconnecting: text = L("Reconnecting…", "正在重新连接…")
+    case .reconnecting: text = L("Reconnecting…", "正在重新连接…"); if host != nil { becomeReady() }
     case .exited(let code):
       text = code.map { L("The process ended with code \($0).", "进程已结束，退出码 \($0)。") } ?? L("The process ended.", "进程已结束。")
       // The daemon does not keep the command of a custom session.
-      if app.store.sessions[id]?.agent != .custom { title = L("Resume", "恢复") }
+      if host == nil, app.store.sessions[id]?.agent != .custom { title = L("Resume", "恢复") }
       action = { [weak self] in if let self, let session = app.store.sessions[self.id] { app.setArchived(session, false) } }
       becomeReady()
-    case .failed(let reason): text = reason; becomeReady()
+    case .failed(let reason):
+      text = reason
+      if let host, reason.isEmpty {
+        text = app.remotes.describe(host)
+        title = L("Try Again", "重试")
+        action = { Task { try? await app.remotes.connect(host) } }
+      }
+      becomeReady()
     }
     message.stringValue = text ?? ""
     button.label = title ?? ""
@@ -194,7 +222,7 @@ final class PaneHost: NSView {
 
   func update() {
     let store = model.app.store, pages = model.app.browser.pages, tab = model.layout.tab
-    let wanted = tab?.tree.sessions.filter { store.sessions[$0] != nil || pages[$0] != nil } ?? []
+    let wanted = tab?.tree.sessions.filter { store.sessions[$0] != nil || pages[$0] != nil || RemoteSession.parse($0) != nil } ?? []
     // A resumed session has a new process, and needs a new terminal.
     for case (let id, let pane as SessionPane) in panes where store.loaded {
       if let session = store.sessions[id], session.nativeSession?.runtimeId != pane.runtime { drop(id) }
@@ -204,6 +232,7 @@ final class PaneHost: NSView {
       let pane: Pane
       if let page = pages[id] { pane = BrowserPane(page, onFocus: focus) }
       else if let session = store.sessions[id] { pane = SessionPane(session, app: model.app, onFocus: focus) }
+      else if let place = RemoteSession.parse(id), let link = model.app.remotes.link(place.host) { pane = SessionPane(remote: id, session: place.session, on: place.host, link, app: model.app, onFocus: focus) }
       else { continue }
       pane.onReady = { [weak self] in self?.finishSwitch() }
       pane.isHidden = true

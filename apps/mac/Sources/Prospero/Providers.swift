@@ -98,7 +98,7 @@ struct SubPage<Content: View, Actions: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Button(action: close) { HStack(spacing: 4) { Image(nsImage: Icon.image("chevron-left", 14)); Text(back).font(.ui(size: 13)) }.foregroundStyle(Color(Theme.muted)).contentShape(Rectangle()) }
-        .buttonStyle(.plain).padding(.bottom, 12).keyboardShortcut(.cancelAction)
+        .buttonStyle(.plain).padding(.bottom, 12).keyboardShortcut(.cancelAction).accessibilityLabel(L("Back to \(back)", "返回\(back)"))
       PageHeader(title: title, about: about) { actions }
       content
     }
