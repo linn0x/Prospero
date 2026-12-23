@@ -26,56 +26,77 @@ struct NewSessionForm: View {
   private var choices: [Account] { accounts.filter { $0.runs == agent && $0.opensTerminals } }
   private var efforts: [String] { catalog?.models.first { $0.id == model }?.supportedEfforts ?? [] }
 
+  private static let policies: [(String, String, String)] = [
+    ("strict", L("Strict", "严格"), L("Asks before every action that changes something.", "每个会改变内容的操作都先请求确认。")),
+    ("standard", L("Tiered", "分级"), L("Reading in the workspace is allowed; writing files, changing state, sensitive paths and dangerous commands ask first.",
+      "工作区只读操作自动放行，写入文件、变更状态、敏感路径或高危命令前请求确认。")),
+    ("yolo", L("Auto (YOLO)", "自动（YOLO）"), L("Runs everything without asking.", "所有操作直接执行，不再询问。")),
+  ]
+
+  private func field(_ title: String, note: String? = nil, @ViewBuilder _ control: () -> some View) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title).font(.system(size: 14, weight: .medium))
+      control()
+      if let note { Text(note).font(.system(size: 13)).foregroundStyle(Color(Theme.muted)).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Text(L("New Session", "新建会话")).font(.title3.weight(.semibold))
-      Form {
-        Picker(L("Project", "项目"), selection: $project) {
-          ForEach(app.projects, id: \.self) { Text(app.projectName($0)).tag($0) }
-        }
-        Picker("Agent", selection: $agent) {
-          ForEach(Self.agents, id: \.self) { Text(Session.agentNames[$0] ?? $0).tag($0) }
-        }
-        if choices.count > 1 {
-          Picker(L("Account", "账号"), selection: $account) {
-            ForEach(choices) { Text($0.usable ? $0.name : $0.name + L(" (not signed in)", "（未登录）")).tag($0.id) }
+    VStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(L("New Session", "新建会话")).font(.system(size: 16, weight: .medium))
+        Text(L("Choose a workspace, an agent and a model.", "选择工作区、Agent 和模型。")).font(.system(size: 14)).foregroundStyle(Color(Theme.muted))
+      }.padding(EdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18))
+      VStack(alignment: .leading, spacing: 20) {
+        field(L("Workspace", "工作区"), note: project.isEmpty ? nil : (project as NSString).abbreviatingWithTildeInPath) {
+          HStack(spacing: 8) {
+            Choice(value: $project, options: app.projects.map { ($0, app.projectName($0)) }, name: L("Workspace", "工作区"))
+            Button { app.chooseProject(in: nil) { project = $0 } } label: {
+              Image(nsImage: Icon.image("folder-plus", 16)).frame(width: 32, height: 32).overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(Theme.borderStrong))).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(L("Add Workspace", "新增工作区")).accessibilityLabel(L("Add Workspace", "新增工作区"))
           }
         }
-        if choosesModel {
-          Picker(L("Model", "模型"), selection: $model) {
-            Text(L("Default", "默认")).tag("")
-            ForEach(catalog?.models ?? []) { Text($0.label).tag($0.id) }
-          }
-          if !efforts.isEmpty {
-            Picker(L("Effort", "推理强度"), selection: $effort) {
-              Text(L("Default", "默认")).tag("")
-              ForEach(efforts, id: \.self) { Text($0).tag($0) }
+        field("Agent", note: L("The agent that works in this terminal.", "选择在这个终端里执行代码和工具操作的 Agent。")) {
+          Choice(value: $agent, options: Self.agents.map { ($0, Session.agentNames[$0] ?? $0) }, name: "Agent")
+        }
+        if choosesModel || choices.count > 1 {
+          VStack(alignment: .leading, spacing: 14) {
+            Text(L("Account and model", "账号与模型")).font(.system(size: 13, weight: .semibold))
+            if choices.count > 1 {
+              field(L("Account", "订阅账号")) { Choice(value: $account, options: choices.map { ($0.id, $0.usable ? $0.name : $0.name + L(" (not signed in)", "（未登录）")) }, name: L("Account", "订阅账号")) }
+            }
+            if choosesModel {
+              HStack(alignment: .top, spacing: 16) {
+                field(L("Model", "模型")) { Choice(value: $model, options: [("", L("Default", "默认"))] + (catalog?.models ?? []).map { ($0.id, $0.label) }, name: L("Model", "模型")) }
+                field(L("Effort", "推理强度")) {
+                  Choice(value: $effort, options: [("", L("Default", "默认"))] + efforts.map { ($0, $0) }, name: L("Effort", "推理强度")).disabled(efforts.isEmpty).opacity(efforts.isEmpty ? 0.5 : 1)
+                }
+              }
             }
           }
+          .padding(14).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.content).opacity(0.6)))
+          .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(Theme.border)))
         }
         if agent != "shell" {
-          Picker(L("Approval", "操作审批"), selection: $policy) {
-            Text(L("Strict", "严格")).tag("strict")
-            Text(L("Tiered", "分级")).tag("standard")
-            Text(L("Auto (YOLO)", "自动（YOLO）")).tag("yolo")
-          }
+          field(L("Approval", "操作确认"), note: Self.policies.first { $0.0 == policy }?.2) { Choice(value: $policy, options: Self.policies.map { ($0.0, $0.1) }, name: L("Approval", "操作确认")) }
         }
-      }
-      if !choices.isEmpty, !choices.contains(where: \.usable) {
-        Text(L("\(Session.agentNames[agent] ?? agent) is not installed or not signed in on this Mac.", "这台 Mac 上没有安装或没有登录 \(Session.agentNames[agent] ?? agent)。"))
-          .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
-      }
-      if let error { Text(error).foregroundStyle(.red).font(.callout).fixedSize(horizontal: false, vertical: true) }
-      HStack {
-        Button(L("Add Project…", "添加项目…")) { app.chooseProject(in: nil) { project = $0 } }
+        if !choices.isEmpty, !choices.contains(where: \.usable) {
+          Text(L("\(Session.agentNames[agent] ?? agent) is not installed or not signed in on this Mac.", "这台 Mac 上没有安装或没有登录 \(Session.agentNames[agent] ?? agent)。"))
+            .foregroundStyle(Color(Theme.yellow)).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+        }
+        if let error { Text(error).foregroundStyle(Color(Theme.red)).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true) }
+      }.padding(.horizontal, 18).padding(.bottom, 20)
+      Rectangle().fill(Color(Theme.border)).frame(height: 1)
+      HStack(spacing: 8) {
         Spacer()
         if creating { ProgressView().controlSize(.small) }
-        Button(L("Cancel", "取消")) { done(nil) }.keyboardShortcut(.cancelAction)
-        Button(L("Create", "创建")) { create() }.keyboardShortcut(.defaultAction).disabled(project.isEmpty)
-      }
+        Button(L("Cancel", "取消")) { done(nil) }.keyboardShortcut(.cancelAction).buttonStyle(PillStyle())
+        Button { create() } label: { HStack(spacing: 6) { Image(nsImage: Icon.image("plus", 15)); Text(L("Create Session", "创建会话")) } }
+          .keyboardShortcut(.defaultAction).buttonStyle(PillStyle(prominent: true)).disabled(project.isEmpty)
+      }.padding(.horizontal, 16).padding(.vertical, 13)
     }
-    .padding(20)
-    .frame(width: 420)
+    .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent))
+    .frame(width: 600).background(Color(Theme.popover))
     .disabled(creating)
     .onAppear { agent = app.preferences.values.newSessionAgent }
     .onChange(of: model) { effort = "" }

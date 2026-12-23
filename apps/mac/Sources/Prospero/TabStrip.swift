@@ -9,14 +9,17 @@ final class TabStrip: NSView {
   private var items: [UUID: TabItem] = [:]
   private var order: [UUID] = []
   private var dragging: (id: UUID, offset: CGFloat)?
-  private lazy var add = IconButton("plus", L("New Terminal", "新建终端")) { [model] in model.newTerminal() }
-  var leading: CGFloat = 8 { didSet { if leading != oldValue { needsLayout = true } } }
+  private var widths: [UUID: CGFloat] = [:]
+  private lazy var add = IconButton("plus", L("New Session", "新建会话"), size: 13) { [weak self] in
+    (self?.window?.windowController as? WindowController)?.newSession(nil)
+  }
 
   init(_ model: WindowModel) {
     self.model = model
     super.init(frame: .zero)
     scroll.documentView = strip
     scroll.drawsBackground = false
+    scroll.automaticallyAdjustsContentInsets = false
     scroll.horizontalScrollElasticity = .none
     scroll.verticalScrollElasticity = .none
     scroll.hasHorizontalScroller = false
@@ -48,8 +51,9 @@ final class TabStrip: NSView {
         return new
       }()
       let marks = tab.tree.sessions.compactMap { id in sessions[id].map { Mark($0, unread: unread.contains(id)) } }
-      let mark = [Mark.waiting, .failed, .running, .unread].first(where: marks.contains) ?? .none
-      item.show(names[tab.id] ?? "", panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected)
+      let mark = Mark.order.first(where: marks.contains) ?? .none
+      let icon = sessions[tab.focused].map { Icon.agent($0.agent.rawValue) } ?? Icon.image("globe", 15)
+      item.show(names[tab.id] ?? "", icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected)
     }
     let ids = group.tabs.map(\.id)
     for (id, item) in items where !ids.contains(id) { item.removeFromSuperview(); items[id] = nil }
@@ -60,17 +64,30 @@ final class TabStrip: NSView {
     if let selected, let item = items[selected] { strip.scrollToVisible(item.frame) }
   }
 
+  private static let gap: CGFloat = 3
+
+  /// Tabs are as wide as their names. When they do not fit they first shrink
+  /// together, then scroll.
   override func layout() {
     super.layout()
-    let room = bounds.width - leading - 40
-    let width = order.isEmpty ? 0 : min(200, max(110, room / CGFloat(order.count)))
-    let total = width * CGFloat(order.count)
-    scroll.frame = NSRect(x: leading, y: 0, width: min(total, max(0, room)), height: bounds.height)
+    let room = max(0, bounds.width - 34), gaps = Self.gap * CGFloat(max(0, order.count - 1))
+    let natural = order.map { items[$0]?.wantedWidth ?? 0 }, sum = natural.reduce(0, +)
+    let scale = sum > 0 ? min(1, (room - gaps) / sum) : 1
+    for (id, width) in zip(order, natural) { widths[id] = scale < 1 ? max(min(width, 84), (width * scale).rounded(.down)) : width }
+    let total = order.reduce(gaps) { $0 + (widths[$1] ?? 0) }
+    scroll.frame = NSRect(x: 0, y: 0, width: min(total, room), height: bounds.height)
     strip.frame = NSRect(x: 0, y: 0, width: total, height: bounds.height)
-    for (index, id) in order.enumerated() where dragging?.id != id {
-      items[id]?.frame = NSRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
+    place { $0.frame = $1 }
+    add.frame = NSRect(x: scroll.frame.maxX + 5, y: (bounds.height - 26) / 2, width: 26, height: 26)
+  }
+
+  private func place(_ set: (TabItem, NSRect) -> Void) {
+    var x: CGFloat = 0
+    for id in order {
+      let width = widths[id] ?? 0
+      if dragging?.id != id, let item = items[id] { set(item, NSRect(x: x, y: (bounds.height - 28) / 2, width: width, height: 28)) }
+      x += width + Self.gap
     }
-    add.frame = NSRect(x: scroll.frame.maxX + 6, y: (bounds.height - 24) / 2, width: 26, height: 24)
   }
 
   private func drag(_ id: UUID, _ event: NSEvent, ended: Bool) {
@@ -85,13 +102,19 @@ final class TabStrip: NSView {
     if dragging == nil { dragging = (id, x - item.frame.minX); item.layer?.zPosition = 1 }
     guard let dragging else { return }
     item.frame.origin.x = min(max(0, x - dragging.offset), strip.bounds.width - item.frame.width)
-    let target = min(max(0, Int((item.frame.midX / item.frame.width).rounded(.down))), order.count - 1)
+    // It belongs before the first tab whose middle it has not passed.
+    var target = 0, edge: CGFloat = 0
+    for other in order where other != id {
+      let width = widths[other] ?? 0
+      if item.frame.midX > edge + (width + item.frame.width) / 2 { target += 1 }
+      edge += width + Self.gap
+    }
     if target != index {
       order.remove(at: index)
       order.insert(id, at: target)
       NSAnimationContext.runAnimationGroup { context in
         context.duration = 0.12
-        for (place, other) in order.enumerated() where other != id { items[other]?.animator().frame.origin.x = CGFloat(place) * item.frame.width }
+        place { $0.animator().frame = $1 }
       }
     }
     strip.scrollToVisible(item.frame)
@@ -104,8 +127,9 @@ final class TabItem: NSView {
   var onClose: (() -> Void)?
   var onDrag: ((NSEvent, Bool) -> Void)?
   private let title = NSTextField(labelWithString: "")
-  private let dot = NSView()
-  private lazy var close = IconButton("xmark", L("Close Tab", "关闭标签"), size: 9) { [weak self] in self?.onClose?() }
+  private let dot = StatusDot()
+  private var icon: NSImage?
+  private lazy var close = IconButton("x", L("Close Tab", "关闭标签"), size: 12, radius: 5) { [weak self] in self?.onClose?() }
   private var selected = false
   private var hovering = false { didSet { refresh() } }
   private var start: NSPoint?
@@ -117,8 +141,6 @@ final class TabItem: NSView {
     wantsLayer = true
     title.font = .systemFont(ofSize: 12)
     title.lineBreakMode = .byTruncatingTail
-    dot.wantsLayer = true
-    dot.layer?.cornerRadius = 3
     [title, dot, close].forEach(addSubview)
     setAccessibilityElement(true)
     setAccessibilityRole(.radioButton)
@@ -129,36 +151,48 @@ final class TabItem: NSView {
   override var mouseDownCanMoveWindow: Bool { false }
   override func accessibilityPerformPress() -> Bool { onSelect?(); return true }
 
-  func show(_ name: String, panes: Int, mark: Mark, selected: Bool) {
+  func show(_ name: String, icon: NSImage, panes: Int, mark: Mark, selected: Bool) {
     title.stringValue = panes > 1 ? "\(name)  ⊞\(panes)" : name
     toolTip = name
-    dot.isHidden = mark == .none
-    dot.layer?.backgroundColor = mark.color?.cgColor
+    self.icon = icon
+    dot.show(mark, breathes: selected)
     self.selected = selected
+    title.font = .systemFont(ofSize: 12, weight: selected ? .medium : .regular)
     setAccessibilityLabel([name, mark.spoken].filter { !$0.isEmpty }.joined(separator: ", "))
     setAccessibilityValue(selected)
     refresh()
     needsLayout = true
   }
 
+  /// 10 + icon 15 + 6 + name + 6 + dot 7 + 4 + close 18 + 6
+  var wantedWidth: CGFloat { min(196, ceil(title.intrinsicContentSize.width) + (dot.isHidden ? 59 : 72)) }
+
   private func refresh() {
-    title.textColor = selected ? .labelColor : .secondaryLabelColor
+    title.textColor = selected || hovering ? Theme.text : Theme.muted
     close.isHidden = !(selected || hovering)
     needsDisplay = true
   }
 
   override func draw(_ rect: NSRect) {
-    guard selected || hovering else { return }
-    (selected ? Theme.selection : Theme.hover).setFill()
-    NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 6), xRadius: 7, yRadius: 7).fill()
+    if selected {
+      let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6.5, yRadius: 6.5)
+      Theme.raised.setFill()
+      path.fill()
+      Theme.borderStrong.withAlphaComponent(0.72).setStroke()
+      path.stroke()
+    } else if hovering {
+      Theme.hover.setFill()
+      NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+    }
+    icon?.drawTemplate(in: NSRect(x: 10, y: 6.5, width: 15, height: 15), selected || hovering ? Theme.text : Theme.muted)
   }
 
   override func layout() {
     super.layout()
-    dot.frame = NSRect(x: 11, y: bounds.midY - 3, width: 6, height: 6)
-    let left: CGFloat = dot.isHidden ? 12 : 23
-    title.frame = NSRect(x: left, y: bounds.midY - 8, width: max(0, bounds.width - left - 28), height: 16)
-    close.frame = NSRect(x: bounds.width - 26, y: bounds.midY - 10, width: 20, height: 20)
+    let height = title.intrinsicContentSize.height, end = bounds.width - (dot.isHidden ? 28 : 41)
+    title.frame = NSRect(x: 29, y: ((bounds.height - height) / 2).rounded(), width: max(0, end - 29 + 2), height: height)
+    dot.frame = NSRect(x: bounds.width - 35, y: bounds.midY - 3.5, width: 7, height: 7)
+    close.frame = NSRect(x: bounds.width - 24, y: bounds.midY - 9, width: 18, height: 18)
   }
 
   override func mouseEntered(with event: NSEvent) { hovering = true }
@@ -175,5 +209,69 @@ final class TabItem: NSView {
     if moved { onDrag?(event, true) }
     layer?.zPosition = 0
     start = nil
+  }
+}
+
+/// What can be done with the session in front, at the right of the tabs.
+final class Toolbar: NSView {
+  private let model: WindowModel
+  private lazy var stop = IconButton("square", L("Stop the current turn", "停止当前轮次"), title: L("Stop", "停止"), size: 14) { [model] in
+    if let session = model.session { model.app.interrupt(session) }
+  }
+  private lazy var browser = IconButton("globe", L("Built-in browser (⇧⌘B)", "内置浏览器 (⇧⌘B)"), title: L("Browser", "浏览器"), size: 14) { [weak self] in self?.controller?.newBrowser(nil) }
+  private lazy var focus = IconButton("maximize-2", L("Focus mode (⌥⌘F)", "专注模式 (⌥⌘F)"), title: L("Focus", "专注"), size: 14) { [model] in model.focusMode.toggle() }
+  private lazy var more = IconButton("ellipsis", L("Session actions", "会话操作"), size: 15) { [weak self] in self?.showMenu() }
+  private var controller: WindowController? { window?.windowController as? WindowController }
+  var compact = false { didSet { if compact != oldValue { [stop, browser, focus].forEach { $0.showsLabel = !compact }; needsLayout = true } } }
+
+  init(_ model: WindowModel) {
+    self.model = model
+    super.init(frame: .zero)
+    [stop, browser, focus, more].forEach(addSubview)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+
+  private var shown: [IconButton] { [stop, browser, focus, more].filter { !$0.isHidden } }
+  var wantedWidth: CGFloat { shown.reduce(CGFloat(shown.count - 1) * 2) { $0 + ($1 === more ? 28 : $1.wantedWidth) } }
+
+  func update() {
+    let active: [SessionStatus] = [.running, .starting, .waitingInput, .waitingPermission]
+    stop.isHidden = !(model.session.map { active.contains($0.status) && !$0.isArchived } ?? false)
+    more.isHidden = model.layout.tab == nil
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    var x: CGFloat = 0
+    for button in shown {
+      let width = button === more ? 28 : button.wantedWidth
+      button.frame = NSRect(x: x, y: (bounds.height - 26) / 2, width: width, height: 26)
+      x += width + 2
+    }
+  }
+
+  private func showMenu() {
+    let menu = NSMenu()
+    if let session = model.session {
+      let kind = session.kind == .structured ? "Chat" : session.agent == .shell ? "Shell" : "TUI"
+      let place = (session.workspace as NSString).abbreviatingWithTildeInPath
+      menu.addItem(.sectionHeader(title: [place, session.agent.rawValue, kind, session.model].compactMap { $0 }.joined(separator: " · ")))
+    }
+    menu.addItem(ActionItem(L("Split Right", "向右分屏"), icon: "columns-2") { [model] in model.split(.right) })
+    menu.addItem(ActionItem(L("Split Down", "向下分屏"), icon: "rows-2") { [model] in model.split(.down) })
+    menu.addItem(ActionItem(L("Find…", "查找…"), icon: "search") { [weak self] in self?.controller?.find(nil) })
+    if let session = model.session {
+      let app = model.app
+      menu.addItem(.separator())
+      menu.addItem(ActionItem(L("Open in Terminal", "在外部终端打开"), icon: "terminal") { app.openInTerminal(session.workspace) })
+      menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示"), icon: "folder-open") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.workspace) })
+      menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in app.rename(session, in: self?.window) })
+      if !(session.isArchived && session.agent == .custom) {
+        menu.addItem(ActionItem(session.isArchived ? L("Resume Session", "恢复会话") : L("Archive Session", "归档会话"), icon: session.isArchived ? "archive-restore" : "archive") { app.setArchived(session, !session.isArchived) })
+      }
+    }
+    menu.popUp(positioning: nil, at: NSPoint(x: more.frame.maxX - menu.size.width, y: bounds.maxY + 4), in: self)
   }
 }

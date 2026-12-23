@@ -12,7 +12,7 @@ mkdir -p $APP/Contents/{MacOS,Resources}
 cp "$(swift build -c $CONFIG --show-bin-path)/Prospero" $APP/Contents/MacOS/Prospero
 cp Ghostty/config $APP/Contents/Resources/terminal.conf
 cp -R .ghostty/resources $APP/Contents/Resources/ghostty
-cp .ghostty/GHOSTTY-LICENSE $APP/Contents/Resources/
+cp .ghostty/GHOSTTY-LICENSE Ghostty/LUCIDE-LICENSE $APP/Contents/Resources/
 cat > $APP/Contents/Info.plist <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

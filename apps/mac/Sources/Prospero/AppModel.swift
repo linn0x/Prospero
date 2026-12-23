@@ -44,7 +44,7 @@ final class AppModel {
       var away = self?.endpoint() == nil ? 2 : 0
       while let self {
         if case .offline = store.link { away += 1 } else { away = 0 }
-        if away > 2 { await ensureDaemon(now: false) }
+        if away > 2, preferences.values.startsDaemon { await ensureDaemon(now: false) }
         try? await Task.sleep(for: .seconds(away == 2 ? 0.2 : 1))
       }
     }
@@ -84,6 +84,21 @@ final class AppModel {
     }
   }
   var daemonProblem: String? { if case .failed(let reason) = daemonState { reason } else { nil } }
+
+  // MARK: Appearance
+
+  func applyAppearance() {
+    let values = preferences.values
+    Language.set(values.language)
+    Theme.set(tint: values.tint)
+    NSApp.appearance = values.theme == "light" ? NSAppearance(named: .aqua) : values.theme == "dark" ? NSAppearance(named: .darkAqua) : nil
+  }
+  func appearanceChanged(rebuild: Bool) {
+    applyAppearance()
+    guard rebuild else { return }
+    MainMenu.install()
+    windows.forEach { $0.rebuild() }
+  }
 
   func attachments(_ session: String) -> URL { home.appendingPathComponent("desktop/terminal-attachments/\(session)") }
 
@@ -218,6 +233,18 @@ final class AppModel {
     }
   }
 
+  /// Ends the current turn: Control-C in a terminal, a request to an agent.
+  func interrupt(_ session: Session) {
+    perform(L("Could not stop", "无法停止")) { client in
+      if session.kind == .pty { try await client.input(session.id, Data([3])) } else { try await client.interrupt(session.id) }
+    }
+  }
+
+  func openInTerminal(_ path: String) {
+    guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+    NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+  }
+
   func setArchived(_ session: Session, _ archived: Bool) {
     guard session.needsLink, !(archived && session.hasEnded), let window = front?.window, window.attachedSheet == nil else { return archive(session, archived, nil) }
     let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
@@ -331,6 +358,20 @@ final class WindowModel {
   @ObservationIgnored unowned let app: AppModel
   var layout: WindowLayout { didSet { if layout != oldValue { app.saveWindows() } } }
   var focusMode = false
+  /// The window is too narrow for the whole sidebar.
+  var narrow = false { didSet { widened = false } }
+  /// The user opened the sidebar in a narrow window.
+  private var widened = false
+  /// The page shown instead of the sessions.
+  var settings: SettingsPage.Category?
+
+  /// The sidebar shows only its buttons.
+  var rail: Bool { app.preferences.values.sidebarHidden || narrow && !widened }
+  func setSidebar(shown: Bool) {
+    focusMode = false
+    app.preferences.values.sidebarHidden = !shown
+    if narrow { widened = shown }
+  }
 
   init(app: AppModel, layout: WindowLayout) { self.app = app; self.layout = layout }
 
@@ -351,6 +392,7 @@ final class WindowModel {
   }
 
   private func change(_ edit: (inout WindowLayout) -> Void) {
+    settings = nil
     let before = current
     var next = layout
     edit(&next)
@@ -391,6 +433,8 @@ final class WindowModel {
   }
   func show(page id: String, in workspace: String) { change { $0.open(id, in: workspace) } }
   func place(page id: String, beside other: String?, in workspace: String, focus: Bool) {
+    let page = settings
+    defer { if !focus { settings = page } }
     change { layout in
       if focus { layout.open(id, in: workspace) } else { layout.add(id, beside: other, in: workspace) }
     }

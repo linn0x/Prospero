@@ -38,7 +38,7 @@ def shot(name):
 done = []
 def ok(name): done.append(name); print("ok  ", name, flush=True)
 app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], stdout=open(work / "app.log", "w"), stderr=subprocess.STDOUT,
-    env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_APP_DAEMON=binary, PROSPERO_PASTEBOARD=board))
+    env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_LANGUAGE="en", PROSPERO_APP_DAEMON=binary, PROSPERO_PASTEBOARD=board))
 try:
     began = time.time(); until(lambda: call("/v1/health")["status"], "the app starts the daemon"); first = connection()["pid"]; until(lambda: "Connected" in texts() or press("Connected") or True, "connected")
     ok(f"the app starts its daemon ({time.time() - began:.1f} s)")

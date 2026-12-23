@@ -56,7 +56,7 @@ try:
             "command": f"echo '{title} is ready'; while read x; do echo \"$x\" >> {out}; echo \"got $x\"; done"})["id"]
     a, b, c = session("111", "website"), session("222", "website"), session("333", "backend")
     app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], stdout=open(log, "w"), stderr=subprocess.STDOUT,
-        env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", HOME=os.environ["HOME"]))
+        env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_LANGUAGE="en", HOME=os.environ["HOME"]))
     until(lambda: sum(len(g["tabs"]) for g in layout().get("groups", {}).values()) == 3, "tabs from the daemon"); done.append("restore tabs")
     time.sleep(.5); shot("1-start")
     # Open quickly: ⌘P, "111", Return; the terminal has the keyboard at once.
@@ -88,7 +88,7 @@ try:
     until(lambda: b in sum(tabs(), []), "a tab opened on the phone"); done.append("tabs sync both ways")
     key(45, "c"); time.sleep(1); shot("6-new-session"); key(53); time.sleep(.3)
     saved = tabs(); app.terminate(); app.wait(10)
-    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], stdout=open(log, "a"), stderr=subprocess.STDOUT, env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1"))
+    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], stdout=open(log, "a"), stderr=subprocess.STDOUT, env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_LANGUAGE="en"))
     time.sleep(2); assert tabs() == saved, (tabs(), saved); shot("7-relaunch"); done.append("layout survives relaunch")
     assert app.poll() is None, "app ended"
     print("PASS", json.dumps(done, ensure_ascii=False)); print(log.read_text()[-500:])

@@ -79,7 +79,7 @@ def drawn(path):
     return len(set(raw[200:])) > 20
 def launch():
     global app
-    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1"), stdout=open(work / "app.log", "a"), stderr=subprocess.STDOUT)
+    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_LANGUAGE="en"), stdout=open(work / "app.log", "a"), stderr=subprocess.STDOUT)
     until(lambda: json.loads(bridge.read_text())["pid"] == app.pid, "bridge file")
 daemon = subprocess.Popen([binary, "serve", "--data-dir", str(data)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); app = None; done = []
 def ok(name): done.append(name); print("ok  ", name, flush=True)

@@ -29,6 +29,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   private var keyText: String?
   private var screenObserver: NSObjectProtocol?
 
+  func setFont(_ size: Double) { binding("set_font_size:\(size)") }
+
   init(session: String, endpoint: @escaping @Sendable () -> DaemonEndpoint?, fontSize: Float = 0) {
     self.session = session
     super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))

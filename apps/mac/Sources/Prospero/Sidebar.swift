@@ -2,7 +2,7 @@ import AppKit
 import ProsperoKit
 
 /// Projects and their sessions.
-final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
+final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
   private final class Node: NSObject {
     enum Kind: Equatable { case header(String), project(String), session(String), more(String, Int), note(String) }
     let key: String
@@ -14,8 +14,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   private let model: WindowModel
   private var app: AppModel { model.app }
   private let outline = SidebarOutline()
-  private let search = NSSearchField()
-  private let footer = NSButton(title: "", target: nil, action: nil)
+  private let search = NSTextField()
+  private var frame: SidebarFrame { view as! SidebarFrame }
   private var roots: [Node] = []
   private var nodes: [String: Node] = [:]
   private var shape: [String] = []
@@ -30,16 +30,26 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   required init?(coder: NSCoder) { fatalError("not used") }
 
   override func loadView() {
-    let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
-    search.placeholderString = L("Search sessions", "搜索会话")
+    search.placeholderAttributedString = NSAttributedString(string: L("Search sessions, status or path", "搜索会话、状态或路径"),
+      attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: Theme.muted])
+    search.font = .systemFont(ofSize: 12)
+    search.textColor = Theme.text
+    search.isBordered = false
+    search.drawsBackground = false
+    search.focusRingType = .none
+    search.cell?.isScrollable = true
+    search.cell?.usesSingleLineMode = true
     search.delegate = self
-    search.controlSize = .regular
+    search.setAccessibilityLabel(L("Search sessions", "搜索会话"))
     outline.addTableColumn(NSTableColumn(identifier: .init("main")))
     outline.outlineTableColumn = outline.tableColumns[0]
     outline.headerView = nil
-    outline.style = .sourceList
+    outline.style = .plain
+    outline.backgroundColor = .clear
+    outline.selectionHighlightStyle = .none
+    outline.intercellSpacing = .zero
     outline.rowSizeStyle = .custom
-    outline.indentationPerLevel = 10
+    outline.indentationPerLevel = 0
     outline.floatsGroupRows = false
     outline.dataSource = self
     outline.delegate = self
@@ -52,38 +62,47 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     let scroll = NSScrollView()
     scroll.documentView = outline
     scroll.drawsBackground = false
+    scroll.automaticallyAdjustsContentInsets = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
-    let new = IconButton("square.and.pencil", L("New Session", "新建会话")) { [weak self] in self?.controller?.newSession(nil) }
-    let add = IconButton("folder.badge.plus", L("Add Project", "添加项目")) { [weak self] in
-      guard let self else { return }
-      app.chooseProject(in: view.window)
+    scroll.scrollerStyle = .overlay
+    let ink = Theme.text
+    view = SidebarFrame(search: search, scroll: scroll,
+      new: IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 15, font: .systemFont(ofSize: 12, weight: .medium), radius: 99, tint: ink) { [weak self] in self?.controller?.newSession(nil) },
+      toggle: IconButton("panel-left", L("Toggle Sidebar (⌘B)", "收起或展开侧边栏 (⌘B)"), radius: 99) { [weak self] in self?.controller?.switchSidebar(nil) },
+      add: IconButton("plus", L("Add Workspace", "新增工作区"), tint: ink) { [weak self] in if let self { app.chooseProject(in: view.window) } },
+      more: IconButton("ellipsis", L("Workspace Actions", "工作区更多操作"), tint: ink) { [weak self] in self?.showMore() },
+      daemon: IconButton(nil, "Daemon", title: "Daemon", font: .systemFont(ofSize: 13), radius: 8, tint: ink) { [weak self] in self?.daemonClicked() },
+      settings: IconButton("settings", L("Settings (⌘,)", "设置 (⌘,)"), title: L("Settings", "设置"), size: 16, font: .systemFont(ofSize: 13), radius: 8, tint: ink) { [weak self] in self?.controller?.showSettings(nil) })
+  }
+
+  private func showMore() {
+    let menu = NSMenu()
+    menu.addItem(.sectionHeader(title: L("Workspaces", "工作区")))
+    menu.addItem(ActionItem(L("Archived Sessions", "已归档聊天"), icon: "archive") { [weak self] in self?.controller?.showArchived(nil) })
+    menu.addItem(ActionItem(L("Add Workspace", "添加工作区"), icon: "folder-plus") { [weak self] in if let self { app.chooseProject(in: view.window) } })
+    menu.addItem(ActionItem(L("Expand All", "全部展开"), icon: "chevrons-up-down") { [weak self] in self?.expandAll(true) })
+    menu.addItem(ActionItem(L("Collapse All", "全部折叠"), icon: "chevrons-down-up") { [weak self] in self?.expandAll(false) })
+    menu.addItem(.separator())
+    menu.addItem(.sectionHeader(title: L("Sort By", "排序方式")))
+    for (title, icon, byName) in [(L("Recent", "最近使用"), "clock-3", false), (L("Name", "名称"), "arrow-down-a-z", true)] {
+      let item = ActionItem(title, icon: icon) { [app] in app.preferences.values.sortByName = byName }
+      item.state = app.preferences.values.sortByName == byName ? .on : .off
+      menu.addItem(item)
     }
-    footer.isBordered = false
-    footer.refusesFirstResponder = true
-    footer.target = self
-    footer.action = #selector(footerClicked)
-    footer.font = .systemFont(ofSize: 11)
-    footer.contentTintColor = .secondaryLabelColor
-    footer.alignment = .left
-    for item in [search, scroll, new, add, footer] as [NSView] {
-      item.translatesAutoresizingMaskIntoConstraints = false
-      root.addSubview(item)
-    }
-    NSLayoutConstraint.activate([
-      new.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8), new.topAnchor.constraint(equalTo: root.topAnchor, constant: 7),
-      new.widthAnchor.constraint(equalToConstant: 26), new.heightAnchor.constraint(equalToConstant: 24),
-      add.trailingAnchor.constraint(equalTo: new.leadingAnchor, constant: -2), add.centerYAnchor.constraint(equalTo: new.centerYAnchor),
-      add.widthAnchor.constraint(equalToConstant: 26), add.heightAnchor.constraint(equalToConstant: 24),
-      search.topAnchor.constraint(equalTo: root.topAnchor, constant: 40),
-      search.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10), search.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-      scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
-      scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-      scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -4),
-      footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14), footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-      footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8), footer.heightAnchor.constraint(equalToConstant: 18),
-    ])
-    view = root
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: frame.more.bounds.maxY + 4), in: frame.more)
+  }
+
+  private func expandAll(_ open: Bool) {
+    let keys = Set(app.projects.map { "project/\($0)" })
+    if open { app.preferences.values.collapsed.subtract(keys) } else { app.preferences.values.collapsed.formUnion(keys) }
+    for root in roots where !root.children.isEmpty { if open { outline.expandItem(root) } else { outline.collapseItem(root) } }
+    outline.enumerateAvailableRowViews { row, _ in self.configure(row) }
+    markSelection()
+  }
+
+  private func daemonClicked() {
+    if app.store.link == .online { model.settings = .runtime } else { app.startDaemon() }
   }
 
   private var controller: WindowController? { view.window?.windowController as? WindowController }
@@ -124,7 +143,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         next.append(node("h/pinned", .header(L("Pinned", "已置顶"))))
         next += pinned.map { node("pinned/\($0.id)", .session($0.id)) }
       }
-      next.append(node("h/projects", .header(L("Projects", "项目"))))
+      // The heading above the list is enough when nothing comes before the workspaces.
+      if !next.isEmpty { next.append(node("h/projects", .header(L("Workspaces", "工作区")))) }
       let byProject = Dictionary(grouping: live) { $0.workspace }
       let projects = app.projects
       next += projects.map { path in
@@ -135,7 +155,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         if count < all.count { children.append(node("more/\(path)", .more(path, all.count - count))) }
         return node("project/\(path)", .project(path), children)
       }
-      if projects.isEmpty, app.store.loaded { next.append(node("empty", .note(L("Add a project to begin", "添加一个项目开始使用")))) }
+      if projects.isEmpty, app.store.loaded { next.append(node("empty", .note(L("Add a workspace to begin", "添加一个工作区开始使用")))) }
     }
     roots = next
     let newShape = next.flatMap { root in [root.key] + root.children.map(\.key) }
@@ -149,16 +169,18 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       outline.enumerateAvailableRowViews { row, _ in self.configure(row) }
     }
     markSelection()
-    footer.title = app.daemonStatus
-    footer.toolTip = app.daemonProblem
+    let link = app.store.link, starting = link != .online && (app.daemonState == .starting || link == .connecting)
+    frame.update(rail: model.rail, settings: model.settings != nil, daemon: link == .online ? Theme.green : starting ? Theme.yellow : Theme.red,
+      status: app.daemonStatus, problem: app.daemonProblem)
   }
 
   private func matches(_ session: Session) -> Bool {
-    session.title.localizedCaseInsensitiveContains(query) || app.projectName(session.workspace).localizedCaseInsensitiveContains(query)
+    session.title.localizedCaseInsensitiveContains(query) || session.workspace.localizedCaseInsensitiveContains(query)
+      || Mark(session).spoken.localizedCaseInsensitiveContains(query) || app.projectName(session.workspace).localizedCaseInsensitiveContains(query)
   }
 
   private func markSelection() {
-    let current = model.current
+    let current = model.settings == nil ? model.current : nil
     var target = -1
     for row in 0..<outline.numberOfRows {
       if case .session(let id) = (outline.item(atRow: row) as? Node)?.kind, id == current {
@@ -210,8 +232,6 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
   // MARK: Actions
 
-  @objc private func footerClicked() { if app.store.link != .online { app.startDaemon() } }
-
   @objc private func clicked() { activate(outline.clickedRow) }
   @objc private func doubleClicked() {
     if case .session(let id) = (outline.item(atRow: outline.clickedRow) as? Node)?.kind, let session = app.store.sessions[id] {
@@ -234,7 +254,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   private func toggle(_ node: Node) {
     if outline.isItemExpanded(node) { outline.animator().collapseItem(node); app.preferences.values.collapsed.insert(node.key) }
     else { outline.animator().expandItem(node); app.preferences.values.collapsed.remove(node.key) }
-    if let row = outline.view(atColumn: 0, row: outline.row(forItem: node), makeIfNecessary: false) as? SidebarRow { row.expanded = outline.isItemExpanded(node) }
+    if let row = outline.view(atColumn: 0, row: outline.row(forItem: node), makeIfNecessary: false) as? SidebarRow { fill(row, node) }
     markSelection()
   }
 
@@ -245,32 +265,32 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     case .session(let id):
       guard let session = app.store.sessions[id] else { return nil }
       let unread = app.preferences.values.unreadSessions.contains(id), pinned = app.preferences.values.pinnedSessions.contains(id)
-      menu.addItem(ActionItem(L("Open in New Window", "在新窗口打开")) { [app] in
-        let window = app.openWindow()
-        window.model.open(id)
-      })
-      menu.addItem(ActionItem(unread ? L("Mark as Read", "标为已读") : L("Mark as Unread", "标为未读")) { [app] in
+      menu.addItem(.sectionHeader(title: session.label))
+      menu.addItem(ActionItem(unread ? L("Mark as Read", "标记为已读") : L("Mark as Unread", "标记为未读"), icon: unread ? "mail-open" : "mail") { [app] in
         if unread { app.markRead(id) } else { app.preferences.values.unreadSessions.insert(id) }
       })
-      menu.addItem(ActionItem(L("Rename…", "重命名…")) { [weak self] in self?.app.rename(session, in: self?.view.window) })
-      menu.addItem(ActionItem(pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶")) { [app] in app.togglePin(session: id) })
-      menu.addItem(ActionItem(session.isArchived ? L("Resume", "恢复") : L("Archive", "归档")) { [app] in app.setArchived(session, !session.isArchived) })
+      menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in self?.app.rename(session, in: self?.view.window) })
+      menu.addItem(ActionItem(L("Open in New Window", "在新窗口打开"), icon: "app-window") { [app] in app.openWindow().model.open(id) })
       menu.addItem(.separator())
-      menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示")) { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.workspace) })
+      menu.addItem(ActionItem(pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), icon: pinned ? "pin-off" : "pin") { [app] in app.togglePin(session: id) })
+      if !(session.isArchived && session.agent == .custom) {
+        menu.addItem(ActionItem(session.isArchived ? L("Resume Session", "恢复会话") : L("Archive Session", "归档会话"), icon: session.isArchived ? "archive-restore" : "archive") { [app] in app.setArchived(session, !session.isArchived) })
+      }
+      menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示"), icon: "folder-open") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.workspace) })
+      if session.status == .running, !session.isArchived {
+        menu.addItem(.separator())
+        menu.addItem(ActionItem(L("Stop This Turn", "停止本轮"), icon: "circle-stop") { [app] in app.interrupt(session) })
+      }
     case .project(let path):
       let pinned = app.preferences.values.pinnedProjects.contains(path)
-      menu.addItem(ActionItem(L("New Session…", "新建会话…")) { [weak self] in self?.controller?.newSession(in: path) })
-      menu.addItem(ActionItem(L("New Terminal", "新建终端")) { [model] in model.app.newTerminal(in: path) { model.open($0.id) } })
+      menu.addItem(.sectionHeader(title: app.projectName(path)))
+      menu.addItem(ActionItem(L("New Session…", "新建会话"), icon: "message-square") { [weak self] in self?.controller?.newSession(in: path) })
+      menu.addItem(ActionItem(L("New Terminal", "新建终端"), icon: "square-terminal") { [model] in model.app.newTerminal(in: path) { model.open($0.id) } })
+      menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示"), icon: "folder-open") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) })
+      menu.addItem(ActionItem(L("Open in Terminal", "在终端中打开"), icon: "terminal") { [app] in app.openInTerminal(path) })
       menu.addItem(.separator())
-      menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示")) { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) })
-      menu.addItem(ActionItem(L("Rename…", "重命名…")) { [weak self] in self?.app.renameProject(path, in: self?.view.window) })
-      menu.addItem(ActionItem(pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶")) { [app] in app.togglePin(project: path) })
-      menu.addItem(.separator())
-      for (title, byName) in [(L("Sort by Recent", "按最近使用排序"), false), (L("Sort by Name", "按名称排序"), true)] {
-        let item = ActionItem(title) { [app] in app.preferences.values.sortByName = byName }
-        item.state = app.preferences.values.sortByName == byName ? .on : .off
-        menu.addItem(item)
-      }
+      menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in self?.app.renameProject(path, in: self?.view.window) })
+      menu.addItem(ActionItem(pinned ? L("Unpin Workspace", "取消置顶工作区") : L("Pin Workspace", "置顶工作区"), icon: pinned ? "pin-off" : "pin") { [app] in app.togglePin(project: path) })
     default: return nil
     }
     return menu
@@ -283,9 +303,12 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   func outlineView(_ view: NSOutlineView, isItemExpandable item: Any) -> Bool { !((item as? Node)?.children.isEmpty ?? true) }
   func outlineView(_ view: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
   func outlineView(_ view: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-    if case .header = (item as? Node)?.kind { return 26 }
-    return 28
+    switch (item as? Node)?.kind {
+    case .session, .more: 30
+    default: 28
+    }
   }
+  func outlineView(_ view: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { SidebarRowView() }
   func outlineView(_ view: NSOutlineView, shouldSelectItem item: Any) -> Bool {
     if case .session = (item as? Node)?.kind { true } else { false }
   }
@@ -303,50 +326,166 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   }
 
   private func fill(_ cell: SidebarRow, _ node: Node) {
+    cell.selected = outline.isRowSelected(outline.row(forItem: node))
     switch node.kind {
     case .header(let title): cell.show(title, style: .header)
     case .note(let title): cell.show(title, style: .note)
-    case .more(_, let count): cell.show(L("Show \(count) more", "再显示 \(count) 个"), style: .note)
+    case .more(_, let count): cell.show(L("Show \(count) more", "再显示 \(count) 个"), style: .more)
     case .project(let path):
       let active = app.store.workspaces.first { $0.workspace == path }?.summary.active ?? 0
-      cell.show(app.projectName(path), style: .project, detail: active > 0 ? String(active) : "", tip: path)
-      cell.expanded = outline.isItemExpanded(node)
-      cell.hover = ("plus", L("New Terminal", "新建终端"), { [model] in model.app.newTerminal(in: path) { model.open($0.id) } })
+      cell.show(app.projectName(path), style: .project, icon: Icon.image(outline.isItemExpanded(node) ? "folder-open" : "folder", 16),
+        detail: active > 0 ? String(active) : "", tip: path)
+      cell.actions = [("plus", L("New session in \(app.projectName(path))", "在 \(app.projectName(path)) 中新建会话"), false, { [weak self] in self?.controller?.newSession(in: path) })]
     case .session(let id):
       guard let session = app.store.sessions[id] else { return }
-      let agent = Session.agentNames[session.agent.rawValue] ?? session.agent.rawValue
-      let label = session.label, inProject = node.key.hasPrefix("project/")
-      cell.show(label, style: .session, detail: inProject ? (label == agent ? "" : agent) : app.projectName(session.workspace),
-        mark: Mark(session, unread: app.preferences.values.unreadSessions.contains(id)), tip: "\(session.title)\n\(session.workspace)")
-      cell.hover = session.isArchived ? nil : ("archivebox", L("Archive", "归档"), { [app] in app.setArchived(session, true) })
+      let nested = node.key.hasPrefix("project/"), values = app.preferences.values
+      let unread = values.unreadSessions.contains(id), pinned = values.pinnedSessions.contains(id)
+      cell.show(session.label, style: nested ? .nested : .session, icon: Icon.agent(session.agent.rawValue), detail: nested ? "" : app.projectName(session.workspace),
+        mark: Mark(session, unread: unread), unread: unread, tip: "\(session.title)\n\(session.workspace)")
+      if !session.isArchived {
+        cell.actions = [
+          (pinned ? "pin-off" : "pin", pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), false, { [app] in app.togglePin(session: id) }),
+          ("archive", L("Archive", "归档"), false, { [app] in app.setArchived(session, true) }),
+        ]
+      }
     }
   }
 }
 
-/// The dot in front of a session.
-enum Mark: Equatable {
-  case none, waiting, running, unread, failed
-  init(_ session: Session, unread: Bool) {
-    self = session.needsAttention ? .waiting : session.busySince != nil || session.status == .starting ? .running
-      : session.status == .failed && !session.isArchived ? .failed : unread ? .unread : .none
+/// The sidebar's floating card: buttons above, the list, the service below.
+/// Collapsed it is a narrow strip with only the buttons.
+final class SidebarFrame: NSView {
+  private let card = Surface(Theme.sidebar, line: Theme.edge, radius: 16)
+  private let heading = NSTextField(labelWithString: L("Workspaces", "工作区"))
+  private let pill = Surface(Theme.field, radius: 15)
+  private let glass = NSImageView(image: Icon.image("search", 13))
+  private let line = Surface(Theme.border.withAlphaComponent(0.72))
+  private let search: NSTextField, scroll: NSScrollView
+  private let new, toggle, add, daemon, settings: IconButton
+  let more: IconButton
+  private let dot = Surface(Theme.red, radius: 3.5), halo = Surface(Theme.red.withAlphaComponent(0.12), radius: 6.5)
+  private var rail = false
+
+  init(search: NSTextField, scroll: NSScrollView, new: IconButton, toggle: IconButton, add: IconButton, more: IconButton, daemon: IconButton, settings: IconButton) {
+    self.search = search; self.scroll = scroll; self.new = new; self.toggle = toggle
+    self.add = add; self.more = more; self.daemon = daemon; self.settings = settings
+    super.init(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
+    heading.font = .systemFont(ofSize: 12, weight: .medium)
+    heading.textColor = Theme.muted
+    glass.contentTintColor = Theme.muted
+    ([card, heading, pill, glass, search, scroll, line, new, toggle, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
   }
-  var color: NSColor? {
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { true }
+
+  func update(rail: Bool, settings open: Bool, daemon color: NSColor, status: String, problem: String?) {
+    self.rail = rail
+    for item in [heading, pill, glass, search, scroll, add, more] as [NSView] { item.isHidden = rail }
+    settings.chosen = open
+    settings.showsLabel = !rail
+    daemon.label = rail ? "" : "      Daemon"
+    daemon.leftAligned = true
+    daemon.toolTip = [status, problem].compactMap { $0 }.joined(separator: "\n")
+    daemon.setAccessibilityLabel("Daemon, \(status)")
+    dot.fill = color
+    halo.fill = color.withAlphaComponent(0.12)
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let width = bounds.width, height = bounds.height
+    card.frame = NSRect(x: 8, y: 8, width: width - 8, height: height - 16)
+    if rail {
+      let middle = (8 + width) / 2
+      new.showsLabel = false
+      new.frame = NSRect(x: middle - 30, y: 53, width: 28, height: 28)
+      toggle.frame = NSRect(x: middle + 2, y: 53, width: 28, height: 28)
+      line.frame = NSRect(x: 17, y: height - 91, width: width - 26, height: 1)
+      daemon.frame = NSRect(x: middle - 14, y: height - 79, width: 28, height: 28)
+      settings.frame = NSRect(x: middle - 14, y: height - 47, width: 28, height: 28)
+    } else {
+      toggle.frame = NSRect(x: width - 38, y: 15, width: 28, height: 28)
+      new.showsLabel = width >= 224
+      let wide = new.showsLabel ? new.wantedWidth : 28
+      new.frame = NSRect(x: width - 42 - wide, y: 15, width: wide, height: 28)
+      heading.frame = NSRect(x: 25, y: 64, width: 120, height: 16)
+      more.frame = NSRect(x: width - 42, y: 57, width: 28, height: 28)
+      add.frame = NSRect(x: width - 70, y: 57, width: 28, height: 28)
+      pill.frame = NSRect(x: 25, y: 91, width: width - 43, height: 30)
+      glass.frame = NSRect(x: 36, y: 99, width: 13, height: 13)
+      search.frame = NSRect(x: 53, y: 98, width: width - 43 - 28 - 12, height: 16)
+      line.frame = NSRect(x: 17, y: height - 58, width: width - 26, height: 1)
+      scroll.frame = NSRect(x: 9, y: 127, width: width - 11, height: max(0, height - 58 - 127))
+      let gear = settings.wantedWidth
+      settings.frame = NSRect(x: width - 10 - gear, y: height - 49, width: gear, height: 32)
+      daemon.frame = NSRect(x: 17, y: height - 49, width: max(0, width - 10 - gear - 4 - 17), height: 32)
+    }
+    let center = NSPoint(x: rail ? daemon.frame.midX : 31, y: daemon.frame.midY)
+    halo.frame = NSRect(x: center.x - 6.5, y: center.y - 6.5, width: 13, height: 13)
+    dot.frame = NSRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)
+  }
+  /// The dot belongs to its button.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === dot || hit === halo ? daemon : hit === pill || hit === glass ? search : hit
+  }
+}
+
+/// What a session is doing, as a dot.
+enum Mark: Equatable {
+  case none, idle, running, working, completed, failed, approval, input
+  /// The one that stands for a tab with several panes.
+  static let order: [Mark] = [.approval, .input, .failed, .working, .running, .completed, .idle]
+
+  init(_ session: Session, unread: Bool = false) {
+    self = switch session.status {
+    case _ where session.isArchived: .none
+    case .failed: .failed
+    case .waitingPermission: .approval
+    case .waitingInput: .input
+    case .starting: .working
+    case .running: session.busySince != nil ? .working : .running
+    case .completed: .completed
+    default: .idle
+    }
+  }
+  var color: NSColor {
     switch self {
-    case .none: nil
-    case .waiting: .systemOrange
-    case .running: .systemGreen
-    case .unread: .controlAccentColor
-    case .failed: .systemRed
+    case .none, .idle: Theme.muted
+    case .running, .working, .completed: Theme.green
+    case .failed: Theme.red
+    case .approval, .input: Theme.accent
     }
   }
   var spoken: String {
     switch self {
     case .none: ""
-    case .waiting: L("waiting for you", "等待你处理")
-    case .running: L("working", "运行中")
-    case .unread: L("unread", "未读")
-    case .failed: L("failed", "失败")
+    case .idle: L("Idle", "空闲")
+    case .running, .working: L("Running", "运行中")
+    case .completed: L("Completed", "已完成")
+    case .failed: L("Stopped", "已终止")
+    case .approval: L("Needs approval", "需要授权")
+    case .input: L("Needs input", "需要输入")
     }
+  }
+}
+
+final class StatusDot: Surface {
+  init() { super.init(Theme.muted, radius: 3.5); isHidden = true }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func show(_ mark: Mark, breathes: Bool = false) {
+    isHidden = mark == .none
+    fill = mark.color
+    let on = breathes && mark == .working && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    guard on else { layer?.removeAnimation(forKey: "breathe"); return }
+    guard layer?.animation(forKey: "breathe") == nil else { return }
+    let animation = CABasicAnimation(keyPath: "opacity")
+    animation.fromValue = 1; animation.toValue = 0.3; animation.duration = 1.2
+    animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    animation.autoreverses = true; animation.repeatCount = .infinity
+    layer?.add(animation, forKey: "breathe")
   }
 }
 
@@ -359,88 +498,101 @@ final class SidebarOutline: NSOutlineView {
   override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { responder is NSControl }
 }
 
+/// Rows draw their own selection.
+final class SidebarRowView: NSTableRowView {
+  override var isSelected: Bool { didSet { (numberOfColumns > 0 ? view(atColumn: 0) as? SidebarRow : nil)?.selected = isSelected } }
+  override func drawSelection(in rect: NSRect) {}
+  override func drawBackground(in rect: NSRect) {}
+}
+
 final class SidebarRow: NSTableCellView {
   static let identifier = NSUserInterfaceItemIdentifier("row")
-  enum Style { case header, project, session, note }
+  enum Style { case header, project, session, nested, more, note }
   private let title = NSTextField(labelWithString: "")
   private let detail = NSTextField(labelWithString: "")
-  private let dot = NSView()
-  private let chevron = NSImageView()
-  private var button: IconButton?
-  private var hovering = false { didSet { updateHover() } }
+  private let dot = StatusDot()
+  private var buttons: [IconButton] = []
+  private var icon: NSImage?
   private var style = Style.note
-  var hover: (symbol: String, label: String, action: () -> Void)? { didSet { updateHover() } }
-  var expanded = false { didSet { chevron.frameCenterRotation = 0; needsLayout = true
-    chevron.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) } }
+  private var hovering = false { didSet { if hovering != oldValue { updateHover() } } }
+  var selected = false { didSet { if selected != oldValue { needsDisplay = true } } }
+  var actions: [(symbol: String, label: String, always: Bool, action: () -> Void)] = [] { didSet { updateHover() } }
 
   init() {
     super.init(frame: .zero)
     identifier = Self.identifier
-    dot.wantsLayer = true
-    dot.layer?.cornerRadius = 3.5
-    chevron.contentTintColor = .tertiaryLabelColor
     for label in [title, detail] { label.lineBreakMode = .byTruncatingTail; label.cell?.usesSingleLineMode = true }
-    detail.font = .systemFont(ofSize: 11)
-    detail.textColor = .tertiaryLabelColor
+    detail.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    detail.textColor = Theme.muted
     detail.alignment = .right
-    [title, detail, dot, chevron].forEach(addSubview)
+    [title, detail, dot].forEach(addSubview)
     textField = title
     addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
   }
   required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
 
-  func show(_ text: String, style: Style, detail more: String = "", mark: Mark = .none, tip: String? = nil) {
+  func show(_ text: String, style: Style, icon: NSImage? = nil, detail more: String = "", mark: Mark = .none, unread: Bool = false, tip: String? = nil) {
     self.style = style
-    hover = nil
+    self.icon = icon
+    actions = []
     title.stringValue = text
     detail.stringValue = more
     toolTip = tip
-    title.font = .systemFont(ofSize: style == .header ? 11 : 13, weight: style == .header ? .semibold : style == .project ? .medium : .regular)
-    title.textColor = style == .header || style == .note ? .secondaryLabelColor : .labelColor
-    dot.isHidden = mark == .none
-    dot.layer?.backgroundColor = mark.color?.cgColor
-    chevron.isHidden = style != .project
-    pulse(mark == .running)
-    setAccessibilityLabel([text, more, mark.spoken].filter { !$0.isEmpty }.joined(separator: ", "))
+    title.font = .systemFont(ofSize: style == .project ? 14 : 12, weight: style == .header || unread ? .medium : .regular)
+    title.textColor = [.header, .note, .more].contains(style) ? Theme.muted : Theme.text
+    dot.show(mark)
+    setAccessibilityLabel([text, more, mark.spoken, unread ? L("unread", "未读") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
     needsLayout = true
-  }
-
-  private func pulse(_ on: Bool) {
-    let key = "pulse"
-    if !on || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { dot.layer?.removeAnimation(forKey: key); return }
-    guard dot.layer?.animation(forKey: key) == nil else { return }
-    let animation = CABasicAnimation(keyPath: "opacity")
-    animation.fromValue = 1; animation.toValue = 0.35; animation.duration = 0.9
-    animation.autoreverses = true; animation.repeatCount = .infinity
-    dot.layer?.add(animation, forKey: key)
+    needsDisplay = true
   }
 
   private func updateHover() {
-    if hovering, let hover {
-      if button == nil {
-        let new = IconButton(hover.symbol, hover.label, size: 11) { [weak self] in self?.hover?.action() }
-        button = new
-        addSubview(new)
-        needsLayout = true
-      }
-    } else { button?.removeFromSuperview(); button = nil }
-    detail.isHidden = button != nil
+    buttons.forEach { $0.removeFromSuperview() }
+    buttons = hovering ? actions.map { item in IconButton(item.symbol, item.label, size: 14, action: item.action) } : []
+    buttons.forEach(addSubview)
+    detail.isHidden = !buttons.isEmpty
+    dot.alphaValue = buttons.isEmpty ? 1 : 0
+    needsLayout = true
+    needsDisplay = true
   }
   override func mouseEntered(with event: NSEvent) { hovering = true }
   override func mouseExited(with event: NSEvent) { hovering = false }
   override func prepareForReuse() { super.prepareForReuse(); hovering = false }
 
+  /// The part of the row that is a button. Sessions of a workspace hang on a line.
+  private var box: NSRect {
+    let tall = style == .project ? bounds.height : 26, left: CGFloat = style == .nested || style == .more ? 33 : 8
+    return NSRect(x: left, y: (bounds.height - tall) / 2, width: max(0, bounds.width - left - 8), height: tall)
+  }
+
+  override func draw(_ rect: NSRect) {
+    if style == .nested || style == .more {
+      Theme.border.setFill()
+      NSRect(x: 23, y: 0, width: 1, height: bounds.height).fill()
+    }
+    guard style != .header, style != .note else { return }
+    if selected { box.fillPill(radius: 10) }
+    else if hovering { Theme.hover.setFill(); NSBezierPath(roundedRect: box, xRadius: 10, yRadius: 10).fill() }
+    if let icon {
+      let size = icon.size
+      icon.drawTemplate(in: NSRect(x: box.minX + 8, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height), selected || style == .project ? Theme.text : Theme.muted, style == .project ? 0.72 : 1)
+    }
+  }
+
   override func layout() {
     super.layout()
-    let middle = bounds.midY
-    let left: CGFloat = style == .header ? 2 : style == .note ? 18 : 18
-    chevron.frame = NSRect(x: 0, y: middle - 7, width: 14, height: 14)
-    dot.frame = NSRect(x: 4, y: middle - 3.5, width: 7, height: 7)
-    let wanted = detail.stringValue.isEmpty ? 0 : min(detail.intrinsicContentSize.width + 4, bounds.width * 0.4)
-    let right = button != nil ? 28 : wanted
-    let height = title.intrinsicContentSize.height
-    title.frame = NSRect(x: left, y: middle - height / 2, width: max(0, bounds.width - left - right - (right > 0 ? 6 : 0)), height: height)
-    detail.frame = NSRect(x: bounds.width - wanted, y: middle - 7, width: wanted, height: 14)
-    button?.frame = NSRect(x: bounds.width - 26, y: middle - 11, width: 26, height: 22)
+    let box = box, middle = bounds.midY
+    let left = box.minX + (icon == nil ? (style == .more ? 8 : 8) : 31.5)
+    let wanted = detail.stringValue.isEmpty ? 0 : min(ceil(detail.intrinsicContentSize.width) + 4, box.width * 0.4)
+    let end = box.maxX - 8
+    dot.frame = NSRect(x: end - 7, y: middle - 3.5, width: 7, height: 7)
+    let edge = dot.isHidden ? end : end - 13
+    var x = box.maxX - 3
+    for button in buttons.reversed() { x -= 23; button.frame = NSRect(x: x, y: middle - 12, width: 23, height: 24) }
+    let right = buttons.isEmpty ? edge - (wanted > 0 ? wanted + 6 : 0) : x - 4
+    let height = title.intrinsicContentSize.height, small = detail.intrinsicContentSize.height
+    title.frame = NSRect(x: left - 2, y: ((bounds.height - height) / 2).rounded(), width: max(0, right - left + 2), height: height)
+    detail.frame = NSRect(x: edge - wanted + 2, y: ((bounds.height - small) / 2).rounded(), width: wanted, height: small)
   }
 }

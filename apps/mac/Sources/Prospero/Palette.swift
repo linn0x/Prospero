@@ -14,24 +14,21 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
   private let field = NSTextField()
   private let table = NSTableView()
   private let scroll = NSScrollView()
+  private let count = NSTextField(labelWithString: "")
   private var entries: [Entry] = []
   private var closing = false
 
   init(_ controller: WindowController, _ mode: Mode) {
     self.controller = controller
     self.mode = mode
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 580, height: 380), styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 576, height: 480), styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
     isOpaque = false
     backgroundColor = .clear
     hasShadow = true
     isReleasedWhenClosed = false
-    let back = NSVisualEffectView()
-    back.material = .menu
-    back.state = .active
-    back.wantsLayer = true
-    back.layer?.cornerRadius = 12
-    back.layer?.masksToBounds = true
+    let back = Surface(Theme.popover, line: Theme.borderStrong, radius: 12), box = Surface(Theme.field, line: Theme.borderStrong, radius: 8)
     contentView = back
+    appearance = controller.window?.effectiveAppearance
     field.placeholderString = switch mode {
     case .commands: L("Type a command or session", "输入命令或会话")
     case .open: L("Open a session or project", "打开会话或项目")
@@ -40,13 +37,16 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = .systemFont(ofSize: 17)
+    field.font = .systemFont(ofSize: 14)
+    field.textColor = Theme.text
     field.delegate = self
     table.addTableColumn(NSTableColumn(identifier: .init("main")))
     table.headerView = nil
     table.backgroundColor = .clear
-    table.rowHeight = 32
-    table.style = .inset
+    table.rowHeight = 50
+    table.intercellSpacing = NSSize(width: 0, height: 2)
+    table.style = .plain
+    table.selectionHighlightStyle = .none
     table.dataSource = self
     table.delegate = self
     table.target = self
@@ -55,17 +55,28 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     scroll.documentView = table
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
-    field.frame = NSRect(x: 18, y: 336, width: 544, height: 26)
-    scroll.frame = NSRect(x: 0, y: 6, width: 580, height: 320)
-    back.addSubview(field)
-    back.addSubview(scroll)
+    let glass = NSImageView(image: Icon.image("search", 16)), escape = NSTextField(labelWithString: "Esc")
+    glass.contentTintColor = Theme.muted
+    escape.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+    escape.textColor = Theme.muted
+    count.font = .systemFont(ofSize: 12)
+    count.textColor = Theme.muted
+    scroll.scrollerStyle = .overlay
+    box.frame = NSRect(x: 9, y: 9, width: 558, height: 34)
+    glass.frame = NSRect(x: 18, y: 18, width: 16, height: 16)
+    field.frame = NSRect(x: 40, y: 17, width: 480, height: 19)
+    escape.frame = NSRect(x: 532, y: 18, width: 28, height: 16)
+    count.frame = NSRect(x: 17, y: 51, width: 300, height: 16)
+    scroll.frame = NSRect(x: 9, y: 74, width: 558, height: 397)
+    [box, glass, field, escape, count, scroll].forEach(back.addSubview)
     refresh()
   }
   override var canBecomeKey: Bool { true }
 
   func present(over window: NSWindow) {
-    setFrameOrigin(NSPoint(x: window.frame.midX - 290, y: window.frame.maxY - 380 - min(120, window.frame.height * 0.14)))
+    setFrameOrigin(NSPoint(x: window.frame.midX - 288, y: window.frame.maxY - 480 - min(108, max(10, (window.frame.height - 480) / 2))))
     window.addChildWindow(self, ordered: .above)
+    controller.dim(true)
     makeKeyAndOrderFront(nil)
     makeFirstResponder(field)
   }
@@ -77,6 +88,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     loading?.cancel()
     let owner = parent
     owner?.removeChildWindow(self)
+    controller.dim(false)
     super.close()
     if NSApp.isActive { owner?.makeKeyAndOrderFront(nil) }
   }
@@ -99,23 +111,24 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
       func add(_ title: String, _ keys: String, _ symbol: String, _ action: Selector) {
         all.append(Entry(title: title, detail: keys, symbol: symbol) { [controller] in _ = controller.perform(action, with: nil) })
       }
-      add(L("New Terminal", "新建终端"), "⌘T", "terminal", #selector(WindowController.newTerminal(_:)))
-      add(L("New Session…", "新建会话…"), "⌘N", "square.and.pencil", #selector(WindowController.newSession(_:)))
+      add(L("New Terminal", "新建终端"), "⌘T", "square-terminal", #selector(WindowController.newTerminal(_:)))
+      add(L("New Session…", "新建会话…"), "⌘N", "plus", #selector(WindowController.newSession(_:)))
       add(L("New Browser Page", "新建网页"), "⇧⌘B", "globe", #selector(WindowController.newBrowser(_:)))
       if model.session != nil {
-        add(L("Split Right", "向右分屏"), "⌘D", "rectangle.split.2x1", #selector(WindowController.splitRight(_:)))
-        add(L("Split Down", "向下分屏"), "⇧⌘D", "rectangle.split.1x2", #selector(WindowController.splitDown(_:)))
+        add(L("Split Right", "向右分屏"), "⌘D", "columns-2", #selector(WindowController.splitRight(_:)))
+        add(L("Split Down", "向下分屏"), "⇧⌘D", "rows-2", #selector(WindowController.splitDown(_:)))
         add(L("Rename Session…", "重命名会话…"), "", "pencil", #selector(WindowController.renameSession(_:)))
-        add(L("Archive Session", "归档会话"), "", "archivebox", #selector(WindowController.archiveSession(_:)))
+        add(L("Archive Session", "归档会话"), "", "archive", #selector(WindowController.archiveSession(_:)))
       }
-      add(L("Archived Sessions…", "已归档的会话…"), "", "archivebox", #selector(WindowController.showArchived(_:)))
-      add(L("Find…", "查找…"), "⌘F", "magnifyingglass", #selector(WindowController.find(_:)))
-      add(L("Toggle Sidebar", "显示或隐藏侧栏"), "⌘B", "sidebar.left", #selector(WindowController.toggleSidebar(_:)))
-      add(L("Focus Mode", "专注模式"), "⌥⌘F", "rectangle.center.inset.filled", #selector(WindowController.toggleFocusMode(_:)))
+      add(L("Archived Sessions…", "已归档的会话…"), "", "archive", #selector(WindowController.showArchived(_:)))
+      add(L("Find…", "查找…"), "⌘F", "search", #selector(WindowController.find(_:)))
+      add(L("Toggle Sidebar", "显示或隐藏侧栏"), "⌘B", "panel-left", #selector(WindowController.switchSidebar(_:)))
+      add(L("Settings", "打开设置"), "⌘,", "settings", #selector(WindowController.showSettings(_:)))
+      add(L("Focus Mode", "专注模式"), "⌥⌘F", "maximize-2", #selector(WindowController.toggleFocusMode(_:)))
     }
     if !commands || !query.isEmpty {
       for session in app.sorted(app.store.sessions.values.filter { !$0.isArchived }) {
-        all.append(Entry(title: session.label, detail: app.projectName(session.workspace), symbol: session.kind == .pty ? "terminal" : "bubble.left") { model.open(session.id) })
+        all.append(Entry(title: session.label, detail: app.projectName(session.workspace), symbol: "agent-" + session.agent.rawValue) { model.open(session.id) })
       }
       for path in app.projects {
         all.append(Entry(title: app.projectName(path), detail: (path as NSString).abbreviatingWithTildeInPath, symbol: "folder") { [controller] in
@@ -140,13 +153,14 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
       let dates = RelativeDateTimeFormatter()
       entries = page.items.map { session in
         let when = dates.localizedString(for: Date(timeIntervalSince1970: Double(session.updatedAt) / 1000), relativeTo: Date())
-        return Entry(title: session.label, detail: "\(app.projectName(session.workspace)) · \(when)", symbol: "archivebox") { app.store.adopt(session); model.open(session.id) }
+        return Entry(title: session.label, detail: "\(app.projectName(session.workspace)) · \(when)", symbol: "archive") { app.store.adopt(session); model.open(session.id) }
       }
       showEntries()
     }
   }
 
   private func showEntries() {
+    count.stringValue = L("\(entries.count) results", "\(entries.count) 项结果")
     table.reloadData()
     if !entries.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false); table.scrollRowToVisible(0) }
   }
@@ -178,19 +192,39 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
 
   func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
   func tableView(_ view: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-    let entry = entries[row]
-    let icon = NSImageView(image: NSImage(systemSymbolName: entry.symbol, accessibilityDescription: nil) ?? NSImage())
-    icon.contentTintColor = .secondaryLabelColor
-    icon.setContentHuggingPriority(.required, for: .horizontal)
-    icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
-    let title = NSTextField(labelWithString: entry.title), detail = NSTextField(labelWithString: entry.detail)
-    title.lineBreakMode = .byTruncatingTail
-    title.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    detail.textColor = .tertiaryLabelColor
-    detail.lineBreakMode = .byTruncatingHead
-    detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    let stack = NSStackView(views: [icon, title, detail])
-    stack.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 8)
-    return stack
+    let cell = PaletteRow(entries[row].title, entries[row].detail, Icon.image(entries[row].symbol, 16))
+    cell.selected = row == table.selectedRow
+    return cell
+  }
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    table.enumerateAvailableRowViews { row, index in (row.view(atColumn: 0) as? PaletteRow)?.selected = index == self.table.selectedRow }
+  }
+}
+
+private final class PaletteRow: NSView {
+  private let title: String, detail: String, icon: NSImage
+  var selected = false { didSet { if selected != oldValue { needsDisplay = true } } }
+  init(_ title: String, _ detail: String, _ icon: NSImage) {
+    self.title = title; self.detail = detail; self.icon = icon
+    super.init(frame: .zero)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+    setAccessibilityLabel([title, detail].filter { !$0.isEmpty }.joined(separator: ", "))
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+  override func draw(_ rect: NSRect) {
+    if selected {
+      Theme.accent.setFill()
+      NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    }
+    let ink = selected ? Theme.onAccent : Theme.text, soft = selected ? Theme.onAccent.withAlphaComponent(0.75) : Theme.muted
+    icon.drawTemplate(in: NSRect(x: 16, y: (bounds.height - 16) / 2, width: 16, height: 16), ink)
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byTruncatingTail
+    let width = bounds.width - 42 - 40
+    (title as NSString).draw(in: NSRect(x: 42, y: detail.isEmpty ? 17 : 8, width: width, height: 18), withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink, .paragraphStyle: style])
+    (detail as NSString).draw(in: NSRect(x: 42, y: 27, width: width, height: 16), withAttributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: soft, .paragraphStyle: style])
+    Icon.image("chevron-right", 16).drawTemplate(in: NSRect(x: bounds.width - 32, y: (bounds.height - 16) / 2, width: 16, height: 16), soft)
   }
 }

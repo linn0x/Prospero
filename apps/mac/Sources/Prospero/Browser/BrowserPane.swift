@@ -12,9 +12,9 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
   private let notice = NSTextField(labelWithString: "")
   private let badge = NSTextField(labelWithString: L("Agent", "Agent 操作中"))
   private var watcher: Watcher?
-  private lazy var back = IconButton("chevron.left", L("Back", "后退")) { [page] in page.web.goBack() }
-  private lazy var forward = IconButton("chevron.right", L("Forward", "前进")) { [page] in page.web.goForward() }
-  private lazy var reload = IconButton("arrow.clockwise", L("Reload", "重新载入"), size: 12) { [page] in page.loading ? page.web.stopLoading() : page.reload() }
+  private lazy var back = IconButton("arrow-left", L("Back", "后退")) { [page] in page.web.goBack() }
+  private lazy var forward = IconButton("arrow-right", L("Forward", "前进")) { [page] in page.web.goForward() }
+  private lazy var reload = IconButton("rotate-cw", L("Reload", "重新载入"), size: 14) { [page] in page.loading ? page.web.stopLoading() : page.reload() }
   private lazy var more = IconButton("ellipsis", L("More", "更多")) { [weak self] in self?.showMenu() }
 
   init(_ page: BrowserPage, onFocus: @escaping () -> Void) {
@@ -33,9 +33,9 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
     field.beforeEditing = { [weak self] in if let self { field.stringValue = full } }
     page.web.onFocus = onFocus
     badge.font = .systemFont(ofSize: 10, weight: .medium)
-    badge.textColor = .controlAccentColor
+    badge.textColor = Theme.accent
     notice.font = .systemFont(ofSize: 11)
-    notice.textColor = .systemRed
+    notice.textColor = Theme.red
     notice.lineBreakMode = .byTruncatingTail
     line.wantsLayer = true
     line.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
@@ -54,13 +54,24 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
   private func update() {
     back.isEnabled = page.canGoBack
     forward.isEnabled = page.canGoForward
-    reload.image = NSImage(systemSymbolName: page.loading ? "xmark" : "arrow.clockwise", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+    reload.icon = Icon.image(page.loading ? "x" : "rotate-cw", 14)
     if field.currentEditor() == nil { field.stringValue = short }
     notice.stringValue = page.lastError ?? ""
     notice.toolTip = page.lastError
     line.isHidden = !page.loading
     badge.isHidden = page.browser.activity == nil || page.browser.active != page.id
     needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    paint()
+  }
+  private func paint() {
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = Theme.content.cgColor
+      line.layer?.backgroundColor = Theme.accent.cgColor
+    }
   }
 
   override func layout() {
@@ -178,7 +189,10 @@ final class BrowserRequestBar: NSView {
     wantsLayer = true
     title.font = .systemFont(ofSize: 12, weight: .semibold)
     detail.font = .systemFont(ofSize: 11)
-    detail.textColor = .secondaryLabelColor
+    title.textColor = Theme.text
+    detail.textColor = Theme.muted
+    layer?.cornerRadius = 12
+    layer?.borderWidth = 1
     for label in [title, detail] {
       label.lineBreakMode = .byTruncatingTail
       label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -221,7 +235,10 @@ final class BrowserRequestBar: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = Theme.popover.cgColor
+      layer?.borderColor = Theme.borderStrong.cgColor
+    }
     let size = stack.fittingSize
     stack.frame = NSRect(x: bounds.width - size.width - 12, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
     let room = max(0, stack.frame.minX - 26)

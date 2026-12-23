@@ -66,9 +66,9 @@ class Pane: NSView {
 final class SessionPane: Pane {
   let runtime: String?
   private(set) var terminal: TerminalView?
-  private let bar = NSStackView()
+  private let bar = Surface(Theme.popover, line: Theme.borderStrong, radius: 9)
   private let message = NSTextField(labelWithString: "")
-  private lazy var button = NSButton(title: "", target: self, action: #selector(act))
+  private lazy var button = IconButton(nil, "", font: .systemFont(ofSize: 12, weight: .medium), radius: 6, tint: Theme.accent) { [weak self] in self?.action?() }
   private var action: (() -> Void)?
   override var focusTarget: NSView? { terminal }
 
@@ -89,7 +89,7 @@ final class SessionPane: Pane {
       let note = NSTextField(wrappingLabelWithString: L("Chat is not part of the native app yet. Open this session in the current Prospero app.",
         "原生版还没有聊天页面，请在现有的 Prospero 里打开这个会话。"))
       note.alignment = .center
-      note.textColor = .secondaryLabelColor
+      note.textColor = Theme.muted
       note.translatesAutoresizingMaskIntoConstraints = false
       addSubview(note)
       NSLayoutConstraint.activate([note.centerXAnchor.constraint(equalTo: centerXAnchor), note.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -97,13 +97,10 @@ final class SessionPane: Pane {
       ready = true
     }
     message.lineBreakMode = .byTruncatingTail
-    message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    button.bezelStyle = .rounded
-    button.controlSize = .small
-    bar.addArrangedSubview(message)
-    bar.addArrangedSubview(button)
-    bar.edgeInsets = NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 8)
-    bar.wantsLayer = true
+    message.font = .systemFont(ofSize: 12)
+    message.textColor = Theme.text
+    bar.addSubview(message)
+    bar.addSubview(button)
     bar.isHidden = true
     addSubview(bar)
   }
@@ -112,12 +109,15 @@ final class SessionPane: Pane {
   override func layout() {
     super.layout()
     terminal?.frame = bounds
-    let height: CGFloat = 32
-    bar.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
-    bar.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.96).cgColor
+    // Beside the text, never over the line being typed; a note without a
+    // button stays out of the way at the bottom.
+    let action = button.isHidden ? 0 : button.wantedWidth
+    let text = min(ceil(message.intrinsicContentSize.width) + 4, max(40, bounds.width - 44 - action))
+    let width = text + 20 + (action > 0 ? action + 4 : 0)
+    bar.frame = NSRect(x: bounds.width - width - 12, y: button.isHidden ? bounds.height - 42 : 10, width: width, height: 32)
+    message.frame = NSRect(x: 10, y: 8, width: text, height: 16)
+    button.frame = NSRect(x: width - action - 4, y: 4, width: action, height: 24)
   }
-
-  @objc private func act() { action?() }
 
   private func show(_ status: TerminalStatus, _ app: AppModel) {
     if CommandLine.arguments.count > 0, ProcessInfo.processInfo.environment["PROSPERO_ATTACH"] != nil { print("[status]", status) }
@@ -144,9 +144,12 @@ final class SessionPane: Pane {
     case .failed(let reason): text = reason; becomeReady()
     }
     message.stringValue = text ?? ""
-    button.title = title ?? ""
+    button.label = title ?? ""
+    button.setAccessibilityLabel(title ?? "")
+    button.toolTip = title
     button.isHidden = title == nil
     bar.isHidden = text == nil
+    needsLayout = true
   }
 
   func becomeReady() {
@@ -186,6 +189,8 @@ final class PaneHost: NSView {
   var focusedView: NSView? { model.current.flatMap { panes[$0]?.focusTarget } }
   var currentPane: Pane? { model.current.flatMap { panes[$0] } }
   var browserPane: BrowserPane? { model.current.flatMap { panes[$0] as? BrowserPane } }
+
+  func setFont(_ size: Double) { for case let pane as SessionPane in panes.values { pane.terminal?.setFont(size) } }
 
   func update() {
     let store = model.app.store, pages = model.app.browser.pages, tab = model.layout.tab

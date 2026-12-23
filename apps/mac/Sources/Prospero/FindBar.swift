@@ -16,16 +16,17 @@ final class FindBar: NSView, NSTextFieldDelegate {
     layer?.borderWidth = 1
     field.placeholderString = L("Find", "查找")
     field.font = .systemFont(ofSize: 12)
+    field.textColor = Theme.text
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
     field.delegate = self
     count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-    count.textColor = .secondaryLabelColor
+    count.textColor = Theme.muted
     count.alignment = .right
-    let previous = IconButton("chevron.up", L("Previous Match", "上一个结果"), size: 11) { step(-1) }
-    let next = IconButton("chevron.down", L("Next Match", "下一个结果"), size: 11) { step(1) }
-    let close = IconButton("xmark", L("Close Find", "关闭查找"), size: 11) { end() }
+    let previous = IconButton("chevron-up", L("Previous Match", "上一个结果"), size: 14) { step(-1) }
+    let next = IconButton("chevron-down", L("Next Match", "下一个结果"), size: 14) { step(1) }
+    let close = IconButton("x", L("Close Find", "关闭查找"), size: 14) { end() }
     field.frame = NSRect(x: 10, y: 8, width: 136, height: 17)
     count.frame = NSRect(x: 146, y: 9, width: 70, height: 15)
     for (index, button) in [previous, next, close].enumerated() { button.frame = NSRect(x: 220 + index * 25, y: 5, width: 25, height: 24) }
@@ -34,8 +35,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { fatalError("not used") }
 
   override func updateLayer() {
-    layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-    layer?.borderColor = NSColor.separatorColor.cgColor
+    layer?.backgroundColor = Theme.popover.cgColor
+    layer?.borderColor = Theme.borderStrong.cgColor
   }
   override var wantsUpdateLayer: Bool { true }
   /// Clicks between the buttons must not reach the terminal below.

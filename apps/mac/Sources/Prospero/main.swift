@@ -15,8 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       alert.runModal()
       return NSApp.terminate(nil)
     }
-    MainMenu.install()
     app = AppModel(home: URL(fileURLWithPath: home))
+    app.applyAppearance()
+    MainMenu.install()
     let saved = app.preferences.values.windows
     if let attach = environment["PROSPERO_ATTACH"] { return openOnly(attach, size: environment["PROSPERO_WINDOW"]) }
     (saved.isEmpty ? [WindowLayout()] : saved).forEach { app.openWindow($0) }
@@ -30,7 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let window = app.openWindow()
     window.model.focusMode = true
     let size = (size ?? "812x437").split(separator: "x").compactMap { Double($0) }
-    window.window?.setContentSize(NSSize(width: size[0], height: size[1] + WindowController.barHeight))
+    let around = ContentView.insets
+    window.window?.setContentSize(NSSize(width: size[0] + around.left + around.right, height: size[1] + around.top + around.bottom))
     opener = Watcher { [app, weak self] in
       guard app!.store.sessions[session] != nil else { return }
       DispatchQueue.main.async { window.model.open(session); self?.opener?.stop() }
@@ -49,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if app.windows.isEmpty { app.showWindow() }
     return true
   }
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !app.preferences.values.keepsRunning }
   func applicationWillTerminate(_ notification: Notification) { app?.stop() }
 }
 

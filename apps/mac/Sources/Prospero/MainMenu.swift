@@ -24,6 +24,7 @@ enum MainMenu {
     NSApp.servicesMenu = services.submenu
     _ = menu("Prospero", [
       item(L("About Prospero", "关于 Prospero"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
+      item(L("Settings…", "设置…"), #selector(W.showSettings(_:)), ","), .separator(),
       services, .separator(),
       item(L("Hide Prospero", "隐藏 Prospero"), #selector(NSApplication.hide(_:)), "h"),
       item(L("Hide Others", "隐藏其他"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
@@ -54,7 +55,7 @@ enum MainMenu {
     let arrows = [NSLeftArrowFunctionKey, NSRightArrowFunctionKey, NSUpArrowFunctionKey, NSDownArrowFunctionKey].map { String(UnicodeScalar($0)!) }
     let edges = [L("Focus Left Pane", "切到左侧分屏"), L("Focus Right Pane", "切到右侧分屏"), L("Focus Upper Pane", "切到上方分屏"), L("Focus Lower Pane", "切到下方分屏")]
     _ = menu(L("View", "显示"), [
-      item(L("Toggle Sidebar", "显示或隐藏侧栏"), #selector(W.toggleSidebar(_:)), "b"),
+      item(L("Toggle Sidebar", "显示或隐藏侧栏"), #selector(W.switchSidebar(_:)), "b"),
       item(L("Focus Mode", "专注模式"), #selector(W.toggleFocusMode(_:)), "f", [.command, .option]), .separator(),
       item(L("Split Right", "向右分屏"), #selector(W.splitRight(_:)), "d"),
       item(L("Split Down", "向下分屏"), #selector(W.splitDown(_:)), "d", [.command, .shift]),

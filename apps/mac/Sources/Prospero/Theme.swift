@@ -1,0 +1,256 @@
+import AppKit
+
+/// The colours and sizes of the interface, as they were in the Electron app.
+/// Every colour follows light and dark by itself; a change of tint rebuilds the windows.
+enum Theme {
+  struct Colors {
+    var canvas, sidebar, raised, popover, surface, sunken, secondary, strong: NSColor
+    var border, borderStrong, text, muted, accent, accentHover, onAccent, accentSoft: NSColor
+    var glow: [NSColor]
+  }
+  nonisolated(unsafe) private static var light = crystal.light
+  nonisolated(unsafe) private static var dark = crystal.dark
+  static func set(tint: String) { (light, dark) = tint == "mist" ? mist : tint == "quartz" ? quartz : crystal }
+
+  private static func hex(_ value: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+    NSColor(srgbRed: CGFloat(value >> 16 & 255) / 255, green: CGFloat(value >> 8 & 255) / 255, blue: CGFloat(value & 255) / 255, alpha: alpha)
+  }
+  private static func color(_ path: @escaping @Sendable (Colors) -> NSColor) -> NSColor { NSColor(name: nil) { path($0.isDark ? dark : light) } }
+  private static func color(_ light: NSColor, _ dark: NSColor) -> NSColor { NSColor(name: nil) { $0.isDark ? dark : light } }
+
+  /// Behind everything.
+  static var canvas: NSColor { color { $0.canvas } }
+  static var sidebar: NSColor { color { $0.sidebar } }
+  /// Pages other than a terminal.
+  static var content: NSColor { color { $0.surface } }
+  static var raised: NSColor { color { $0.raised } }
+  static var popover: NSColor { color { $0.popover } }
+  static var sunken: NSColor { color { $0.sunken } }
+  static var secondary: NSColor { color { $0.secondary } }
+  static var strong: NSColor { color { $0.strong } }
+  static var border: NSColor { color { $0.border } }
+  static var borderStrong: NSColor { color { $0.borderStrong } }
+  static var text: NSColor { color { $0.text } }
+  static var muted: NSColor { color { $0.muted } }
+  static var accent: NSColor { color { $0.accent } }
+  static var accentHover: NSColor { color { $0.accentHover } }
+  static var onAccent: NSColor { color { $0.onAccent } }
+  static var accentSoft: NSColor { color { $0.accentSoft } }
+  static func glow(_ index: Int) -> NSColor { color { $0.glow[index] } }
+
+  /// The outline of the floating surfaces, and the fill of what is selected on them.
+  static let edge = color(hex(0xffffff, 0.78), hex(0xffffff, 0.11))
+  static let pill = color(hex(0xffffff, 0.92), hex(0xffffff, 0.11))
+  static let shine = color(hex(0xffffff, 0.92), hex(0xffffff, 0.14))
+  static let hairline = color(hex(0x0f172a, 0.075), hex(0xffffff, 0.085))
+  static let field = color(hex(0x141820, 0.05), hex(0xeceef3, 0.05))
+  static let hover = color(hex(0x141820, 0.07), hex(0xeceef3, 0.08))
+  static let scrim = color(hex(0x141820, 0.32), hex(0x050810, 0.65))
+  static let green = color(hex(0x16794c), hex(0x5fd19a))
+  static let yellow = color(hex(0x9a5d0e), hex(0xf0b45a))
+  static let red = color(hex(0xc03535), hex(0xf08080))
+  /// The terminal's own background, from Ghostty/config.
+  static let terminal = hex(0x16171a)
+
+  private static let crystal = (
+    light: Colors(canvas: hex(0xeaeff6), sidebar: hex(0xf7f9fd, 0.68), raised: hex(0xffffff), popover: hex(0xf7f9fc), surface: hex(0xffffff), sunken: hex(0xeef1f6), secondary: hex(0xeef2f8), strong: hex(0xe5ebf7),
+      border: hex(0xdce2ec), borderStrong: hex(0xc4cddc), text: hex(0x141820), muted: hex(0x525b6b), accent: hex(0x2d5bd0), accentHover: hex(0x244db8), onAccent: hex(0xffffff), accentSoft: hex(0xe6edfc),
+      glow: [hex(0xd4e2f8, 0.72), hex(0xe2eaf6, 0.78)]),
+    dark: Colors(canvas: hex(0x0b0d11), sidebar: hex(0x1a1d24, 0.58), raised: hex(0x242834), popover: hex(0x242834), surface: hex(0x16181e), sunken: hex(0x12141a), secondary: hex(0x232732), strong: hex(0x2a2f3c),
+      border: hex(0x2b2f3b), borderStrong: hex(0x3e4454), text: hex(0xeceef3), muted: hex(0x9aa2b1), accent: hex(0x8eaeff), accentHover: hex(0xa6c0ff), onAccent: hex(0x0b1b42), accentSoft: hex(0x8eaeff, 0.13),
+      glow: [hex(0x789be1, 0.08), hex(0x91aad2, 0.05)]))
+  private static let mist = (
+    light: Colors(canvas: hex(0xececf5), sidebar: hex(0xf6f6fd, 0.66), raised: hex(0xffffff), popover: hex(0xf6f6fd), surface: hex(0xffffff), sunken: hex(0xeef1f6), secondary: hex(0xefeff8), strong: hex(0xe6e5f6),
+      border: hex(0xdce2ec), borderStrong: hex(0xc4cddc), text: hex(0x141820), muted: hex(0x525b6b), accent: hex(0x5248d4), accentHover: hex(0x4339bf), onAccent: hex(0xffffff), accentSoft: hex(0xe9e8fc),
+      glow: [hex(0xd6d6f8, 0.72), hex(0xe2e0f8, 0.65)]),
+    dark: Colors(canvas: hex(0x0c0b12), sidebar: hex(0x1b1a25, 0.58), raised: hex(0x252433), popover: hex(0x252433), surface: hex(0x17161f), sunken: hex(0x121119), secondary: hex(0x22212f), strong: hex(0x2d2c3e),
+      border: hex(0x2c2b3a), borderStrong: hex(0x403e52), text: hex(0xecebf4), muted: hex(0x9c9ab0), accent: hex(0xaba5ff), accentHover: hex(0xbeb9ff), onAccent: hex(0x18124d), accentSoft: hex(0xaba5ff, 0.13),
+      glow: [hex(0x8078eb, 0.085), hex(0x918ad2, 0.05)]))
+  private static let quartz = (
+    light: Colors(canvas: hex(0xf1ece8), sidebar: hex(0xfaf6f3, 0.68), raised: hex(0xffffff), popover: hex(0xfaf6f3), surface: hex(0xffffff), sunken: hex(0xeef1f6), secondary: hex(0xf4efea), strong: hex(0xefe6e0),
+      border: hex(0xdce2ec), borderStrong: hex(0xc4cddc), text: hex(0x1d1815), muted: hex(0x6c615a), accent: hex(0x9e4b3b), accentHover: hex(0x873e30), onAccent: hex(0xffffff), accentSoft: hex(0xf8e8e4),
+      glow: [hex(0xf0e0d6, 0.68), hex(0xeee4dc, 0.72)]),
+    dark: Colors(canvas: hex(0x110e0d), sidebar: hex(0x201b19, 0.6), raised: hex(0x2b2422), popover: hex(0x2b2422), surface: hex(0x1b1716), sunken: hex(0x151110), secondary: hex(0x282220), strong: hex(0x332b28),
+      border: hex(0x332b28), borderStrong: hex(0x473d39), text: hex(0xf1eae7), muted: hex(0xaba09b), accent: hex(0xefa898), accentHover: hex(0xf6bfb3), onAccent: hex(0x44160e), accentSoft: hex(0xefa898, 0.13),
+      glow: [hex(0xd29480, 0.075), hex(0xbe9b87, 0.045)]))
+}
+
+extension NSAppearance { var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua } }
+
+extension NSRect {
+  /// A selected row or tab: a fill with light along its upper edge.
+  func fillPill(radius: CGFloat) {
+    let path = NSBezierPath(roundedRect: self, xRadius: radius, yRadius: radius)
+    Theme.pill.setFill()
+    path.fill()
+    NSGraphicsContext.saveGraphicsState()
+    path.addClip()
+    Theme.shine.setStroke()
+    let flipped = NSGraphicsContext.current?.isFlipped == true
+    let line = NSBezierPath(roundedRect: insetBy(dx: 0.5, dy: 0.5).offsetBy(dx: 0, dy: flipped ? 0 : 0), xRadius: radius, yRadius: radius)
+    let half = NSRect(x: minX, y: flipped ? minY : maxY - radius / 2, width: width, height: radius / 2)
+    NSBezierPath(rect: half).addClip()
+    line.stroke()
+    NSGraphicsContext.restoreGraphicsState()
+  }
+}
+
+/// A plain coloured box: the floating surfaces and lines. No drawing, no blur.
+class Surface: NSView {
+  var fill: NSColor { didSet { needsDisplay = true } }
+  var line: NSColor?
+  var radius: CGFloat
+  init(_ fill: NSColor, line: NSColor? = nil, radius: CGFloat = 0) {
+    self.fill = fill; self.line = line; self.radius = radius
+    super.init(frame: .zero)
+    wantsLayer = true
+    layerContentsRedrawPolicy = .onSetNeedsDisplay
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+  override var wantsUpdateLayer: Bool { true }
+  override func updateLayer() {
+    layer?.backgroundColor = fill.cgColor
+    layer?.borderColor = line?.cgColor
+    layer?.borderWidth = line == nil ? 0 : 1
+    layer?.cornerRadius = radius
+    layer?.cornerCurve = .continuous
+  }
+}
+
+/// The window's background: two very soft lights on a flat colour.
+final class Canvas: Surface {
+  private let lights = [CAGradientLayer(), CAGradientLayer()]
+  private static let places = [(CGPoint(x: 0.18, y: 0.08), CGPoint(x: 0.93, y: 0.73)), (CGPoint(x: 0.85, y: 0.9), CGPoint(x: 1.45, y: 1.5))]
+
+  /// What is seen at a point, for a view that must blend in there.
+  func color(at point: NSPoint) -> NSColor {
+    var color = Theme.canvas.usingColorSpace(.sRGB) ?? .black
+    for (index, place) in Self.places.enumerated() {
+      guard let light = Theme.glow(index).usingColorSpace(.sRGB), bounds.width > 0, bounds.height > 0 else { continue }
+      let x = (point.x / bounds.width - place.0.x) / (place.1.x - place.0.x), y = (point.y / bounds.height - place.0.y) / (place.1.y - place.0.y)
+      let share = light.alphaComponent * max(0, 1 - hypot(x, y) / 0.65)
+      color = color.blended(withFraction: share, of: light.withAlphaComponent(1)) ?? color
+    }
+    return color
+  }
+  init() {
+    super.init(Theme.canvas)
+    for (light, place) in zip(lights, Self.places) {
+      light.type = .radial
+      light.startPoint = place.0
+      light.endPoint = place.1
+      light.locations = [0, 0.65]
+      light.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull()]
+      layer?.addSublayer(light)
+    }
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override func updateLayer() {
+    super.updateLayer()
+    for (index, light) in lights.enumerated() {
+      let color = Theme.glow(index).usingColorSpace(.sRGB) ?? .clear
+      light.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
+    }
+  }
+  override func layout() { super.layout(); lights.forEach { $0.frame = bounds } }
+  override var mouseDownCanMoveWindow: Bool { true }
+}
+
+/// Rounds the corners of a terminal by covering them. Masking the terminal's
+/// own layer would cost the compositor another pass for every frame.
+final class Corner: NSView {
+  static let radius: CGFloat = 16
+  private let right: Bool, bottom: Bool
+  init(right: Bool, bottom: Bool) { self.right = right; self.bottom = bottom; super.init(frame: .zero); wantsLayer = true; clipsToBounds = true; layerContentsRedrawPolicy = .onSetNeedsDisplay }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func draw(_ rect: NSRect) {
+    let r = bounds.width, center = NSPoint(x: right ? 0 : r, y: bottom ? 0 : r)
+    let circle = NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r))
+    let outside = NSBezierPath(rect: bounds)
+    outside.append(circle)
+    outside.windingRule = .evenOdd
+    let backdrop = (window?.contentView as? RootView)?.color(behind: self) ?? Theme.canvas
+    backdrop.setFill()
+    outside.fill()
+    let line = NSBezierPath(ovalIn: NSRect(x: center.x - r + 0.5, y: center.y - r + 0.5, width: 2 * r - 1, height: 2 * r - 1))
+    backdrop.setStroke()
+    line.stroke()
+    Theme.edge.setStroke()
+    line.stroke()
+  }
+}
+
+/// An icon, a title, or both, with a background under the pointer.
+final class IconButton: NSButton {
+  private let run: () -> Void
+  private let radius: CGFloat
+  var icon: NSImage? { didSet { needsDisplay = true } }
+  var label: String { didSet { needsDisplay = true } }
+  var showsLabel = true { didSet { needsDisplay = true } }
+  var tint: NSColor { didSet { needsDisplay = true } }
+  var chosen = false { didSet { needsDisplay = true } }
+  var leftAligned = false
+  private let textFont: NSFont
+  private var hovering = false { didSet { needsDisplay = true } }
+
+  /// `title` is drawn; `label` is spoken and shown as a tooltip.
+  init(_ icon: String?, _ label: String, title: String = "", size: CGFloat = 15, font: NSFont = .systemFont(ofSize: 12), radius: CGFloat = 7, tint: NSColor = Theme.muted, action: @escaping () -> Void) {
+    run = action
+    self.icon = icon.map { Icon.image($0, size) }
+    self.label = title
+    self.radius = radius
+    self.tint = tint
+    textFont = font
+    super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
+    self.title = ""
+    isBordered = false
+    toolTip = label
+    setAccessibilityLabel(label)
+    refusesFirstResponder = true
+    target = self
+    self.action = #selector(fire)
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  @objc private func fire() { run() }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func mouseEntered(with event: NSEvent) { hovering = true }
+  override func mouseExited(with event: NSEvent) { hovering = false }
+
+  private var text: NSAttributedString {
+    NSAttributedString(string: showsLabel ? label : "", attributes: [.font: textFont, .foregroundColor: hovering || chosen ? Theme.text : tint])
+  }
+  private var gap: CGFloat { icon != nil && showsLabel && !label.isEmpty ? 6 : 0 }
+  var wantedWidth: CGFloat { ceil((icon?.size.width ?? 0) + gap + text.size().width) + 16 }
+
+  override func draw(_ rect: NSRect) {
+    let box = bounds, round = min(radius, box.height / 2)
+    if chosen { box.fillPill(radius: round) }
+    else if hovering, isEnabled {
+      (isHighlighted ? Theme.hover.withAlphaComponent(0.13) : Theme.hover).setFill()
+      NSBezierPath(roundedRect: box, xRadius: round, yRadius: round).fill()
+    }
+    let text = text, size = text.size(), mark = icon?.size ?? .zero
+    let total = mark.width + gap + size.width
+    var x = leftAligned ? 6 : ((box.width - total) / 2).rounded()
+    if let icon { icon.drawTemplate(in: NSRect(x: x, y: ((box.height - mark.height) / 2).rounded(), width: mark.width, height: mark.height), hovering || chosen ? Theme.text : tint, isEnabled ? 1 : 0.4) }
+    x += mark.width + gap
+    if size.width > 0 { text.draw(with: NSRect(x: x, y: ((box.height - size.height) / 2).rounded(), width: max(0, box.width - x - 4), height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]) }
+  }
+}
+
+extension NSImage {
+  /// Draws a template image in one colour.
+  func drawTemplate(in rect: NSRect, _ color: NSColor, _ alpha: CGFloat = 1) {
+    let tinted = NSImage(size: rect.size, flipped: false) { box in
+      self.draw(in: box)
+      color.set()
+      box.fill(using: .sourceAtop)
+      return true
+    }
+    tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
+  }
+}

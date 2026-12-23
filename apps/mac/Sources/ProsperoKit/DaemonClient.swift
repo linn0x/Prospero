@@ -143,6 +143,15 @@ public struct DaemonClient: Sendable {
   public func create(_ terminal: NewTerminal) async throws -> Session { try await post("/v1/terminals", terminal, timeout: 180) }
   public func create(_ agent: NewAgentSession) async throws -> Session { try await post("/v1/agent-sessions", agent, timeout: 180) }
 
+  public func input(_ id: String, _ bytes: Data) async throws {
+    struct Done: Decodable {}
+    let _: Done = try await post("/v1/terminals/\(id)/input", ["dataB64": bytes.base64EncodedString()])
+  }
+  public func interrupt(_ id: String) async throws {
+    struct Done: Decodable {}
+    let _: Done = try await post("/v1/agent-sessions/\(id)/interrupt", [String: String]())
+  }
+
   public func rename(_ id: String, to title: String) async throws -> Session {
     struct Body: Encodable { var title: String; var revision: Int64 }
     return try await post("/v1/sessions/\(id)", Body(title: title, revision: session(id).revision), method: "PATCH")

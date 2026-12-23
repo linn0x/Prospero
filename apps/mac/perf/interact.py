@@ -40,7 +40,7 @@ try:
         "command": f"/usr/bin/python3 -u {work}/p.py {work}"})["id"]
     until((work / "size").exists, "session")
     app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero")], stdout=open(log, "w"), stderr=subprocess.STDOUT,
-        env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_ATTACH=sid, PROSPERO_WINDOW="660x376"))
+        env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_LANGUAGE="en", PROSPERO_ATTACH=sid, PROSPERO_WINDOW="660x376"))
     until(lambda: "live" in log.read_text(), "attach"); time.sleep(.8)
     opened = (work / "size").read_text().split(); assert len(opened) == 2, f"attaching resized the session more than once: {opened}"
     press("123\n"); ok["typing"] = until(lambda: typed() == "123\n", "typing")

@@ -16,7 +16,8 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
   init(_ app: AppModel) {
     self.app = app
     super.init()
-    item.button?.image = NSImage(systemSymbolName: "apple.terminal", accessibilityDescription: "Prospero") ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: "Prospero")
+    item.button?.image = Icon.image("square-terminal", 17)
+    item.button?.setAccessibilityLabel("Prospero")
     item.button?.imagePosition = .imageLeading
     let menu = NSMenu()
     menu.delegate = self
