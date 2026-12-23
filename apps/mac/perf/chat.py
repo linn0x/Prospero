@@ -66,7 +66,9 @@ try:
     time.sleep(1); key(18, "c"); until(lambda: T("Say what", "说说你想") in texts(), "the empty conversation")
     say("please guide me through the login fix"); until(lambda: "redirectAfterLogin" in texts() and T("Turn complete", "本轮完成") in texts(), "an answer"); until(idle, "idle")
     assert "session.save(); // 先保存" in texts() and "外部地址" in texts(), "code and table are on screen"; ok("message and answer"); shot("chat")
-    button = T("Work", "查看过程") + "  3"; assert press(button), "work button"; until(lambda: "12 passed" in texts(), "the work unfolds"); up(); shot("chat-process"); key(119)
+    button = T("Work", "查看过程") + "  3"; assert press(button), "work button"; until(lambda: "12 passed" in texts(), "the work unfolds"); up(); shot("chat-process")
+    assert press("+问题出在"); key(8, "c"); copied = run("board", board, "-").stdout
+    assert "问题出在 redirectAfterLogin()：" in copied and not any(c in copied for c in "\u2009\u200a\u2028"), repr(copied[:300]); ok("copied text has nothing invisible in it"); key(119)
     assert press(T("Show output", "查看输出")); until(lambda: T("Output", "输出") + "\n" in texts(), "output of a tool"); assert press(button); until(lambda: "12 passed" not in texts(), "the work folds"); ok("work and tool output")
 
     say("approve this"); until(lambda: T("Check whether", "请确认这项") in texts(), "approval card"); shot("chat-permission"); assert press(T("Deny", "拒绝")); until(lambda: "refused" in texts(), "denied"); until(idle, "idle")
@@ -96,6 +98,10 @@ try:
     if "333 draft" not in texts(): assert press(T("Archived Sessions…", "已归档的会话…")); time.sleep(.6); key(36)
     until(lambda: call("/v1/sessions/" + s)["lifecycle"] == "archived" and T("Resume", "恢复") in run("press", app.pid, "-").stdout.split("\n"), "an archived conversation can still be read"); shot("chat-archived"); assert press(T("Resume", "恢复")); until(lambda: call("/v1/sessions/" + s)["lifecycle"] != "archived" and T("Send", "发送") in run("press", app.pid, "-").stdout.split("\n"), "resumed", 20)
     until(lambda: "333 draft" in texts(), "the draft is still there"); time.sleep(.5); key(36); until(lambda: "echo 333 draft" in texts(), "and can be sent", 20); ok("resume from the conversation")
+    say("twice"); until(lambda: idle() and "second half" in texts(), "second block", 20); kept = [i["preview"] for i in items()[-5:] if i["body"]["kind"] in ("message", "reasoning")]; assert kept == ["twice", "first half", "pause", "second half"], kept; ok("text, reasoning, text without a tool")
+    skill = project / ".claude/skills/sweep-777"; skill.mkdir(parents=True); (skill / "SKILL.md").write_text("---\nname: sweep-777\ndescription: Sweeps the test floor\n---\nSweep.\n")
+    paste("222 $sweep-7"); until(lambda: "$sweep-777" in run("press", app.pid, "-").stdout.split("\n"), "suggestions"); shot("chat-skills"); key(36); until(lambda: "222 $sweep-777" in texts(), "the chosen skill"); assert idle(), "Return sent the message"
+    key(36); until(lambda: idle() and items()[-1]["body"]["kind"] == "turn_end" and any("222 $sweep-777" in i["preview"] for i in items()[-4:]), "sent with the skill", 20); ok("skills after $")
     print("all", len(done), "passed")
 finally:
     app.terminate(); app.wait(10)

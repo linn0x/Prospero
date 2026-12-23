@@ -76,6 +76,8 @@ while True:
         use(f"test{turn}", "Bash", {"command": "npm test"}); answer(f"test{turn}", "12 passed\n")
         block("text", GUIDE); done()
     elif "stream" in text: block("text", long(40), 60, 0.03); done()
+    elif "twice" in text: block("text", "first half"); block("thinking", "pause"); block("text", "second half"); done()
+    elif "flood" in text: block("text", (long(400))[:50000], 15, 0.005); done()
     elif "turns" in text: block("text", long(4)); done()
     elif "approve" in text:
         use(f"call{turn}", "Bash", {"command": "rm -rf build"}); reply = ask(f"permit{turn}", "Bash", {"command": "rm -rf build"})

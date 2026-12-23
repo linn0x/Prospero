@@ -2,7 +2,7 @@ import AppKit
 import ScreenCaptureKit
 // flash <pid> <seconds> <ready file>: how many frames show an empty or partly empty terminal
 final class Out: NSObject, SCStreamOutput {
-  var frames = 0, dark: [Double] = [], worst = 1.0, colours = Set<Int>()
+  var order = "", frames = 0, dark: [Double] = [], worst = 1.0, colours = Set<Int>()
   func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of type: SCStreamOutputType) {
     guard let a = (CMSampleBufferGetSampleAttachmentsArray(b, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
       a[.status] as? Int == SCFrameStatus.complete.rawValue, let image = b.imageBuffer else { return }
@@ -16,7 +16,11 @@ final class Out: NSObject, SCStreamOutput {
     } }
     frames += 1
     let share = Double(lit) / Double(all); worst = min(worst, share)
-    if share < 0.9 { dark.append(share) } else { colours.insert(sum.enumerated().max { $0.element < $1.element }!.offset) }
+    if share < 0.9 { dark.append(share) } else {
+      let hue = sum.enumerated().max { $0.element < $1.element }!.offset, letter = Character(["b", "g", "r"][hue])
+      colours.insert(hue)
+      if order.last != letter { order.append(letter) }
+    }
   }
 }
 let a = CommandLine.arguments, pid = Int32(a[1])!, seconds = Double(a[2])!
@@ -31,4 +35,4 @@ try stream.addStreamOutput(out, type: .screen, sampleHandlerQueue: DispatchQueue
 try await stream.startCapture()
 try "go".write(toFile: a[3], atomically: true, encoding: .utf8)
 try await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); try await stream.stopCapture()
-print("{\"frames\":\(out.frames),\"blank\":\(out.dark.count),\"leastFilled\":\(out.worst),\"colours\":\(out.colours.count)}")
+print("{\"frames\":\(out.frames),\"blank\":\(out.dark.count),\"leastFilled\":\(out.worst),\"colours\":\(out.colours.count),\"order\":\"\(out.order)\"}")

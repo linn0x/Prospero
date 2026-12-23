@@ -236,8 +236,9 @@ final class IconButton: NSButton {
   override func mouseEntered(with event: NSEvent) { hovering = true }
   override func mouseExited(with event: NSEvent) { hovering = false }
 
+  private var ink: NSColor { (hovering && isEnabled) || chosen ? Theme.text : tint }
   private var text: NSAttributedString {
-    NSAttributedString(string: showsLabel ? label : "", attributes: [.font: textFont, .foregroundColor: hovering || chosen ? Theme.text : tint])
+    NSAttributedString(string: showsLabel ? label : "", attributes: [.font: textFont, .foregroundColor: isEnabled ? ink : ink.withAlphaComponent(0.4)])
   }
   private var gap: CGFloat { icon != nil && showsLabel && !label.isEmpty ? 6 : 0 }
   var wantedWidth: CGFloat { ceil((icon?.size.width ?? 0) + gap + text.size().width) + 16 + (opens ? 18 : 0) }
@@ -252,10 +253,10 @@ final class IconButton: NSButton {
     let text = text, size = text.size(), mark = icon?.size ?? .zero
     let total = mark.width + gap + size.width + (opens ? 18 : 0)
     var x = leftAligned ? 6 : ((box.width - total) / 2).rounded()
-    if let icon { icon.drawTemplate(in: NSRect(x: x, y: ((box.height - mark.height) / 2).rounded(), width: mark.width, height: mark.height), hovering || chosen ? Theme.text : tint, isEnabled ? 1 : 0.4) }
+    if let icon { icon.drawTemplate(in: NSRect(x: x, y: ((box.height - mark.height) / 2).rounded(), width: mark.width, height: mark.height), ink, isEnabled ? 1 : 0.4) }
     x += mark.width + gap
     if size.width > 0 { text.draw(with: NSRect(x: x, y: ((box.height - size.height) / 2).rounded(), width: max(0, box.width - x - 4), height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]) }
-    if opens { Icon.image("chevron-down", 13).drawTemplate(in: NSRect(x: x + size.width + 5, y: ((box.height - 13) / 2).rounded(), width: 13, height: 13), tint) }
+    if opens { Icon.image("chevron-down", 13).drawTemplate(in: NSRect(x: x + size.width + 5, y: ((box.height - 13) / 2).rounded(), width: 13, height: 13), tint, isEnabled ? 1 : 0.4) }
   }
 }
 

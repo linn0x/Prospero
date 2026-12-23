@@ -42,6 +42,8 @@ try:
         ids = subprocess.run(["swift", "-e", f"import CoreGraphics\nfor w in CGWindowListCopyWindowInfo([.optionOnScreenOnly],0) as! [[String:Any]] where w[\"kCGWindowOwnerPID\"] as? Int == {app.pid} {{ print(w[\"kCGWindowNumber\"]!) }}"], capture_output=True, text=True).stdout.split()
         subprocess.run(["screencapture", "-x", "-o", "-l", ids[0], os.environ["SHOT"]])
     result = json.loads(rec.communicate()[0]); print("switches 45", json.dumps(result))
+    # What the app thought was open tells a lost key from a wrong picture.
+    if result["colours"] != 3 and (mac / ".build/press").exists(): print(subprocess.run([str(mac / ".build/press"), str(app.pid), "="], capture_output=True, text=True).stdout[-1500:])
     failed = result["blank"] > 0 or result["colours"] != 3 or result["frames"] < 100
     print(subprocess.run(["footprint", "-p", str(app.pid)], capture_output=True, text=True).stdout.split("Footprint:")[1].split("(")[0].strip(), "app footprint, three live terminals")
 finally:

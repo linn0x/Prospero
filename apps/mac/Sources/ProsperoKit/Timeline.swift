@@ -155,7 +155,18 @@ public struct Turn: Hashable, Identifiable, Sendable {
   }
 }
 
+public struct SkillSuggestion: Decodable, Hashable, Sendable {
+  public var value: String
+  public var label, detail: String?
+}
+
 extension DaemonClient {
+  public func skills(_ id: String, _ query: String) async throws -> [SkillSuggestion] {
+    struct Page: Decodable { var items: [SkillSuggestion] }
+    let page: Page = try await get("/v1/agent-sessions/\(id)/suggestions", ["kind": "skill", "query": query])
+    return page.items
+  }
+
   private struct Done: Decodable {}
   public func timeline(_ session: String, before: Int64? = nil, limit: Int = 40) async throws -> TimelinePage {
     try await get("/v1/sessions/\(session)/timeline", ["before": before.map(String.init), "limit": String(limit)])

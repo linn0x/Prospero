@@ -19,12 +19,15 @@ final class Composer: NSView {
   private lazy var attach = IconButton("paperclip", L("Attach pictures", "添加图片"), title: L("Attach", "附件"), font: .systemFont(ofSize: 13)) { [weak self] in self?.choosePictures() }
   private lazy var send = PillButton(L("Send", "发送"), .primary, icon: "send") { [weak self] in self?.submit() }
   weak var owner: ChatView?
+  private static var prompt: String { L("Send a message; type $ to load a skill…", "发送消息；输入 $ 加载 Skill…") }
+  /// Shown by the owner above this view.
+  private(set) lazy var skills = SkillList { [weak self] in self?.insert($0) }
   private var steers = false { didSet { queue.chosen = !steers; steer.chosen = steers } }
   var busy = false { didSet { if busy != oldValue { steers = false; needsLayout = true } } }
   /// An archived conversation can be read; to go on, it is resumed first.
   var archived = false { didSet { if archived != oldValue {
     field.isEditable = !archived
-    hint.stringValue = archived ? L("This conversation is archived.", "这个会话已归档。") : L("Send a message…", "发送消息…")
+    hint.stringValue = archived ? L("This conversation is archived.", "这个会话已归档。") : Self.prompt
     send.title = archived ? L("Resume", "恢复") : L("Send", "发送")
     send.setAccessibilityLabel(send.title)
     refresh()
@@ -33,16 +36,19 @@ final class Composer: NSView {
 
   /// Floats a little above the conversation.
   private final class Raised: Surface {
+    private var dark: Bool?
     override func updateLayer() {
       super.updateLayer()
+      layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
       let dark = effectiveAppearance.isDark
+      guard dark != self.dark else { return }
+      self.dark = dark
       // AppKit owns the layer's shadow and resets it from this property.
       let cast = NSShadow()
       cast.shadowColor = dark ? NSColor.black.withAlphaComponent(0.36) : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.09)
       cast.shadowBlurRadius = dark ? 18 : 14
       cast.shadowOffset = NSSize(width: 0, height: dark ? 14 : 10)
       shadow = cast
-      layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
     override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); needsDisplay = true }
   }
@@ -50,6 +56,7 @@ final class Composer: NSView {
   final class Field: NSTextView {
     weak var composer: Composer?
     override func keyDown(with event: NSEvent) {
+      if !hasMarkedText(), composer?.skills.take(event) == true { return }
       // While an input method is composing, Return belongs to it.
       if [36, 76].contains(event.keyCode), !hasMarkedText(), event.modifierFlags.intersection([.shift, .option]).isEmpty { composer?.submit(); return }
       super.keyDown(with: event)
@@ -66,6 +73,7 @@ final class Composer: NSView {
     }
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool { composer?.take(from: info.draggingPasteboard) == true || super.performDragOperation(info) }
     override func becomeFirstResponder() -> Bool { composer?.owner?.onFocus?(); return super.becomeFirstResponder() }
+    override func resignFirstResponder() -> Bool { composer?.skills.show([]); return super.resignFirstResponder() }
     override func didChangeText() { super.didChangeText(); composer?.edited() }
   }
 
@@ -116,7 +124,7 @@ final class Composer: NSView {
     scroll.scrollerStyle = .overlay
     scroll.automaticallyAdjustsContentInsets = false
     scroll.documentView = field
-    hint.stringValue = L("Send a message…", "发送消息…")
+    hint.stringValue = Self.prompt
     hint.font = .systemFont(ofSize: 16)
     hint.textColor = Theme.muted
     note.font = .systemFont(ofSize: 13)
@@ -154,10 +162,42 @@ final class Composer: NSView {
     owner?.composerResized()
   }
 
-  private func edited() { refresh(); owner?.composerResized(); owner?.keepDraft() }
+  private func edited() { suggest(); refresh(); owner?.composerResized(); owner?.keepDraft() }
+
+  // MARK: Skills
+
+  private var lookup: Task<Void, Never>?
+  /// `$` and what follows it, up to the insertion point.
+  private var mention: NSRange? {
+    let caret = field.selectedRange(), text = field.string as NSString
+    guard caret.length == 0, !field.hasMarkedText(), caret.location <= text.length else { return nil }
+    let found = text.range(of: #"(?<!\S)\$\S*$"#, options: .regularExpression, range: NSRange(location: 0, length: caret.location))
+    return found.location == NSNotFound || found.length > 200 ? nil : found
+  }
+  private func suggest() {
+    lookup?.cancel()
+    guard let mention, !archived else { return skills.show([]) }
+    let query = String((field.string as NSString).substring(with: mention).dropFirst())
+    lookup = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(120))
+      guard !Task.isCancelled, let owner = self?.owner else { return }
+      let found = await owner.skills(query)
+      guard !Task.isCancelled, let self, self.window?.firstResponder === self.field else { return }
+      self.skills.show(found)
+    }
+  }
+  private func insert(_ skill: SkillSuggestion) {
+    guard let mention else { return skills.show([]) }
+    field.insertText("$\(skill.value) ", replacementRange: mention)
+    lookup?.cancel()
+    skills.show([])
+    window?.makeFirstResponder(field)
+  }
+
   private func refresh() {
     hint.isHidden = !field.string.isEmpty
-    send.isEnabled = archived || !sending && (!pictures.isEmpty || field.string.contains { !$0.isWhitespace })
+    [model, options, attach].forEach { $0.isEnabled = !archived }
+    send.isEnabled = !sending && (archived || !pictures.isEmpty || field.string.contains { !$0.isWhitespace })
     if chips.map(\.label) != pictures.map({ $0.name ?? "" }) {
       chips.forEach { $0.removeFromSuperview() }
       chips = pictures.enumerated().map { index, picture in
@@ -211,7 +251,16 @@ final class Composer: NSView {
   // MARK: Sending
 
   func submit() {
-    if archived { owner?.resume(); return }
+    if archived {
+      guard !sending, let owner else { return }
+      sending = true
+      report(nil)
+      Task {
+        do { try await owner.resume() } catch { report(error.localizedDescription) }
+        sending = false
+      }
+      return
+    }
     let sent = draft
     guard !sending, send.isEnabled, let owner else { return }
     guard sent.text.count <= Self.longest else { return report(L("A message can have 20,000 characters at most.", "一条消息最多 20,000 个字符。")) }

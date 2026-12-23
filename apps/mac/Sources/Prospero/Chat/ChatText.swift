@@ -44,7 +44,7 @@ private enum Fonts {
   }
 }
 
-private let inlineCode = NSAttributedString.Key("prospero.code")
+private let inlineCode = NSAttributedString.Key("prospero.code"), codeRoom = NSAttributedString.Key("prospero.code.room")
 
 /// Puts text in the middle of its line and draws a box behind inline code.
 private final class ChatLayout: NSLayoutManager, NSLayoutManagerDelegate {
@@ -64,7 +64,7 @@ private final class ChatLayout: NSLayoutManager, NSLayoutManagerDelegate {
     super.drawBackground(forGlyphRange: glyphs, at: origin)
     guard let storage = textStorage else { return }
     storage.enumerateAttribute(inlineCode, in: characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)) { value, range, _ in
-      guard value != nil, let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont, let container = textContainers.first else { return }
+      guard value != nil, let font = storage.attribute(.font, at: min(range.location + 1, NSMaxRange(range) - 1), effectiveRange: nil) as? NSFont, let container = textContainers.first else { return }
       let part = glyphRange(forCharacterRange: range, actualCharacterRange: nil), tall = ceil(font.ascender - font.descender) + 4
       enumerateEnclosingRects(forGlyphRange: part, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
         let box = NSRect(x: rect.minX + origin.x, y: rect.midY + origin.y - tall / 2, width: rect.width, height: tall)
@@ -105,18 +105,27 @@ final class ChatTextView: NSTextView, NSTextViewDelegate {
   func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at index: Int) -> NSMenu? {
     let menu = NSMenu()
     if selectedRange().length > 0 { menu.addItem(ActionItem(L("Copy", "复制"), icon: "copy") { [weak self] in self?.copy(nil) }) }
-    menu.addItem(ActionItem(L("Copy Text Block", "复制这一段"), icon: "copy") { [weak self] in if let self { Clipboard.set(string) } })
+    menu.addItem(ActionItem(L("Copy Text Block", "复制这一段"), icon: "copy") { [weak self] in if let self { Clipboard.set(plain(NSRange(location: 0, length: (string as NSString).length))) } })
     return menu
   }
   override func copy(_ sender: Any?) {
     let range = selectedRange()
-    if range.length > 0 { Clipboard.set((string as NSString).substring(with: range).replacingOccurrences(of: "\u{2028}", with: "\n")) }
+    if range.length > 0 { Clipboard.set(plain(range)) }
+  }
+  /// Without what is there only for the looks.
+  private func plain(_ range: NSRange) -> String {
+    guard let storage = textStorage else { return "" }
+    var out = ""
+    storage.enumerateAttribute(codeRoom, in: range) { value, part, _ in if value == nil { out += (storage.string as NSString).substring(with: part) } }
+    return out.replacingOccurrences(of: "\u{2028}", with: "\n")
   }
   override func keyDown(with event: NSEvent) {
     let plain = event.modifierFlags.intersection([.command, .control]).isEmpty
     if plain, let first = event.characters?.unicodeScalars.first, first.value >= 32, !(0xF700...0xF8FF).contains(first.value), first.value != 127, let chat { chat.type(event) }
     else { super.keyDown(with: event) }
   }
+  override func paste(_ sender: Any?) { chat?.paste() }
+  override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool { item.action == #selector(paste(_:)) ? chat?.canPaste == true : super.validateUserInterfaceItem(item) }
   override func becomeFirstResponder() -> Bool { chat?.onFocus?(); return super.becomeFirstResponder() }
   // The conversation scrolls, not the text.
   override func scrollRangeToVisible(_ range: NSRange) {}
@@ -156,13 +165,18 @@ enum ChatRender {
         attributes[.font] = Fonts.get(code ? (style.size * 0.9).rounded(.down) : style.size, bold: strong, italic: intent.contains(.emphasized), mono: code)
         if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if let link = run.link { attributes[.link] = link.absoluteString }
-        var part = String(parsed.characters[run.range])
-        if code {
-          attributes[inlineCode] = true
-          // Room for the box around it.
-          part = "\u{2009}\(part)\u{2009}"
-        }
+        let part = String(parsed.characters[run.range])
+        guard code else { out.append(NSAttributedString(string: part, attributes: attributes)); continue }
+        attributes[inlineCode] = true
+        // Room for the box around it. In the fixed-width font a thin space is as wide as a letter.
+        var room = attributes
+        room[.font] = Fonts.get(1, bold: false)
+        room[.kern] = 4.5
+        room[codeRoom] = true
+        let space = NSAttributedString(string: "\u{200A}", attributes: room)
+        out.append(space)
         out.append(NSAttributedString(string: part, attributes: attributes))
+        out.append(space)
       }
     } else { out = NSMutableAttributedString(string: text, attributes: base) }
     if text.contains("://") {

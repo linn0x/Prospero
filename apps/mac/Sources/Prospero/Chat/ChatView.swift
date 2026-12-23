@@ -78,7 +78,7 @@ final class ChatView: NSView {
     latest.isHidden = true
     nav.go = { [weak self] in self?.show(turn: $0) }
     fade.wantsLayer = true
-    [scroll, fade, nav, notice, composer, latest].forEach(addSubview)
+    [scroll, fade, nav, notice, composer, latest, composer.skills].forEach(addSubview)
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     store.onChange = { [weak self] in self?.update() }
     watcher = Watcher { [weak self] in self?.sessionChanged() }
@@ -124,7 +124,9 @@ final class ChatView: NSView {
     Task { do { try await client().queue(id, item, guide: guide) } catch { composer.report(error.localizedDescription) }; loadQueue() }
   }
 
-  func resume() { if let session = app.store.sessions[id] { app.setArchived(session, false) } }
+  func resume() async throws { app.store.adopt(try await client().resume(id)) }
+
+  func skills(_ query: String) async -> [SkillSuggestion] { (try? await client().skills(id, query)) ?? [] }
 
   func say(_ draft: Composer.Draft, steer: Bool) async throws {
     try await client().say(id, draft.text, steer: steer, attachments: draft.pictures)
@@ -392,6 +394,8 @@ final class ChatView: NSView {
     let height = min(composer.wantedHeight, max(115, bounds.height - 60)), top = bounds.height - 16 - height
     composer.frame = NSRect(x: x, y: top, width: width, height: height)
     composer.needsLayout = true
+    let list = min(composer.skills.wantedHeight, top - 8)
+    composer.skills.frame = NSRect(x: x, y: top - 8 - list, width: width, height: list)
     let size = NSSize(width: bounds.width, height: max(0, top - 8 - Self.inset))
     if size != laidOut {
       laidOut = size
@@ -405,6 +409,8 @@ final class ChatView: NSView {
   }
 
   /// A key pressed while text of the conversation has the focus.
+  var canPaste: Bool { composer.field.isEditable }
+  func paste() { window?.makeFirstResponder(composer.field); composer.field.paste(nil) }
   func type(_ event: NSEvent) { window?.makeFirstResponder(composer.field); composer.field.keyDown(with: event) }
 
   // MARK: Find

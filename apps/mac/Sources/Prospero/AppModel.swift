@@ -238,7 +238,10 @@ final class AppModel {
     // An open terminal owns its input; the daemon refuses anyone else's.
     if session.kind == .pty, let terminal = windows.lazy.compactMap({ $0.terminal(session.id) }).first(where: \.status.acceptsInput) { return terminal.interrupt() }
     perform(L("Could not stop", "无法停止")) { client in
-      if session.kind == .pty { try await client.input(session.id, Data([3])) } else { try await client.interrupt(session.id) }
+      guard session.kind == .pty else { return try await client.interrupt(session.id) }
+      do { try await client.input(session.id, Data([3])) } catch let error as DaemonError where error.status == 409 {
+        throw DaemonError(status: 409, code: error.code, message: L("Another device or window is controlling this terminal. Open it and choose Take Control first.", "另一台设备或另一个窗口正在控制这个终端。请先打开它并接管控制。"), retryable: false)
+      }
     }
   }
 
