@@ -57,7 +57,11 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
   private var ready = false
   private var wantControl = true
   private var operation: UInt64 = 0
+  /// The daemon does one input or resize at a time and refuses the next until
+  /// it has answered. What is typed meanwhile waits here.
   private var resizeOperation: UInt64?
+  private var sentInput: (operation: UInt64, bytes: Data)?
+  private var waitingInput = Data()
   private var desired: TerminalSize?
   private var granted: TerminalSize?
   private var unacknowledged = 0
@@ -83,11 +87,8 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
   public func input(_ bytes: Data) {
     queue.async {
       guard self.ready, self.status.acceptsInput else { return }
-      var rest = bytes[...]
-      while !rest.isEmpty {
-        self.request(.input, Data(rest.prefix(TerminalFrame.maxInput)))
-        rest = rest.dropFirst(TerminalFrame.maxInput)
-      }
+      self.waitingInput.append(bytes)
+      self.flush()
     }
   }
 
@@ -95,7 +96,7 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     guard size.isAcceptable else { return }
     queue.async {
       self.desired = size
-      self.flushResize()
+      self.flush()
     }
   }
 
@@ -118,6 +119,9 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     ready = false
     clientID = nil
     resizeOperation = nil
+    // Whether the last input arrived is unknown; it is never sent twice.
+    sentInput = nil
+    waitingInput = Data()
     granted = nil
     unacknowledged = 0
     filter.reset()
@@ -251,11 +255,11 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
       retry = 0
       if cursor == nil { cursor = frame.sequence }
       publish { $0.phase = .live }
-      flushResize()
+      flush()
     case .state:
       let state = try control(frame)
       publish { $0.observing = state.controllerId != self.clientID || state.readOnly == true }
-      flushResize()
+      flush()
     case .exit:
       let code = try control(frame).exitCode
       acknowledge()
@@ -274,7 +278,15 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     case .result:
       if frame.sequence == resizeOperation {
         resizeOperation = nil
-        if try control(frame).ok != true { granted = nil } else { flushResize() }
+        if try control(frame).ok != true { granted = nil }
+        flush(resizing: granted != nil)
+      } else if let sent = sentInput, frame.sequence == sent.operation {
+        sentInput = nil
+        let answer = try control(frame)
+        if answer.ok != true, answer.code == "busy" {
+          waitingInput = sent.bytes + waitingInput
+          queue.asyncAfter(deadline: .now() + 0.005) { [weak self] in self?.flush() }
+        } else { flush() }
       }
     default: throw TerminalFrame.Invalid(reason: "direction")
     }
@@ -312,13 +324,21 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     send(TerminalFrame(.applied, cursor))
   }
 
-  /// Keep one resize in flight; a drag then settles on its last size.
-  private func flushResize() {
-    guard ready, status.acceptsInput, resizeOperation == nil, let desired, desired != granted else { return }
-    granted = desired
+  /// A drag settles on its last size; keys typed in the meantime go together.
+  private func flush(resizing: Bool = true) {
+    guard ready, status.acceptsInput, resizeOperation == nil, sentInput == nil else { return }
+    if resizing, let desired, desired != granted {
+      granted = desired
+      operation += 1
+      resizeOperation = operation
+      return send(.resizeRequest(operation, desired))
+    }
+    if waitingInput.isEmpty { return }
+    let next = Data(waitingInput.prefix(TerminalFrame.maxInput))
+    waitingInput = waitingInput.dropFirst(next.count)
     operation += 1
-    resizeOperation = operation
-    send(.resizeRequest(operation, desired))
+    sentInput = (operation, next)
+    send(TerminalFrame(.input, operation, next))
   }
 
   private func request(_ kind: TerminalFrame.Kind, _ payload: Data) {

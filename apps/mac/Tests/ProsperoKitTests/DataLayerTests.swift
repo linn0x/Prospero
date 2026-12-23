@@ -107,6 +107,32 @@ final class LiveStoreTests: XCTestCase {
     try await wait("both sessions") { store.sessions.count == 2 && store.workspaces.count == 1 }
     try await wait("tabs") { store.tabs[a.workspace]?.openSessionIds == [a.id, b.id] }
 
+    // Every key arrives, however fast they follow each other.
+    let typed = project.appendingPathComponent("typed")
+    let c = try await client.create(NewTerminal(title: "C", workspace: project.path, agent: .custom, command: "stty raw -echo; exec cat > typed"))
+    final class Box: @unchecked Sendable { var live = false }
+    let box = Box()
+    let stream = TerminalStream(session: c.id, endpoint: { DaemonEndpoint.read(home: home) }, handlers: .init(feed: { _ in }, grid: { _ in }, status: { status in DispatchQueue.main.async { box.live = status.acceptsInput } }))
+    stream.resize(TerminalSize(cols: 90, rows: 30))
+    stream.open()
+    try await wait("live") { box.live }
+    try await wait("cat") { FileManager.default.fileExists(atPath: typed.path) }
+    var sent = ""
+    for n in 0..<600 {
+      let key = String(UnicodeScalar(UInt8(97 + n % 26)))
+      sent += key
+      stream.input(Data(key.utf8))
+      if n % 3 == 0 { try await Task.sleep(for: .microseconds(n % 7 * 700)) }
+      if n % 100 == 50 { stream.resize(TerminalSize(cols: UInt16(80 + n % 9), rows: 30)) }
+    }
+    let paste = String(repeating: "0123456789", count: 10_000)
+    stream.input(Data(paste.utf8))
+    try await wait("all keys") { (try? Data(contentsOf: typed).count) ?? 0 >= sent.count + paste.count }
+    XCTAssertEqual(try String(contentsOf: typed, encoding: .utf8), sent + paste)
+    stream.close {}
+    _ = try await client.archive(c.id)
+    try await wait("closed") { store.sessions[c.id]?.isArchived == true && store.tabs[a.workspace]?.openSessionIds == [a.id, b.id] }
+
     try await Task.sleep(for: .milliseconds(400))
     let full = store.reads.full
     _ = try await client.rename(a.id, to: "Renamed +1")
@@ -123,7 +149,7 @@ final class LiveStoreTests: XCTestCase {
 
     kill(daemon.processIdentifier, SIGKILL); daemon.waitUntilExit()
     try await wait("offline") { if case .offline = store.link { true } else { false } }
-    XCTAssertEqual(store.sessions.count, 2, "known sessions stay visible while the daemon is away")
+    XCTAssertEqual(store.sessions.count, 3, "known sessions stay visible while the daemon is away")
     daemon = try launch()
     try await wait("back online", 30) { store.link == .online }
     let after = try XCTUnwrap(store.client)
