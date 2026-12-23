@@ -190,20 +190,20 @@ impl Screen {
         let Some(terminal) = &self.terminal else {
             return String::new();
         };
-        terminal
-            .view()
-            .skip(usize::from(self.size.rows).saturating_sub(limit))
-            .map(|line| {
-                line.chars()
-                    .map(|ch| {
-                        self.glyphs
-                            .get(&ch)
-                            .map_or_else(|| ch.to_string(), |glyph| glyph.text.to_string())
-                    })
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        let mut text = String::new();
+        let rows = usize::from(self.size.rows);
+        for (index, line) in terminal.view().skip(rows.saturating_sub(limit)).enumerate() {
+            if index > 0 {
+                text.push('\n');
+            }
+            for ch in line.chars() {
+                match self.glyphs.get(&ch) {
+                    Some(glyph) => text.push_str(&glyph.text),
+                    None => text.push(ch),
+                }
+            }
+        }
+        text
     }
 
     pub fn process(&mut self, bytes: &[u8]) {

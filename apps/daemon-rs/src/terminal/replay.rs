@@ -1,4 +1,12 @@
 use rusqlite::{Connection, params};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, SyncSender, sync_channel},
+    },
+    thread::JoinHandle,
+};
 use tempfile::TempDir;
 
 #[cfg(unix)]
@@ -10,7 +18,7 @@ use crate::error::{Error, Result};
 pub(crate) const MAX_REPLAY_EVENTS: i64 = 4_096;
 const REPLAY_PRUNE_BATCH: i64 = 512;
 
-pub(crate) struct Replay {
+struct Journal {
     connection: Connection,
     floor: i64,
     _directory: TempDir,
@@ -23,13 +31,13 @@ fn unavailable() -> Error {
     )
 }
 
-impl Replay {
+impl Journal {
     #[cfg(test)]
-    pub(crate) fn new() -> Result<Self> {
+    fn new() -> Result<Self> {
         Self::new_at(0)
     }
 
-    pub(crate) fn new_at(base: i64) -> Result<Self> {
+    fn new_at(base: i64) -> Result<Self> {
         let directory = tempfile::Builder::new()
             .prefix("prospero-terminal-replay-")
             .tempdir()
@@ -67,11 +75,11 @@ impl Replay {
         })
     }
 
-    pub(crate) const fn floor(&self) -> i64 {
+    const fn floor(&self) -> i64 {
         self.floor
     }
 
-    pub(crate) fn append(&mut self, seq: i64, event: &TerminalEvent) -> Result<()> {
+    fn append(&mut self, seq: i64, event: &TerminalEvent) -> Result<()> {
         let payload = serde_json::to_string(event).map_err(|_| unavailable())?;
         self.connection
             .execute(
@@ -79,8 +87,7 @@ impl Replay {
                 params![seq, payload],
             )
             .map_err(|_| unavailable())?;
-        if seq.saturating_sub(self.floor) >= MAX_REPLAY_EVENTS + REPLAY_PRUNE_BATCH {
-            let next_floor = seq - MAX_REPLAY_EVENTS;
+        if let Some(next_floor) = pruned_floor(seq, self.floor) {
             self.connection
                 .execute("DELETE FROM events WHERE seq<=?1", [next_floor])
                 .map_err(|_| unavailable())?;
@@ -89,7 +96,7 @@ impl Replay {
         Ok(())
     }
 
-    pub(crate) fn page(&self, after: i64, latest: i64) -> Result<(i64, Vec<TerminalEvent>)> {
+    fn page(&self, after: i64, latest: i64) -> Result<(i64, Vec<TerminalEvent>)> {
         if after < 0 || after >= latest {
             if after == latest {
                 return Ok((self.floor, Vec::new()));
@@ -135,13 +142,123 @@ impl Replay {
     }
 }
 
+const QUEUED_EVENTS: usize = 64;
+
+type Page = Result<(i64, Vec<TerminalEvent>)>;
+
+enum Job {
+    Append(i64, TerminalEvent),
+    Page(i64, i64, SyncSender<Page>),
+}
+
+/// The journal on its own thread, so disk writes do not slow terminal parsing.
+/// Reads use the same queue and therefore see every event appended before them.
+pub(crate) struct Replay {
+    jobs: Option<SyncSender<Job>>,
+    worker: Option<JoinHandle<()>>,
+    failed: Arc<AtomicBool>,
+    floor: i64,
+}
+
+impl Replay {
+    pub(crate) fn new_at(base: i64) -> Result<Self> {
+        Self::start(Journal::new_at(base)?)
+    }
+
+    fn start(journal: Journal) -> Result<Self> {
+        let (jobs, queue) = sync_channel(QUEUED_EVENTS);
+        let failed = Arc::new(AtomicBool::new(false));
+        let floor = journal.floor();
+        let worker = std::thread::Builder::new()
+            .name("prospero-replay".into())
+            .spawn({
+                let failed = failed.clone();
+                move || run(journal, &queue, &failed)
+            })
+            .map_err(|_| unavailable())?;
+        Ok(Self {
+            jobs: Some(jobs),
+            worker: Some(worker),
+            failed,
+            floor,
+        })
+    }
+
+    pub(crate) const fn floor(&self) -> i64 {
+        self.floor
+    }
+
+    /// Reports a failure of this or any earlier append, possibly late. A page
+    /// request never returns events from a journal that has failed.
+    pub(crate) fn append(&mut self, seq: i64, event: &TerminalEvent) -> Result<()> {
+        if self.failed.load(Ordering::Acquire) {
+            return Err(unavailable());
+        }
+        self.jobs
+            .as_ref()
+            .and_then(|jobs| jobs.send(Job::Append(seq, event.clone())).ok())
+            .ok_or_else(unavailable)?;
+        if let Some(floor) = pruned_floor(seq, self.floor) {
+            self.floor = floor;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn page(&self, after: i64, latest: i64) -> Page {
+        let (reply, page) = sync_channel(1);
+        self.jobs
+            .as_ref()
+            .and_then(|jobs| jobs.send(Job::Page(after, latest, reply)).ok())
+            .ok_or_else(unavailable)?;
+        page.recv().map_err(|_| unavailable())?
+    }
+}
+
+impl Drop for Replay {
+    fn drop(&mut self) {
+        // Ending the queue ends the worker, which removes the journal files.
+        self.jobs.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn run(mut journal: Journal, queue: &Receiver<Job>, failed: &AtomicBool) {
+    for job in queue {
+        match job {
+            Job::Append(seq, event) => {
+                if !failed.load(Ordering::Relaxed) && journal.append(seq, &event).is_err() {
+                    failed.store(true, Ordering::Release);
+                }
+            }
+            Job::Page(after, latest, reply) => {
+                let page = if failed.load(Ordering::Relaxed) {
+                    Err(unavailable())
+                } else {
+                    journal.page(after, latest)
+                };
+                let _ = reply.send(page);
+            }
+        }
+    }
+}
+
+const fn pruned_floor(seq: i64, floor: i64) -> Option<i64> {
+    if seq.saturating_sub(floor) >= MAX_REPLAY_EVENTS + REPLAY_PRUNE_BATCH {
+        Some(seq - MAX_REPLAY_EVENTS)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn journal_reports_write_failure() {
-        let mut replay = Replay::new().unwrap();
+        let mut replay = Journal::new().unwrap();
         replay
             .connection
             .execute_batch("DROP TABLE events")
@@ -157,7 +274,7 @@ mod tests {
         let event = TerminalEvent::Output {
             data_b64: "eA==".into(),
         };
-        let mut replay = Replay::new().unwrap();
+        let mut replay = Journal::new().unwrap();
         replay.append(1, &event).unwrap();
         assert!(replay.page(1, 2).is_err());
         replay.append(3, &event).unwrap();
@@ -173,7 +290,7 @@ mod tests {
 
     #[test]
     fn journal_cleans_database_and_sidecars_after_connection_closes() {
-        let mut replay = Replay::new().unwrap();
+        let mut replay = Journal::new().unwrap();
         let directory = replay._directory.path().to_owned();
         replay
             .append(
@@ -202,7 +319,7 @@ mod tests {
 
     #[test]
     fn journal_prunes_in_batches_and_advances_floor() {
-        let mut replay = Replay::new_at(10).unwrap();
+        let mut replay = Journal::new_at(10).unwrap();
         let event = TerminalEvent::Output {
             data_b64: "eA==".into(),
         };
@@ -220,5 +337,44 @@ mod tests {
         let (floor, events) = replay.page(replay.floor(), 10 + total).unwrap();
         assert_eq!(floor, replay.floor());
         assert_eq!(events.len(), 64);
+    }
+
+    #[test]
+    fn reads_see_every_queued_append_and_the_floor_matches_the_journal() {
+        let mut replay = Replay::new_at(10).unwrap();
+        let total = MAX_REPLAY_EVENTS + REPLAY_PRUNE_BATCH + 25;
+        for offset in 1..=total {
+            let event = TerminalEvent::Output {
+                data_b64: offset.to_string(),
+            };
+            replay.append(10 + offset, &event).unwrap();
+            if offset % 97 == 0 {
+                let (floor, events) = replay.page(9 + offset, 10 + offset).unwrap();
+                assert_eq!(floor, replay.floor());
+                assert!(
+                    matches!(&events[..], [TerminalEvent::Output { data_b64 }] if *data_b64 == offset.to_string())
+                );
+            }
+        }
+        assert!(replay.floor() > 10);
+    }
+
+    #[test]
+    fn a_failed_write_never_yields_a_page_and_is_reported() {
+        let journal = Journal::new().unwrap();
+        journal
+            .connection
+            .execute_batch("DROP TABLE events")
+            .unwrap();
+        let directory = journal._directory.path().to_owned();
+        let mut replay = Replay::start(journal).unwrap();
+        let event = TerminalEvent::Output {
+            data_b64: "eA==".into(),
+        };
+        let _ = replay.append(1, &event);
+        assert!(replay.page(0, 1).is_err());
+        assert!(replay.append(2, &event).is_err());
+        drop(replay);
+        assert!(!directory.exists());
     }
 }
