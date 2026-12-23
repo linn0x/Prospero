@@ -224,6 +224,8 @@ async fn source_create_list_models_bind_and_delete_flow() {
     assert_eq!(account["modelSource"]["sourceId"], source_id);
     assert_eq!(account["modelSource"]["routeId"], route_id);
     assert_eq!(account["modelSource"]["legacy"], false);
+    // An API connection never replaces the subscription as the default.
+    assert_eq!(account["isDefault"], false);
 
     let (status, blocked) = harness
         .post(envelope(

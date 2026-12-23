@@ -50,11 +50,16 @@ class App:
     def fill(self, label, text, enter=True):
         self.press(f"~{label}"); self.press(f":{label}={text}")
         if enter: self.run("key", self.app.pid, 36, ""); time.sleep(.15)
-    def choose(self, menu, item): self.press(menu); time.sleep(.3); self.press(item)
+    def choose(self, menu, item):
+        # A menu asked for while its row is being replaced does not open.
+        def go(): self.run("press", self.app.pid, menu); time.sleep(.4); return any(self.run("press", self.app.pid, item).returncode == 0 or time.sleep(.2) for _ in range(5))
+        self.until(go, f"choose {item!r} from {menu!r}", 15); time.sleep(.15)
     def texts(self): return self.run("press", self.app.pid, "=").stdout
     def buttons(self): return self.run("press", self.app.pid, "-").stdout
     def sees(self, *words, seconds=10):
         for word in words: self.until(lambda: word in self.texts(), f"the text {word!r}", seconds)
+    def offers(self, *names, seconds=10):
+        for name in names: self.until(lambda: name in self.buttons().split("\n"), f"a control {name!r}", seconds)
     def gone(self, word, seconds=10): self.until(lambda: word not in self.texts(), f"no text {word!r}", seconds)
     def shot(self, name):
         if self.shots:

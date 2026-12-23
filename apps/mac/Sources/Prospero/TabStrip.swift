@@ -270,6 +270,12 @@ final class Toolbar: NSView {
       menu.addItem(ActionItem(L("Open in Terminal", "在外部终端打开"), icon: "terminal") { app.openInTerminal(session.workspace) })
       menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示"), icon: "folder-open") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.workspace) })
       menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in app.rename(session, in: self?.window) })
+      if session.kind == .pty, let models = app.modelMenu(session, { error in if let error { app.perform(L("Could not change the model", "无法切换模型")) { _ in throw error } } }) {
+        let item = NSMenuItem(title: L("Change Model (Restarts the Terminal)", "切换模型（会重启终端）"), action: nil, keyEquivalent: "")
+        item.image = Icon.image("boxes", 15)
+        item.submenu = models
+        menu.addItem(item)
+      }
       if !(session.isArchived && session.agent == .custom) {
         menu.addItem(ActionItem(session.isArchived ? L("Resume Session", "恢复会话") : L("Archive Session", "归档会话"), icon: session.isArchived ? "archive-restore" : "archive") { app.setArchived(session, !session.isArchived) })
       }

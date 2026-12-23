@@ -174,6 +174,25 @@ struct PillStyle: ButtonStyle {
   }
 }
 
+/// Two or three choices side by side.
+struct Segments<Value: Hashable>: View {
+  @Binding var value: Value
+  let options: [(Value, String)]
+  var body: some View {
+    HStack(spacing: 2) {
+      ForEach(options, id: \.0) { option in
+        let on = option.0 == value
+        Button { value = option.0 } label: {
+          Text(option.1).font(.ui(size: 13, weight: on ? .medium : .regular)).foregroundStyle(Color(on ? Theme.text : Theme.muted)).frame(maxWidth: .infinity).frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(on ? Theme.strong : .clear))).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+      }
+    }
+    .padding(2).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.secondary)))
+  }
+}
+
 /// A pop-up menu drawn as a field.
 struct Choice<Value: Hashable>: View {
   @Binding var value: Value

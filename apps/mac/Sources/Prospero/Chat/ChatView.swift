@@ -191,6 +191,11 @@ final class ChatView: NSView, LinkOpener {
     Task {
       defer { view.isEnabled = true }
       do {
+        if let session = app.store.sessions[id], session.accountId != nil {
+          await app.providers.readSources()
+          if app.providers.accounts?.contains(where: { $0.id == session.accountId }) != true { await app.providers.readAccounts() }
+          if let menu = app.modelMenu(session, { [weak self] in self?.composer.report($0.map(describe)) }) { return pop(menu, view) }
+        }
         let found: Models = try await client().get("/v1/agent-sessions/\(id)/models")
         let menu = NSMenu()
         for model in found.models {

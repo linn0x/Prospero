@@ -122,6 +122,15 @@ pub struct AccountListResult {
     pub engine_validation: Option<ApiEngineValidation>,
 }
 
+/// A field that is null is `Some(None)`; one that is missing stays `None`.
+fn nullable<'de, D, T>(value: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(value).map(Some)
+}
+
 /// Tag dispatch for `/v1/accounts`. API/profile actions remain a later slice.
 ///
 /// `rename_all` on an internally tagged enum only renames variants, so every
@@ -173,7 +182,7 @@ pub(crate) enum AccountControl {
         api_key: Option<String>,
         /// Nullable: `null` clears capabilities, omission keeps them. The
         /// double option encodes missing=None vs explicit-null=Some(None).
-        #[serde(rename = "modelCapabilities", default)]
+        #[serde(rename = "modelCapabilities", default, deserialize_with = "nullable")]
         model_capabilities: Option<Option<serde_json::Value>>,
     },
     #[serde(rename = "agent.account.api.test")]
@@ -214,15 +223,15 @@ pub(crate) enum AccountControl {
         document_id: String,
         revision: String,
         content: Option<String>,
-        #[serde(rename = "defaultModel", default)]
+        #[serde(rename = "defaultModel", default, deserialize_with = "nullable")]
         default_model: Option<Option<String>>,
-        #[serde(rename = "defaultEffort", default)]
+        #[serde(rename = "defaultEffort", default, deserialize_with = "nullable")]
         default_effort: Option<Option<String>>,
-        #[serde(rename = "proxyUrl", default)]
+        #[serde(rename = "proxyUrl", default, deserialize_with = "nullable")]
         proxy_url: Option<Option<String>>,
-        #[serde(rename = "noProxy", default)]
+        #[serde(rename = "noProxy", default, deserialize_with = "nullable")]
         no_proxy: Option<Option<String>>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "nullable")]
         env: Option<Option<std::collections::BTreeMap<String, String>>>,
     },
     #[serde(rename = "agent.account.rename")]
@@ -1366,8 +1375,16 @@ pub(crate) async fn execute_control(
         }
         AccountControl::SetDefault { account_id, .. } => {
             let id = account_id.clone();
-            db.call(move |store| store.set_default_managed_account(&id))
-                .await?;
+            let native = match id.as_str() {
+                NATIVE_CLAUDE_ID => Some(crate::protocol::AgentKind::Claude),
+                crate::agent::NATIVE_CODEX_ID => Some(crate::protocol::AgentKind::Codex),
+                _ => None,
+            };
+            db.call(move |store| match native {
+                Some(agent) => store.clear_default_managed_account(agent),
+                None => store.set_default_managed_account(&id),
+            })
+            .await?;
             Ok(Some(account_id.clone()))
         }
         AccountControl::Login { .. } => Err(crate::error::Error::Invalid(

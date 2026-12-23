@@ -3,6 +3,9 @@
 What it does depends on words in the message it gets."""
 import json, os, sys, time
 
+if sys.argv[1:] == ["--version"]: print("1.2.3-fake"); sys.exit()
+if sys.argv[1:4] == ["auth", "status", "--json"]: print('{"loggedIn":true}'); sys.exit()
+if sys.argv[1:] == ["setup-token"]: print("fake sign-in", flush=True); time.sleep(600); sys.exit()
 def emit(value): sys.stdout.write(json.dumps(value) + "\n"); sys.stdout.flush()
 def event(value): emit({"type": "stream_event", "event": value})
 count = 0

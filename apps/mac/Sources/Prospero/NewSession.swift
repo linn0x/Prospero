@@ -4,6 +4,8 @@ import SwiftUI
 struct NewSessionForm: View {
   let app: AppModel
   @State var project: String
+  /// The model to start with, when the form was opened for it.
+  var source: SourceChoice?
   let done: (Session?) -> Void
 
   private struct Catalog: Decodable {
@@ -17,7 +19,9 @@ struct NewSessionForm: View {
   @State private var model = ""
   @State private var effort = ""
   @State private var catalog: Catalog?
-  @State private var accounts: [Account] = []
+  /// Paid by use through a model source, not by a subscription.
+  @State private var usesAPI = false
+  @State private var choice: SourceChoice?
   @State private var account = ""
   @State private var creating = false
   @State private var error: String?
@@ -25,12 +29,17 @@ struct NewSessionForm: View {
   private static let agents = ["claude", "codex", "agy", "pi", "opencode", "grok", "trae", "deepseek", "shell"]
   private static let converse = ["claude", "codex", "agy", "pi", "opencode", "deepseek"]
   private var kinds: [(String, String)] {
-    (Self.converse.contains(agent) ? [("structured", L("Conversation", "对话"))] : []) + (agent == "deepseek" ? [] : [("pty", agent == "shell" ? L("Terminal", "终端") : L("Agent TUI · Terminal", "终端 (Agent TUI)"))])
+    if usesAPI, agent == "opencode" { return [("structured", L("Conversation", "对话"))] }
+    return (Self.converse.contains(agent) ? [("structured", L("Conversation", "对话"))] : []) + (agent == "deepseek" ? [] : [("pty", agent == "shell" ? L("Terminal", "终端") : L("Agent TUI · Terminal", "终端 (Agent TUI)"))])
   }
   /// These accept a model and effort at launch.
   private var choosesModel: Bool { ["claude", "codex", "agy", "pi", "deepseek"].contains(agent) }
-  private var choices: [Account] { accounts.filter { $0.runs == agent && $0.opens(kind) } }
-  private var efforts: [String] { catalog?.models.first { $0.id == model }?.supportedEfforts ?? [] }
+  private var choices: [Account] { app.providers.subscriptions.filter { $0.runs == agent && $0.opens(kind) } }
+  private var sources: [ModelSource] { (app.providers.sources ?? []).filter { !$0.routes(for: agent, kind).isEmpty } }
+  /// Offered as soon as there is a source, even one for other agents.
+  private var takesAPI: Bool { app.providers.sources?.isEmpty == false && ["claude", "codex", "opencode", "pi", "agy"].contains(agent) }
+  private var chosen: (source: ModelSource, route: ModelSource.Route)? { usesAPI ? choice?.find(in: app.providers.sources ?? [], for: agent, kind) : nil }
+  private var efforts: [String] { usesAPI ? (["opencode", "agy"].contains(agent) ? [] : chosen?.route.efforts ?? []) : catalog?.models.first { $0.id == model }?.supportedEfforts ?? [] }
 
   private static let policies: [(String, String, String)] = [
     ("strict", L("Strict", "严格"), L("Asks before every action that changes something.", "每个会改变内容的操作都先请求确认。")),
@@ -49,10 +58,7 @@ struct NewSessionForm: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 8) {
-        Text(L("New Session", "新建会话")).font(.ui(size: 16, weight: .medium))
-        Text(L("Choose a workspace, an agent and a model.", "选择工作区、Agent 和模型。")).font(.ui(size: 14)).foregroundStyle(Color(Theme.muted))
-      }.padding(EdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18))
+      Text(L("New Session", "新建会话")).font(.ui(size: 16, weight: .semibold)).padding(18)
       VStack(alignment: .leading, spacing: 20) {
         field(L("Workspace", "工作区"), note: project.isEmpty ? nil : (project as NSString).abbreviatingWithTildeInPath) {
           HStack(spacing: 8) {
@@ -62,24 +68,16 @@ struct NewSessionForm: View {
             }.buttonStyle(.plain).help(L("Add Workspace", "新增工作区")).accessibilityLabel(L("Add Workspace", "新增工作区"))
           }
         }
-        field("Agent", note: L("Choose the agent that runs code and tools.", "选择负责执行代码和工具操作的 Agent。")) {
-          Choice(value: $agent, options: Self.agents.map { ($0, Session.agentNames[$0] ?? $0) }, name: "Agent")
+        HStack(alignment: .top, spacing: 16) {
+          field("Agent") { Choice(value: $agent, options: Self.agents.map { ($0, Session.agentNames[$0] ?? $0) }, name: "Agent") }
+          field(L("Session type", "会话类型")) { Choice(value: $kind, options: kinds, name: L("Session type", "会话类型")).disabled(kinds.count < 2) }
         }
-        field(L("Session type", "会话类型")) { Choice(value: $kind, options: kinds, name: L("Session type", "会话类型")).disabled(kinds.count < 2) }
-        if choosesModel || choices.count > 1 {
+        if takesAPI || choosesModel || choices.count > 1 {
           VStack(alignment: .leading, spacing: 14) {
-            Text(L("Account and model", "账号与模型")).font(.ui(size: 13, weight: .semibold))
-            if choices.count > 1 {
-              field(L("Account", "订阅账号")) { Choice(value: $account, options: choices.map { ($0.id, $0.usable ? $0.name : $0.name + L(" (not signed in)", "（未登录）")) }, name: L("Account", "订阅账号")) }
+            if takesAPI {
+              Segments(value: $usesAPI, options: [(false, L("Subscription", "订阅账号")), (true, L("API", "API 模型源"))])
             }
-            if choosesModel {
-              HStack(alignment: .top, spacing: 16) {
-                field(L("Model", "模型")) { Choice(value: $model, options: [("", L("Default", "默认"))] + (catalog?.models ?? []).map { ($0.id, $0.label) }, name: L("Model", "模型")) }
-                field(L("Effort", "推理强度")) {
-                  Choice(value: $effort, options: [("", L("Default", "默认"))] + efforts.map { ($0, $0) }, name: L("Effort", "推理强度")).disabled(efforts.isEmpty).opacity(efforts.isEmpty ? 0.5 : 1)
-                }
-              }
-            }
+            if usesAPI { apiModel } else { subscriptionModel }
           }
           .padding(14).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.content).opacity(0.6)))
           .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(Theme.border)))
@@ -87,7 +85,7 @@ struct NewSessionForm: View {
         if agent != "shell" {
           field(L("Approval", "操作确认"), note: Self.policies.first { $0.0 == policy }?.2) { Choice(value: $policy, options: Self.policies.map { ($0.0, $0.1) }, name: L("Approval", "操作确认")) }
         }
-        if !choices.isEmpty, !choices.contains(where: \.usable) {
+        if !usesAPI, !choices.isEmpty, !choices.contains(where: \.usable) {
           Text(L("\(Session.agentNames[agent] ?? agent) is not installed or not signed in on this Mac.", "这台 Mac 上没有安装或没有登录 \(Session.agentNames[agent] ?? agent)。"))
             .foregroundStyle(Color(Theme.yellow)).font(.ui(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
@@ -99,21 +97,79 @@ struct NewSessionForm: View {
         if creating { ProgressView().controlSize(.small) }
         Button(L("Cancel", "取消")) { done(nil) }.keyboardShortcut(.cancelAction).buttonStyle(PillStyle())
         Button { create() } label: { HStack(spacing: 6) { Image(nsImage: Icon.image("plus", 15)); Text(L("Create Session", "创建会话")) } }
-          .keyboardShortcut(.defaultAction).buttonStyle(PillStyle(prominent: true)).disabled(project.isEmpty)
+          .keyboardShortcut(.defaultAction).buttonStyle(PillStyle(prominent: true)).disabled(project.isEmpty || usesAPI && chosen == nil)
       }.padding(.horizontal, 16).padding(.vertical, 13)
     }
     .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent))
     .frame(width: 600).background(Color(Theme.popover))
     .disabled(creating)
-    .onAppear { agent = app.preferences.values.newSessionAgent; chooseKind() }
-    .onChange(of: kind) { chooseAccount() }
+    .onAppear {
+      agent = app.preferences.values.newSessionAgent
+      usesAPI = app.preferences.values.newSessionSource != nil && takesAPI
+      if let source, let route = app.providers.sources?.first(where: { $0.id == source.sourceId })?.routes.first(where: { $0.id == source.routeId }) {
+        usesAPI = true
+        if !route.protocol.agents("structured").contains(agent) { agent = route.protocol.agents("structured")[0] }
+      }
+      chooseKind(); chooseSource()
+    }
+    .onChange(of: kind) { chooseAccount(); chooseSource() }
     .onChange(of: model) { effort = "" }
-    .task { accounts = (try? await app.store.client?.accounts()) ?? []; chooseAccount() }
-    .onChange(of: agent) { chooseKind(); chooseAccount() }
+    .onChange(of: choice) { effort = "" }
+    .onChange(of: usesAPI) { effort = ""; chooseKind(); chooseSource() }
+    .task {
+      await app.providers.readSources()
+      if source == nil, app.preferences.values.newSessionSource != nil, takesAPI { usesAPI = true }
+      chooseSource()
+      await app.providers.readAccounts()
+      chooseAccount()
+    }
+    .onChange(of: agent) { if usesAPI, !takesAPI { usesAPI = false }; chooseKind(); chooseAccount(); chooseSource() }
     .task(id: agent + account) {
       model = ""; catalog = nil
       guard choosesModel, let client = app.store.client else { return }
       catalog = try? await client.get("/v1/launch/models", ["agent": agent, "accountId": account.isEmpty ? nil : account], timeout: 30)
+    }
+  }
+
+  @ViewBuilder private var subscriptionModel: some View {
+    if choices.count > 1 {
+      field(L("Account", "订阅账号")) { Choice(value: $account, options: choices.map { let name = $0.isNative ? L("This Mac’s sign-in", "本机登录") : $0.name; return ($0.id, $0.usable ? name : name + L(" (not signed in)", "（未登录）")) }, name: L("Account", "订阅账号")) }
+    }
+    if choosesModel {
+      HStack(alignment: .top, spacing: 16) {
+        field(L("Model", "模型")) { Choice(value: $model, options: [("", L("Default", "默认"))] + (catalog?.models ?? []).map { ($0.id, $0.label) }, name: L("Model", "模型")) }
+        effortField
+      }
+    }
+  }
+  private var effortField: some View {
+    field(L("Effort", "推理强度")) {
+      Choice(value: $effort, options: [("", L("Default", "默认"))] + efforts.map { ($0, $0) }, name: L("Effort", "推理强度")).disabled(efforts.isEmpty).opacity(efforts.isEmpty ? 0.5 : 1)
+    }
+  }
+  @ViewBuilder private var apiModel: some View {
+    if let choice, let chosen {
+      HStack(alignment: .top, spacing: 16) {
+        field(L("Source", "模型源")) {
+          Choice(value: Binding { choice.sourceId } set: { id in if let source = sources.first(where: { $0.id == id }) { self.choice = .first(in: [source], for: agent, kind, preferred: nil) } }, options: sources.map { ($0.id, $0.name) }, name: L("Source", "模型源"))
+        }
+        field(L("Model", "模型")) {
+          Choice(value: Binding { choice.routeId } set: { self.choice = SourceChoice(sourceId: choice.sourceId, routeId: $0) }, options: chosen.source.routes(for: agent, kind).map { ($0.id ?? "", $0.name) }, name: L("API model", "API 模型"))
+        }
+      }
+      if chosen.source.credentials.count > 1 || !efforts.isEmpty {
+        HStack(alignment: .top, spacing: 16) {
+          if chosen.source.credentials.count > 1 {
+            field(L("Key", "密钥")) {
+              Choice(value: Binding { choice.credentialId ?? "" } set: { self.choice?.credentialId = $0.isEmpty ? nil : $0 }, options: [("", L("Default", "默认") + " · " + (chosen.source.credentials.first { $0.id == chosen.route.credentialId }?.name ?? ""))] + chosen.source.credentials.filter { $0.id != chosen.route.credentialId }.map { ($0.id, $0.name) }, name: L("Key", "密钥"))
+            }
+          }
+          if !efforts.isEmpty { effortField }
+        }
+      }
+    } else {
+      Text(L("No model source has a model that \(Session.agentNames[agent] ?? agent) can use here. Add one in Settings, under Model Sources.", "没有 \(Session.agentNames[agent] ?? agent) 可用的 API 模型，请到“设置 › 模型源”添加。"))
+        .font(.ui(size: 13)).foregroundStyle(Color(Theme.yellow)).fixedSize(horizontal: false, vertical: true)
     }
   }
 
@@ -123,6 +179,10 @@ struct NewSessionForm: View {
   }
   private func chooseAccount() { account = (choices.first { $0.isDefault } ?? choices.first)?.id ?? "" }
 
+  private func chooseSource() {
+    choice = usesAPI ? .first(in: app.providers.sources ?? [], for: agent, kind, preferred: choice ?? source ?? app.preferences.values.newSessionSource) : nil
+  }
+
   private func create() {
     creating = true
     error = nil
@@ -131,13 +191,22 @@ struct NewSessionForm: View {
     Task {
       do {
         guard let client = app.store.client else { throw URLError(.cannotConnectToHost) }
+        var account = account.isEmpty ? nil : account, model = model.isEmpty ? nil : model, effort = effort.isEmpty ? nil : effort
+        if usesAPI {
+          guard let chosen, let choice else { return creating = false }
+          // The daemon keeps the connection this session starts with, whatever happens to the source.
+          account = try await client.sources(.bind(chosen.source, route: choice.routeId, key: choice.credentialId, agent: agent)).accountId
+          model = nil
+          effort = effort ?? (["opencode", "agy"].contains(agent) ? nil : chosen.route.defaultEffort)
+        }
+        app.preferences.values.newSessionSource = usesAPI ? choice : ["shell", "deepseek", "grok", "trae"].contains(agent) ? app.preferences.values.newSessionSource : nil
         let name = Session.agentNames[agent] ?? agent
         let title = agent == "shell" ? "Terminal" : "\(name) · \((project as NSString).lastPathComponent)"
         if kind == "structured" {
           var request = NewAgentSession(agent: AgentKind(rawValue: agent), title: title, workspace: project, approvalPolicy: policy)
-          request.accountId = account.isEmpty ? nil : account
-          request.model = model.isEmpty ? nil : model
-          request.effort = effort.isEmpty ? nil : effort
+          request.accountId = account
+          request.model = model
+          request.effort = effort
           let session = try await client.create(request)
           app.store.adopt(session)
           return done(session)
@@ -145,14 +214,14 @@ struct NewSessionForm: View {
         var request = NewTerminal(title: title,
           workspace: project, agent: AgentKind(rawValue: agent))
         request.approvalPolicy = policy
-        request.accountId = account.isEmpty ? nil : account
-        request.model = model.isEmpty ? nil : model
-        request.effort = effort.isEmpty ? nil : effort
+        request.accountId = account
+        request.model = model
+        request.effort = effort
         let session = try await client.create(request)
         app.store.adopt(session)
         done(session)
       } catch {
-        self.error = error.localizedDescription
+        self.error = describe(error)
         creating = false
       }
     }

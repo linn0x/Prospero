@@ -282,10 +282,10 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     new.present(over: window)
   }
 
-  func newSession(in project: String?) {
+  func newSession(in project: String?, source: SourceChoice? = nil) {
     guard let window, window.attachedSheet == nil else { return }
     let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-    let form = NewSessionForm(app: model.app, project: project ?? model.workspace ?? "",
+    let form = NewSessionForm(app: model.app, project: project ?? model.workspace ?? "", source: source,
       done: { [weak self, weak sheet] session in
         if let sheet { self?.window?.endSheet(sheet) }
         if let session { self?.model.open(session.id) }

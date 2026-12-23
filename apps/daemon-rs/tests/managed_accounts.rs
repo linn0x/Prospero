@@ -289,6 +289,20 @@ async fn managed_lifecycle_rename_default_credential_logout_and_delete() {
     assert_eq!(account(&listed, &id).unwrap()["isDefault"], false);
     assert_eq!(account(&listed, &id2).unwrap()["isDefault"], true);
 
+    // The CLI's own sign-in can become the default again.
+    let native = |id: &str| {
+        serde_json::json!({"accountId": id})
+            .as_object()
+            .unwrap()
+            .clone()
+    };
+    let (status, back) = harness
+        .post(control("agent.account.default", native("native-claude")))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    assert_eq!(account(&back, &id2).unwrap()["isDefault"], false);
+    assert_eq!(account(&back, "native-claude").unwrap()["isDefault"], true);
+
     // Rename.
     let (status, renamed) = harness
         .post(control(
@@ -379,7 +393,6 @@ async fn native_and_unknown_account_mutations_are_rejected() {
     // Every native-id mutation is a 403.
     for kind in [
         "agent.account.rename",
-        "agent.account.default",
         "agent.account.login",
         "agent.account.credential.set",
         "agent.account.logout",
@@ -898,6 +911,24 @@ async fn subscription_account_proxy_and_env_overrides() {
     assert_eq!(saved["config"]["proxyUrl"], "http://127.0.0.1:7890");
     assert_eq!(saved["config"]["noProxy"], "localhost,127.0.0.1");
     assert_eq!(saved["config"]["env"]["CUSTOM_CODEX_VAR"], "enabled");
+
+    // Null clears a value; a missing field keeps it.
+    let rev = saved["config"]["documents"][0]["revision"].clone();
+    let (_, cleared) = harness
+        .post(control(
+            "agent.account.config.set",
+            serde_json::json!({"accountId": codex_id, "documentId": "claude-overrides",
+                "revision": rev, "defaultModel": null, "defaultEffort": null, "noProxy": null})
+            .as_object()
+            .unwrap()
+            .clone(),
+        ))
+        .await;
+    assert_eq!(cleared["ok"], true, "{cleared}");
+    for gone in ["defaultModel", "defaultEffort", "noProxy"] {
+        assert!(cleared["config"].get(gone).is_none(), "{gone}: {cleared}");
+    }
+    assert_eq!(cleared["config"]["proxyUrl"], "http://127.0.0.1:7890");
 
     // Native subscription accounts also support proxy/env configuration.
     let (status, native_cfg) = harness

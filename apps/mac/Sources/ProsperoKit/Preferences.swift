@@ -24,6 +24,8 @@ public final class Preferences {
     public var newSessionAgent = "claude"
     /// What was last chosen for each agent, "structured" or "pty".
     public var newSessionKinds: [String: String] = [:]
+    /// The API model last used for a new session; nil when it ran on a subscription.
+    public var newSessionSource: SourceChoice?
     /// "zh" or "en".
     public var language = "zh"
     /// "system", "light" or "dark".

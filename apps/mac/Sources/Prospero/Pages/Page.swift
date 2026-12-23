@@ -3,12 +3,12 @@ import SwiftUI
 
 /// The settings, shown in place of the sessions.
 enum Page: CaseIterable {
-  case general, appearance, terminal, skills, mobile, service
+  case general, appearance, terminal, accounts, sources, skills, mobile, service
 
   /// The list at the side, in groups.
   static var groups: [(String, [Page])] { [
     ("", [.general, .appearance, .terminal]),
-    (L("Agents", "Agent"), [.skills]),
+    (L("Agents", "Agent"), [.accounts, .sources, .skills]),
     (L("Connections", "连接"), [.mobile]),
     (L("System", "系统"), [.service]),
   ] }
@@ -17,6 +17,8 @@ enum Page: CaseIterable {
     case .general: L("General", "通用")
     case .appearance: L("Appearance", "外观")
     case .terminal: L("Terminal", "终端")
+    case .accounts: L("Accounts", "账号")
+    case .sources: L("Model Sources", "模型源")
     case .skills: L("Skills", "技能")
     case .mobile: L("Phones", "手机")
     case .service: L("Service", "后台服务")
@@ -25,7 +27,7 @@ enum Page: CaseIterable {
   var icon: String {
     switch self {
     case .general: "settings-2"; case .appearance: "palette"; case .terminal: "terminal"
-    case .skills: "book-open"; case .mobile: "smartphone"; case .service: "server"
+    case .accounts: "user-round"; case .sources: "boxes"; case .skills: "book-open"; case .mobile: "smartphone"; case .service: "server"
     }
   }
 }
@@ -72,6 +74,8 @@ struct PageView: View {
     case .general: GeneralPage(app: app)
     case .appearance: AppearancePage(app: app)
     case .terminal: TerminalPage(app: app)
+    case .accounts: AccountsPage(window: model)
+    case .sources: SourcesPage(window: model)
     case .skills: SkillsPage(app: app, folder: model.workspace ?? "")
     case .mobile: MobilePage(app: app)
     case .service: ServicePage(app: app)
@@ -120,8 +124,10 @@ final class Work {
     Task {
       do {
         guard let client = app.store.client else { throw DaemonError(status: 0, code: "offline", message: L("The background service is not running.", "后台服务没有运行。"), retryable: true) }
-        notice = try await work(client)
-      } catch { self.error = error.localizedDescription }
+        let done = try await work(client)
+        notice = done
+        if done != nil { Task { try? await Task.sleep(for: .seconds(5)); if notice == done { notice = nil } } }
+      } catch { self.error = describe(error) }
       busy = nil
     }
   }

@@ -1031,15 +1031,13 @@ impl crate::database::Store {
         validate_account_id(id)?;
         let name = clean_name(raw_name)?;
         let secret = clean_api_key(secret)?;
-        let existing = self.list_managed_accounts(data)?;
-        let becomes_default = !existing.iter().any(|account| account.is_default);
         let timestamp = now();
         let profile_json = serde_json::to_string(profile)?;
         let transaction = self.connection.transaction()?;
         transaction.execute(
             "INSERT INTO managed_accounts(id,agent,name,is_default,created_at,updated_at,api_profile) \
-             VALUES(?1,?2,?3,?4,?5,?5,?6)",
-            params![id, agent_label(agent)?, name, becomes_default as i64, timestamp, profile_json],
+             VALUES(?1,?2,?3,0,?4,?4,?5)",
+            params![id, agent_label(agent)?, name, timestamp, profile_json],
         )?;
         transaction.commit()?;
         write_credential(
@@ -1234,6 +1232,15 @@ impl crate::database::Store {
             params![now(), id],
         )?;
         transaction.commit()?;
+        Ok(())
+    }
+
+    /// Makes the CLI's own sign-in the default again.
+    pub(crate) fn clear_default_managed_account(&mut self, agent: AgentKind) -> Result<()> {
+        self.connection.execute(
+            "UPDATE managed_accounts SET is_default=0 WHERE COALESCE(agent,'claude')=?1",
+            [agent_label_value(agent)],
+        )?;
         Ok(())
     }
 

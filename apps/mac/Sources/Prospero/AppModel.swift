@@ -48,6 +48,12 @@ final class AppModel {
         try? await Task.sleep(for: .seconds(away == 2 ? 0.2 : 1))
       }
     }
+    Task { [weak self] in
+      while self?.store.link != .online { try? await Task.sleep(for: .seconds(1)); if self == nil { return } }
+      await self?.providers.readSources()
+      // Menus tell sessions on an API from those on a subscription.
+      if self?.providers.sources?.isEmpty == false { await self?.providers.readAccounts() }
+    }
     watchers = [
       Watcher { [weak self] in self?.mergeTabs() },
       Watcher { [weak self] in self?.markUnread() },
@@ -101,6 +107,7 @@ final class AppModel {
     guard let window = window ?? front?.window else { if alert.runModal() == .alertFirstButtonReturn { done() }; return }
     alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { done() } }
   }
+  @ObservationIgnored private(set) lazy var providers = Providers(self)
   var daemonProblem: String? { if case .failed(let reason) = daemonState { reason } else { nil } }
 
   // MARK: Project tools
@@ -234,6 +241,58 @@ final class AppModel {
 
   func markRead(_ id: String) {
     if preferences.values.unreadSessions.contains(id) { preferences.values.unreadSessions.remove(id) }
+  }
+
+  /// The models a session on a model source can move to; nil on a subscription.
+  func modelMenu(_ session: Session, _ done: @escaping @MainActor ((any Error)?) -> Void) -> NSMenu? {
+    guard let account = providers.accounts?.first(where: { $0.id == session.accountId }), !account.isSubscription, !session.isArchived else { return nil }
+    let menu = NSMenu(), kind = session.kind == .pty ? "pty" : "structured", now = account.modelSource
+    var extra: [NSMenuItem] = []
+    for source in providers.sources ?? [] where source.enabled {
+      let routes = source.routes.filter { $0.works && !$0.protocol.agents(kind).isEmpty }
+      if routes.isEmpty { continue }
+      menu.addItem(.sectionHeader(title: source.name))
+      func move(_ route: ModelSource.Route, key: String?, effort: String?) {
+        let agents = route.protocol.agents(kind)
+        Task {
+          do {
+            guard let client = store.client, let id = route.id else { return }
+            try await client.setSource(of: session.id, source, id, key: key, agent: agents.contains(account.runs) ? account.runs : agents[0], effort: effort)
+            await providers.readAccounts()
+            done(nil)
+          } catch { done(error) }
+        }
+      }
+      for route in routes {
+        let here = source.id == now?.sourceId && route.id == now?.routeId
+        // Another key is kept only while the source stays the same.
+        let key = source.id == now?.sourceId && now?.multiCredential == true ? now?.credentialId : nil
+        let item = ActionItem(route.name) { move(route, key: key, effort: route.defaultEffort) }
+        item.state = here ? .on : .off
+        menu.addItem(item)
+        guard here else { continue }
+        // For the current model. An item with a menu of its own could not be clicked.
+        if !route.efforts.isEmpty {
+          extra.append(.sectionHeader(title: L("Reasoning effort", "推理强度")))
+          for effort in route.efforts {
+            let choice = ActionItem(effort) { move(route, key: key, effort: effort) }
+            choice.state = session.effort == effort ? .on : .off
+            extra.append(choice)
+          }
+        }
+        if source.credentials.count > 1 {
+          extra.append(.sectionHeader(title: L("Key", "密钥")))
+          for credential in source.credentials {
+            let choice = ActionItem(credential.name) { move(route, key: credential.id, effort: session.effort) }
+            choice.state = now?.credentialId == credential.id ? .on : .off
+            extra.append(choice)
+          }
+        }
+      }
+    }
+    extra.forEach(menu.addItem)
+    if menu.numberOfItems == 0 { menu.addItem(ActionItem(L("No models to choose from", "没有可选的模型"), enabled: false) {}) }
+    return menu
   }
 
   // MARK: Actions

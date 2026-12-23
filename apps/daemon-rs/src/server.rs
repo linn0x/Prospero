@@ -6457,6 +6457,11 @@ async fn account_control_result(
         }
         other => {
             if let Some(id) = other.account_id()
+                && !(matches!(other, crate::accounts::AccountControl::SetDefault { .. })
+                    && matches!(
+                        id,
+                        crate::accounts::NATIVE_CLAUDE_ID | crate::agent::NATIVE_CODEX_ID
+                    ))
                 && matches!(
                     id,
                     crate::accounts::NATIVE_CLAUDE_ID

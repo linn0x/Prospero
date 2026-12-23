@@ -50,19 +50,6 @@ public struct AttentionTracker: Sendable {
   }
 }
 
-public struct Account: Decodable, Identifiable, Hashable, Sendable {
-  public struct Capabilities: Decodable, Hashable, Sendable { public var sessionKinds: [String]? }
-  public var id, name, status: String
-  public var agent: AgentKind
-  public var engine: String?
-  public var isDefault: Bool
-  public var capabilities: Capabilities?
-  public var usable: Bool { status != "unavailable" && status != "signed_out" }
-  /// An account made for one agent can drive another one.
-  public var runs: String { engine ?? agent.rawValue }
-  public func opens(_ kind: String) -> Bool { capabilities?.sessionKinds?.contains(kind) ?? true }
-}
-
 public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
   public var id, title: String
   public var preview: String?
@@ -81,11 +68,6 @@ extension Session {
 }
 
 extension DaemonClient {
-  public func accounts() async throws -> [Account] {
-    struct Result: Decodable { var accounts: [Account] }
-    let result: Result = try await post("/v1/accounts", ["type": "agent.accounts.list", "requestId": UUID().uuidString], timeout: 30)
-    return result.accounts
-  }
   public func conversations(for session: String, matching query: String) async throws -> [Conversation] {
     try await get("/v1/sessions/\(session)/native-candidates", ["query": query], timeout: 30)
   }
