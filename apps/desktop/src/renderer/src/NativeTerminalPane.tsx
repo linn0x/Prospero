@@ -48,6 +48,7 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
   const notifiedClosedIds = useRef(new Set<number>());
   const lastNativeError = useRef<string | undefined>(undefined);
   const boundsFrame = useRef<number | undefined>(undefined);
+  const resizingWindow = useRef(false);
   const sidebarTransitioning = useRef(false);
   const sidebarTransitionTimer = useRef<number | undefined>(undefined);
   const closingOverlayTimer = useRef<number | undefined>(undefined);
@@ -314,9 +315,11 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
       setOccluded(isOccluded);
     }
     const visible = hasArea && !isOccluded;
-    const preserveGrid = visible && sidebarTransitioning.current;
+    const preserveGrid = visible && (sidebarTransitioning.current || resizingWindow.current);
+    // A newly activated tab can still have a zero-size host during layout.
+    // Consume its focus request only when AppKit can actually show the view.
     const focus = pendingFocus.current;
-    pendingFocus.current = undefined;
+    if (visible || !focus) pendingFocus.current = undefined;
     const bounds = {
       x: rect.left,
       y: rect.top,
@@ -355,6 +358,20 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
     }
     const element = host.current;
     if (!element) return;
+    // Each PTY resize replays a full daemon checkpoint. Track the NSView
+    // throughout a drag, then commit the final grid once the window settles.
+    let settleTimer: number | undefined;
+    const onWindowResize = (): void => {
+      if (!activeRef.current) return;
+      resizingWindow.current = true;
+      window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        resizingWindow.current = false;
+        scheduleBounds();
+      }, 80);
+      scheduleBounds();
+    };
+    window.addEventListener("resize", onWindowResize);
     const resizeObserver = new ResizeObserver(scheduleBounds);
     resizeObserver.observe(element);
     const mainContainer = element.closest(".prospero-main");
@@ -395,6 +412,9 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
     });
     flushBounds();
     return () => {
+      window.removeEventListener("resize", onWindowResize);
+      window.clearTimeout(settleTimer);
+      resizingWindow.current = false;
       resizeObserver.disconnect();
       unsubscribeLayout();
       document.documentElement.removeEventListener("transitionrun", handleSidebarTransitionRun, true);
@@ -412,21 +432,19 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
   }, [mode, active, focused, flushBounds, scheduleBounds]);
 
   useLayoutEffect(() => {
-    pendingFocus.current = focused;
+    pendingFocus.current = active && focused;
     flushBounds();
-  }, [focused, flushBounds]);
+  }, [active, focused, nativeIdValue, flushBounds]);
 
   useEffect(() => {
     if (mode !== "native" || nativeIdValue === undefined) return;
     return window.prospero.nativeTerminal.subscribeFocus(event => {
-      if (event.id !== nativeIdValue) return;
+      if (event.id !== nativeIdValue || !activeRef.current || nativeId.current !== event.id) return;
       if (event.focused) {
         pendingFocus.current = undefined;
         lastBounds.current = undefined;
         scheduleBounds();
         onNativeFocus(session.id);
-      } else {
-        pendingFocus.current = undefined;
       }
     });
   }, [mode, nativeIdValue, onNativeFocus, scheduleBounds, session.id]);

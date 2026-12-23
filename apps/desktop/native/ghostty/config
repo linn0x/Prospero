@@ -24,6 +24,8 @@ palette = 14=#7ad9ee
 palette = 15=#f2f5fa
 font-family = Menlo
 font-size = 13
+# Submit changed frames immediately. The embedded Metal layer is already composited by macOS.
+window-vsync = false
 mouse-scroll-multiplier = precision:1.5
 window-padding-x = 10
 window-padding-y = 8

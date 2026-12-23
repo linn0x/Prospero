@@ -100,14 +100,19 @@ while True:
     await wait(() => !native.inspect(id).readOnly, 'native input ready');
     native.inputText(id, 'NATIVE_INPUT_中文');
     await wait(() => native.readText(id).includes('NATIVE_INPUT_中文'), 'input through native PTY relay');
+    // No Electron callbacks can run between the fixture write and readText.
+    fs.writeFileSync(path.join(project, 'resize-output'), 'WORKER_PROGRESS');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    assert(native.readText(id).includes('WORKER_PROGRESS'), 'terminal output during main thread stall');
     // Put content below the cursor: avt and Ghostty shrink this screen
     // differently unless the viewer reconciles to the daemon checkpoint.
     const rows = native.size(id).rows;
     const seed = '\x1bc' + Array.from({ length: rows }, (_, i) => `resize-row-${i + 1}`).join('\r\n') + `\x1b[${rows - 4};1HNATIVE_INPUT_中文`;
     fs.writeFileSync(path.join(project, 'resize-output'), seed);
     await wait(() => native.readText(id).includes(`resize-row-${rows}`), 'resize fixture');
-    window.setSize(1050, 500);
+    window.setSize(920, 500);
     await wait(() => native.size(id).columns !== sizeBefore.columns, 'native resize');
+    await wait(() => native.inspect(id).isFirstResponder, 'keyboard focus after resize');
     // A modal must cover the native surface; hidden native views must not steal
     // focus from Chromium. Removing it restores the same surface/session.
     await run("(()=>{const d=document.createElement('div');d.id='native-test-dialog';d.setAttribute('role','dialog');d.style.cssText='position:fixed;inset:80px;background:#222;z-index:99999';d.innerHTML='<input aria-label=\"test modal input\">';document.body.append(d);d.querySelector('input').focus()})()");
@@ -138,6 +143,7 @@ while True:
       await wait(() => run(`Boolean(${expression})`), 'session row ' + title);
       await run(`${expression}.click()`);
       await wait(async () => (await hostId()) > 0 && await run("document.querySelector('#workspace-session-panel .native-terminal-host')?.dataset.nativeState === 'connected'"), 'connected session ' + title);
+      await wait(async () => native.inspect(await hostId()).isFirstResponder, 'keyboard focus after switching to ' + title);
     };
     await selectTitle('Switch fixture');
     const otherId = await hostId();

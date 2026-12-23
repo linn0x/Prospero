@@ -647,3 +647,37 @@ index ff632f64a..d9d9b0f8e 100644
                  else => null,
              };
              errdefer if (display_link) |v| v.release();
+diff --git a/src/renderer/metal/IOSurfaceLayer.zig b/src/renderer/metal/IOSurfaceLayer.zig
+index 34fbfbe..a7e8501 100644
+--- a/src/renderer/metal/IOSurfaceLayer.zig
++++ b/src/renderer/metal/IOSurfaceLayer.zig
+@@ -45,7 +45,7 @@ pub fn release(self: *IOSurfaceLayer) void {
+
+ /// Sets the layer's `contents` to the provided IOSurface.
+ ///
+-/// Makes sure to do so on the main thread to avoid visual artifacts.
++/// Prospero serializes asynchronous frame presentation separately from AppKit.
+ pub inline fn setSurface(self: *IOSurfaceLayer, surface: *IOSurface) !void {
+     // We retain the surface to make sure it's not GC'd
+     // before we can set it as the contents of the layer.
+@@ -70,10 +70,7 @@ pub inline fn setSurface(self: *IOSurfaceLayer, surface: *IOSurface) !void {
+         //       and then automatically be deallocated by the objc runtime
+         //       once it's executed.
+
+-        macos.dispatch.dispatch_async(
+-            @ptrCast(macos.dispatch.queue.getMain()),
+-            @ptrCast(&block),
+-        );
++        prospero_present_frame(@ptrCast(&block));
+     }
+ }
+
+@@ -84,6 +81,8 @@ pub inline fn setSurfaceSync(self: *IOSurfaceLayer, surface: *IOSurface) void {
+     self.layer.setProperty("contents", surface);
+ }
+
++extern fn prospero_present_frame(block: *const anyopaque) void;
++
+ const SetSurfaceBlock = objc.Block(struct {
+     layer: objc.c.id,
+     surface: *IOSurface,

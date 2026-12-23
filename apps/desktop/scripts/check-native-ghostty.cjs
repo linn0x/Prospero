@@ -327,6 +327,12 @@ async function main() {
   native.update(id, { x: 0, y: 0, width: 900, height: 600, visible: true, preserveGrid: true });
   if (native.size(id).columns !== replayGrid.columns) throw new Error("preserveGrid update changed the replay grid");
 
+  for (const width of [840, 760, 680, 900]) {
+    native.update(id, { x: 0, y: 0, width, height: 600, visible: true, preserveGrid: true });
+    if (native.size(id).columns !== replayGrid.columns) throw new Error("Live resize changed the frozen grid");
+  }
+  native.update(id, { x: 0, y: 0, width: 900, height: 600, visible: true });
+  if (native.size(id).columns !== beforeGrid.columns) throw new Error("Final frame did not restore the grid");
   native.destroy(id);
   native.shutdown?.();
   relayServer.close();

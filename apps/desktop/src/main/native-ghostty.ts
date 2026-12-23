@@ -18,7 +18,7 @@ import {
 import { NativeTerminalOperationQueue, type NativeTerminalOperation } from "./native-terminal-operation-queue";
 import { TerminalStreamController, type TerminalStreamState } from "../renderer/src/terminal-stream-controller";
 
-type GhosttySurfaceUpdate = { x: number; y: number; width: number; height: number; visible: boolean; focus?: boolean; preserveGrid?: boolean };
+export type GhosttySurfaceUpdate = { x: number; y: number; width: number; height: number; visible: boolean; focus?: boolean; preserveGrid?: boolean };
 
 export type NativeGhosttyAddon = {
   initialize(configPath: string, resourcePath: string): void;
@@ -27,7 +27,7 @@ export type NativeGhosttyAddon = {
   update(id: number, bounds: GhosttySurfaceUpdate): void;
   destroy(id: number): void;
   size?(id: number): { columns: number; rows: number; width: number; height: number; cellWidth: number; cellHeight: number };
-  setGrid?(id: number, columns: number, rows: number): void;
+  setGrid?(id: number, columns: number, rows: number): void | Promise<void>;
   setShortcutHandler?(handler: (action: string, id: number) => void): void;
   bindingAction?(id: number, action: string): boolean;
   setFocusHandler?(handler: (id: number, focused: boolean) => void): void;
@@ -55,6 +55,7 @@ type NativeSession = {
   decoder: NativeRelayDecoder;
   filter: NativeTerminalQueryFilter;
   nextOutputId: number;
+  gridReady?: Promise<void>;
   pendingAcks: Map<number, { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>;
   controller?: TerminalStreamController;
   operations: NativeTerminalOperationQueue;
@@ -149,47 +150,58 @@ function nativeBundlePath(): string | undefined {
 
 function developmentBundlePath(appPath: string): string { return resolve(appPath, ".native", "ghostty"); }
 
-/** Owns the Ghostty NSViews and bridges their PTY relay to existing daemon sessions. */
-export class NativeGhosttyManager {
-  private addon: NativeGhosttyAddon | undefined;
+export type SurfaceOptions = Parameters<NativeGhosttyAddon["create"]>[2];
+export type SurfaceTarget = {
+  alive(): boolean;
+  create(command: string, options: SurfaceOptions): Promise<number>;
+};
+
+export abstract class NativeSurfaceHost {
+  protected addon: NativeGhosttyAddon | undefined;
   private addonAttempted = false;
-  private readonly sessions = new Map<number, NativeSession>();
-  private readonly surfacesByContents = new Map<number, Set<number>>();
-  private readonly pendingOpens = new Map<number, Set<AbortController>>();
 
   constructor(
-    private readonly appPath: string,
-    private readonly openSocket: (sessionId: string) => WebSocket,
-    private readonly supportsSession: (sessionId: string) => Promise<boolean>,
-    private readonly onState: (id: number, state: TerminalStreamState) => void,
-    private readonly onError: (id: number, message: string) => void,
+    protected readonly appPath: string,
     private readonly publishShortcut: (id: number, action: "toggle-focus" | "project-search" | "terminal-search") => void,
     private readonly publishFocus: (id: number, focused: boolean) => void,
     private readonly publishPasteImage: (id: number) => boolean,
     private readonly openExternal?: (url: string) => Promise<void> | void,
     private readonly addonOverride?: NativeGhosttyAddon,
-    private readonly readSnapshot?: (sessionId: string) => Promise<TerminalSnapshot | null>,
   ) {}
+
+  protected abstract ownsSurface(id: number): boolean;
+
+  protected abstract canInput(id: number): boolean;
+
+  search(id: number, text: string): void {
+    if (!this.ownsSurface(id)) throw new Error("Native terminal is no longer open");
+    const bindingAction = this.loadAddon().bindingAction;
+    if (!bindingAction) throw new Error("Native terminal search is unavailable");
+    bindingAction(id, `search:${text}`);
+  }
+
+  searchStep(id: number, step: "next" | "previous" | "end"): void {
+    if (!this.ownsSurface(id)) throw new Error("Native terminal is no longer open");
+    const binding = step === "end" ? "end_search" : `navigate_search:${step}`;
+    const bindingAction = this.loadAddon().bindingAction;
+    if (!bindingAction) throw new Error("Native terminal search is unavailable");
+    // False also means no active search/matches, not a broken native terminal.
+    bindingAction(id, binding);
+  }
+
+  inputText(id: number, text: string): void {
+    if (!this.canInput(id)) throw new Error("Native terminal input is unavailable while observing");
+    if (Buffer.byteLength(text, "utf8") > 8192 || text.includes("\0")) throw new Error("Native terminal input is invalid");
+    const inputText = this.loadAddon().inputText;
+    if (!inputText) throw new Error("Native terminal text input is unavailable");
+    inputText(id, text);
+  }
 
   private handleOpenUrl(rawUrl: string): void {
     const normalized = normalizeExternalUrl(rawUrl);
     if (!normalized) return;
     const opener = this.openExternal ?? defaultOpenExternal;
     void Promise.resolve(opener(normalized)).catch(() => undefined);
-  }
-
-  private publishState(session: NativeSession): void {
-    if (session.closing || session.surfacePhase !== "mounted") return;
-    this.onState(session.id, session.controllerState);
-  }
-
-  private publishError(session: NativeSession, message: string): void {
-    if (session.closing) return;
-    if (session.surfacePhase !== "mounted") {
-      session.pendingError = message;
-      return;
-    }
-    this.onError(session.id, message);
   }
 
   availability(): { available: boolean; reason?: string } {
@@ -208,7 +220,92 @@ export class NativeGhosttyManager {
     return { available: true };
   }
 
-  open(window: BrowserWindow, contentsId: number, sessionId: string, fontSize: number, requestedFontFamily?: string): Promise<number> {
+  protected bundle(): string | undefined {
+    const packaged = nativeBundlePath();
+    if (packaged && existsSync(packaged)) return packaged;
+    const development = developmentBundlePath(this.appPath);
+    return existsSync(development) ? development : undefined;
+  }
+
+  protected loadAddon(): NativeGhosttyAddon {
+    if (this.addon) return this.addon;
+    if (this.addonAttempted) throw new Error("Native Ghostty could not be loaded");
+    this.addonAttempted = true;
+    if (this.addonOverride) {
+      const addon = this.addonOverride;
+      this.wireAddonHandlers(addon);
+      this.addon = addon;
+      return addon;
+    }
+    const bundle = this.bundle();
+    if (!bundle) throw new Error("Native Ghostty resources are missing");
+    const addonPath = join(bundle, "ghostty.node");
+    const relay = join(bundle, "prospero-terminal-relay");
+    if (!existsSync(addonPath) || !existsSync(relay)) throw new Error("Native Ghostty resources are incomplete");
+    const addon = require(addonPath) as NativeGhosttyAddon;
+    const configPath = join(bundle, "config");
+    const resourcePath = join(bundle, "resources");
+    addon.initialize(configPath, resourcePath);
+    this.wireAddonHandlers(addon);
+    this.addon = addon;
+    return addon;
+  }
+
+  private wireAddonHandlers(addon: NativeGhosttyAddon): void {
+    addon.setShortcutHandler?.((action, id) => {
+      if (action === "toggle-focus" || action === "project-search" || action === "terminal-search") this.publishShortcut(id, action);
+    });
+    addon.setFocusHandler?.((id, focused) => {
+      if (process.env["PROSPERO_NATIVE_GHOSTTY_DEBUG"] === "1") process.stderr.write(`[native-ghostty] native focus callback id=${id} focused=${focused}\n`);
+      this.publishFocus(id, focused);
+    });
+    addon.setPasteImageHandler?.(id => this.ownsSurface(id) && this.publishPasteImage(id));
+    addon.onOpenUrl?.((_id, rawUrl) => {
+      this.handleOpenUrl(rawUrl);
+    });
+  }
+
+}
+
+/** Owns the Ghostty NSViews and bridges their PTY relay to existing daemon sessions. */
+export class NativeGhosttyManager extends NativeSurfaceHost {
+  private readonly sessions = new Map<number, NativeSession>();
+  private readonly surfacesByContents = new Map<number, Set<number>>();
+  private readonly pendingOpens = new Map<number, Set<AbortController>>();
+
+  constructor(
+    appPath: string,
+    private readonly openSocket: (sessionId: string) => WebSocket,
+    private readonly supportsSession: (sessionId: string) => Promise<boolean>,
+    private readonly onState: (id: number, state: TerminalStreamState) => void,
+    private readonly onError: (id: number, message: string) => void,
+    publishShortcut: (id: number, action: "toggle-focus" | "project-search" | "terminal-search") => void,
+    publishFocus: (id: number, focused: boolean) => void,
+    publishPasteImage: (id: number) => boolean,
+    openExternal?: (url: string) => Promise<void> | void,
+    addonOverride?: NativeGhosttyAddon,
+    private readonly readSnapshot?: (sessionId: string) => Promise<TerminalSnapshot | null>,
+  ) {
+    super(appPath, publishShortcut, publishFocus, publishPasteImage, openExternal, addonOverride);
+  }
+
+  protected ownsSurface(id: number): boolean { return this.sessions.has(id); }
+
+  private publishState(session: NativeSession): void {
+    if (session.closing || session.surfacePhase !== "mounted") return;
+    this.onState(session.id, session.controllerState);
+  }
+
+  private publishError(session: NativeSession, message: string): void {
+    if (session.closing) return;
+    if (session.surfacePhase !== "mounted") {
+      session.pendingError = message;
+      return;
+    }
+    this.onError(session.id, message);
+  }
+
+  open(window: BrowserWindow | SurfaceTarget, contentsId: number, sessionId: string, fontSize: number, requestedFontFamily?: string): Promise<number> {
     const controller = new AbortController();
     const pending = this.pendingOpens.get(contentsId) ?? new Set<AbortController>();
     pending.add(controller); this.pendingOpens.set(contentsId, pending);
@@ -223,17 +320,21 @@ export class NativeGhosttyManager {
     if (!bytes.byteLength) return Promise.resolve();
     const ackId = session.nextOutputId++;
     if (session.nextOutputId > 0xffff_ffff) session.nextOutputId = 1;
-    const payload = Buffer.allocUnsafe(4 + bytes.byteLength);
-    payload.writeUInt32BE(ackId, 0);
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).copy(payload, 4);
-    const header = Buffer.allocUnsafe(5);
-    header[0] = "O".charCodeAt(0); header.writeUInt32BE(payload.byteLength, 1);
-    return session.relayPeerPromise.then(peer => new Promise<void>((resolveAck, rejectAck) => {
+    const packet = Buffer.allocUnsafe(9 + bytes.byteLength);
+    packet[0] = "O".charCodeAt(0);
+    packet.writeUInt32BE(4 + bytes.byteLength, 1);
+    packet.writeUInt32BE(ackId, 5);
+    packet.set(bytes, 9);
+    return session.relayPeerPromise.then(async peer => {
+      // A snapshot must not overtake the AppKit grid change, including initial attach.
+      while (session.gridReady && !session.closing) await session.gridReady;
+      return peer;
+    }).then(peer => new Promise<void>((resolveAck, rejectAck) => {
       if (session.closing || peer.destroyed) { rejectAck(new Error("Native terminal relay disconnected")); return; }
       const timer = setTimeout(() => { session.pendingAcks.delete(ackId); rejectAck(new Error("Native terminal relay acknowledgement timed out")); }, ACK_TIMEOUT_MS);
       timer.unref?.(); session.pendingAcks.set(ackId, { resolve: resolveAck, reject: rejectAck, timer });
       try {
-        peer.write(Buffer.concat([header, payload]), error => {
+        peer.write(packet, error => {
           if (!error) return;
           const pending = session.pendingAcks.get(ackId); if (!pending) return;
           clearTimeout(pending.timer); session.pendingAcks.delete(ackId); pending.reject(error);
@@ -547,14 +648,16 @@ export class NativeGhosttyManager {
     if (session.surfaceReady) this.setReadOnly(session, true);
   }
 
-  private async openInternal(window: BrowserWindow, contentsId: number, sessionId: string, fontSize: number, requestedFontFamily: string | undefined, signal: AbortSignal): Promise<number> {
+  private async openInternal(window: BrowserWindow | SurfaceTarget, contentsId: number, sessionId: string, fontSize: number, requestedFontFamily: string | undefined, signal: AbortSignal): Promise<number> {
+    const alive = () => !signal.aborted && ("alive" in window ? window.alive() :
+      !window.isDestroyed() && !window.webContents.isDestroyed() && window.webContents.id === contentsId);
     const availability = this.availability();
     if (!availability.available) throw new Error(availability.reason ?? "Native Ghostty is unavailable");
     if (!Number.isFinite(fontSize) || fontSize < 8 || fontSize > 40) throw new Error("Invalid native terminal font size");
     const fontFamilies = parseFontFamilies(requestedFontFamily);
     const primaryFontFamily = fontFamilies?.[0];
     if (!(await waitForAbortable(this.supportsSession(sessionId), signal))) throw new Error("This Rust daemon session does not support terminal streaming");
-    if (signal.aborted || window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.id !== contentsId) throw abortError();
+    if (!alive()) throw abortError();
 
     const addon = this.loadAddon();
     const bundle = this.bundle();
@@ -571,7 +674,7 @@ export class NativeGhosttyManager {
         server.once("error", reject);
         server.listen(socketPath, () => { server.removeListener("error", reject); resolveListen(); });
       });
-      if (signal.aborted || window.isDestroyed() || window.webContents.isDestroyed()) throw abortError();
+      if (!alive()) throw abortError();
       if (process.platform !== "win32") chmodSync(socketPath, 0o600);
 
       const baseConfig = bundle && existsSync(join(bundle, "config"))
@@ -730,11 +833,18 @@ export class NativeGhosttyManager {
       // The daemon expects Attach promptly after the websocket opens. Ghostty
       // surface creation can block on Metal initialization, so attach before it.
       await this.connectStream(session, signal);
-      if (signal.aborted || window.isDestroyed() || window.webContents.isDestroyed()) throw abortError();
+      if (!alive()) throw abortError();
 
       const relayPath = join(bundle ?? this.appPath, "prospero-terminal-relay");
       const command = surfaceCommand(relayPath, socketPath);
-      const surfaceId = addon.create(window.getNativeWindowHandle(), command, { fontSize, ...(primaryFontFamily ? { fontFamily: primaryFontFamily } : {}), configPath });
+      const options = { fontSize, ...(primaryFontFamily ? { fontFamily: primaryFontFamily } : {}), configPath };
+      const surfaceId = "create" in window
+        ? await window.create(command, options)
+        : addon.create(window.getNativeWindowHandle(), command, options);
+      if (!alive() || session.closing) {
+        addon.destroy(surfaceId);
+        throw abortError();
+      }
       // The NSView identifier is public IPC identity; remap the internal relay/controller id.
       if (!Number.isSafeInteger(surfaceId) || surfaceId <= 0 || (surfaceId !== ghosttySessionId && this.sessions.has(surfaceId))) {
         try { addon.destroy(surfaceId); } catch {}
@@ -846,29 +956,9 @@ export class NativeGhosttyManager {
     return session.controller.acquire(true);
   }
 
-  search(id: number, text: string): void {
-    this.requireSession(id);
-    const bindingAction = this.loadAddon().bindingAction;
-    if (!bindingAction) throw new Error("Native terminal search is unavailable");
-    bindingAction(id, `search:${text}`);
-  }
-
-  searchStep(id: number, step: "next" | "previous" | "end"): void {
-    this.requireSession(id);
-    const binding = step === "end" ? "end_search" : `navigate_search:${step}`;
-    const bindingAction = this.loadAddon().bindingAction;
-    if (!bindingAction) throw new Error("Native terminal search is unavailable");
-    // False also means no active search/matches, not a broken native terminal.
-    bindingAction(id, binding);
-  }
-
-  inputText(id: number, text: string): void {
+  protected canInput(id: number): boolean {
     const session = this.requireSession(id);
-    if (session.suspended || !session.controllerState.connected || !session.controllerState.controller || session.controllerState.exited) throw new Error("Native terminal input is unavailable while observing");
-    if (Buffer.byteLength(text, "utf8") > 8192 || text.includes("\0")) throw new Error("Native terminal input is invalid");
-    const inputText = this.loadAddon().inputText;
-    if (!inputText) throw new Error("Native terminal text input is unavailable");
-    inputText(id, text);
+    return !session.suspended && session.controllerState.connected && session.controllerState.controller && !session.controllerState.exited;
   }
 
   close(id: number): void {
@@ -930,51 +1020,6 @@ export class NativeGhosttyManager {
     return session;
   }
 
-  private bundle(): string | undefined {
-    const packaged = nativeBundlePath();
-    if (packaged && existsSync(packaged)) return packaged;
-    const development = developmentBundlePath(this.appPath);
-    return existsSync(development) ? development : undefined;
-  }
-
-  private loadAddon(): NativeGhosttyAddon {
-    if (this.addon) return this.addon;
-    if (this.addonAttempted) throw new Error("Native Ghostty could not be loaded");
-    this.addonAttempted = true;
-    if (this.addonOverride) {
-      const addon = this.addonOverride;
-      this.wireAddonHandlers(addon);
-      this.addon = addon;
-      return addon;
-    }
-    const bundle = this.bundle();
-    if (!bundle) throw new Error("Native Ghostty resources are missing");
-    const addonPath = join(bundle, "ghostty.node");
-    const relay = join(bundle, "prospero-terminal-relay");
-    if (!existsSync(addonPath) || !existsSync(relay)) throw new Error("Native Ghostty resources are incomplete");
-    const addon = require(addonPath) as NativeGhosttyAddon;
-    const configPath = join(bundle, "config");
-    const resourcePath = join(bundle, "resources");
-    addon.initialize(configPath, resourcePath);
-    this.wireAddonHandlers(addon);
-    this.addon = addon;
-    return addon;
-  }
-
-  private wireAddonHandlers(addon: NativeGhosttyAddon): void {
-    addon.setShortcutHandler?.((action, id) => {
-      if (action === "toggle-focus" || action === "project-search" || action === "terminal-search") this.publishShortcut(id, action);
-    });
-    addon.setFocusHandler?.((id, focused) => {
-      if (process.env["PROSPERO_NATIVE_GHOSTTY_DEBUG"] === "1") process.stderr.write(`[native-ghostty] native focus callback id=${id} focused=${focused}\n`);
-      this.publishFocus(id, focused);
-    });
-    addon.setPasteImageHandler?.(id => this.sessions.has(id) && this.publishPasteImage(id));
-    addon.onOpenUrl?.((_id, rawUrl) => {
-      this.handleOpenUrl(rawUrl);
-    });
-  }
-
   private setAuthoritativeGrid(session: NativeSession, columns: number, rows: number): void {
     if (!Number.isInteger(columns) || columns < 20 || columns > 500 || !Number.isInteger(rows) || rows < 5 || rows > 300) return;
     session.daemonGrid = { columns, rows };
@@ -984,7 +1029,14 @@ export class NativeGhosttyManager {
       session.operations.cancelPendingResizes();
     }
     if (!session.surfaceReady) return;
-    try { this.loadAddon().setGrid?.(session.id, columns, rows); }
+    try {
+      const ready: unknown = this.loadAddon().setGrid?.(session.id, columns, rows);
+      if (ready instanceof Promise) {
+        const barrier = ready.catch((error: Error) => this.failSession(session.id, error.message))
+          .finally(() => { if (session.gridReady === barrier) delete session.gridReady; });
+        session.gridReady = barrier;
+      }
+    }
     catch (error) { this.publishError(session, error instanceof Error ? error.message : String(error)); }
     this.flushResizeRequest(session);
   }

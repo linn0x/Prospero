@@ -38,7 +38,7 @@ import {
 } from "../shared/swarm";
 import { RemoteShellManager } from "./remote-shell-manager";
 import { TerminalStreamBridge } from "./terminal-stream-bridge";
-import { NativeGhosttyManager } from "./native-ghostty";
+import { ThreadedGhosttyManager } from "./threaded-ghostty";
 import { RemoteWorkspaces, RemoteWorkspaceStore } from "./remote-workspaces";
 import { remoteDirectoryRequest } from "../shared/remote-workspaces";
 import { ProjectTools } from "./project-tools";
@@ -193,13 +193,12 @@ function readClipboardFilePaths(): string[] {
   return [];
 }
 
-const nativeGhosttyManager = new NativeGhosttyManager(
+const nativeGhosttyManager = new ThreadedGhosttyManager(
   app.getAppPath(),
-  sessionId => {
+  () => {
     if (!(runtime instanceof RustRuntime)) throw new Error("Native terminals require the Rust daemon backend");
-    return runtime.createTerminalStreamSocket(sessionId);
+    return runtime.terminalWorkerConnection();
   },
-  async sessionId => RUST_BACKEND && runtime instanceof RustRuntime && runtime.supportsTerminalStream(sessionId),
   (id, state) => { sendToMainWindow("native-terminal:state", { id, state }); },
   (id, message) => { sendToMainWindow("native-terminal:error", { id, message }); },
   (id, action) => { sendToMainWindow("native-terminal:shortcut", { id, action }); },
@@ -215,12 +214,6 @@ const nativeGhosttyManager = new NativeGhosttyManager(
       }
     }
     return sendToMainWindow("native-terminal:shortcut", { id, action: "paste-image" });
-  },
-  undefined,
-  undefined,
-  sessionId => {
-    if (!(runtime instanceof RustRuntime)) throw new Error("Native terminals require the Rust daemon backend");
-    return runtime.terminalSnapshot(sessionId);
   },
 );
 let daemonStartRequest: Promise<{ ok: boolean; error?: string }> | undefined;
@@ -1273,7 +1266,7 @@ function installIpc(): void {
     const id = await nativeGhosttyManager.open(window, event.sender.id, sessionId, fontSize, rawFontFamily as string | undefined);
     return { id };
   });
-  ipcMain.handle("native-terminal:update", (event, rawId: unknown, rawBounds: unknown) => {
+  ipcMain.handle("native-terminal:update", async (event, rawId: unknown, rawBounds: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error("无效的窗口 / Invalid window");
     if (typeof rawId !== "number" || !Number.isSafeInteger(rawId)) throw new Error("Native terminal id is invalid");
     const value = requireObject(rawBounds);
@@ -1291,7 +1284,7 @@ function installIpc(): void {
     ) throw new Error("Native terminal bounds are invalid");
     // DOM rectangles are CSS pixels; AppKit frames use unzoomed window points.
     const zoom = event.sender.getZoomFactor();
-    nativeGhosttyManager.update(rawId, {
+    await nativeGhosttyManager.update(rawId, {
       ...(bounds as { x: number; y: number; width: number; height: number; visible: boolean; focus?: boolean; preserveGrid?: boolean }),
       x: (bounds.x as number) * zoom, y: (bounds.y as number) * zoom,
       width: (bounds.width as number) * zoom, height: (bounds.height as number) * zoom,

@@ -435,6 +435,7 @@ export class RustRuntime {
   }
 
   get managed(): boolean { return this.process.managed; }
+  terminalWorkerConnection() { return this.current().client.terminalWorkerConnection(); }
   createTerminalStreamSocket(id: string): WebSocket { return this.current().client.createTerminalStreamSocket(id); }
   terminalSnapshot(id: string) { return this.current().client.terminalSnapshot(id, AbortSignal.timeout(5_000)); }
   async supportsTerminalStream(id: string): Promise<boolean> {

@@ -9,7 +9,28 @@
 #include <cstdio>
 #include <cstdlib>
 
-// This module runs exclusively on Electron's AppKit/main thread. JavaScript
+// A completed Metal frame only needs to replace the IOSurface on Ghostty's
+// layer. Keep the size check and assignment together, with no NSView or
+// Node calls on this queue. Synchronous resize draws stay on AppKit.
+extern "C" void prospero_present_frame(dispatch_block_t frame) {
+  static dispatch_queue_t queue = dispatch_queue_create("ai.prospero.ghostty.present",
+    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+  dispatch_async(queue, ^{
+    @autoreleasepool {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      [CATransaction lock];
+      frame();
+      [CATransaction unlock];
+      [CATransaction commit];
+      // Opt-in timing only. Never log screen contents.
+      static const bool trace = getenv("PROSPERO_TRACE_PRESENT") != nullptr;
+      if (trace) fprintf(stderr, "[ghostty-present] %.9f\n", CACurrentMediaTime());
+    }
+  });
+}
+
+// All view and Node operations run on Electron's AppKit/main thread. JavaScript
 // owns the daemon connection; Ghostty owns only its view and relay child PTY.
 static ghostty_app_t app = nullptr;
 static ghostty_config_t config = nullptr;
@@ -329,7 +350,7 @@ static bool notifyImagePaste(ProsperoGhosttyView *);
   ghostty_surface_set_content_scale(_surface, scale, scale);
   ghostty_surface_set_size(_surface, (uint32_t)(self.bounds.size.width * scale), (uint32_t)(self.bounds.size.height * scale));
 }
-- (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; [self syncSize]; }
+// update() owns frame and grid changes. Never reflow a preserved grid from setFrameSize:.
 - (void)viewDidChangeBackingProperties { [self syncSize]; }
 - (void)updateTrackingAreas {
   [super updateTrackingAreas];
@@ -876,24 +897,23 @@ static napi_value update(napi_env e, napi_callback_info info) {
   BOOL visible = boolean(e, args[1], "visible") && w > 0 && h > 0;
   if (w > 0 && h > 0) {
     if (!v.superview.isFlipped) y = v.superview.bounds.size.height - y - h;
-    ghostty_surface_size_s preservedSize = {};
     bool hasPreserveGrid; napi_has_named_property(e, args[1], "preserveGrid", &hasPreserveGrid);
     bool preserveGrid = hasPreserveGrid && boolean(e, args[1], "preserveGrid");
-    if (preserveGrid) preservedSize = ghostty_surface_size(v.surface);
-    v.frame = NSMakeRect(x, y, w, h);
-    if (preserveGrid && preservedSize.width_px > 0 && preservedSize.height_px > 0) {
-      ghostty_surface_set_size(v.surface, preservedSize.width_px, preservedSize.height_px);
-    } else {
-      [v syncSize];
-    }
+    NSRect frame = NSMakeRect(x, y, w, h);
+    if (!NSEqualRects(v.frame, frame)) v.frame = frame;
+    // The final frame can equal the last animation frame even though the grid is still frozen.
+    if (!preserveGrid) [v syncSize];
   }
-  v.hidden = !visible; ghostty_surface_set_occlusion(v.surface, visible);
+  if (v.hidden == visible) {
+    v.hidden = !visible;
+    ghostty_surface_set_occlusion(v.surface, visible);
+  }
   if (!visible) [v cancelNativeActivationFocus];
   if (!visible && v.window.firstResponder == v) [v.window makeFirstResponder:v.superview];
   bool hasFocus; napi_has_named_property(e, args[1], "focus", &hasFocus);
   if (visible && hasFocus) {
     BOOL focus = boolean(e, args[1], "focus");
-    if (focus) { v.wantsNativeFocusAfterActivation = YES; [v.window makeFirstResponder:v]; }
+    if (focus) { v.wantsNativeFocusAfterActivation = YES; if (v.window.firstResponder != v) [v.window makeFirstResponder:v]; }
     else {
       [v cancelNativeActivationFocus];
       if (v.window.firstResponder == v) [v.window makeFirstResponder:v.superview];

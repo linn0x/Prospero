@@ -146,6 +146,9 @@ export class RustClient {
   terminalClose(value: string, signal: AbortSignal | null = null): Promise<{ ok: boolean }> {
     return this.json(`/v1/terminals/${id(value)}/close`, { method: "POST", signal });
   }
+  /** Private bootstrap for the main process's terminal I/O thread. Never send over renderer IPC. */
+  terminalWorkerConnection() { return { baseUrl: this.base, token: this.token }; }
+
   /** This is main-process-only: callers never receive the bearer token. */
   createTerminalStreamSocket(value: string): WebSocket {
     const endpoint = new URL(`/v1/terminals/${id(value)}/stream`, this.base);
