@@ -46,6 +46,17 @@ struct StreamSegmentTracker {
 }
 
 impl StreamSegmentTracker {
+    /// The provider said that a new block begins, so nothing has to be guessed
+    /// from the text: it gets a record of its own.
+    fn begin(&mut self) {
+        if !self.current_raw.is_empty() {
+            self.index += 1;
+        }
+        self.interrupted = false;
+        self.current_raw.clear();
+        self.prior_joined.clear();
+    }
+
     fn mark_interrupted(&mut self) {
         if !self.current_raw.is_empty() {
             self.interrupted = true;
@@ -3942,6 +3953,15 @@ impl Agents {
                     card_revisions.insert(slug.clone(), revision + 1);
                     flush!();
                 }
+                AdapterEvent::Block { subagent, thinking } => {
+                    let owner = subagent.map(|value| safe_owner(&value));
+                    let segments = if thinking {
+                        &mut thinking_segments
+                    } else {
+                        &mut text_segments
+                    };
+                    segments.entry(owner).or_default().begin();
+                }
                 AdapterEvent::Text { subagent, text } => {
                     let owner = subagent.map(|value| safe_owner(&value));
                     let base = match &owner {
@@ -7209,6 +7229,43 @@ mod persistence_tests {
                 "turn1-answer"
             ),
             Some(("turn1-answer-2".into(), "Step 2 summary complete".into()))
+        );
+    }
+
+    #[test]
+    fn announced_blocks_never_replace_or_trim_each_other() {
+        let mut tracker = StreamSegmentTracker::default();
+        let mut see = |tracker: &mut StreamSegmentTracker, text: &str| {
+            tracker.resolve(text.into(), "turn1-answer").unwrap()
+        };
+        tracker.begin();
+        assert_eq!(
+            see(&mut tracker, "Done"),
+            ("turn1-answer".into(), "Done".into())
+        );
+        // Reasoning came between them; no tool ran.
+        tracker.begin();
+        assert_eq!(
+            see(&mut tracker, "D"),
+            ("turn1-answer-2".into(), "D".into())
+        );
+        assert_eq!(
+            see(&mut tracker, "Done"),
+            ("turn1-answer-2".into(), "Done".into())
+        );
+        // A tool ran, and the next block starts with the same words.
+        tracker.mark_interrupted();
+        tracker.begin();
+        assert_eq!(
+            see(&mut tracker, "Done again"),
+            ("turn1-answer-3".into(), "Done again".into())
+        );
+        // An empty block takes no number.
+        tracker.begin();
+        tracker.begin();
+        assert_eq!(
+            see(&mut tracker, "End"),
+            ("turn1-answer-4".into(), "End".into())
         );
     }
 

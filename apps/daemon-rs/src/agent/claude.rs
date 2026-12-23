@@ -63,6 +63,11 @@ pub(super) enum AdapterEvent {
         can_message: bool,
         summary: Option<String>,
     },
+    /// A new block of text or reasoning begins: what follows replaces nothing.
+    Block {
+        subagent: Option<String>,
+        thinking: bool,
+    },
     Text {
         subagent: Option<String>,
         text: String,
@@ -410,14 +415,17 @@ mod tests {
             .map(|event| match event {
                 AdapterEvent::Thinking { text, .. } => format!("thinking {text}"),
                 AdapterEvent::Text { text, .. } => format!("text{text}"),
+                AdapterEvent::Block { thinking, .. } => format!("block {thinking}"),
                 _ => "other".into(),
             })
             .collect();
         assert_eq!(
             seen,
             [
+                "block true",
                 "thinking plan",
                 "thinking plan",
+                "block false",
                 "text Hel",
                 "text Hello",
                 "text Hello"
@@ -2076,6 +2084,16 @@ impl Translator {
         match event.get("type").and_then(Value::as_str) {
             Some("content_block_start") => {
                 self.blocks.insert(index, String::new());
+                let kind = event
+                    .get("content_block")
+                    .and_then(|block| block.get("type"))
+                    .and_then(Value::as_str);
+                if let Some(kind @ ("text" | "thinking")) = kind {
+                    out.push(AdapterEvent::Block {
+                        subagent: owner.clone(),
+                        thinking: kind == "thinking",
+                    });
+                }
                 if let Some(owner) = owner {
                     self.block_owners.insert(index, owner);
                 }
