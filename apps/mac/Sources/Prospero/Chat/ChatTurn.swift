@@ -22,8 +22,8 @@ final class PillButton: NSButton {
     action = #selector(fire)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
-  /// AppKit reports a failed press if the action disables the button.
-  override func accessibilityPerformPress() -> Bool { guard isEnabled else { return false }; performClick(nil); return true }
+  /// Acts after the answer: AppKit reports a failed press, whatever is returned, if the button is disabled by then.
+  override func accessibilityPerformPress() -> Bool { guard isEnabled else { return false }; DispatchQueue.main.async { self.performClick(nil) }; return true }
   @objc private func fire() { run() }
   override var title: String { didSet { needsDisplay = true } }
   private var words: NSAttributedString {
