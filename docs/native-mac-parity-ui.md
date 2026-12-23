@@ -640,17 +640,17 @@ Non-obvious:
 Sources: browser/BuiltInBrowserPane.tsx, main/browser-manager.ts, main/browser-cdp.ts
 Reached from: Browser tab, ⌘⇧B, agent reveal
 Actions:
-- [ ] Tabs: click, middle-click or X to close, New tab; no reorder (browser/BuiltInBrowserPane.tsx:188-239)
-- [ ] Back, Forward, Reload/Stop; address + Enter (browser/BuiltInBrowserPane.tsx:248-297)
-- [ ] "Dev": lets agents run scripts on localhost without asking (browser/BuiltInBrowserPane.tsx:300-313)
-- [ ] Console/Network drawer with error badge, Clear, Close (browser/BuiltInBrowserPane.tsx:314-324, 494-568)
-- [ ] DevTools "DT"; "Open in system browser" (browser/BuiltInBrowserPane.tsx:325-348)
+- [x] Tabs: click, middle-click or X to close, New tab; no reorder (browser/BuiltInBrowserPane.tsx:188-239)
+- [x] Back, Forward, Reload/Stop; address + Enter (browser/BuiltInBrowserPane.tsx:248-297)
+- [x] "Dev": lets agents run scripts on localhost without asking (browser/BuiltInBrowserPane.tsx:300-313)
+- [ ] Console/Network drawer with error badge, Clear, Close: replaced by Web Inspector; agents still read both (browser/BuiltInBrowserPane.tsx:314-324, 494-568)
+- [x] DevTools "DT"; "Open in system browser" (browser/BuiltInBrowserPane.tsx:325-348)
 - [ ] Quick links localhost:3000 / 5173 / 8080 (browser/BuiltInBrowserPane.tsx:30-34, 475-484)
-- [ ] Approval banner: "Allow once", "Trust host" (hidden for eval), "Deny" (browser/BuiltInBrowserPane.tsx:361-409)
+- [x] Approval banner: "Allow once", "Trust host" (hidden for eval), "Deny" (browser/BuiltInBrowserPane.tsx:361-409)
 - [ ] Takeover banner: reason, optional note, "Done, continue" (browser/BuiltInBrowserPane.tsx:411-439)
 States:
 - [ ] Empty; "Agent controlling browser: action"; error with "Close tab" or dismiss (browser/BuiltInBrowserPane.tsx:352-355, 441-486)
-- [ ] Unanswered approval is denied after 60 s; takeover fails after 5 min (main/browser-manager.ts:34-35, 730-737, 1092-1099)
+- [x] Unanswered approval is denied after 60 s; takeover fails after 5 min (main/browser-manager.ts:34-35, 730-737, 1092-1099)
 API: browser.getState/setBounds/newTab/selectTab/closeTab/navigate/back/forward/reload/stop/setDevMode/toggleDevTools/getConsole/getNetwork/clearTelemetry/resolveApproval(allow_once|allow_host|deny)/resolveHumanTakeover/subscribeState/subscribeReveal, openExternal
 Non-obvious:
 - Approval rule: localhost is free; other hosts prompt unless trusted; eval prompts unless Dev mode is on and the page is localhost (main/browser-cdp.ts:113-127). Only open/navigate, new tab, click, type, press, select and eval ask; reading the page (snapshot, screenshot), scroll, history, wait and tab switching never do, on any site (main/browser-manager.ts:845-1069). Trusted hosts last until quit (main/browser-manager.ts:60)

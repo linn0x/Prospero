@@ -33,6 +33,7 @@ enum MainMenu {
     _ = menu(L("File", "文件"), [
       item(L("New Terminal", "新建终端"), #selector(W.newTerminal(_:)), "t"),
       item(L("New Session…", "新建会话…"), #selector(W.newSession(_:)), "n"),
+      item(L("New Browser Page", "新建网页"), #selector(W.newBrowser(_:)), "b", [.command, .shift]),
       item(L("New Window", "新建窗口"), #selector(AppDelegate.newWindow(_:)), "n", [.command, .shift]), .separator(),
       item(L("Open Quickly…", "快速打开…"), #selector(W.quickOpen(_:)), "p"),
       item(L("Command Palette…", "命令面板…"), #selector(W.commandPalette(_:)), "k"), .separator(),
@@ -56,6 +57,10 @@ enum MainMenu {
       item(L("Split Down", "向下分屏"), #selector(W.splitDown(_:)), "d", [.command, .shift]),
     ] + edges.indices.map { item(edges[$0], #selector(W.focusPane(_:)), arrows[$0], [.command, .option], tag: $0) } + [
       .separator(), item(L("Enter Full Screen", "进入全屏幕"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+    ])
+    _ = menu(L("Page", "网页"), [
+      item(L("Open Location…", "打开网址…"), #selector(W.editAddress(_:)), "l"), item(L("Reload", "重新载入"), #selector(W.reloadPage(_:)), "r"), .separator(),
+      item(L("Back", "后退"), #selector(W.pageBack(_:)), "["), item(L("Forward", "前进"), #selector(W.pageForward(_:)), "]"),
     ])
     let alternates = [item("", #selector(W.nextTab(_:)), "\t", .control), item("", #selector(W.previousTab(_:)), "\u{19}", [.control, .shift])]
     for (alternate, title) in zip(alternates, [L("Next Tab", "下一个标签"), L("Previous Tab", "上一个标签")]) {

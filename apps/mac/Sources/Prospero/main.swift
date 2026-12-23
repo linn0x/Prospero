@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return true
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-  func applicationWillTerminate(_ notification: Notification) { app?.preferences.save() }
+  func applicationWillTerminate(_ notification: Notification) { app?.browser.stop(); app?.preferences.save() }
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)

@@ -28,7 +28,7 @@ Note on paths: `/_prospero/control/*` is the old Node daemon's API. No such rout
    under `/v1/sessions/{id}/...`. All-files listing and side-by-side diff contents have no daemon route at all.
 4. **The bot work queue runs in the Electron main process**, not in the daemon. It stops when the app quits.
 5. **Remote hosts use NaCl box (XSalsa20-Poly1305).** CryptoKit does not provide it, and the daemon only has the server side of the handshake.
-6. Open decision: `apps/mac/README.md` says "no ... web views", while `docs/native-mac-plan.md` includes the built-in browser.
+6. Decided: the built-in browser uses WebKit, and nothing else in the app does. Built; limits are in `apps/mac/README.md`.
 
 ## 1. Preload methods
 

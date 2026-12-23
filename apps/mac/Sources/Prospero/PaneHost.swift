@@ -1,32 +1,53 @@
 import AppKit
 import ProsperoKit
 
-/// One session on screen: its terminal, plus a bar when it needs a decision.
-final class SessionPane: NSView {
+/// One leaf of the split tree.
+class Pane: NSView {
   let id: String
+  /// Something has been drawn, so showing this pane cannot flash an empty one.
+  var ready = false
+  var onReady: (() -> Void)?
+  private let shade = Shade()
+  var focused = true { didSet { shade.isHidden = focused } }
+  /// What gets the keyboard when this pane does.
+  var focusTarget: NSView? { nil }
+
+  init(_ id: String) {
+    self.id = id
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.backgroundColor = Theme.terminal.cgColor
+    shade.wantsLayer = true
+    shade.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+    shade.isHidden = true
+    addSubview(shade)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+  override func layout() { super.layout(); shade.frame = bounds }
+  func close() { removeFromSuperview() }
+
+  /// Dims an unfocused pane; clicks go through it.
+  private final class Shade: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
+}
+
+/// One session on screen: its terminal, plus a bar when it needs a decision.
+final class SessionPane: Pane {
   let runtime: String?
   private(set) var terminal: TerminalView?
-  /// Something has been drawn, so showing this pane cannot flash an empty one.
-  private(set) var ready = false
-  var onReady: (() -> Void)?
   private let bar = NSStackView()
   private let message = NSTextField(labelWithString: "")
   private lazy var button = NSButton(title: "", target: self, action: #selector(act))
   private var action: (() -> Void)?
-  private let shade = NSView()
-
-  var focused = true { didSet { shade.isHidden = focused } }
+  override var focusTarget: NSView? { terminal }
 
   init(_ session: Session, app: AppModel, onFocus: @escaping () -> Void) {
-    id = session.id
     runtime = session.nativeSession?.runtimeId
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.backgroundColor = Theme.terminal.cgColor
+    super.init(session.id)
     if session.kind == .pty {
       let view = TerminalView(session: session.id, endpoint: app.endpoint, fontSize: Float(app.preferences.values.terminalFontSize))
       terminal = view
-      addSubview(view)
+      addSubview(view, positioned: .below, relativeTo: subviews.first)
       view.onFocus = onFocus
       view.onStatus = { [weak self] in self?.show($0, app) }
     } else {
@@ -40,10 +61,6 @@ final class SessionPane: NSView {
         note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.7)])
       ready = true
     }
-    shade.wantsLayer = true
-    shade.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
-    shade.isHidden = true
-    addSubview(shade)
     message.lineBreakMode = .byTruncatingTail
     message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     button.bezelStyle = .rounded
@@ -57,18 +74,9 @@ final class SessionPane: NSView {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
-  override var isFlipped: Bool { true }
-
-  /// Clicks go through the shade that dims an unfocused pane.
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    let hit = super.hitTest(point)
-    return hit === shade ? terminal ?? self : hit
-  }
-
   override func layout() {
     super.layout()
     terminal?.frame = bounds
-    shade.frame = bounds
     let height: CGFloat = 32
     bar.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
     bar.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.96).cgColor
@@ -111,14 +119,14 @@ final class SessionPane: NSView {
     onReady?()
   }
 
-  func close() { terminal?.close(); removeFromSuperview() }
+  override func close() { terminal?.close(); super.close() }
 }
 
 /// Lays out the current tab. Terminals of other tabs stay attached but hidden,
 /// so returning to one shows its last frame at once.
 final class PaneHost: NSView {
   private let model: WindowModel
-  private var panes: [String: SessionPane] = [:]
+  private var panes: [String: Pane] = [:]
   /// Least recently shown first.
   private var recent: [String] = []
   private var visible: [String] = []
@@ -135,18 +143,22 @@ final class PaneHost: NSView {
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
 
-  var focusedView: NSView? { model.current.flatMap { panes[$0]?.terminal } }
+  var focusedView: NSView? { model.current.flatMap { panes[$0]?.focusTarget } }
+  var browserPane: BrowserPane? { model.current.flatMap { panes[$0] as? BrowserPane } }
 
   func update() {
-    let store = model.app.store, tab = model.layout.tab
-    let wanted = tab?.tree.sessions.filter { store.sessions[$0] != nil } ?? []
+    let store = model.app.store, pages = model.app.browser.pages, tab = model.layout.tab
+    let wanted = tab?.tree.sessions.filter { store.sessions[$0] != nil || pages[$0] != nil } ?? []
     // A resumed session has a new process, and needs a new terminal.
-    for (id, pane) in panes where store.sessions[id]?.nativeSession?.runtimeId != pane.runtime && store.loaded && store.sessions[id] != nil {
-      drop(id)
+    for case (let id, let pane as SessionPane) in panes where store.loaded {
+      if let session = store.sessions[id], session.nativeSession?.runtimeId != pane.runtime { drop(id) }
     }
     for id in wanted where panes[id] == nil {
-      guard let session = store.sessions[id] else { continue }
-      let pane = SessionPane(session, app: model.app) { [weak self] in self?.model.focus(id) }
+      let focus: () -> Void = { [weak self] in self?.model.focus(id) }
+      let pane: Pane
+      if let page = pages[id] { pane = BrowserPane(page, onFocus: focus) }
+      else if let session = store.sessions[id] { pane = SessionPane(session, app: model.app, onFocus: focus) }
+      else { continue }
       pane.onReady = { [weak self] in self?.finishSwitch() }
       pane.isHidden = true
       panes[id] = pane
@@ -164,7 +176,7 @@ final class PaneHost: NSView {
       guard let pane = panes[id] else { continue }
       pane.focused = wanted.count < 2 || id == tab?.focused
       if pane.isHidden { pane.isHidden = false }
-      if pane.terminal != nil, pane.terminal?.isOpen == false { pane.terminal?.open() }
+      if let terminal = (pane as? SessionPane)?.terminal, !terminal.isOpen { terminal.open() }
     }
     if changed {
       switching += 1
@@ -184,7 +196,10 @@ final class PaneHost: NSView {
   /// Gives the keyboard to the focused pane, unless a dialog or field has it.
   func takeFocus() {
     guard let window, let view = focusedView, window.firstResponder !== view, window.attachedSheet == nil else { return }
-    if window.firstResponder is NSText { return }
+    if let text = window.firstResponder as? NSText {
+      // An address field gives way only when another pane was chosen.
+      guard let owner = text.delegate as? NSView, let pane = panes.values.first(where: { owner.isDescendant(of: $0) }), pane.id != model.current else { return }
+    }
     window.makeFirstResponder(view)
   }
 

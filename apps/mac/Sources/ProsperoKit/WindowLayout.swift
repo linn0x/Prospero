@@ -49,6 +49,29 @@ public struct WindowLayout: Codable, Hashable, Sendable {
     }
   }
 
+  /// Browser pages live in the same trees as sessions. They belong to this Mac,
+  /// so their ids never go to the daemon and its tab lists never close them.
+  public static func newPage() -> String { pagePrefix + UUID().uuidString.lowercased() }
+  public static func isPage(_ id: String) -> Bool { id.hasPrefix(pagePrefix) }
+  private static let pagePrefix = "browser:"
+
+  /// Adds a page without changing what has the keyboard: beside `session` if
+  /// that is alone in its tab, or else in a tab of its own.
+  public mutating func add(_ page: String, beside session: String?, in workspace: String) {
+    guard !sessions.contains(page) else { return }
+    var group = groups[workspace] ?? TabGroup()
+    let place = session.flatMap(group.index(of:))
+    if let session, let place, group.tabs[place].tree == .leaf(session) {
+      group.tabs[place].tree = group.tabs[place].tree.inserting(page, beside: session, at: .right)
+    } else {
+      let tab = SessionTab(page)
+      group.tabs.insert(tab, at: (place ?? group.index).map { $0 + 1 } ?? group.tabs.count)
+      if group.selected == nil { group.selected = tab.id }
+    }
+    groups[workspace] = group
+    if self.workspace == nil { self.workspace = workspace }
+  }
+
   /// Moves or adds `session` beside the focused pane and focuses it.
   public mutating func split(_ session: String, at edge: PaneTree.Edge) {
     guard let tab, tab.focused != session else { return }
@@ -124,7 +147,7 @@ public struct WindowLayout: Codable, Hashable, Sendable {
   /// list last seen from the daemon: only a session that has left it was closed
   /// elsewhere. Splits and tab order here are this window's own.
   public mutating func merge(workspace: String, open: [String], known: [String], adding: Bool) {
-    for session in Set(known).subtracting(open) where groups[workspace]?.index(of: session) != nil { close(session) }
+    for session in Set(known).subtracting(open) where !Self.isPage(session) && groups[workspace]?.index(of: session) != nil { close(session) }
     guard adding else { return }
     for session in open where !sessions.contains(session) {
       let tab = SessionTab(session)

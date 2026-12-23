@@ -91,6 +91,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
       }
       add(L("New Terminal", "新建终端"), "⌘T", "terminal", #selector(WindowController.newTerminal(_:)))
       add(L("New Session…", "新建会话…"), "⌘N", "square.and.pencil", #selector(WindowController.newSession(_:)))
+      add(L("New Browser Page", "新建网页"), "⇧⌘B", "globe", #selector(WindowController.newBrowser(_:)))
       if model.session != nil {
         add(L("Split Right", "向右分屏"), "⌘D", "rectangle.split.2x1", #selector(WindowController.splitRight(_:)))
         add(L("Split Down", "向下分屏"), "⇧⌘D", "rectangle.split.1x2", #selector(WindowController.splitDown(_:)))

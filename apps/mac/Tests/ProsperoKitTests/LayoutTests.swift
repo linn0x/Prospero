@@ -40,6 +40,19 @@ final class LayoutTests: XCTestCase {
     XCTAssertEqual(layout.workspace, "/w", "tabs opened elsewhere never change what this window shows")
   }
 
+  func testPagesStayOnThisMacAndDoNotTakeFocus() {
+    var layout = WindowLayout()
+    layout.open("a", in: "/w")
+    layout.open("b", in: "/w")
+    let one = WindowLayout.newPage(), two = WindowLayout.newPage()
+    layout.add(one, beside: "a", in: "/w")
+    layout.add(two, beside: "a", in: "/w")
+    XCTAssertEqual(layout.group.tabs.map(\.tree.sessions), [["a", one], [two], ["b"]])
+    XCTAssertEqual(layout.tab?.focused, "b")
+    layout.merge(workspace: "/w", open: [], known: ["a", "b", one, two], adding: true)
+    XCTAssertEqual(layout.group.tabs.map(\.tree.sessions), [[one], [two]])
+  }
+
   func testLabels() throws {
     func label(_ title: String, _ agent: String = "codex") throws -> String {
       let json = #"{"id":"a","agent":"\#(agent)","kind":"pty","title":"\#(title)","workspace":"/x/Site","lifecycle":"active","status":"idle","createdAt":1,"updatedAt":2,"revision":3}"#

@@ -33,7 +33,7 @@ final class TabStrip: NSView {
     let sessions = app.store.sessions, unread = app.preferences.values.unreadSessions
     var counts: [String: Int] = [:], names: [UUID: String] = [:]
     for tab in group.tabs {
-      let name = sessions[tab.focused]?.label ?? "…"
+      let name = app.name(tab.focused) ?? "…"
       counts[name, default: 0] += 1
       names[tab.id] = counts[name]! > 1 ? "\(name) \(counts[name]!)" : name
     }

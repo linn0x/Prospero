@@ -8,6 +8,8 @@ import ProsperoKit
 final class AppModel {
   let store: SessionStore
   let preferences: Preferences
+  @ObservationIgnored private(set) var browser: Browser!
+  @ObservationIgnored private let home: URL
   @ObservationIgnored let endpoint: @Sendable () -> DaemonEndpoint?
   @ObservationIgnored private(set) var windows: [WindowController] = []
   @ObservationIgnored private var watchers: [Watcher] = []
@@ -18,11 +20,15 @@ final class AppModel {
   init(home: URL) {
     let endpoint: @Sendable () -> DaemonEndpoint? = { DaemonEndpoint.read(home: home) }
     self.endpoint = endpoint
+    self.home = home
     store = SessionStore(locate: endpoint)
     preferences = Preferences(home: home)
+    browser = Browser(app: self, home: home)
   }
 
   func start() {
+    // Before any session starts: agents learn of the browser from its file.
+    browser.start(folder: home.appendingPathComponent("daemon"))
     store.start()
     watchers = [
       Watcher { [weak self] in self?.mergeTabs() },
@@ -40,6 +46,7 @@ final class AppModel {
   func openWindow(_ layout: WindowLayout = WindowLayout()) -> WindowController {
     let controller = WindowController(app: self, layout: layout, order: windows.count)
     windows.append(controller)
+    browser.sync(windows.map(\.model.layout))
     controller.showWindow(nil)
     return controller
   }
@@ -50,7 +57,13 @@ final class AppModel {
     if !windows.isEmpty { saveWindows() }
   }
 
-  func saveWindows() { preferences.values.windows = windows.map(\.model.layout) }
+  func saveWindows() {
+    let layouts = windows.map(\.model.layout)
+    browser.sync(layouts)
+    preferences.values.windows = layouts
+  }
+
+  func name(_ id: String) -> String? { store.sessions[id]?.label ?? browser.pages[id]?.name }
 
   /// A session in the front window, or any window that shows it.
   func reveal(_ id: String) {
@@ -88,9 +101,10 @@ final class AppModel {
       try? await Task.sleep(for: .milliseconds(60))
       guard publishing[workspace] == ticket else { return }
       var seen = Set<String>()
-      let open = windows.flatMap { $0.model.layout.groups[workspace]?.sessions ?? [] }.filter { seen.insert($0).inserted }
+      let open = windows.flatMap { $0.model.layout.groups[workspace]?.sessions ?? [] }.filter { !WindowLayout.isPage($0) && seen.insert($0).inserted }
       let active = front?.model.layout.groups[workspace]?.current?.focused
-      let entry = try? await store.client?.setTabs(workspace: workspace, open: open, active: active)
+      let shown = active.flatMap { WindowLayout.isPage($0) ? nil : $0 }
+      let entry = try? await store.client?.setTabs(workspace: workspace, open: open, active: shown)
       guard publishing[workspace] == ticket else { return }
       publishing[workspace] = nil
       if let entry { known[workspace] = (entry.openSessionIds, entry.revision) }
@@ -256,6 +270,8 @@ final class WindowModel {
   /// Where a new session goes when nothing else is said.
   var workspace: String? { layout.workspace ?? app.projects.first }
 
+  func workspace(of id: String) -> String? { layout.groups.first { $0.value.sessions.contains(id) }?.key }
+
   private func change(_ edit: (inout WindowLayout) -> Void) {
     var next = layout
     edit(&next)
@@ -263,7 +279,7 @@ final class WindowModel {
     let touched = Set(layout.groups.keys).union(next.groups.keys).filter { layout.groups[$0]?.sessions != next.groups[$0]?.sessions
       || layout.groups[$0]?.current?.focused != next.groups[$0]?.current?.focused }
     layout = next
-    if let current { app.markRead(current) }
+    if let current { app.markRead(current); if WindowLayout.isPage(current) { app.browser.active = current } }
     touched.forEach(app.publishTabs)
   }
 
@@ -285,8 +301,18 @@ final class WindowModel {
   func setRatio(_ ratio: Double, at path: [Bool]) { layout.setRatio(ratio, at: path) }
 
   func split(_ edge: PaneTree.Edge) {
-    guard let session else { return }
-    app.newTerminal(in: session.workspace) { new in self.change { $0.split(new.id, at: edge) } }
+    guard layout.tab != nil, let workspace = session?.workspace ?? layout.workspace else { return }
+    app.newTerminal(in: workspace) { new in self.change { $0.split(new.id, at: edge) } }
+  }
+  func show(page id: String, in workspace: String) { change { $0.open(id, in: workspace) } }
+  func place(page id: String, beside other: String?, in workspace: String, focus: Bool) {
+    change { layout in
+      if focus { layout.open(id, in: workspace) } else { layout.add(id, beside: other, in: workspace) }
+    }
+  }
+  func newPage() {
+    guard workspace != nil else { return app.chooseProject(in: nil) { path in self.layout.workspace = path; self.newPage() } }
+    app.browser.open(nil, focus: true)
   }
   func newTerminal() {
     guard let workspace else { return app.chooseProject(in: nil) { path in self.app.newTerminal(in: path) { self.open($0.id) } } }

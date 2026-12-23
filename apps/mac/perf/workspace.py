@@ -9,6 +9,8 @@ shots = pathlib.Path(os.environ["SHOTS"]) if "SHOTS" in os.environ else None
 for tool in ("key", "hold", "screen"):
     if not (mac / f".build/{tool}").exists(): subprocess.run(["swiftc", "-O", str(here / f"{tool}.swift"), "-o", str(mac / f".build/{tool}")], check=True)
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# The size left by an earlier run must not decide what this one measures.
+FRAME = ["-NSWindow Frame main", "120 100 1180 760 0 0 1470 923"]
 def call(path, body=None):
     c = json.loads((data / "connection.json").read_text())
     r = urllib.request.Request(c["baseUrl"] + path, None if body is None else json.dumps(body).encode(),
@@ -53,7 +55,7 @@ try:
         return call("/v1/terminals", {"title": title, "agent": "custom", "workspace": str(work / project), "size": {"cols": 80, "rows": 24},
             "command": f"echo '{title} is ready'; while read x; do echo \"$x\" >> {out}; echo \"got $x\"; done"})["id"]
     a, b, c = session("111", "website"), session("222", "website"), session("333", "backend")
-    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero")], stdout=open(log, "w"), stderr=subprocess.STDOUT,
+    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], stdout=open(log, "w"), stderr=subprocess.STDOUT,
         env=dict(os.environ, PROSPERO_RUST_HOME=str(work), HOME=os.environ["HOME"]))
     until(lambda: sum(len(g["tabs"]) for g in layout().get("groups", {}).values()) == 3, "tabs from the daemon"); done.append("restore tabs")
     time.sleep(.5); shot("1-start")
@@ -86,7 +88,7 @@ try:
     until(lambda: b in sum(tabs(), []), "a tab opened on the phone"); done.append("tabs sync both ways")
     key(45, "c"); time.sleep(1); shot("6-new-session"); key(53); time.sleep(.3)
     saved = tabs(); app.terminate(); app.wait(10)
-    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero")], stdout=open(log, "a"), stderr=subprocess.STDOUT, env=dict(os.environ, PROSPERO_RUST_HOME=str(work)))
+    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], stdout=open(log, "a"), stderr=subprocess.STDOUT, env=dict(os.environ, PROSPERO_RUST_HOME=str(work)))
     time.sleep(2); assert tabs() == saved, (tabs(), saved); shot("7-relaunch"); done.append("layout survives relaunch")
     assert app.poll() is None, "app ended"
     print("PASS", json.dumps(done, ensure_ascii=False)); print(log.read_text()[-500:])

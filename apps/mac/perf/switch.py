@@ -9,6 +9,8 @@ for tool in ("key", "flash"):
     if not (mac / f".build/{tool}").exists() or (mac / f".build/{tool}").stat().st_mtime < (here / f"{tool}.swift").stat().st_mtime:
         subprocess.run(["swiftc", "-O", str(here / f"{tool}.swift"), "-o", str(mac / f".build/{tool}")], check=True)
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# The size left by an earlier run must not decide what this one measures.
+FRAME = ["-NSWindow Frame main", "120 100 1180 760 0 0 1470 923"]
 def call(path, body=None):
     c = json.loads((data / "connection.json").read_text())
     r = urllib.request.Request(c["baseUrl"] + path, None if body is None else json.dumps(body).encode(), {"authorization": "Bearer " + c["token"], "content-type": "application/json"})
@@ -29,7 +31,7 @@ daemon = subprocess.Popen([binary, "serve", "--data-dir", str(data)], stdout=sub
 try:
     until((data / "connection.json").exists, "daemon"); project = work / "project"; project.mkdir()
     for colour in "124": call("/v1/terminals", {"title": colour * 3, "agent": "custom", "workspace": str(project), "size": {"cols": 113, "rows": 45}, "command": f"/usr/bin/python3 {work}/fill.py {colour}"})
-    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero")], env=dict(os.environ, PROSPERO_RUST_HOME=str(work)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], env=dict(os.environ, PROSPERO_RUST_HOME=str(work)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(3)
     rec = subprocess.Popen([str(mac / ".build/flash"), str(app.pid), "9", str(work / "go")], stdout=subprocess.PIPE, text=True)
     until((work / "go").exists, "recorder"); time.sleep(.3)
@@ -40,6 +42,7 @@ try:
         ids = subprocess.run(["swift", "-e", f"import CoreGraphics\nfor w in CGWindowListCopyWindowInfo([.optionOnScreenOnly],0) as! [[String:Any]] where w[\"kCGWindowOwnerPID\"] as? Int == {app.pid} {{ print(w[\"kCGWindowNumber\"]!) }}"], capture_output=True, text=True).stdout.split()
         subprocess.run(["screencapture", "-x", "-o", "-l", ids[0], os.environ["SHOT"]])
     result = json.loads(rec.communicate()[0]); print("switches 45", json.dumps(result))
+    failed = result["blank"] > 0 or result["colours"] != 3 or result["frames"] < 100
     print(subprocess.run(["footprint", "-p", str(app.pid)], capture_output=True, text=True).stdout.split("Footprint:")[1].split("(")[0].strip(), "app footprint, three live terminals")
 finally:
     if app: app.terminate(); app.wait(10)
@@ -51,3 +54,4 @@ finally:
         try: os.kill(int(pid), signal.SIGTERM)
         except ProcessLookupError: pass
     shutil.rmtree(work, ignore_errors=True)
+if failed: raise SystemExit("FAIL blank frames, or not every terminal was seen")

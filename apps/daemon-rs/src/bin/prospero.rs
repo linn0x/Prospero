@@ -1060,9 +1060,9 @@ enum BrowserCommand {
     },
     /// Scroll the active page.
     Scroll {
-        #[arg(long = "dx")]
+        #[arg(long = "dx", allow_negative_numbers = true)]
         delta_x: Option<f64>,
-        #[arg(long = "dy")]
+        #[arg(long = "dy", allow_negative_numbers = true)]
         delta_y: Option<f64>,
         #[arg(long = "tab")]
         tab_id: Option<String>,

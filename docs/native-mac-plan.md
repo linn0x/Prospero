@@ -71,5 +71,6 @@ accounts and chat sessions in New Session, notifications, menu bar item.
    and drain compared with Rex and Electron under the same conditions.
 3. Chat, approvals, files, Git, diff. Stress a long, streaming session first.
 4. Settings, accounts, model sources, devices, relay, remote hosts.
-5. Orchestration, bots, swarm, skills, built-in browser.
+5. Orchestration, bots, swarm, skills. The built-in browser is built; see
+   `apps/mac/README.md` for its limits.
 6. Data migration, packaging with the existing bundle id and certificate, swap.

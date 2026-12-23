@@ -3,6 +3,16 @@ import ProsperoKit
 import SwiftUI
 
 final class MainWindow: NSWindow {
+  /// An agent that clicks or types in a page must not get the keyboard: the
+  /// user may be typing in a terminal at that moment.
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    if let web = responder as? BrowserWebView, web.agents > 0, firstResponder !== web { return false }
+    return super.makeFirstResponder(responder)
+  }
+  /// Tab in the last field of a page would go on to the next view.
+  override func selectKeyView(following view: NSView) { if (view as? BrowserWebView)?.agents ?? 0 == 0 { super.selectKeyView(following: view) } }
+  override func selectKeyView(preceding view: NSView) { if (view as? BrowserWebView)?.agents ?? 0 == 0 { super.selectKeyView(preceding: view) } }
+
   /// Keeps the traffic lights level with the tabs.
   override func layoutIfNeeded() { super.layoutIfNeeded(); placeButtons() }
   func placeButtons() {
@@ -14,7 +24,7 @@ final class MainWindow: NSWindow {
   }
 }
 
-final class WindowController: NSWindowController, NSWindowDelegate {
+final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   static let barHeight: CGFloat = 38
   let model: WindowModel
   private let sidebar: Sidebar
@@ -68,7 +78,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
   required init?(coder: NSCoder) { fatalError("not used") }
 
   private func update() {
-    let name = model.session.map { "\($0.label) — \(model.app.projectName($0.workspace))" } ?? "Prospero"
+    let name = model.session.map { "\($0.label) — \(model.app.projectName($0.workspace))" } ?? model.current.flatMap(model.app.name) ?? "Prospero"
     if window?.title != name { window?.title = name }
     let hidden = model.focusMode || model.app.preferences.values.sidebarHidden
     if split.splitViewItems[0].isCollapsed != hidden {
@@ -120,6 +130,25 @@ final class WindowController: NSWindowController, NSWindowDelegate {
   @objc func newSession(_ sender: Any?) { if !repeating { newSession(in: nil) } }
   @objc func splitRight(_ sender: Any?) { if !repeating { model.split(.right) } }
   @objc func splitDown(_ sender: Any?) { if !repeating { model.split(.down) } }
+  @objc func newBrowser(_ sender: Any?) {
+    if repeating { return }
+    model.newPage()
+    DispatchQueue.main.async { [self] in content.host.browserPane?.editAddress() }
+  }
+  private var page: BrowserPage? { model.current.flatMap { model.app.browser.pages[$0] } }
+  @objc func editAddress(_ sender: Any?) { content.host.browserPane?.editAddress() }
+  @objc func reloadPage(_ sender: Any?) { if !repeating { page?.reload() } }
+  @objc func pageBack(_ sender: Any?) { page?.web.goBack() }
+  @objc func pageForward(_ sender: Any?) { page?.web.goForward() }
+  /// Disabled, these leave their keys to the terminal.
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    switch item.action {
+    case #selector(editAddress(_:)), #selector(reloadPage(_:)): page != nil
+    case #selector(pageBack(_:)): page?.canGoBack == true
+    case #selector(pageForward(_:)): page?.canGoForward == true
+    default: true
+    }
+  }
   @objc func closePane(_ sender: Any?) {
     if repeating { return }
     if let current = model.current { model.close(current) } else { window?.performClose(nil) }
@@ -173,12 +202,14 @@ final class ContentView: NSView {
   let host: PaneHost
   private let tabs: TabStrip
   private let empty = NSStackView()
+  private let request: BrowserRequestBar
   var leading: CGFloat = 8 { didSet { tabs.leading = leading } }
 
   init(_ model: WindowModel) {
     self.model = model
     host = PaneHost(model)
     tabs = TabStrip(model)
+    request = BrowserRequestBar(model.app.browser)
     super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
     empty.orientation = .vertical
     empty.spacing = 10
@@ -188,7 +219,7 @@ final class ContentView: NSView {
     hint.textColor = .secondaryLabelColor
     empty.addArrangedSubview(title)
     empty.addArrangedSubview(hint)
-    [host, empty, tabs].forEach(addSubview)
+    [host, empty, tabs, request].forEach(addSubview)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
@@ -200,6 +231,8 @@ final class ContentView: NSView {
     tabs.update()
     host.isHidden = model.layout.tab == nil
     empty.isHidden = model.layout.tab != nil
+    // Every window shows it: the user may be looking at any of them.
+    request.update()
     needsLayout = true
   }
 
@@ -208,6 +241,9 @@ final class ContentView: NSView {
     let bar = WindowController.barHeight
     tabs.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bar)
     host.frame = NSRect(x: 0, y: bar, width: bounds.width, height: max(0, bounds.height - bar))
+    // Over the panes, not beside them, so terminals keep their size; at the
+    // top, because the line being typed is usually at the bottom.
+    request.frame = NSRect(x: 0, y: bar, width: bounds.width, height: 48)
     let size = empty.fittingSize
     empty.frame = NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
   }

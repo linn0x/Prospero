@@ -18,6 +18,8 @@ public final class Preferences {
     public var terminalFontSize = 13.0
     public var newSessionAgent = "claude"
     public var windows: [WindowLayout] = []
+    /// Addresses of the browser pages in `windows`, by page id.
+    public var pages: [String: String] = [:]
     public init() {}
   }
 
