@@ -43,7 +43,8 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   // "~label" focuses a text with that label; "!row|action" runs another action of the row whose label starts so.
   if wanted.hasPrefix("~"), role == kAXTextAreaRole || role == kAXTextFieldRole, [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: { get(e, $0) as? String == String(wanted.dropFirst()) }) { return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
   if role == kAXStaticTextRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
-  if role == kAXMenuItemRole, get(e, kAXTitleAttribute) as? String == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
+  // "%item" is an item of an open menu and nothing else.
+  if role == kAXMenuItemRole, let title = get(e, kAXTitleAttribute) as? String, title == wanted || "%" + title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
   return depth < 24 && (get(e, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { walk($0, depth + 1) }
 }
 exit(walk(app) || ["-", "="].contains(wanted) ? 0 : 1)

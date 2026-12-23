@@ -50,6 +50,8 @@ public final class Preferences {
     /// The tools panel by session. The width is 0 until it was dragged.
     public var docks: [String: ToolsDock] = [:]
     public var toolsWidth = 0.0
+    /// The terminal in the tools panel, by project.
+    public var shells: [String: String] = [:]
     public init() {}
   }
 

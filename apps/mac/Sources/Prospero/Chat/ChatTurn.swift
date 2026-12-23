@@ -272,6 +272,46 @@ private final class NoteView: Block {
   }
 }
 
+/// An agent that this one started: its own helper, or a session.
+private final class HelperView: Block {
+  private let id: String, note = NoteView()
+  private var output: CodeBox?, loading = false
+  private lazy var more = IconButton("external-link", "", title: " ", size: 13, font: .ui(ofSize: 12, weight: .medium), tint: Theme.text) { [weak self] in self?.act() }
+  init(_ id: String, session: Bool) { self.id = id; isSession = session; super.init(frame: .zero); addSubview(note); addSubview(more) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  private let isSession: Bool
+  private var title: String { isSession ? L("Open Session", "打开子会话") : output == nil ? L("Show Work", "查看执行详情") : L("Hide Work", "收起执行详情") }
+  func show(_ icon: String, _ text: String) { note.show(icon, text); changed() }
+
+  private func act() {
+    guard let chat = ChatView.of(self), !loading else { return }
+    if isSession { return chat.open(id) }
+    if let output { output.removeFromSuperview(); self.output = nil; changed(); chat.resized(); return }
+    loading = true
+    Task {
+      defer { loading = false }
+      let text: String
+      do { let found = try await chat.work(of: id); text = found.isEmpty ? L("Nothing yet.", "还没有内容。") : found } catch { text = error.localizedDescription }
+      let box = CodeBox(limit: 360)
+      box.show(text, language: "", title: L("Work", "执行详情"))
+      output = box
+      addSubview(box)
+      changed()
+      chat.resized()
+    }
+  }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    var y = note.fit(width)
+    note.frame = NSRect(x: 0, y: 0, width: width, height: y)
+    if more.label != title { more.label = title; more.toolTip = title; more.setAccessibilityLabel(title) }
+    more.frame = NSRect(x: 17, y: y + 4, width: more.wantedWidth, height: 26)
+    y += 30
+    if let output { let height = output.fit(width - 23); output.frame = NSRect(x: 23, y: y + 4, width: width - 23, height: height); y += height + 8 }
+    return y
+  }
+  override var texts: [ChatTextView] { output?.texts ?? [] }
+}
+
 /// A framed question to the user with its buttons at the bottom.
 private class Card: Block {
   let box = Surface(Theme.block, line: Theme.hairline, radius: 12), foot = Surface(Theme.composer), line = Surface(Theme.hairline)
@@ -624,15 +664,17 @@ final class TurnView: Block {
       case .question(let request, let questions, let resolved):
         if resolved { let note = view(record, "n") { NoteView() }; note.show("list-checks", L("Answered: ", "已回答：") + questions.map(\.question).joined(separator: " · ")); return note }
         return view(record, "q") { QuestionCard(request, questions) }
-      case .subagent(_, let name, let role, let state, let summary):
-        let note = view(record, "s") { NoteView() }
+      case .subagent(let helper, let name, let role, let state, let summary):
+        let note = view(record, "s") { HelperView(helper, session: role == TimelineRecord.childRole) }
         let words = ["running": L("running", "运行中"), "starting": L("starting", "启动中"), "waiting_input": L("waiting", "等待输入"), "failed": L("failed", "失败")][state] ?? L("done", "已完成")
+        if role == TimelineRecord.childRole { note.show("bot", L("Child session", "子会话") + " · \(words)\n\(name.prefix(200))"); return note }
         note.show("bot", "\(name)\(role.map { " · \($0)" } ?? "") · \(words)\(summary.isEmpty ? "" : "\n\(summary.prefix(400))")")
         return note
       default: let card = view(record, "e") { ErrorCard() }; card.show(store.text(record)); return card
       }
     }
     users = turn.users.map { record in
+      if record.isChildReport { let note = view(record, "n") { NoteView() }; note.show("bot", L("News of the child sessions went to the agent.", "子会话的进展已交给 Agent。")); return note }
       let message = view(record, "u") { UserMessage() }
       if case .message(_, _, let attachments) = record.body { message.show(store.text(record), attachments) }
       return message

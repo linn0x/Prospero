@@ -82,8 +82,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   }
 
   func dim(_ on: Bool) { root.dim(on) }
-  func terminal(_ id: String) -> TerminalView? { content.host.terminal(id) }
-  func setTerminalFont(_ size: Double) { content.host.setFont(size) }
+  func terminal(_ id: String) -> TerminalView? { content.host.terminal(id) ?? (content.panel?.shell?.id == id ? content.panel?.shell?.terminal : nil) }
+  func setTerminalFont(_ size: Double) { content.host.setFont(size); content.panel?.shell?.terminal?.setFont(size) }
 
   func focusTerminal() {
     if window?.firstResponder is NSText { window?.makeFirstResponder(nil) }
@@ -130,14 +130,21 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func reloadPage(_ sender: Any?) { if !repeating { page?.reload() } }
   @objc func pageBack(_ sender: Any?) { page?.web.goBack() }
   @objc func pageForward(_ sender: Any?) { page?.web.goForward() }
-  @objc func find(_ sender: Any?) { if model.page == nil, !findInFile(.showFindInterface) { content.host.currentPane?.showFind() } }
-  @objc func findNext(_ sender: Any?) { if !findInFile(.nextMatch) { content.host.currentPane?.findNext(1) } }
-  @objc func findPrevious(_ sender: Any?) { if !findInFile(.previousMatch) { content.host.currentPane?.findNext(-1) } }
+  @objc func find(_ sender: Any?) { if model.page == nil, !findInFile(.showFindInterface) { pane?.showFind() } }
+  @objc func findNext(_ sender: Any?) { if !findInFile(.nextMatch) { pane?.findNext(1) } }
+  @objc func findPrevious(_ sender: Any?) { if !findInFile(.previousMatch) { pane?.findNext(-1) } }
 
   // MARK: Tools
 
   /// The keyboard is in the tools panel.
   private var inTools: Bool { (window?.firstResponder as? NSView)?.enclosing(ToolsPanel.self) != nil }
+  /// What finding applies to.
+  private var pane: Pane? { inTools && model.dock.active == .terminal ? content.panel?.shell : content.host.currentPane }
+  func showTool(_ tool: ToolsDock.Tool) {
+    model.showTool(tool)
+    update()
+    content.panel?.focus(tool)
+  }
   private func findInFile(_ action: NSTextFinder.Action) -> Bool {
     guard inTools, let text = content.panel?.finder else { return false }
     let item = NSMenuItem()
@@ -151,9 +158,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func toggleTools(_ sender: Any?) { if !repeating { model.toggleTools(); if !model.showsTools { content.host.takeFocus() } } }
   @objc func searchProject(_ sender: Any?) {
     if repeating || model.root == nil { return }
-    model.showTool(.search)
-    update()
-    content.panel?.focus(.search)
+    showTool(.search)
   }
   func openFile(_ path: String, line: Int? = nil) { model.openFile(path, line: line) }
   /// From the keyboard: the file gets it.
@@ -245,8 +250,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     case #selector(pageForward(_:)): page?.canGoForward == true
     case #selector(saveFile(_:)): file?.dirty == true
     case #selector(toggleTools(_:)), #selector(searchProject(_:)): model.root != nil
-    case #selector(find(_:)): content.host.currentPane != nil || inTools
-    case #selector(findNext(_:)), #selector(findPrevious(_:)): inTools ? content.panel?.finder != nil : content.host.currentPane?.finder != nil
+    case #selector(find(_:)): pane != nil || inTools
+    case #selector(findNext(_:)), #selector(findPrevious(_:)): inTools && content.panel?.finder != nil || pane?.finder != nil
     case #selector(goBack(_:)): model.canGo(-1)
     case #selector(goForward(_:)): model.canGo(1)
     default: true
@@ -288,16 +293,21 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     new.present(over: window)
   }
 
+  func open(_ session: String) { model.find(session) }
+  func newChild(of parent: Session) { showForm(NewSessionForm(app: model.app, project: parent.workspace, parent: parent, done: { _ in })) }
   func newSession(in project: String?, source: SourceChoice? = nil) {
     if let project, RemoteWorkspace.isRemote(project) { return model.app.newTerminal(in: project) { [model] in model.open($0) } }
+    showForm(NewSessionForm(app: model.app, project: project ?? model.folder ?? "", source: source, done: { _ in }))
+  }
+  private func showForm(_ form: NewSessionForm) {
     guard let window, window.attachedSheet == nil else { return }
     let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-    let form = NewSessionForm(app: model.app, project: project ?? model.folder ?? "", source: source,
-      done: { [weak self, weak sheet] session in
-        if let sheet { self?.window?.endSheet(sheet) }
-        if let session { self?.model.open(session.id) }
-        self?.focusTerminal()
-      })
+    var form = form
+    form.done = { [weak self, weak sheet] session in
+      if let sheet { self?.window?.endSheet(sheet) }
+      if let session { self?.model.open(session.id) }
+      self?.focusTerminal()
+    }
     sheet.contentViewController = NSHostingController(rootView: form)
     window.beginSheet(sheet)
   }

@@ -7171,6 +7171,27 @@ async fn session_workspace(api: &Api, id: &str) -> Result<std::path::PathBuf> {
         .await
 }
 
+/// The folder a local project route works in: the one of a session, or, as
+/// `folder:<base64url path>`, one that has no session yet. No session id holds
+/// a colon. Paired devices go through `session_workspace` and cannot use it.
+async fn project_root(api: &Api, id: &str) -> Result<std::path::PathBuf> {
+    let Some(encoded) = id.strip_prefix("folder:") else {
+        return session_workspace(api, id).await;
+    };
+    let invalid = || Error::Invalid("invalid project folder".into());
+    if encoded.len() > 6000 {
+        return Err(invalid());
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|_| invalid())?;
+    let path = std::path::PathBuf::from(String::from_utf8(bytes).map_err(|_| invalid())?);
+    if !path.is_absolute() || !tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) {
+        return Err(invalid());
+    }
+    Ok(path)
+}
+
 async fn workspace_summary(
     State(api): State<Api>,
     Path(id): Path<String>,
@@ -7181,7 +7202,7 @@ async fn workspace_summary(
     if query.request_id.trim().is_empty() || query.request_id.len() > 100 {
         return Err(ApiError(Error::Invalid("invalid request id".into())));
     }
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     Ok(Json(
         crate::project::workspace_summary(id, root, query.request_id).await?,
     ))
@@ -7199,7 +7220,7 @@ async fn fs_list(
     query: std::result::Result<Query<FsPathQuery>, axum::extract::rejection::QueryRejection>,
 ) -> std::result::Result<Json<FsListing>, ApiError> {
     let Query(query) = query.map_err(|_| Error::Invalid("invalid fs query".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let path = query.path;
     let response_path = path.clone();
     let entries = tokio::task::spawn_blocking(move || crate::project::list_dir(&root, &path))
@@ -7215,7 +7236,7 @@ async fn fs_list(
 
 /// Every file of the project by name, for opening one quickly.
 async fn fs_files(State(api): State<Api>, Path(id): Path<String>) -> JsonResult<serde_json::Value> {
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let (items, truncated) = crate::project::all_files(root).await?;
     Ok(Json(
         serde_json::json!({ "items": items, "truncated": truncated }),
@@ -7228,7 +7249,7 @@ async fn fs_read(
     query: std::result::Result<Query<FsPathQuery>, axum::extract::rejection::QueryRejection>,
 ) -> std::result::Result<Json<FsContent>, ApiError> {
     let Query(query) = query.map_err(|_| Error::Invalid("invalid fs query".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let path = query.path;
     let response_path = path.clone();
     let (content, size, truncated, binary) =
@@ -7252,7 +7273,7 @@ async fn fs_write(
     body: std::result::Result<Json<FsWriteRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<FsWritten>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid fs write".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let content = BASE64_STANDARD
         .decode(&input.content_b64)
         .map_err(|_| Error::Invalid("invalid base64".into()))?;
@@ -7279,7 +7300,7 @@ async fn fs_get(
     query: std::result::Result<Query<FsChunkQuery>, axum::extract::rejection::QueryRejection>,
 ) -> std::result::Result<Json<FsChunk>, ApiError> {
     let Query(query) = query.map_err(|_| Error::Invalid("invalid fs chunk query".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let path = query.path;
     let response_path = path.clone();
     let offset = query.offset;
@@ -7306,7 +7327,7 @@ async fn fs_put(
     body: std::result::Result<Json<FsPutRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<FsWritten>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid fs put".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let data = BASE64_STANDARD
         .decode(&input.data_b64)
         .map_err(|_| Error::Invalid("invalid base64".into()))?;
@@ -7332,7 +7353,7 @@ async fn fs_mkdir(
     body: std::result::Result<Json<FsPathRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<FsDone>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid fs mkdir".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let path = input.path;
     let response_path = path.clone();
     tokio::task::spawn_blocking(move || crate::project::make_dir(&root, &path))
@@ -7352,7 +7373,7 @@ async fn fs_remove(
     body: std::result::Result<Json<FsPathRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<FsDone>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid fs remove".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let path = input.path;
     let response_path = path.clone();
     tokio::task::spawn_blocking(move || crate::project::remove_entry(&root, &path))
@@ -7372,7 +7393,7 @@ async fn fs_rename(
     body: std::result::Result<Json<FsRenameRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<FsDone>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid fs rename".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let from = input.path;
     let response_path = from.clone();
     let to = input.to;
@@ -7393,7 +7414,7 @@ async fn project_search(
     body: std::result::Result<Json<ProjectSearchRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<SearchResult>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid search request".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     Ok(Json(crate::project::project_search(root, input).await?))
 }
 
@@ -7401,7 +7422,7 @@ async fn git_status(
     State(api): State<Api>,
     Path(id): Path<String>,
 ) -> std::result::Result<Json<GitStatusResult>, ApiError> {
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     Ok(Json(crate::project::git_status(id, root).await?))
 }
 
@@ -7411,7 +7432,7 @@ async fn git_diff(
     query: std::result::Result<Query<GitDiffQuery>, axum::extract::rejection::QueryRejection>,
 ) -> std::result::Result<Json<GitDiffResult>, ApiError> {
     let Query(query) = query.map_err(|_| Error::Invalid("invalid git diff query".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     Ok(Json(
         crate::project::git_diff(id, root, query.path, query.staged).await?,
     ))
@@ -7424,7 +7445,7 @@ async fn git_patch(
     query: std::result::Result<Query<GitDiffQuery>, axum::extract::rejection::QueryRejection>,
 ) -> JsonResult<serde_json::Value> {
     let Query(query) = query.map_err(|_| Error::Invalid("invalid git diff query".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let (patch, truncated) = crate::project::git_patch(root, query.path, query.staged).await?;
     Ok(Json(
         serde_json::json!({ "patch": patch, "truncated": truncated }),
@@ -7435,7 +7456,7 @@ async fn git_history(
     State(api): State<Api>,
     Path(id): Path<String>,
 ) -> std::result::Result<Json<GitHistoryResult>, ApiError> {
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     Ok(Json(crate::project::git_history(id, root).await?))
 }
 
@@ -7445,7 +7466,7 @@ async fn git_stage(
     body: std::result::Result<Json<GitStageRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<GitDone>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid git stage".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     crate::project::git_stage(root, input.paths, input.unstage).await?;
     Ok(Json(GitDone {
         r#type: "git.done".into(),
@@ -7461,7 +7482,7 @@ async fn git_discard(
     body: std::result::Result<Json<FsPathRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<GitDone>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid git discard".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     crate::project::git_discard(root, input.path).await?;
     Ok(Json(GitDone {
         r#type: "git.done".into(),
@@ -7477,7 +7498,7 @@ async fn git_commit(
     body: std::result::Result<Json<GitCommitRequest>, axum::extract::rejection::JsonRejection>,
 ) -> std::result::Result<Json<GitDone>, ApiError> {
     let Json(input) = body.map_err(|_| Error::Invalid("invalid git commit".into()))?;
-    let root = session_workspace(&api, &id).await?;
+    let root = project_root(&api, &id).await?;
     let detail = crate::project::git_commit(root, input.message).await?;
     Ok(Json(GitDone {
         r#type: "git.done".into(),

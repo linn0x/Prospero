@@ -169,6 +169,43 @@ async fn tool_output_route_returns_persisted_tool_text() {
 }
 
 #[tokio::test]
+async fn project_routes_take_a_folder_without_a_session() {
+    use base64::Engine as _;
+    let workspace = TempDir::new().unwrap();
+    std::fs::write(workspace.path().join("main.txt"), b"hello").unwrap();
+    let (_directory, api, _) = fixture().await;
+    let encode = |text: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text);
+    let folder = encode(workspace.path().to_str().unwrap());
+    let get = |path: String| {
+        let router = api.router();
+        async move {
+            let r = router
+                .oneshot(request(&path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            (r.status(), body(r).await)
+        }
+    };
+    let (status, listing) = get(format!("/v1/sessions/folder:{folder}/fs/list?path=")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listing["entries"][0]["name"], "main.txt");
+    let (status, git) = get(format!("/v1/sessions/folder:{folder}/git/status")).await;
+    assert_eq!(status, StatusCode::OK, "{git}");
+    let (status, _) = get(format!(
+        "/v1/sessions/folder:{folder}/fs/read?path=..%2Fsecret"
+    ))
+    .await;
+    assert!(status.is_client_error());
+    for bad in ["relative", "/does/not/exist"] {
+        let (status, _) = get(format!("/v1/sessions/folder:{}/fs/list?path=", encode(bad))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // Only the project routes know such a name.
+    let (status, _) = get(format!("/v1/sessions/folder:{folder}")).await;
+    assert!(status.is_client_error());
+}
+
+#[tokio::test]
 async fn project_fs_routes_are_session_scoped_and_bounded() {
     let workspace = TempDir::new().unwrap();
     std::fs::create_dir(workspace.path().join("src")).unwrap();

@@ -1,9 +1,10 @@
 import AppKit
 import ProsperoKit
+import SwiftUI
 
 extension ToolsDock.Tool {
-  var title: String { switch self { case .files: L("Files", "文件"); case .search: L("Search", "搜索"); case .git: "Git" } }
-  var icon: String { switch self { case .files: "files"; case .search: "search"; case .git: "git-branch" } }
+  var title: String { switch self { case .files: L("Files", "文件"); case .search: L("Search", "搜索"); case .git: "Git"; case .terminal: L("Terminal", "终端"); case .details: L("Details", "详情") } }
+  var icon: String { switch self { case .files: "files"; case .search: "search"; case .git: "git-branch"; case .terminal: "square-terminal"; case .details: "info" } }
 }
 
 /// Files, search and git of the project in front, at the right of its session.
@@ -11,6 +12,7 @@ final class ToolsPanel: Surface {
   private let model: WindowModel
   private let strip: ToolsStrip
   private var project: ProjectView?
+  private var terminal: ShellView?, details: NSView?
   private let empty = NSTextField(wrappingLabelWithString: "")
 
   init(_ model: WindowModel) {
@@ -36,22 +38,34 @@ final class ToolsPanel: Surface {
     }
     strip.update(tools)
     let showsFile = tools?.showsFile == true && tools?.selected != nil
-    project?.isHidden = dock.active == nil && !showsFile
-    if let project, !project.isHidden { project.update(dock.active) }
-    empty.isHidden = project?.isHidden == false
+    let other = dock.active?.isProject == false && !showsFile
+    project?.isHidden = other || dock.active == nil && !showsFile
+    if let project, !project.isHidden { project.update(dock.active?.isProject == true ? dock.active : nil) }
+    if let old = terminal, old.root != model.root { old.close(); terminal = nil }
+    if other, dock.active == .terminal, terminal == nil, let root = model.root { let view = ShellView(root, model); terminal = view; addSubview(view) }
+    terminal?.isHidden = !(other && dock.active == .terminal)
+    terminal?.update()
+    if other, dock.active == .details {
+      if details == nil { let view = NSHostingView(rootView: DetailsView(model: model)); view.sizingOptions = []; view.safeAreaRegions = []; details = view; addSubview(view) }
+    } else { details?.removeFromSuperview(); details = nil }
+    empty.isHidden = project?.isHidden == false || details != nil || terminal?.isHidden == false
     empty.stringValue = tools == nil ? L("Add a workspace to browse its files.", "添加工作区后即可浏览文件。") : L("Tool tabs are closed. Open one with +.", "工具标签已关闭，点击 + 重新打开。")
     needsLayout = true
   }
-  func close() { project?.close(); project = nil; removeFromSuperview() }
+  func close() { project?.close(); project = nil; terminal?.close(); terminal = nil; removeFromSuperview() }
+
+  var shell: SessionPane? { terminal?.pane }
 
   var finder: NSTextView? { project?.finder }
-  func focus(_ tool: ToolsDock.Tool) { project?.focus(tool) }
+  func focus(_ tool: ToolsDock.Tool) { if tool == .terminal { terminal?.takeFocus() } else { project?.focus(tool) } }
   func focusFile() { project?.focusFile() }
 
   override func layout() {
     super.layout()
     strip.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 36)
     project?.frame = NSRect(x: 1, y: 36, width: max(0, bounds.width - 2), height: max(0, bounds.height - 37))
+    terminal?.frame = project?.frame ?? NSRect(x: 1, y: 36, width: max(0, bounds.width - 2), height: max(0, bounds.height - 37))
+    details?.frame = NSRect(x: 1, y: 36, width: max(0, bounds.width - 2), height: max(0, bounds.height - 37))
     let size = empty.sizeThatFits(NSSize(width: max(60, bounds.width - 60), height: 200))
     empty.frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
   }
@@ -125,7 +139,7 @@ private final class ToolsStrip: NSView {
     for (tab, tool) in zip(tabs, dock.tools) {
       let selected = dock.active == tool && !(onFile && tools?.showsList == false) && !(onFile && !model.toolsBeside)
       tab.show(tool.title, icon: tool.icon, tint: nil, note: "", dirty: false, small: !files.isEmpty, selected: selected)
-      tab.onSelect = { [model] in model.showTool(tool) }
+      tab.onSelect = { [weak self] in self?.show(tool) }
       tab.onClose = { [model] in model.closeTool(tool) }
       tab.onDrag = nil
       if selected { chosen = tab }
@@ -148,10 +162,11 @@ private final class ToolsStrip: NSView {
     if let chosen { row.scrollToVisible(chosen.frame) }
   }
 
+  private func show(_ tool: ToolsDock.Tool) { (window?.windowController as? WindowController)?.showTool(tool) }
   private func showMenu() {
     let menu = NSMenu()
     for tool in ToolsDock.Tool.allCases {
-      let item = ActionItem(tool.title, icon: tool.icon) { [model] in model.showTool(tool) }
+      let item = ActionItem(tool.title, icon: tool.icon) { [weak self] in self?.show(tool) }
       item.state = model.dock.tools.contains(tool) ? .on : .off
       menu.addItem(item)
     }
@@ -289,7 +304,7 @@ private final class ProjectView: NSView {
     if let tool, tool != active {
       active = tool
       let list = lists[tool] ?? {
-        let new: ToolList = switch tool { case .files: FilesList(tools); case .search: SearchList(tools); case .git: GitList(tools) }
+        let new: ToolList = switch tool { case .files: FilesList(tools); case .search: SearchList(tools); case .git: GitList(tools); case .terminal, .details: fatalError("not a list") }
         lists[tool] = new
         side.addSubview(new)
         return new

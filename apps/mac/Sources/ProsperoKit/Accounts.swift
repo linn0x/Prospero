@@ -1,20 +1,34 @@
 import Foundation
 
 /// Any JSON, for requests in which null and nothing differ.
-public enum JSON: Encodable, Equatable, Sendable, ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral, ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral, ExpressibleByNilLiteral {
-  case null, bool(Bool), int(Int64), string(String), list([JSON]), object([String: JSON])
+public enum JSON: Codable, Equatable, Sendable, ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral, ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral, ExpressibleByNilLiteral {
+  case null, bool(Bool), int(Int64), double(Double), string(String), list([JSON]), object([String: JSON])
   public init(stringLiteral value: String) { self = .string(value) }
   public init(integerLiteral value: Int64) { self = .int(value) }
   public init(booleanLiteral value: Bool) { self = .bool(value) }
   public init(arrayLiteral elements: JSON...) { self = .list(elements) }
   public init(dictionaryLiteral elements: (String, JSON)...) { self = .object(Dictionary(elements) { $1 }) }
   public init(nilLiteral: ()) { self = .null }
+  public init(from decoder: Decoder) throws {
+    let value = try decoder.singleValueContainer()
+    if value.decodeNil() { self = .null }
+    else if let some = try? value.decode(Bool.self) { self = .bool(some) }
+    else if let some = try? value.decode(Int64.self) { self = .int(some) }
+    else if let some = try? value.decode(Double.self) { self = .double(some) }
+    else if let some = try? value.decode(String.self) { self = .string(some) }
+    else if let some = try? value.decode([JSON].self) { self = .list(some) }
+    else { self = .object(try value.decode([String: JSON].self)) }
+  }
+  public subscript(_ key: String) -> JSON? { if case .object(let all) = self { all[key] } else { nil } }
+  public var string: String? { if case .string(let some) = self { some } else { nil } }
+  public var bool: Bool? { if case .bool(let some) = self { some } else { nil } }
   public func encode(to encoder: Encoder) throws {
     var value = encoder.singleValueContainer()
     switch self {
     case .null: try value.encodeNil()
     case .bool(let some): try value.encode(some)
     case .int(let some): try value.encode(some)
+    case .double(let some): try value.encode(some)
     case .string(let some): try value.encode(some)
     case .list(let some): try value.encode(some)
     case .object(let some): try value.encode(some)

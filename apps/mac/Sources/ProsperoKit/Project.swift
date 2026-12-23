@@ -47,11 +47,15 @@ public struct GitCommit: Decodable, Equatable, Sendable { public var hash, subje
 public struct SearchMatch: Decodable, Equatable, Sendable { public var path: String; public var line, column: Int; public var text: String }
 public struct SearchResult: Decodable, Equatable, Sendable { public var matches: [SearchMatch]; public var scanned, skipped: Int; public var truncated: Bool }
 
-/// The files of one project. The daemon finds the folder by one of its sessions.
+/// The files of one project, with or without sessions.
 public struct ProjectAccess: Sendable {
   private let client: DaemonClient
   private let base: String
   public init(_ client: DaemonClient, session: String) { self.client = client; base = "/v1/sessions/\(session)" }
+  public init(_ client: DaemonClient, folder: String) {
+    let name = Data(folder.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    self.init(client, session: "folder:" + name)
+  }
   private struct Ignored: Decodable {}
 
   public func list(_ path: String) async throws -> [ProjectFile] {
@@ -332,8 +336,11 @@ public struct Patch: Equatable, Sendable {
 
 /// The panel beside a session: which tools it has and whether it is open.
 public struct ToolsDock: Codable, Equatable, Sendable {
-  public enum Tool: String, Codable, CaseIterable, Sendable { case files, search, git }
-  public var tools: [Tool] = Tool.allCases
+  public enum Tool: String, Codable, CaseIterable, Sendable { case files, search, git, terminal, details
+    /// Works on the files of the project.
+    public var isProject: Bool { self == .files || self == .search || self == .git }
+  }
+  public var tools: [Tool] = [.files, .search, .git]
   public var active: Tool? = .files
   public var visible = false
   public init() {}

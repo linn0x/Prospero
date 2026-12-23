@@ -188,13 +188,15 @@ final class AppModel {
   private func mergeTabs() {
     let tabs = store.tabs
     guard store.loaded else { return }
-    for (workspace, entry) in tabs where publishing[workspace] == nil && entry.revision > known[workspace]?.revision ?? -1 {
+    for (workspace, entry) in tabs where publishing[workspace] == nil && shells[workspace] == nil && entry.revision > known[workspace]?.revision ?? -1 {
       for (index, window) in windows.enumerated() {
         let group = window.model.layout.groups[workspace]
         // On the first read, a restored tab missing from the daemon was closed since.
+        // The terminal of the tools gets a tab only when the user opens it in one.
+        let open = entry.openSessionIds.filter { $0 != preferences.values.shells[workspace] || window.model.layout.sessions.contains($0) }
         let before = known[workspace]?.open ?? group?.sessions.filter { store.sessions[$0]?.isArchived != true } ?? []
         let elsewhere = windows.contains { $0 !== window && entry.openSessionIds.allSatisfy($0.model.layout.sessions.contains) }
-        window.model.layout.merge(workspace: workspace, open: entry.openSessionIds, known: before, adding: index == 0 && !elsewhere)
+        window.model.layout.merge(workspace: workspace, open: open, known: before, adding: index == 0 && !elsewhere)
       }
       known[workspace] = (entry.openSessionIds, entry.revision)
     }
@@ -300,6 +302,8 @@ final class AppModel {
   // MARK: Actions
 
   /// Runs a request and shows its error over the window that asked for it.
+  @ObservationIgnored private var shells: [String: Task<String, any Error>] = [:]
+
   func perform(_ title: String, in window: NSWindow? = nil, _ work: @escaping @MainActor (DaemonClient) async throws -> Void) {
     perform(title, in: window) { [store] in
       guard let client = store.client else { throw DaemonError(status: 0, code: "offline",
@@ -327,6 +331,25 @@ final class AppModel {
       self.store.adopt(session)
       show(session.id)
     }
+  }
+
+  /// The terminal in the tools of a project. It is an ordinary session, kept
+  /// until the user ends it; windows that ask at once get the same one.
+  func shell(in root: String) async throws -> String {
+    if let known = preferences.values.shells[root], store.sessions[known].map({ !$0.isArchived }) == true { return known }
+    if let making = shells[root] { return try await making.value }
+    let work = Task {
+      guard let client = store.client else { throw DaemonError(status: 0, code: "offline", message: L("The Prospero daemon is not running.", "Prospero 后台服务没有运行。"), retryable: true) }
+      let session = try await client.create(NewTerminal(title: "Terminal", workspace: root, agent: .shell))
+      store.adopt(session)
+      preferences.values.shells = preferences.values.shells.filter { store.sessions[$0.value] != nil }.merging([root: session.id]) { $1 }
+      shells[root] = nil
+      mergeTabs()
+      return session.id
+    }
+    shells[root] = work
+    defer { if shells[root] == work { shells[root] = nil } }
+    return try await work.value
   }
 
   /// Ends the current turn: Control-C in a terminal, a request to an agent.
@@ -490,14 +513,16 @@ final class WindowModel {
 
   // MARK: Tools
 
-  /// A session remembers its own tools; a project without one has them too.
+  /// A session remembers its own tools. One that has none yet takes those used
+  /// last in its project.
   private var dockKey: String? { current ?? workspace.map { "project:" + $0 } }
   var dock: ToolsDock {
-    get { dockKey.flatMap { app.preferences.values.docks[$0] } ?? ToolsDock() }
+    get { dockKey.flatMap { app.preferences.values.docks[$0] } ?? root.flatMap { app.preferences.values.docks["project:" + $0] } ?? ToolsDock() }
     set {
       guard let key = dockKey, newValue != dock else { return }
       var docks = app.preferences.values.docks
       docks[key] = newValue
+      if let root { docks["project:" + root] = newValue }
       if docks.count > 100 { docks = docks.filter { $0.key == key || $0.key.hasPrefix("project:") || app.store.sessions[$0.key] != nil } }
       app.preferences.values.docks = docks
     }
@@ -558,6 +583,14 @@ final class WindowModel {
     touched.forEach(app.publishTabs)
   }
 
+  /// Also a session that is not among the loaded ones, such as an archived one.
+  func find(_ id: String) {
+    if app.store.sessions[id] != nil { return open(id) }
+    app.perform(L("Could not open the session", "无法打开会话")) { client in
+      self.app.store.adopt(try await client.session(id))
+      self.open(id)
+    }
+  }
   func open(_ id: String) {
     guard let workspace = app.store.sessions[id]?.workspace ?? app.remotes.workspace(of: id) ?? workspace(of: id) else { return }
     change { $0.open(id, in: workspace) }

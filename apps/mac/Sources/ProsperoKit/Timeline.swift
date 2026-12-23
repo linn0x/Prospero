@@ -16,6 +16,10 @@ public struct AgentQuestion: Codable, Hashable, Identifiable, Sendable {
 /// One entry of a conversation. `preview` holds only the first 4 KB of its text.
 public struct TimelineRecord: Decodable, Hashable, Identifiable, Sendable {
   public struct Attachment: Codable, Hashable, Sendable { public var id, mimeType: String; public var name: String? }
+  /// Marks a session that this conversation started, not a helper of its agent.
+  public static let childRole = "跨模型子 Agent"
+  /// The daemon tells the agent about its child sessions in the user's name.
+  public var isChildReport: Bool { if case .message(user: true, _, _) = body { preview.hasPrefix(Self.childRole + " ") && preview.contains("fan-in") || preview.hasPrefix(Self.childRole + " 定时检查") } else { false } }
   public enum ToolState: String, Codable, Sendable { case running, success, failed }
   public enum Body: Hashable, Sendable {
     case message(user: Bool, final: Bool, attachments: [Attachment])
@@ -49,7 +53,7 @@ public struct TimelineRecord: Decodable, Hashable, Identifiable, Sendable {
 
   private enum Key: String, CodingKey { case id, turnId, position, revision, body, preview, bytes, generation }
   private enum Part: String, CodingKey {
-    case kind, role, finalAnswer, attachments, name, state, summary, diff, requestId, tool, resolved, questions, finish, diffs, subagentId, status
+    case kind, role, finalAnswer, attachments, name, state, summary, diff, requestId, tool, resolved, questions, finish, diffs, subagentId, status, task
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: Key.self)
@@ -74,7 +78,10 @@ public struct TimelineRecord: Decodable, Hashable, Identifiable, Sendable {
     case "question": body = .question(request: string(.requestId), questions: try b.decode([AgentQuestion].self, forKey: .questions), resolved: resolved)
     case "turn_end": body = .turnEnd(finish: string(.finish), diffs: try b.decodeIfPresent([FileDiff].self, forKey: .diffs))
     case "subagent":
-      body = .subagent(id: string(.subagentId), name: string(.name), role: try b.decodeIfPresent(String.self, forKey: .role), status: string(.status), summary: string(.summary))
+      let role = try b.decodeIfPresent(String.self, forKey: .role), task = string(.task)
+      // The daemon names a child session after its model source.
+      let child = role?.hasPrefix(TimelineRecord.childRole) == true
+      body = .subagent(id: string(.subagentId), name: child && !task.isEmpty ? task : string(.name), role: child ? TimelineRecord.childRole : role, status: string(.status), summary: string(.summary))
     case "error": body = .error
     default: body = .unknown(kind)
     }
@@ -145,7 +152,7 @@ public struct Turn: Hashable, Identifiable, Sendable {
         if reported == nil, state == .success, let diff, !diff.path.isEmpty { if changed.updateValue(diff, forKey: diff.path) == nil { order.append(diff.path) } }
       case .permission(_, _, let resolved): shown = !resolved
       case .question(_, _, let resolved): shown = !resolved
-      case .subagent(_, _, _, let status, _): shown = ["running", "starting", "waiting_input", "failed"].contains(status)
+      case .subagent(_, _, let role, let status, _): shown = role == TimelineRecord.childRole || ["running", "starting", "waiting_input", "failed"].contains(status)
       case .unknown: continue
       default: break
       }

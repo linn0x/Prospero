@@ -109,7 +109,7 @@ final class ChatView: NSView, LinkOpener {
     composer.setOptions(L("Options", "选项") + " · " + Self.policy(session.approvalPolicy))
     if session.revision != revision { revision = session.revision; loadQueue() }
   }
-  private static func policy(_ name: String?) -> String {
+  static func policy(_ name: String?) -> String {
     switch name { case "yolo": L("Auto", "自动"); case "standard": L("Tiered", "分级"); default: L("Strict", "严格") }
   }
 
@@ -217,6 +217,14 @@ final class ChatView: NSView, LinkOpener {
       } catch { composer.report(error.localizedDescription) }
     }
   }
+  /// Hands part of the work to a session of any agent.
+  private func startChild() {
+    guard let session = app.store.sessions[id], let controller = window?.windowController as? WindowController else { return }
+    controller.newChild(of: session)
+  }
+  func open(_ session: String) { (window?.windowController as? WindowController)?.open(session) }
+  func work(of helper: String) async throws -> String { try await client().work(of: helper, in: id) }
+
   func chooseOptions(from view: IconButton) {
     Task {
       let menu = NSMenu(), current = app.store.sessions[id]?.approvalPolicy ?? "strict"
@@ -234,6 +242,8 @@ final class ChatView: NSView, LinkOpener {
           menu.addItem(item)
         }
       }
+      menu.addItem(.separator())
+      menu.addItem(ActionItem(L("Start a Child Session…", "派发子会话…"), icon: "bot") { [weak self] in self?.startChild() })
       pop(menu, view)
     }
   }

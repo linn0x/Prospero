@@ -150,13 +150,9 @@ final class ProjectTools {
   @ObservationIgnored private unowned let app: AppModel
   init(root: String, app: AppModel) { self.root = root; self.app = app }
 
-  /// Any session of the project will do, also an archived one. It is looked up
-  /// each time: the one used last may be gone.
   func access() async throws -> ProjectAccess {
     guard let client = app.store.client else { throw DaemonError(status: 0, code: "offline", message: L("The Prospero daemon is not running.", "Prospero 后台服务没有运行。"), retryable: true) }
-    if let session = app.store.sessions.values.first(where: { $0.workspace == root }) { return ProjectAccess(client, session: session.id) }
-    if let session = try await client.sessions(archived: true, workspace: root, limit: 1).items.first { return ProjectAccess(client, session: session.id) }
-    throw DaemonError(status: 0, code: "no-session", message: L("Open a session in this project first. Its files are read through a session.", "请先在这个项目里打开一个会话，才能读取它的文件。"), retryable: false)
+    return ProjectAccess(client, folder: root)
   }
 
   // MARK: Open files
