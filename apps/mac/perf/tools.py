@@ -25,7 +25,12 @@ def until(test, what, seconds=10):
         time.sleep(.05)
     shot("failed"); raise SystemExit(f"--- texts\n{texts()[-1500:]}\n--- buttons\n{buttons()[-1500:]}\n--- log\n{(work / 'app.log').read_text()[-500:]}\nFAIL {what}")
 def run(tool, *args): return subprocess.run([str(mac / f".build/{tool}"), *map(str, args)], capture_output=True, text=True)
-def key(code, mods=""): run("key", app.pid, code, mods); time.sleep(.1)
+def key(code, mods=""):
+    # Shortcuts reach only the front app.
+    if "c" in mods:
+        front = subprocess.run("lsappinfo info -only pid $(lsappinfo front)", shell=True, capture_output=True, text=True).stdout
+        if f"={app.pid}" not in front.replace(" ", ""): raise SystemExit("INTERRUPTED: another program is in front; run this again on an idle Mac")
+    run("key", app.pid, code, mods); time.sleep(.1)
 def press(title): until(lambda: run("press", app.pid, title).returncode == 0, f"press {title!r}"); time.sleep(.1)
 def texts(): return run("press", app.pid, "=").stdout
 def buttons(): return run("press", app.pid, "-").stdout

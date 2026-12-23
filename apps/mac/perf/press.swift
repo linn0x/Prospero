@@ -10,7 +10,11 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   if role == kAXButtonRole || role == kAXCheckBoxRole || role == kAXRadioButtonRole {
     let title = (get(e, kAXTitleAttribute) as? String).flatMap { $0.isEmpty ? nil : $0 } ?? get(e, kAXDescriptionAttribute) as? String ?? ""
     if wanted == "-" { print(title) }
-    if title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
+    if title == wanted {
+      let enabled = get(e, kAXEnabledAttribute) as? Bool ?? true, result = AXUIElementPerformAction(e, kAXPressAction as CFString)
+      if result != .success { FileHandle.standardError.write(Data("press \(title): error \(result.rawValue), enabled \(enabled)\n".utf8)) }
+      return result == .success
+    }
   }
   if wanted.hasPrefix("!"), role == kAXButtonRole || role == kAXStaticTextRole {
     let pick = wanted.dropFirst().split(separator: "|").map(String.init)

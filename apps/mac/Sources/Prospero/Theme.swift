@@ -236,6 +236,8 @@ final class IconButton: NSButton {
     addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
   }
   required init?(coder: NSCoder) { fatalError("not used") }
+  /// AppKit reports a failed press if the action disables the button.
+  override func accessibilityPerformPress() -> Bool { guard isEnabled else { return false }; performClick(nil); return true }
   @objc private func fire() { run() }
   override var mouseDownCanMoveWindow: Bool { false }
   override func mouseEntered(with event: NSEvent) { hovering = true }
