@@ -50,9 +50,9 @@ final class TabStrip: NSView {
         new.onDrag = { [weak self] in self?.drag(tab.id, $0, ended: $1) }
         return new
       }()
-      let marks = tab.tree.sessions.compactMap { id in sessions[id].map { Mark($0, unread: unread.contains(id)) } }
+      let marks = tab.tree.sessions.compactMap { id in sessions[id].map { Mark($0, unread: unread.contains(id)) } ?? app.bots.pane(id).map(app.bots.mark) }
       let mark = Mark.order.first(where: marks.contains) ?? .none
-      let icon = sessions[tab.focused].map { Icon.agent($0.agent.rawValue) } ?? (SwarmSummary.parse(tab.focused) == nil ? nil : Icon.image("users", 15)) ?? (RemoteSession.parse(tab.focused) == nil ? nil : Icon.image("square-terminal", 15)) ?? Icon.image("globe", 15)
+      let icon = sessions[tab.focused].map { Icon.agent($0.agent.rawValue) } ?? (SwarmSummary.parse(tab.focused) == nil ? nil : Icon.image("users", 15)) ?? app.bots.pane(tab.focused).map { Icon.sign($0.avatar) } ?? (RemoteSession.parse(tab.focused) == nil ? nil : Icon.image("square-terminal", 15)) ?? Icon.image("globe", 15)
       item.show(names[tab.id] ?? "", icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected)
     }
     let ids = group.tabs.map(\.id)

@@ -52,6 +52,9 @@ public final class Preferences {
     public var toolsWidth = 0.0
     /// The terminal in the tools panel, by project.
     public var shells: [String: String] = [:]
+    /// To-dos of the Bot's reminders that were ticked, or taken on, by id.
+    public var doneTodos: Set<String> = []
+    public var claimedTodos: Set<String> = []
     public init() {}
   }
 

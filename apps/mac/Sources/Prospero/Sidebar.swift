@@ -4,7 +4,7 @@ import ProsperoKit
 /// Projects and their sessions.
 final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
   private final class Node: NSObject {
-    enum Kind: Equatable { case header(String), project(String), session(String), swarm(String), more(String, Int), note(String) }
+    enum Kind: Equatable { case header(String), project(String), session(String), swarm(String), bot(String), more(String, Int), note(String) }
     let key: String
     var kind: Kind
     var children: [Node] = []
@@ -148,8 +148,9 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       }
       // The heading above the list is enough when nothing comes before the workspaces.
       if !next.isEmpty { next.append(node("h/projects", .header(L("Workspaces", "工作区")))) }
-      let byProject = Dictionary(grouping: live.filter { !app.swarms.owns($0) }) { $0.workspace }
+      let byProject = Dictionary(grouping: live.filter { !app.isInner($0) }) { $0.workspace }
       let projects = app.places
+      if !app.bots.items.isEmpty { next.append(node("project/" + Bot.place, .project(Bot.place), app.bots.items.map { node("project/\(Bot.place)/\($0.id)", .bot($0.id)) })) }
       next += projects.map { path in
         if let remote = app.remotes.workspace(path) {
           return node("project/\(path)", .project(path), app.remotes.terminals(in: remote).map { node("project/\(path)/\($0.id)", .session(RemoteSession.id($0.id, on: remote.host))) })
@@ -190,7 +191,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     let current = model.page == nil ? model.current : nil
     var target = -1
     for row in 0..<outline.numberOfRows {
-      let shown: String? = switch (outline.item(atRow: row) as? Node)?.kind { case .session(let id): id; case .swarm(let id): SwarmSummary.pane(id); default: nil }
+      let shown: String? = switch (outline.item(atRow: row) as? Node)?.kind { case .session(let id): id; case .swarm(let id): SwarmSummary.pane(id); case .bot(let id): Bot.pane(id); default: nil }
       if let shown, shown == current {
         target = row
         // Prefer the row that is already selected, or the one in its project.
@@ -260,6 +261,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       model.visit(id)
       controller?.focusTerminal()
     case .swarm(let id): model.open(SwarmSummary.pane(id))
+    case .bot(let id): model.show(bot: id)
     case .project(let path):
       if node.children.isEmpty, let remote = app.remotes.workspace(path) { model.open(remote) } else { toggle(node) }
     case .more(let path, _): expandedLists.insert(path); rebuild()
@@ -300,6 +302,14 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         menu.addItem(.separator())
         menu.addItem(ActionItem(L("Stop This Turn", "停止本轮"), icon: "circle-stop") { [app] in app.interrupt(session) })
       }
+    case .bot(let id):
+      guard let bot = app.bots[id] else { return nil }
+      menu.addItem(.sectionHeader(title: bot.name))
+      menu.addItem(ActionItem(L("New Chat", "新对话"), icon: "plus") { [model, app] in model.show(bot: id); app.bots.room(id).newChat() })
+      menu.addItem(ActionItem(L("Tasks", "定时任务"), icon: "calendar-clock") { [model, app] in app.bots.room(id).tab = .tasks; model.show(bot: id) })
+      menu.addItem(ActionItem(L("Settings", "设置"), icon: "settings-2") { [model, app] in app.bots.room(id).tab = .settings; model.show(bot: id) })
+    case .project(Bot.place):
+      menu.addItem(ActionItem(L("New Bot…", "新建 Bot…"), icon: "plus") { [weak self] in self?.controller?.newBot(nil) })
     case .project(let path):
       let pinned = app.preferences.values.pinnedProjects.contains(path)
       menu.addItem(.sectionHeader(title: app.projectName(path)))
@@ -340,13 +350,13 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   func outlineView(_ view: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
   func outlineView(_ view: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
     switch (item as? Node)?.kind {
-    case .session, .swarm, .more: 30
+    case .session, .swarm, .bot, .more: 30
     default: 28
     }
   }
   func outlineView(_ view: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { SidebarRowView() }
   func outlineView(_ view: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-    switch (item as? Node)?.kind { case .session, .swarm: true; default: false }
+    switch (item as? Node)?.kind { case .session, .swarm, .bot: true; default: false }
   }
 
   func outlineView(_ view: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
@@ -375,8 +385,15 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         tip: "\(app.remotes.host(remote.host)?.name ?? "") · \(remote.cwd)\n\(app.remotes.describe(remote.host))")
       cell.faded = !state.isOnline
       cell.actions = [("plus", L("New terminal in \(app.projectName(path))", "在 \(app.projectName(path)) 中新建终端"), false, { [model] in model.app.newTerminal(in: path) { model.open($0) } })]
+    case .project(Bot.place):
+      cell.show("Bots", style: .project, icon: Icon.image("bot", 16), mark: outline.isItemExpanded(node) ? .none : app.bots.items.map(app.bots.mark).min { Mark.order.firstIndex(of: $0) ?? 9 < Mark.order.firstIndex(of: $1) ?? 9 } ?? .none)
+      cell.actions = [("plus", L("New Bot", "新建 Bot"), false, { [weak self] in self?.controller?.newBot(nil) })]
+    case .bot(let id):
+      guard let bot = app.bots[id] else { return }
+      cell.show(bot.name, style: .nested, icon: Icon.sign(bot.avatar), detail: bot.unread > 0 ? String(bot.unread) : "", mark: app.bots.mark(bot), unread: bot.unread > 0, tip: [Session.agentNames[bot.agent] ?? bot.agent, bot.model].compactMap { $0 }.joined(separator: " · "))
+      cell.actions = [("plus", L("New chat with \(bot.name)", "与 \(bot.name) 新建对话"), false, { [model, app] in model.show(bot: id); app.bots.room(id).newChat() })]
     case .project(let path):
-      let active = app.store.sessions.values.count { $0.workspace == path && !$0.isArchived && !app.swarms.owns($0) } + app.swarms.active(in: path).count
+      let active = app.store.sessions.values.count { $0.workspace == path && !$0.isArchived && !app.isInner($0) } + app.swarms.active(in: path).count
       cell.show(app.projectName(path), style: .project, icon: Icon.image(outline.isItemExpanded(node) ? "folder-open" : "folder", 16),
         detail: active > 0 ? String(active) : "", tip: path)
       cell.actions = [("plus", L("New session in \(app.projectName(path))", "在 \(app.projectName(path)) 中新建会话"), false, { [weak self] in self?.controller?.newSession(in: path) })]
@@ -390,8 +407,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       guard let session = app.store.sessions[id] else { return }
       let nested = node.key.hasPrefix("project/"), values = app.preferences.values
       let unread = values.unreadSessions.contains(id), pinned = values.pinnedSessions.contains(id)
-      let member = app.swarms.member(session)
-      cell.show(member?.name ?? session.label, style: nested ? .nested : .session, icon: Icon.agent(session.agent.rawValue), detail: nested ? "" : member?.swarm.title ?? app.projectName(session.workspace),
+      let member = app.inner(session)
+      cell.show(member?.name ?? session.label, style: nested ? .nested : .session, icon: Icon.agent(session.agent.rawValue), detail: nested ? "" : member?.group ?? app.projectName(session.workspace),
         mark: Mark(session, unread: unread), unread: unread, tip: "\(session.title)\n\(session.workspace)")
       if !session.isArchived {
         cell.actions = [

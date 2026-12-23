@@ -10,12 +10,12 @@ final class AppModel {
   let store: SessionStore
   let preferences: Preferences
   @ObservationIgnored private(set) var browser: Browser!
-  @ObservationIgnored private let home: URL
+  @ObservationIgnored let home: URL
   @ObservationIgnored let endpoint: @Sendable () -> DaemonEndpoint?
   @ObservationIgnored private(set) var windows: [WindowController] = []
   @ObservationIgnored private var daemon: DaemonProcess!
   private(set) var daemonState = DaemonProcess.State.idle
-  @ObservationIgnored private var attention: Attention?
+  @ObservationIgnored private(set) var attention: Attention?
   @ObservationIgnored private var watchers: [Watcher] = []
   @ObservationIgnored private var known: [String: (open: [String], revision: Int64)] = [:]
   @ObservationIgnored private var publishing: [String: Int] = [:]
@@ -39,6 +39,7 @@ final class AppModel {
     browser.start(folder: home.appendingPathComponent("daemon"))
     store.start()
     swarms.start()
+    bots.start()
     attention = Attention(self)
     Task { [weak self] in
       // A daemon that is only restarting comes back by itself.
@@ -111,6 +112,7 @@ final class AppModel {
   @ObservationIgnored private(set) lazy var providers = Providers(self)
   @ObservationIgnored private(set) lazy var remotes = Remotes(self)
   @ObservationIgnored private(set) lazy var swarms = Swarms(self)
+  @ObservationIgnored private(set) lazy var bots = Bots(self)
   var daemonProblem: String? { if case .failed(let reason) = daemonState { reason } else { nil } }
 
   // MARK: Project tools
@@ -176,7 +178,12 @@ final class AppModel {
     preferences.values.windows = layouts
   }
 
-  func name(_ id: String) -> String? { store.sessions[id]?.label ?? browser.pages[id]?.name ?? swarms.pane(id)?.title ?? remotes.name(id) }
+  func name(_ id: String) -> String? { store.sessions[id]?.label ?? browser.pages[id]?.name ?? swarms.pane(id)?.title ?? bots.pane(id)?.name ?? remotes.name(id) }
+
+  /// Sessions that a swarm or a Bot runs are reached through it.
+  func isInner(_ session: Session) -> Bool { swarms.owns(session) || bots.owns(session) }
+  /// Who such a session is, and where.
+  func inner(_ session: Session) -> (name: String, group: String)? { swarms.member(session).map { ($0.name, $0.swarm.title) } ?? bots.words(session) }
 
   /// A session in the front window, or any window that shows it.
   func reveal(_ id: String) {
@@ -196,7 +203,7 @@ final class AppModel {
         // On the first read, a restored tab missing from the daemon was closed since.
         // The terminal of the tools gets a tab only when the user opens it in one.
         // Neither do the members of a swarm.
-        let open = entry.openSessionIds.filter { id in window.model.layout.sessions.contains(id) || id != preferences.values.shells[workspace] && store.sessions[id].map(swarms.owns) != true }
+        let open = entry.openSessionIds.filter { id in window.model.layout.sessions.contains(id) || id != preferences.values.shells[workspace] && store.sessions[id].map(isInner) != true }
         let before = known[workspace]?.open ?? group?.sessions.filter { store.sessions[$0]?.isArchived != true } ?? []
         let elsewhere = windows.contains { $0 !== window && entry.openSessionIds.allSatisfy($0.model.layout.sessions.contains) }
         window.model.layout.merge(workspace: workspace, open: open, known: before, adding: index == 0 && !elsewhere)
@@ -211,7 +218,7 @@ final class AppModel {
 
   /// Tells the daemon which tabs are open here. Rapid changes send one request.
   func publishTabs(_ workspace: String) {
-    if RemoteWorkspace.isRemote(workspace) { return }
+    if RemoteWorkspace.isRemote(workspace) || workspace == Bot.place { return }
     let ticket = (publishing[workspace] ?? 0) + 1
     publishing[workspace] = ticket
     Task {
@@ -240,7 +247,7 @@ final class AppModel {
     var unread = preferences.values.unreadSessions
     for (id, session) in sessions {
       let before = statuses.updateValue(session.status, forKey: id)
-      guard before == .running, session.status == .idle || session.status == .completed, !isVisible(id), !swarms.owns(session) else { continue }
+      guard before == .running, session.status == .idle || session.status == .completed, !isVisible(id), !isInner(session) else { continue }
       unread.insert(id)
     }
     if unread != preferences.values.unreadSessions { preferences.values.unreadSessions = unread }
@@ -443,7 +450,8 @@ final class AppModel {
   // MARK: Projects
 
   func projectName(_ path: String) -> String {
-    preferences.values.projectNames[path.lowercased()] ?? remotes.workspace(path)?.name ?? (path as NSString).lastPathComponent
+    if path == Bot.place { return "Bots" }
+    return preferences.values.projectNames[path.lowercased()] ?? remotes.workspace(path)?.name ?? (path as NSString).lastPathComponent
   }
 
   /// Pinned projects first, then the most recently used or by name.
@@ -456,9 +464,9 @@ final class AppModel {
     var seen = Set<String>()
     let others = remote ? remotes.workspaces : []
     for workspace in others { recent[workspace.id] = remotes.terminals(in: workspace).first?.createdAt }
-    // The worktrees of swarm members are not projects.
-    let own = Set(store.sessions.values.lazy.filter { !self.swarms.owns($0) }.map(\.workspace)), swarming = Set(store.sessions.values.lazy.filter(swarms.owns).map(\.workspace)).subtracting(own).subtracting(swarms.items.map(\.workspace))
-    let all = (preferences.values.projects + (store.workspaces.map(\.workspace) + swarms.items.filter(\.isActive).map(\.workspace)).filter { !swarming.contains($0) } + others.map(\.id)).filter { seen.insert($0.lowercased()).inserted }
+    // The worktrees of swarm members and the folders of Bots are not projects.
+    let own = Set(store.sessions.values.lazy.filter { !self.isInner($0) }.map(\.workspace)), swarming = Set(store.sessions.values.lazy.filter(isInner).map(\.workspace)).subtracting(own).subtracting(swarms.items.map(\.workspace))
+    let all = (preferences.values.projects + (store.workspaces.map(\.workspace) + swarms.items.filter(\.isActive).map(\.workspace)).filter { !swarming.contains($0) && !bots.keeps($0) } + others.map(\.id)).filter { seen.insert($0.lowercased()).inserted }
     let pinned = preferences.values.pinnedProjects, byName = preferences.values.sortByName
     return all.sorted { a, b in
       if pinned.contains(a) != pinned.contains(b) { return pinned.contains(a) }
@@ -512,7 +520,9 @@ final class WindowModel {
   var current: String? { layout.tab?.focused }
   var session: Session? { current.flatMap { app.store.sessions[$0] } }
   /// Where a new session goes when nothing else is said.
-  var workspace: String? { layout.workspace ?? app.projects.first }
+  var workspace: String? { layout.workspace.flatMap { $0 == Bot.place ? nil : $0 } ?? app.projects.first }
+  /// Bots are in no project, so nothing of one is shown beside them.
+  var isBot: Bool { layout.workspace == Bot.place }
   /// The same, but never on another computer.
   var folder: String? { workspace.flatMap { RemoteWorkspace.isRemote($0) ? nil : $0 } ?? app.projects.first }
 
@@ -536,10 +546,10 @@ final class WindowModel {
   /// Set by the layout: the panel lies over the session; the list is beside the file.
   var toolsOver = false
   var toolsBeside = false
-  var root: String? { (session?.workspace ?? current.flatMap(workspace(of:)) ?? workspace).flatMap { RemoteWorkspace.isRemote($0) ? nil : $0 } }
+  var root: String? { isBot && app.store.sessions[current ?? ""] == nil ? nil : (session?.workspace ?? current.flatMap(workspace(of:)) ?? workspace).flatMap { RemoteWorkspace.isRemote($0) ? nil : $0 } }
   var isRemote: Bool { workspace.map(RemoteWorkspace.isRemote) == true }
   var tools: ProjectTools? { root.map(app.tools) }
-  var showsTools: Bool { dock.visible && !focusMode && page == nil && !isRemote }
+  var showsTools: Bool { dock.visible && !focusMode && page == nil && !isRemote && root != nil }
   func widened(_ on: Bool) { toolsWide = on }
   func toggleTools() { if focusMode { focusMode = false; dock.visible = true } else { dock.visible.toggle() } }
   func showTool(_ tool: ToolsDock.Tool) {
@@ -561,7 +571,7 @@ final class WindowModel {
   func workspace(of id: String) -> String? { layout.groups.first { $0.value.sessions.contains(id) }?.key }
 
   @ObservationIgnored private var visits = Visits()
-  private func exists(_ id: String) -> Bool { app.store.sessions[id] != nil || app.browser.pages[id] != nil || app.swarms.pane(id) != nil || RemoteSession.parse(id) != nil && workspace(of: id) != nil }
+  private func exists(_ id: String) -> Bool { app.store.sessions[id] != nil || app.browser.pages[id] != nil || app.swarms.pane(id) != nil || app.bots.pane(id) != nil || RemoteSession.parse(id) != nil && workspace(of: id) != nil }
   func canGo(_ step: Int) -> Bool { visits.peek(step, where: exists) != nil }
   func go(_ step: Int) {
     if let current { visits.visit(current) }
@@ -591,15 +601,24 @@ final class WindowModel {
   /// The tabs that something belongs to: those that have it, or its folder. A
   /// member of a swarm may work in a folder that is no project.
   private func home(of id: String) -> String? {
-    if let session = app.store.sessions[id] { return app.swarms.of(id)?.workspace ?? session.workspace }
+    if let session = app.store.sessions[id] { return app.swarms.of(id)?.workspace ?? (app.bots.owns(session) ? Bot.place : session.workspace) }
+    if app.bots.pane(id) != nil { return Bot.place }
     return app.swarms.pane(id)?.workspace ?? app.remotes.workspace(of: id) ?? workspace(of: id)
   }
 
   /// A member of a swarm is shown there, unless it has a tab.
   func visit(_ id: String) {
+    if !layout.sessions.contains(id), let place = app.bots.of(id) { return show(bot: place.bot.id, place.thread?.sessionId) }
     guard !layout.sessions.contains(id), let session = app.store.sessions[id], let (name, swarm) = app.swarms.member(session) else { return open(id) }
     app.swarms.room(swarm.id).person = .init(name: name, session: id)
     open(swarm.pane)
+  }
+
+  func visitBot(_ session: String) { if let place = app.bots.of(session) { show(bot: place.bot.id, place.thread?.sessionId) } }
+  func show(bot id: String, _ session: String? = nil) {
+    let room = app.bots.room(id)
+    if let session { room.session = session; room.tab = .chat }
+    open(Bot.pane(id))
   }
 
   /// Also a session that is not among the loaded ones, such as an archived one.
@@ -634,7 +653,7 @@ final class WindowModel {
   func setRatio(_ ratio: Double, at path: [Bool]) { layout.setRatio(ratio, at: path) }
 
   func split(_ edge: PaneTree.Edge) {
-    guard layout.tab != nil, let workspace = session?.workspace ?? layout.workspace else { return }
+    guard layout.tab != nil, let workspace = isBot ? folder : session?.workspace ?? layout.workspace else { return }
     app.newTerminal(in: workspace) { new in self.change { $0.split(new, at: edge) } }
   }
   func show(page id: String, in workspace: String) { change { $0.open(id, in: workspace) } }

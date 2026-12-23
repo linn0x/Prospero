@@ -110,9 +110,14 @@ private final class UserMessage: Block {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
-  func show(_ content: String, _ attachments: [TimelineRecord.Attachment]) {
+  func show(_ content: String, _ attachments: [TimelineRecord.Attachment], _ voices: TurnView.Voices) {
     // Notes that the daemon adds for the agent are not the user's words.
-    text.show(content.replacing(/(?s)<prospero_memory_context>.*?(<\/prospero_memory_context>|$)\s*/, with: ""))
+    let said = BotText.said(content)
+    if voices.agent != nil, said.channel != nil {
+      let who = said.sender.map { voices.speaker($0) ?? BotText.short($0) } ?? "?"
+      name.stringValue = who + (said.isAdmin ? L(" (admin)", "（管理员）") : "")
+      text.show(said.body)
+    } else { text.show(BotText.plain(content)) }
     let names = attachments.enumerated().map { $1.name ?? L("Image \($0 + 1)", "图片 \($0 + 1)") }
     guard names != chips.compactMap({ ($0 as? IconButton)?.label }) else { return }
     chips.forEach { $0.removeFromSuperview() }
@@ -132,7 +137,7 @@ private final class UserMessage: Block {
     let height = y + 9
     avatar.frame = NSRect(x: width - 32, y: 0, width: 32, height: 32)
     name.alignment = .right
-    name.frame = NSRect(x: width - 152, y: 0, width: 100, height: 16)
+    name.frame = NSRect(x: width - 292, y: 0, width: 240, height: 16)
     bubble.frame = NSRect(x: width - 40 - wide - 26, y: 26, width: wide + 26, height: height)
     bubble.needsDisplay = true
     return 26 + height
@@ -146,12 +151,12 @@ private final class AgentMessage: Block {
   private lazy var copy = IconButton("copy", L("Copy Message", "复制消息"), size: 13) { [weak self] in if let self { Clipboard.set(content) } }
   override init(frame: NSRect) { super.init(frame: frame); [avatar, name, text, copy].forEach(addSubview) }
   required init?(coder: NSCoder) { fatalError("not used") }
-  func show(_ content: String) { self.content = content; text.show(content) }
+  func show(_ content: String, _ voices: TurnView.Voices) { self.content = content; if let agent = voices.agent { name.stringValue = agent }; text.show(content) }
   override func arrange(_ width: CGFloat) -> CGFloat {
-    let height = text.fit(width - 42)
+    let height = text.fit(width - 42), called = min(ceil(name.intrinsicContentSize.width) + 4, width - 80)
     avatar.frame = NSRect(x: 0, y: 0, width: 32, height: 32)
-    name.frame = NSRect(x: 40, y: 0, width: 50, height: 16)
-    copy.frame = NSRect(x: 80, y: -4, width: 24, height: 24)
+    name.frame = NSRect(x: 40, y: 0, width: called, height: 16)
+    copy.frame = NSRect(x: 40 + called, y: -4, width: 24, height: 24)
     text.frame = NSRect(x: 41, y: 27, width: width - 42, height: height)
     return max(32, 27 + height)
   }
@@ -355,13 +360,15 @@ private class Card: Block {
     box.frame = NSRect(x: 0, y: 0, width: width, height: y)
     return y
   }
+  /// The session that asks, if it is not the one on screen.
+  var asker: String?
   /// Sends an answer once; the buttons come back only when it failed.
   func send(_ work: @escaping @MainActor (ChatView) async throws -> Void) {
     guard let chat = ChatView.of(self) else { return }
     buttons.forEach { $0.isEnabled = false }
     problem.stringValue = ""
     Task {
-      do { try await work(chat) } catch { problem.stringValue = error.localizedDescription; problem.toolTip = error.localizedDescription; buttons.forEach { $0.isEnabled = true } }
+      do { try await work(chat); chat.answered() } catch { problem.stringValue = error.localizedDescription; problem.toolTip = error.localizedDescription; buttons.forEach { $0.isEnabled = true } }
     }
   }
 }
@@ -374,9 +381,10 @@ private final class PermissionCard: Card {
     tool.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
     box.addSubview(field)
     field.addSubview(tool)
-    buttons = [PillButton(L("Deny", "拒绝"), .danger) { [weak self] in self?.send { try await $0.client().permit($0.id, request, false) } },
-      PillButton(L("Allow Once", "允许一次"), .primary) { [weak self] in self?.send { try await $0.client().permit($0.id, request, true) } }]
+    buttons = [PillButton(L("Deny", "拒绝"), .danger) { [weak self] in self?.reply(request, false) },
+      PillButton(L("Allow Once", "允许一次"), .primary) { [weak self] in self?.reply(request, true) }]
   }
+  private func reply(_ request: String, _ allow: Bool) { send { [asker] in try await $0.client().permit(asker ?? $0.id, request, allow) } }
   required init?(coder: NSCoder) { fatalError("not used") }
   func show(_ summary: String, _ name: String) {
     let text = summary.isEmpty ? name : summary
@@ -454,7 +462,7 @@ private final class QuestionCard: Card {
       }
       parts.append((head, choices, other))
     }
-    buttons = [PillButton(L("Cancel Question", "取消问题"), .plain) { [weak self] in self?.send { try await $0.client().answer($0.id, request, nil) } },
+    buttons = [PillButton(L("Cancel Question", "取消问题"), .plain) { [weak self] in if let self { send { [asker] in try await $0.client().answer(asker ?? $0.id, request, nil) } } },
       PillButton(L("Submit", "提交回答"), .primary) { [weak self] in self?.submit(request) }]
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -466,7 +474,7 @@ private final class QuestionCard: Card {
       return (question.id, question.multiSelect ? chosen + (typed.isEmpty ? [] : [typed]) : typed.isEmpty ? chosen : [typed])
     }
     guard answers.allSatisfy({ !$0.values.isEmpty }) else { problem.stringValue = L("Answer every question first.", "请先回答每个问题。"); return }
-    send { try await $0.client().answer($0.id, request, answers) }
+    send { [asker] in try await $0.client().answer(asker ?? $0.id, request, answers) }
   }
 
   override func arrangeBody(_ width: CGFloat, _ y: CGFloat) -> CGFloat {
@@ -549,6 +557,46 @@ private final class ChangesView: Block {
   }
 }
 
+/// How far a request to a Bot is, and what can be done about it.
+private final class JobBar: Block {
+  private let spinner = Spinner(), words = label("", 12, Theme.muted)
+  private var buttons: [IconButton] = [], job: BotJob?
+  override init(frame: NSRect) { super.init(frame: frame); [spinner, words].forEach(addSubview) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  func show(_ job: BotJob) {
+    guard job.state != self.job?.state || job.worker != self.job?.worker else { return }
+    self.job = job
+    spinner.isHidden = !["starting", "running", "pausing", "cancelling"].contains(job.state)
+    words.stringValue = BotWords.state(job.state)
+    words.textColor = job.state == "failed" ? Theme.red : job.state == "waiting" ? Theme.yellow : Theme.muted
+    buttons.forEach { $0.removeFromSuperview() }
+    func button(_ icon: String, _ title: String, _ act: @escaping (ChatView) -> Void) -> IconButton {
+      IconButton(icon, title, title: title, size: 13, font: .ui(ofSize: 12)) { [weak self] in if let self, let chat = ChatView.of(self) { act(chat) } }
+    }
+    func control(_ icon: String, _ title: String, _ verb: String) -> IconButton { button(icon, title) { $0.control(verb, job.id) } }
+    buttons = switch job.state {
+    case "queued", "running", "waiting": [control("pause", L("Pause", "暂停"), "pause"), control("square", L("Stop", "停止"), "cancel")]
+    case "starting": [control("square", L("Stop", "停止"), "cancel")]
+    case "paused": [control("play", L("Continue", "继续"), "resume"), control("square", L("Stop", "停止"), "cancel")]
+    case "failed", "cancelled": job.dispatch == nil ? [control("rotate-cw", L("Try Again", "重试"), "retry")] : []
+    default: []
+    }
+    if let worker = job.worker { buttons.append(button("external-link", L("Show Work", "查看过程")) { $0.open(worker) }) }
+    buttons.forEach(addSubview)
+    changed()
+  }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    var x: CGFloat = 0
+    if !spinner.isHidden { spinner.frame = NSRect(x: 0, y: 5, width: 16, height: 16); x = 23 }
+    let wide = ceil(words.intrinsicContentSize.width) + 2
+    words.frame = NSRect(x: x, y: 5, width: wide, height: 17)
+    x += wide + 6
+    for button in buttons { button.frame = NSRect(x: x, y: 0, width: button.wantedWidth, height: 26); x += button.wantedWidth + 2 }
+    return 26
+  }
+}
+
 /// The line that says how much was done, and opens it.
 private final class ProcessButton: NSButton {
   private let run: () -> Void
@@ -620,6 +668,9 @@ private final class Spinner: NSView {
 
 /// A question of the user with everything that followed.
 final class TurnView: Block {
+  /// Whose names stand beside the messages. Without an agent this is no Bot.
+  struct Voices { var agent: String?; var thread: String?; var speaker: (String) -> String? = { _ in nil } }
+  private var bar: JobBar?
   private var views: [String: Block] = [:]
   private var users: [Block] = [], trace: [Block] = [], outcomes: [Block] = []
   private lazy var process = ProcessButton { [weak self] in self?.toggle() }
@@ -634,7 +685,7 @@ final class TurnView: Block {
   override init(frame: NSRect) { super.init(frame: frame); [process, rail, status].forEach(addSubview) }
   required init?(coder: NSCoder) { fatalError("not used") }
 
-  func show(_ turn: Turn, _ store: TimelineStore, workspace: String) {
+  func show(_ turn: Turn, _ store: TimelineStore, workspace: String, _ voices: Voices) {
     if self.turn?.completed == false, turn.completed { chosen = nil }
     self.turn = turn
     var used: Set<String> = []
@@ -650,7 +701,7 @@ final class TurnView: Block {
     func item(_ record: TimelineRecord, outcome: Bool) -> Block {
       switch record.body {
       case .message:
-        if outcome { let message = view(record, "a") { AgentMessage() }; message.show(store.text(record)); return message }
+        if outcome { let message = view(record, "a") { AgentMessage() }; message.show(store.text(record), voices); return message }
         let text = view(record, "t") { TraceText(thoughts: false) }
         text.show(store.text(record))
         return text
@@ -659,11 +710,14 @@ final class TurnView: Block {
       case .permission(let request, let name, let resolved):
         if resolved { let note = view(record, "n") { NoteView() }; note.show("shield-alert", L("Answered: ", "已处理的审批：") + (record.preview.isEmpty ? name : record.preview)); return note }
         let card = view(record, "p") { PermissionCard(request) }
+        card.asker = turn.job?.worker
         card.show(store.text(record), name)
         return card
       case .question(let request, let questions, let resolved):
         if resolved { let note = view(record, "n") { NoteView() }; note.show("list-checks", L("Answered: ", "已回答：") + questions.map(\.question).joined(separator: " · ")); return note }
-        return view(record, "q") { QuestionCard(request, questions) }
+        let card = view(record, "q") { QuestionCard(request, questions) }
+        card.asker = turn.job?.worker
+        return card
       case .subagent(let helper, let name, let role, let state, let summary):
         let note = view(record, "s") { HelperView(helper, session: role == TimelineRecord.childRole) }
         let words = ["running": L("running", "运行中"), "starting": L("starting", "启动中"), "waiting_input": L("waiting", "等待输入"), "failed": L("failed", "失败")][state] ?? L("done", "已完成")
@@ -675,8 +729,13 @@ final class TurnView: Block {
     }
     users = turn.users.map { record in
       if record.isChildReport { let note = view(record, "n") { NoteView() }; note.show("bot", L("News of the child sessions went to the agent.", "子会话的进展已交给 Agent。")); return note }
+      if let task = BotText.instruction(store.text(record), in: voices.thread) {
+        let note = view(record, "n") { NoteView() }
+        note.show("bell", L("Scheduled: ", "定时任务：") + BotText.plain(task).prefix(600))
+        return note
+      }
       let message = view(record, "u") { UserMessage() }
-      if case .message(_, _, let attachments) = record.body { message.show(store.text(record), attachments) }
+      if case .message(_, _, let attachments) = record.body { message.show(store.text(record), attachments, voices) }
       return message
     }
     trace = isOpen ? turn.activity.map { item($0, outcome: false) } : []
@@ -695,7 +754,12 @@ final class TurnView: Block {
       if changes == nil { changes = list; addSubview(list) }
       list.show(turn.diffs, workspace)
     } else { changes?.removeFromSuperview(); changes = nil }
-    status.stringValue = !turn.completed ? "" : turn.finish == "failed" ? L("Turn failed", "本轮失败") : turn.finish == "interrupted" ? L("Turn stopped", "本轮已停止") : L("Turn complete", "本轮完成")
+    if let job = turn.job, job.number > 0 {
+      let bar = bar ?? JobBar()
+      if self.bar == nil { self.bar = bar; addSubview(bar) }
+      bar.show(job)
+    }
+    status.stringValue = !turn.completed || turn.job != nil ? "" : turn.finish == "failed" ? L("Turn failed", "本轮失败") : turn.finish == "interrupted" ? L("Turn stopped", "本轮已停止") : L("Turn complete", "本轮完成")
     changed()
   }
 
@@ -725,6 +789,7 @@ final class TurnView: Block {
     }
     outcomes.forEach { place($0) }
     if let changes { place(changes) }
+    if let bar { place(bar) }
     status.isHidden = status.stringValue.isEmpty
     if !status.isHidden { status.frame = NSRect(x: 0, y: y, width: width, height: 19); y += 19 + 22 }
     return y - 22

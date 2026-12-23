@@ -121,6 +121,28 @@ public struct Turn: Hashable, Identifiable, Sendable {
   public var completed = false
   public var finish = ""
   public var diffs: [FileDiff] = []
+  /// Worked on beside this conversation, by a session of its own.
+  public var job: BotJob?
+
+  /// `asks` are the open requests of the session that works on it.
+  public init(_ job: BotJob, asks: [TimelineRecord] = []) {
+    id = "work:" + job.id
+    self.job = job
+    users = [TimelineRecord(id: id + "/q", position: 0, body: .message(user: true, final: false, attachments: []), preview: job.prompt + ((job.images ?? 0) > 0 ? (job.prompt.isEmpty ? "" : " ") + "📎" : ""))]
+    if let result = job.result, !result.isEmpty { final = TimelineRecord(id: id + "/a", position: 1, revision: job.updatedAt, body: .message(user: false, final: true, attachments: []), preview: result) }
+    outcomes = asks + (final.map { [$0] } ?? [])
+    completed = job.isOver || job.state == "paused"
+    finish = job.state
+  }
+  /// Puts jobs after the turn that was last when they were asked for. Those
+  /// that belong before what is loaded wait until it is, unless they still run.
+  public static func merge(_ turns: [Turn], _ jobs: [Turn], hasOlder: Bool) -> [Turn] {
+    if jobs.isEmpty { return turns }
+    let known = Set(turns.map(\.id)), last = turns.last?.id ?? ""
+    let places = Dictionary(grouping: jobs) { turn in turn.job?.dispatch != nil ? last : known.contains(turn.job?.anchor ?? "") ? turn.job!.anchor : "" }
+    let first = (places[""] ?? []).filter { !hasOlder || last.isEmpty || $0.job?.isOver == false || $0.job?.number == 0 }
+    return first + turns.flatMap { [$0] + (places[$0.id] ?? []) }
+  }
 
   public static func group(_ records: [TimelineRecord]) -> [Turn] {
     var result: [Turn] = [], open: [TimelineRecord] = []

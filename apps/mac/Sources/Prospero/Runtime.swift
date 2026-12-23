@@ -24,6 +24,11 @@ final class RuntimeChoice {
   var account = ""
   /// The source asked for when the form was opened.
   @ObservationIgnored var wanted: SourceChoice?
+  /// What runs now, chosen again once the models are known.
+  @ObservationIgnored var first: (model: String, effort: String)?
+  @ObservationIgnored var prefersSubscription = false
+  /// The model that runs now, if the list does not have it.
+  private(set) var unlisted: String?
   /// What cannot be chosen here.
   let onlySubscriptions: Bool
   let onlyDefaultKey: Bool
@@ -48,7 +53,7 @@ final class RuntimeChoice {
   }
   func read() async {
     await app.providers.readSources()
-    if wanted == nil, app.preferences.values.newSessionSource != nil, takesAPI { usesAPI = true }
+    if wanted == nil, !prefersSubscription, app.preferences.values.newSessionSource != nil, takesAPI { usesAPI = true }
     chooseSource()
     await app.providers.readAccounts()
     chooseAccount()
@@ -57,7 +62,15 @@ final class RuntimeChoice {
     model = ""; catalog = nil
     guard choosesModel, let client = app.store.client else { return }
     let found: Catalog? = try? await client.get("/v1/launch/models", ["agent": agent, "accountId": account.isEmpty ? nil : account], timeout: 30)
-    if !Task.isCancelled { catalog = found }
+    if Task.isCancelled { return }
+    catalog = found
+    if let now = first, !now.model.isEmpty {
+      first = nil
+      guard found?.models.contains(where: { $0.id == now.model }) == true else { unlisted = now.model; return }
+      model = now.model
+      // Choosing a model clears the effort of the one before.
+      DispatchQueue.main.async { self.effort = now.effort }
+    }
   }
 
   var runtime: SwarmRuntime {

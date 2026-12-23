@@ -121,6 +121,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func splitRight(_ sender: Any?) { if !repeating { model.split(.right) } }
   @objc func splitDown(_ sender: Any?) { if !repeating { model.split(.down) } }
   @objc func newSwarm(_ sender: Any?) { if let folder = model.folder { SwarmForms.create(in: folder, self) } else { model.app.chooseProject(in: window) { SwarmForms.create(in: $0, self) } } }
+  @objc func newBot(_ sender: Any?) { if !repeating { BotForms.create(self) } }
   @objc func newBrowser(_ sender: Any?) {
     if repeating { return }
     model.newPage()

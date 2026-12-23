@@ -116,6 +116,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
       add(L("New Terminal", "新建终端"), "⌘T", "square-terminal", #selector(WindowController.newTerminal(_:)))
       add(L("New Session…", "新建会话…"), "⌘N", "plus", #selector(WindowController.newSession(_:)))
       add(L("New Swarm…", "新建 Swarm…"), "", "users", #selector(WindowController.newSwarm(_:)))
+      add(L("New Bot…", "新建 Bot…"), "", "bot", #selector(WindowController.newBot(_:)))
       add(L("New Browser Page", "新建网页"), "⇧⌘B", "globe", #selector(WindowController.newBrowser(_:)))
       if model.session != nil {
         add(L("Split Right", "向右分屏"), "⌘D", "columns-2", #selector(WindowController.splitRight(_:)))
@@ -134,10 +135,11 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
       add(L("Focus Mode", "专注模式"), "⌥⌘F", "maximize-2", #selector(WindowController.toggleFocusMode(_:)))
     }
     if !commands || !query.isEmpty {
+      for bot in app.bots.items { all.append(Entry(title: bot.name, detail: "Bot", symbol: "bot") { model.show(bot: bot.id) }) }
       for swarm in app.swarms.items where swarm.isActive || !query.isEmpty {
         all.append(Entry(title: swarm.title, detail: app.projectName(swarm.workspace) + (swarm.isActive ? "" : " · " + L("Archived", "已归档")), symbol: "users") { model.open(swarm.pane) })
       }
-      for session in app.sorted(app.store.sessions.values.filter { !$0.isArchived && !app.swarms.owns($0) }) {
+      for session in app.sorted(app.store.sessions.values.filter { !$0.isArchived && !app.isInner($0) }) {
         all.append(Entry(title: session.label, detail: app.projectName(session.workspace), symbol: "agent-" + session.agent.rawValue) { model.open(session.id) })
       }
       for path in app.places {

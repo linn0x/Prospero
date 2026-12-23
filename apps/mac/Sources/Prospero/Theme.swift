@@ -296,6 +296,8 @@ final class IconButton: NSButton {
 extension NSImage {
   /// Draws a template image in one colour.
   func drawTemplate(in rect: NSRect, _ color: NSColor, _ alpha: CGFloat = 1) {
+    // A sign with colours of its own keeps them.
+    if !isTemplate { return draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil) }
     let tinted = NSImage(size: rect.size, flipped: false) { box in
       self.draw(in: box)
       color.set()

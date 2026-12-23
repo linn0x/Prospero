@@ -19,9 +19,31 @@ enum Icon {
     return image
   }
 
+  /// A sign that the user chose, in its own colours.
+  static func sign(_ text: String, _ size: CGFloat = 15) -> NSImage {
+    let sign = String(text.trimmingCharacters(in: .whitespaces).prefix(2)), key = "sign \(sign)/\(size)"
+    if sign.isEmpty { return image("bot", size) }
+    if let image = made[key] { return image }
+    let words = NSAttributedString(string: sign, attributes: [.font: NSFont.systemFont(ofSize: size * 0.86), .foregroundColor: NSColor.labelColor])
+    let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { box in
+      let wanted = words.size(), scale = min(1, box.width / max(1, wanted.width))
+      let move = NSAffineTransform()
+      move.translateX(by: (box.width - wanted.width * scale) / 2, yBy: (box.height - wanted.height * scale) / 2)
+      move.scale(by: scale)
+      move.concat()
+      words.draw(at: .zero)
+      return true
+    }
+    made[key] = image
+    return image
+  }
+
   static func agent(_ name: String, _ size: CGFloat = 15) -> NSImage { image("agent-\(name)", size) }
 
   private static let shapes: [String: String] = [
+    "bell": #"<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>"#,
+    "play": #"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#,
+    "pause": #"<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>"#,
     "user-round": #"<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>"#,
     "shield-alert": #"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>"#,
     "code-xml": #"<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/>"#,

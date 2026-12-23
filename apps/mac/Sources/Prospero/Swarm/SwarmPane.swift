@@ -2,28 +2,28 @@ import AppKit
 import ProsperoKit
 import SwiftUI
 
-/// A swarm among the tabs.
-final class SwarmPane: Pane {
-  private let room: SwarmRoom
-  private let host: NSHostingView<AnyView>
+/// A page of SwiftUI among the tabs, that may show a conversation.
+class PagePane: Pane {
+  private let host = NSHostingView(rootView: AnyView(EmptyView()))
   private var reader: Task<Void, Never>?
   private weak var talk: SessionPane?
   private let onFocus: () -> Void
 
-  init(_ room: SwarmRoom, model: WindowModel, onFocus: @escaping () -> Void) {
-    self.room = room
+  /// `read` runs every two seconds while the pane can be seen, and until it
+  /// first says that it has something.
+  init(_ id: String, onFocus: @escaping () -> Void, read: @escaping @MainActor () async -> Bool, _ page: (@escaping (SessionPane) -> Void) -> some View) {
     self.onFocus = onFocus
-    host = NSHostingView(rootView: AnyView(EmptyView()))
-    super.init(SwarmSummary.pane(room.id))
+    super.init(id)
     ready = true
     layer?.backgroundColor = Theme.content.cgColor
     host.sizingOptions = []
-    host.rootView = AnyView(SwarmView(room: room, model: model, talk: { [weak self] in self?.talk = $0 }))
+    host.rootView = AnyView(page { [weak self] in self?.talk = $0 })
     addSubview(host, positioned: .below, relativeTo: subviews.first)
     reader = Task { [weak self] in
+      var has = false
       while !Task.isCancelled {
         guard let self else { return }
-        if !isHidden, window?.occlusionState.contains(.visible) == true || room.detail == nil { await room.read() }
+        if !isHidden, window?.occlusionState.contains(.visible) == true || !has { has = await read() || has }
         try? await Task.sleep(for: .seconds(2))
       }
     }
@@ -35,19 +35,28 @@ final class SwarmPane: Pane {
   override var wantsUpdateLayer: Bool { true }
 
   /// Not the terminal of the tab before, which would go on taking what is typed.
-  override var focusTarget: NSView? { talk?.window == nil ? self : talk?.focusTarget }
+  override var focusTarget: NSView? { talk?.window == nil ? self : talk?.focusTarget ?? self }
   override var acceptsFirstResponder: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
     if hit != nil, NSApp.currentEvent?.type == .leftMouseDown { onFocus() }
     return hit
   }
-  override func keyDown(with event: NSEvent) {
-    if room.picture != nil, event.keyCode == 53 { room.picture = nil } else { super.keyDown(with: event) }
-  }
   override func find(_ text: String) { talk?.find(text) }
   override func findNext(_ step: Int) { talk?.findNext(step) }
   override func findEnded() { talk?.findEnded() }
+}
+
+final class SwarmPane: PagePane {
+  private let room: SwarmRoom
+  init(_ room: SwarmRoom, model: WindowModel, onFocus: @escaping () -> Void) {
+    self.room = room
+    super.init(SwarmSummary.pane(room.id), onFocus: onFocus, read: { await room.read(); return room.detail != nil }) { SwarmView(room: room, model: model, talk: $0) }
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override func keyDown(with event: NSEvent) {
+    if room.picture != nil, event.keyCode == 53 { room.picture = nil } else { super.keyDown(with: event) }
+  }
 }
 
 /// The conversation of a member, as it looks in a tab of its own.
@@ -58,7 +67,7 @@ struct MemberTalk: NSViewRepresentable {
   func makeNSView(context: Context) -> SessionPane {
     let pane = SessionPane(session, app: model.app) {}
     shown(pane)
-    DispatchQueue.main.async { [weak pane] in pane?.terminal?.open(); if let pane, let target = pane.focusTarget, pane.window?.firstResponder is SwarmPane { pane.window?.makeFirstResponder(target) } }
+    DispatchQueue.main.async { [weak pane] in pane?.terminal?.open(); if let pane, let target = pane.focusTarget, pane.window?.firstResponder is PagePane { pane.window?.makeFirstResponder(target) } }
     return pane
   }
   func updateNSView(_ pane: SessionPane, context: Context) {}

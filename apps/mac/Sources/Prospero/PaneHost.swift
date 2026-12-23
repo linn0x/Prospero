@@ -71,7 +71,7 @@ final class SessionPane: Pane {
   private let message = NSTextField(labelWithString: "")
   private lazy var button = IconButton(nil, "", font: .ui(ofSize: 12, weight: .medium), radius: 6, tint: Theme.accent) { [weak self] in self?.action?() }
   private var action: (() -> Void)?
-  override var focusTarget: NSView? { terminal ?? chat?.composer.field }
+  override var focusTarget: NSView? { terminal ?? chat.flatMap { $0.composer.isHidden ? nil : $0.composer.field } }
 
   /// The computer that a remote terminal runs on.
   private let host: String?
@@ -222,7 +222,7 @@ final class PaneHost: NSView {
 
   func update() {
     let store = model.app.store, pages = model.app.browser.pages, tab = model.layout.tab
-    let wanted = tab?.tree.sessions.filter { store.sessions[$0] != nil || pages[$0] != nil || SwarmSummary.parse($0) != nil || RemoteSession.parse($0) != nil } ?? []
+    let wanted = tab?.tree.sessions.filter { store.sessions[$0] != nil || pages[$0] != nil || SwarmSummary.parse($0) != nil || model.app.bots.pane($0) != nil || RemoteSession.parse($0) != nil } ?? []
     // A resumed session has a new process, and needs a new terminal.
     for case (let id, let pane as SessionPane) in panes where store.loaded {
       if let session = store.sessions[id], session.nativeSession?.runtimeId != pane.runtime { drop(id) }
@@ -232,6 +232,7 @@ final class PaneHost: NSView {
       let pane: Pane
       if let page = pages[id] { pane = BrowserPane(page, onFocus: focus) }
       else if let swarm = SwarmSummary.parse(id) { pane = SwarmPane(model.app.swarms.room(swarm), model: model, onFocus: focus) }
+      else if let bot = model.app.bots.pane(id) { pane = BotPane(model.app.bots.room(bot.id), model: model, onFocus: focus) }
       else if let session = store.sessions[id] { pane = SessionPane(session, app: model.app, onFocus: focus) }
       else if let place = RemoteSession.parse(id), let link = model.app.remotes.link(place.host) { pane = SessionPane(remote: id, session: place.session, on: place.host, link, app: model.app, onFocus: focus) }
       else { continue }

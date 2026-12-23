@@ -35,6 +35,7 @@ enum MainMenu {
       item(L("New Terminal", "新建终端"), #selector(W.newTerminal(_:)), "t"),
       item(L("New Session…", "新建会话…"), #selector(W.newSession(_:)), "n"),
       item(L("New Swarm…", "新建 Swarm…"), #selector(W.newSwarm(_:))),
+      item(L("New Bot…", "新建 Bot…"), #selector(W.newBot(_:))),
       item(L("New Browser Page", "新建网页"), #selector(W.newBrowser(_:)), "b", [.command, .shift]),
       item(L("New Window", "新建窗口"), #selector(AppDelegate.newWindow(_:)), "n", [.command, .shift]), .separator(),
       item(L("Open File Quickly…", "快速打开文件…"), #selector(W.quickOpen(_:)), "p"),

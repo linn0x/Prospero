@@ -9,6 +9,8 @@ final class ChatView: NSView, LinkOpener {
   var onFind: ((_ count: Int, _ at: Int?) -> Void)?
   let composer: Composer
   private let app: AppModel, store: TimelineStore
+  /// The requests that the master Bot works on beside its conversation.
+  private let talk: BotTalk?
   private let scroll = NSScrollView(), list = List(), fade = Fade(), notice = NSTextField(labelWithString: "")
   private let nav = Nav()
   private lazy var latest = PillButton(L("Jump to Latest", "回到最新"), .primary, radius: 6) { [weak self] in self?.jump() }
@@ -60,6 +62,8 @@ final class ChatView: NSView, LinkOpener {
     id = session.id
     self.app = app
     store = TimelineStore(session.id, endpoint: app.endpoint)
+    let place = app.bots.of(session.id)
+    talk = place?.bot.isMaster == true && place?.thread?.isDesktop == true ? app.bots.talk(session.id) : nil
     composer = Composer(Self.drafts[session.id] ?? .init(text: app.preferences.values.drafts[session.id]?.text ?? ""))
     super.init(frame: .zero)
     wantsLayer = true
@@ -81,6 +85,9 @@ final class ChatView: NSView, LinkOpener {
     [scroll, fade, nav, notice, composer, latest, composer.skills].forEach(addSubview)
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     store.onChange = { [weak self] in self?.update() }
+    talk?.onChange = { [weak self] in self?.update() }
+    // What is said in Feishu is answered there.
+    composer.isHidden = place?.thread?.isDesktop == false
     watcher = Watcher { [weak self] in self?.sessionChanged() }
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -88,13 +95,13 @@ final class ChatView: NSView, LinkOpener {
   override var wantsUpdateLayer: Bool { true }
   override func updateLayer() { layer?.backgroundColor = Theme.content.cgColor }
 
-  func close() { watcher?.stop(); store.stop(); NotificationCenter.default.removeObserver(self) }
+  func close() { watcher?.stop(); store.stop(); talk?.stop(); NotificationCenter.default.removeObserver(self) }
 
   // Only a conversation on screen listens for changes.
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); listen() }
   override func viewDidHide() { super.viewDidHide(); listen() }
   override func viewDidUnhide() { super.viewDidUnhide(); listen() }
-  private func listen() { if window != nil, !isHiddenOrHasHiddenAncestor { store.start(); loadQueue() } else { store.stop() } }
+  private func listen() { if window != nil, !isHiddenOrHasHiddenAncestor { store.start(); talk?.start(); loadQueue() } else { store.stop(); talk?.stop() } }
 
   // MARK: Data
 
@@ -129,9 +136,20 @@ final class ChatView: NSView, LinkOpener {
   func skills(_ query: String) async -> [SkillSuggestion] { (try? await client().skills(id, query)) ?? [] }
 
   func say(_ draft: Composer.Draft, steer: Bool) async throws {
+    if let talk, try await talk.say(draft, after: store.turns.last?.id ?? "") { return jump() }
     try await client().say(id, draft.text, steer: steer, attachments: draft.pictures)
     loadQueue()
     jump()
+  }
+
+  /// Stops, goes on with or repeats a request.
+  func control(_ verb: String, _ job: String) {
+    Task { do { try await talk?.control(verb, job); composer.report(nil) } catch { composer.report(describe(error)) } }
+  }
+  func answered() { talk?.look() }
+  private var voices: TurnView.Voices {
+    guard let place = app.bots.of(id) else { return .init() }
+    return .init(agent: place.bot.name, thread: place.thread?.title, speaker: place.bot.speaker)
   }
 
   func keepDraft() {
@@ -252,13 +270,14 @@ final class ChatView: NSView, LinkOpener {
 
   private func update() {
     let workspace = app.store.sessions[id]?.workspace ?? "", old = Dictionary(uniqueKeysWithValues: turns.map { ($0.turn.id, $0.turn) })
+    let voices = voices
     keepingPlace {
       var kept: Set<String> = []
-      turns = store.turns.map { turn in
+      turns = Turn.merge(store.turns, talk?.turns ?? [], hasOlder: store.hasOlder).map { turn in
         let view = views[turn.id] ?? TurnView()
         views[turn.id] = view
         kept.insert(turn.id)
-        if old[turn.id] != turn { view.show(turn, store, workspace: workspace); heights[turn.id] = nil }
+        if old[turn.id] != turn { view.show(turn, store, workspace: workspace, voices); heights[turn.id] = nil }
         return (turn, view)
       }
       for (id, view) in views where !kept.contains(id) { view.removeFromSuperview(); views[id] = nil; heights[id] = nil }
@@ -279,7 +298,7 @@ final class ChatView: NSView, LinkOpener {
   func refresh(_ view: TurnView) {
     guard let turn = turns.first(where: { $0.view === view })?.turn else { return }
     follows = false
-    keepingPlace { view.show(turn, store, workspace: app.store.sessions[id]?.workspace ?? ""); heights[turn.id] = nil }
+    keepingPlace { view.show(turn, store, workspace: app.store.sessions[id]?.workspace ?? "", voices); heights[turn.id] = nil }
   }
   func resized() { follows = false; keepingPlace { for item in turns where item.view.superview != nil { heights[item.turn.id] = nil } } }
 
@@ -413,7 +432,7 @@ final class ChatView: NSView, LinkOpener {
     super.layout()
     let (x, width) = column
     if composer.frame.width != width { composer.setFrameSize(NSSize(width: width, height: composer.frame.height)); composer.layoutSubtreeIfNeeded() }
-    let height = min(composer.wantedHeight, max(115, bounds.height - 60)), top = bounds.height - 16 - height
+    let height = composer.isHidden ? 0 : min(composer.wantedHeight, max(115, bounds.height - 60)), top = bounds.height - 16 - height
     composer.frame = NSRect(x: x, y: top, width: width, height: height)
     composer.needsLayout = true
     let list = min(composer.skills.wantedHeight, top - 8)
@@ -431,9 +450,9 @@ final class ChatView: NSView, LinkOpener {
   }
 
   /// A key pressed while text of the conversation has the focus.
-  var canPaste: Bool { composer.field.isEditable }
+  var canPaste: Bool { !composer.isHidden && composer.field.isEditable }
   func paste() { window?.makeFirstResponder(composer.field); composer.field.paste(nil) }
-  func type(_ event: NSEvent) { window?.makeFirstResponder(composer.field); composer.field.keyDown(with: event) }
+  func type(_ event: NSEvent) { if composer.isHidden { return }; window?.makeFirstResponder(composer.field); composer.field.keyDown(with: event) }
 
   // MARK: Find
 

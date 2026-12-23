@@ -54,8 +54,8 @@ public struct WindowLayout: Codable, Hashable, Sendable {
   public static func newPage() -> String { pagePrefix + UUID().uuidString.lowercased() }
   public static func isPage(_ id: String) -> Bool { id.hasPrefix(pagePrefix) }
   private static let pagePrefix = "browser:"
-  /// Pages, swarms and the terminals of other computers mean nothing to this Mac's daemon.
-  public static func isLocal(_ id: String) -> Bool { isPage(id) || SwarmSummary.parse(id) != nil || RemoteSession.parse(id) != nil }
+  /// Pages, swarms, Bots and the terminals of other computers mean nothing to this Mac's daemon.
+  public static func isLocal(_ id: String) -> Bool { isPage(id) || SwarmSummary.parse(id) != nil || Bot.parse(id) != nil || RemoteSession.parse(id) != nil }
 
   /// Adds a page without changing what has the keyboard: beside `session` if
   /// that is alone in its tab, or else in a tab of its own.

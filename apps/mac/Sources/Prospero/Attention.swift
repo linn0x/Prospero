@@ -40,12 +40,31 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
     if !news.isEmpty { post(news) }
   }
 
+  /// What a Bot has to say on its own.
+  func post(_ notices: [(bot: Bot, notice: BotNotice)]) {
+    if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+    guard !quiet else { return }
+    let requests = notices.map { bot, notice in
+      let content = UNMutableNotificationContent()
+      content.title = bot.name
+      content.subtitle = BotText.taskLabel(notice.title)
+      content.body = String(BotText.plain(notice.summary).prefix(300))
+      content.sound = .default
+      return UNNotificationRequest(identifier: bot.pane, content: content, trigger: nil)
+    }
+    Task {
+      let center = UNUserNotificationCenter.current()
+      guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+      for request in requests { try? await center.add(request) }
+    }
+  }
+
   private func post(_ sessions: [Session]) {
     let requests = sessions.map { session in
       let content = UNMutableNotificationContent()
-      let member = app.swarms.member(session)
+      let member = app.inner(session)
       content.title = member?.name ?? session.label
-      content.subtitle = member?.swarm.title ?? app.projectName(session.workspace)
+      content.subtitle = member?.group ?? app.projectName(session.workspace)
       content.body = session.status == .waitingPermission ? L("Needs your approval", "需要你批准一项操作") : L("Has a question for you", "有问题等你回答")
       content.sound = .default
       return UNNotificationRequest(identifier: session.id, content: content, trigger: nil)
@@ -68,7 +87,7 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
     menu.removeAllItems()
     let waiting = app.sorted(app.store.sessions.values.filter { $0.needsAttention && !$0.isArchived })
     for session in waiting.prefix(10) {
-      menu.addItem(ActionItem(app.swarms.member(session).map { "\($0.name) — \($0.swarm.title)" } ?? "\(session.label) — \(app.projectName(session.workspace))") { [app] in NSApp.activate(ignoringOtherApps: true); app.reveal(session.id) })
+      menu.addItem(ActionItem(app.inner(session).map { "\($0.name) — \($0.group)" } ?? "\(session.label) — \(app.projectName(session.workspace))") { [app] in NSApp.activate(ignoringOtherApps: true); app.reveal(session.id) })
     }
     if !waiting.isEmpty { menu.addItem(.separator()) }
     menu.addItem(ActionItem(L("Open Prospero", "打开 Prospero")) { [app] in app.showWindow() })
