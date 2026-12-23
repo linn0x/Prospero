@@ -41,7 +41,7 @@ with App(theme, language, env=fakes) as a:
     a.fill("API Key", KEY, enter=False); a.press(T("Connect and Read Models", "连接并读取模型")); a.offers("model-11", seconds=20); assert KEY not in a.texts()
     a.press("model-1"); a.press("model-2"); a.sees(T("2 chosen", "已选 2 个")); a.shot("source-new"); a.press(T("Add", "添加")); a.until(lambda: len(sources()[0]["routes"]) == 2, "the source")
     a.sees("Model 1", "Model 2", T("Connection", "连接")); a.shot("source"); a.ok("add a source")
-    a.press(T("Choose from the List", "从列表选择")); a.offers("model-5", seconds=20); a.press("model-5"); a.shot("source-list"); a.press(T("Add 1 Models", "添加 1 个模型")); a.until(lambda: len(sources()[0]["routes"]) == 3, "another model")
+    a.press(T("Choose from the List", "从列表选择")); a.offers("model-5", seconds=20); a.press("model-5"); a.shot("source-list"); a.press(T("Add 1 Model", "添加 1 个模型")); a.until(lambda: len(sources()[0]["routes"]) == 3, "another model")
     a.press(T("Add by Hand", "手动添加")); a.fill(T("Model ID", "模型 ID"), "by-hand", enter=False); a.fill(T("Context window", "上下文窗口"), "1000", enter=False); a.fill(T("Longest answer", "最大输出"), "2000", enter=False); a.press(T("Save Model", "保存模型")); a.sees(T("cannot exceed", "不能大于"))
     a.fill(T("Longest answer", "最大输出"), "500", enter=False); a.press("low"); a.press("high"); a.shot("route"); a.press(T("Save Model", "保存模型")); route = lambda name: next(r for r in sources()[0]["routes"] if r["model"] == name)
     a.until(lambda: route("by-hand")["modelCapabilities"] == {"contextWindow": 1000, "maxOutputTokens": 500, "supportedEfforts": ["low", "high"]}, "a model by hand"); a.press(T("Use ", "启用 ") + "Model 5"); a.until(lambda: not route("model-5")["enabled"], "a model turned off")

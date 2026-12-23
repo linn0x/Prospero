@@ -547,7 +547,10 @@ final class WindowModel {
   /// Bots are in no project, so nothing of one is shown beside them.
   var isBot: Bool { layout.workspace == Bot.place }
   /// The same, but never on another computer.
-  var folder: String? { workspace.flatMap { RemoteWorkspace.isRemote($0) ? nil : $0 } ?? app.projects.first }
+  /// Signing in runs in the home folder, which is no project unless the user added it.
+  var folder: String? {
+    workspace.flatMap { RemoteWorkspace.isRemote($0) || $0 == NSHomeDirectory() && !app.preferences.values.projects.contains($0) ? nil : $0 } ?? app.projects.first
+  }
 
   // MARK: Tools
 

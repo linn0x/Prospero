@@ -470,7 +470,7 @@ private struct CatalogPage: View {
       if source.credentials.count > 1 { Section { SettingRow(title: L("Key", "密钥")) { Choice(value: $key, options: source.credentials.map { ($0.id, $0.name) }, width: 240, name: L("Key for the list", "读取用的密钥")) } } }
       if let found {
         Section { OfferList(offers: found, chosen: $chosen, taken: taken, limit: max(0, 500 - source.routes.count)) }
-        Buttons(save: L("Add \(chosen.count) Models", "添加 \(chosen.count) 个模型"), ready: !chosen.isEmpty, busy: work.busy != nil, cancel: close) {
+        Buttons(save: L(chosen.count == 1 ? "Add 1 Model" : "Add \(chosen.count) Models", "添加 \(chosen.count) 个模型"), ready: !chosen.isEmpty, busy: work.busy != nil, cancel: close) {
           let key = key, routes = found.filter { chosen.contains($0.id) }.map { offer in
             // One that was turned off keeps what was set for it.
             if var old = source.routes.first(where: { $0.credentialId == key && $0.protocol == offer.kind && $0.model == offer.model.id }) { old.enabled = true; return old }

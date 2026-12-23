@@ -67,9 +67,11 @@ width than it was made for puts text in the wrong place.
 
 ## Order
 
-Steps 1 to 3 are built. The tools panel has files, search and Git with diffs;
-its other tabs (tasks, runs, terminal, trace, swarm, browser) come with step 5.
-Chat was tried only with a fake Claude, not with Codex or DeepSeek.
+Steps 1 to 5 are built, and so is packaging (`apps/mac/scripts/package.sh`).
+`docs/native-mac-parity-ui.md` marks what was built, dropped or is still
+missing. There is no data migration beyond using the same daemon folder.
+Not tried yet: a real Codex or DeepSeek conversation, a real phone or second
+computer, Feishu, and real accounts.
 
 1. Data layer: daemon client, event stream, reconnect; models tested against
    recorded daemon responses.
