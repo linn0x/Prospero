@@ -457,8 +457,11 @@ final class ContentView: NSView {
     }
     if let panel {
       if shown, panel.isHidden { model.tools?.refresh() }
-      if !shown, !panel.isHidden, let held = window?.firstResponder as? NSView, held.isDescendant(of: panel) { window?.makeFirstResponder(nil) }
+      let closing = !shown && !panel.isHidden
+      if closing, let held = window?.firstResponder as? NSView, held.isDescendant(of: panel) { window?.makeFirstResponder(nil) }
       panel.isHidden = !shown
+      // What is typed next belongs to the session, unless a field outside the tools has the keyboard.
+      if closing, window?.firstResponder === window { host.takeFocus() }
       if shown { panel.update() }
     }
     // Every window shows it: the user may be looking at any of them.

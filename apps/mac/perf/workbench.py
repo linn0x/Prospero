@@ -15,6 +15,7 @@ def connection(): return json.loads((data / "connection.json").read_text())
 def call(path, body=None):
     c = connection(); r = urllib.request.Request(c["baseUrl"] + path, None if body is None else json.dumps(body).encode(), {"authorization": "Bearer " + c["token"], "content-type": "application/json"})
     with opener.open(r, timeout=20) as f: return json.loads(f.read() or b"null")
+def front(): return subprocess.run(["lsappinfo", "info", "-only", "name", subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()], capture_output=True, text=True).stdout.strip()
 def until(test, what, seconds=12):
     end = time.time() + seconds
     while time.time() < end:
@@ -22,7 +23,7 @@ def until(test, what, seconds=12):
             if test(): return
         except (OSError, ValueError, KeyError, IndexError): pass
         time.sleep(.05)
-    shot("failed"); raise SystemExit(f"FAIL {what}\ntexts {texts()}\nscreen {screen()}")
+    shot("failed"); raise SystemExit(f"FRONT {front()}\nFAIL {what}\ntexts {texts()}\nscreen {screen()}")
 def run(tool, *args): return subprocess.run([str(mac / f".build/{tool}"), *map(str, args)], capture_output=True, text=True)
 def key(code, mods=""): run("key", app.pid, code, mods); time.sleep(.1)
 def press(title): return run("press", app.pid, title).returncode == 0

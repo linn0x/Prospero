@@ -16,6 +16,7 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def call(path, body=None):
     c = json.loads((data / "connection.json").read_text()); r = urllib.request.Request(c["baseUrl"] + path, None if body is None else json.dumps(body).encode(), {"authorization": "Bearer " + c["token"], "content-type": "application/json"})
     with opener.open(r, timeout=20) as f: return json.loads(f.read() or b"null")
+def front(): return subprocess.run(["lsappinfo", "info", "-only", "name", subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()], capture_output=True, text=True).stdout.strip()
 def until(test, what, seconds=10):
     end = time.time() + seconds
     while time.time() < end:
@@ -23,7 +24,7 @@ def until(test, what, seconds=10):
             if test(): return
         except (OSError, ValueError, KeyError, IndexError, StopIteration): pass
         time.sleep(.05)
-    shot("failed"); raise SystemExit(f"--- texts\n{texts()[-1500:]}\n--- buttons\n{buttons()[-1500:]}\n--- log\n{(work / 'app.log').read_text()[-500:]}\nFAIL {what}")
+    shot("failed"); raise SystemExit(f"--- texts\n{texts()[-1500:]}\n--- buttons\n{buttons()[-1500:]}\n--- log\n{(work / 'app.log').read_text()[-500:]}\nFRONT {front()}\nFAIL {what}")
 def run(tool, *args): return subprocess.run([str(mac / f".build/{tool}"), *map(str, args)], capture_output=True, text=True)
 def key(code, mods=""):
     # Shortcuts reach only the front app.

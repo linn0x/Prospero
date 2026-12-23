@@ -16,12 +16,13 @@ def call(path, body=None):
     r = urllib.request.Request(c["baseUrl"] + path, None if body is None else json.dumps(body).encode(),
         {"authorization": "Bearer " + c["token"], "content-type": "application/json"})
     with opener.open(r, timeout=20) as f: return json.loads(f.read() or b"null")
+def front(): return subprocess.run(["lsappinfo", "info", "-only", "name", subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()], capture_output=True, text=True).stdout.strip()
 def until(test, what, seconds=10):
     end = time.time() + seconds
     while time.time() < end:
         if test(): return True
         time.sleep(.03)
-    raise SystemExit(f"FAIL {what}\nlayout {json.dumps(layout())}\nscreen {screen() if app else None}\n{log.read_text() if log.exists() else ''}")
+    raise SystemExit(f"FRONT {front()}\nFAIL {what}\nlayout {json.dumps(layout())}\nscreen {screen() if app else None}\n{log.read_text() if log.exists() else ''}")
 def key(code, mods=""): subprocess.run([str(mac / ".build/key"), str(app.pid), str(code), mods], check=True); time.sleep(.12)
 def hold(code, mods, n): subprocess.run([str(mac / ".build/hold"), str(app.pid), str(code), mods, str(n)], check=True); time.sleep(.2)
 def layout():
