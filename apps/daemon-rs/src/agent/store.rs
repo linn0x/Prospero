@@ -619,6 +619,56 @@ impl Store {
             .unwrap_or_default())
     }
 
+    /// How the last finished turn ended, with its final answer.
+    pub(crate) fn last_turn_answer(
+        &self,
+        session_id: &str,
+        max_bytes: usize,
+    ) -> Result<Option<(String, Option<String>)>> {
+        crate::database::validate_id(session_id)?;
+        let Some((turn_id, finish)) = self
+            .connection
+            .query_row(
+                "SELECT turn_id,json_extract(body,'$.finish') FROM timeline_records WHERE session_id=?1 AND json_extract(body,'$.kind')='turn_end' ORDER BY position DESC LIMIT 1",
+                [session_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let ids: Vec<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT id FROM timeline_records WHERE session_id=?1 AND turn_id=?2 AND json_extract(body,'$.kind')='message' AND json_extract(body,'$.role')='assistant' AND coalesce(json_extract(body,'$.finalAnswer'),0)=1 ORDER BY position ASC",
+            )?
+            .query_map(params![session_id, &turn_id], |row| row.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        let mut answer = String::new();
+        for id in ids {
+            if !answer.is_empty() {
+                answer.push_str("\n\n");
+            }
+            let mut query = TimelineTextQuery::default();
+            loop {
+                let page = self.timeline_text(session_id, &id, query)?;
+                answer.push_str(&page.text);
+                if answer.len() > max_bytes {
+                    return Ok(Some((
+                        finish,
+                        Some(truncate_utf8_bytes(&answer, max_bytes) + "\n…"),
+                    )));
+                }
+                let Some(next) = page.next_part else { break };
+                query = TimelineTextQuery {
+                    part: Some(next),
+                    generation: Some(page.generation),
+                };
+            }
+        }
+        Ok(Some((finish, (!answer.is_empty()).then_some(answer))))
+    }
+
     pub(crate) fn cross_model_child_diffs(&self, child_session_id: &str) -> Result<Vec<FileDiff>> {
         crate::database::validate_id(child_session_id)?;
         self.connection

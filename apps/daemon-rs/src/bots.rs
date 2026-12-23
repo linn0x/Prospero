@@ -3,9 +3,11 @@ mod governance;
 pub mod pbbp2;
 mod storage;
 mod types;
+mod work;
 
 pub use self::governance::detect_non_admin_governance_attempt;
 pub use self::types::*;
+pub use self::work::{WorkCommand, WorkRequest, WorkView};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -47,6 +49,7 @@ struct Inner {
     scheduler_stop: watch::Sender<bool>,
     changes: watch::Sender<u64>,
     started: Mutex<bool>,
+    work: work::WorkQueue,
 }
 
 struct TaskInflightGuard {
@@ -77,6 +80,7 @@ impl BotsSupervisor {
         let (changes, _) = watch::channel(0u64);
         let (scheduler_stop, _) = watch::channel(false);
         Self(Arc::new(Inner {
+            work: work::WorkQueue::new(&directory),
             directory,
             database,
             agents,
@@ -172,6 +176,7 @@ impl BotsSupervisor {
                 }
             }
         });
+        self.start_work().await;
         let supervisor = self.clone();
         let mut stop_rx = self.0.scheduler_stop.subscribe();
         tokio::spawn(async move {
@@ -197,6 +202,7 @@ impl BotsSupervisor {
 
     pub async fn stop_all(&self) {
         let _ = self.0.scheduler_stop.send(true);
+        self.stop_work().await;
         let mut workers = self.0.workers.lock().await;
         for (_, slot) in workers.drain() {
             let _ = slot.stop.send(true);
@@ -996,6 +1002,7 @@ impl BotsSupervisor {
             save_threads(&self.0.directory, bot_id, file)?;
             removed.session_id
         };
+        self.abandon_work(&session_id).await;
         self.0
             .agents
             .set_disable_interactive_questions(&session_id, false);

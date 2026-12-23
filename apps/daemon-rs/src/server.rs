@@ -33,7 +33,7 @@ use crate::agent::{
     ScheduleCrossModelCheck, UsageReport, UsageResult, mode_catalog,
 };
 use crate::auth::Token;
-use crate::bots::{BotActionRequest, BotActionResult, BotsSupervisor};
+use crate::bots::{BotActionRequest, BotActionResult, BotsSupervisor, WorkRequest, WorkView};
 use crate::database::Store;
 use crate::error::{Error, ResourceBackpressure, Result};
 use crate::orchestration::{
@@ -233,6 +233,14 @@ impl Api {
         tokio::spawn(async move {
             while bot_changes.changed().await.is_ok() {
                 bot_api.publish();
+            }
+        });
+        // Apart from the Bots themselves: phones get the whole list on each of their changes.
+        let mut work_changes = bots.work_changes();
+        let work_api = shared_api.clone();
+        tokio::spawn(async move {
+            while work_changes.changed().await.is_ok() {
+                work_api.publish();
             }
         });
         let swarm_api = shared_api.clone();
@@ -612,6 +620,10 @@ impl Api {
             .route("/v1/model-sources", post(model_sources_route))
             .route("/v1/bots", get(bots_list_route).post(bots_action_route))
             .route(
+                "/v1/bots/work",
+                get(bot_work_route).post(bot_work_command_route),
+            )
+            .route(
                 "/v1/swarms",
                 get(swarms_list_route).post(swarms_action_route),
             )
@@ -978,7 +990,7 @@ async fn authorize(State(api): State<Api>, request: Request, next: Next) -> Resp
     let request_timeout = if request.method() == axum::http::Method::POST
         && (matches!(
             path,
-            "/v1/terminals" | "/v1/agent-sessions" | "/v1/bots" | "/v1/swarms"
+            "/v1/terminals" | "/v1/agent-sessions" | "/v1/bots" | "/v1/bots/work" | "/v1/swarms"
         ) || path.starts_with("/v1/agent-sessions/")
             || path.ends_with("/archive")
             || path.ends_with("/resume")
@@ -4919,6 +4931,7 @@ fn health_capabilities() -> Vec<String> {
         "agent.deepseek-harness.v1",
         "model.sources.v1",
         "bots.v1",
+        "bots.work.v1",
         "swarm.v1",
         "session.codex-fork.v1",
         "session.claude-fork.v1",
@@ -5906,6 +5919,35 @@ async fn model_sources_route(
 
 async fn bots_list_route(State(api): State<Api>) -> Response {
     Json(api.bots.list_public().await).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BotWorkQuery {
+    parent: Option<String>,
+}
+
+async fn bot_work_route(
+    State(api): State<Api>,
+    query: std::result::Result<Query<BotWorkQuery>, axum::extract::rejection::QueryRejection>,
+) -> std::result::Result<Json<WorkView>, ApiError> {
+    let Query(query) = query.map_err(|_| Error::Invalid("invalid Bot work query".into()))?;
+    Ok(Json(api.bots.work(query.parent.as_deref()).await?))
+}
+
+/// For the user only. An agent must not be able to start or steer other agents here,
+/// whatever its Bot may do elsewhere.
+async fn bot_work_command_route(
+    State(api): State<Api>,
+    headers: axum::http::HeaderMap,
+    body: std::result::Result<Json<WorkRequest>, axum::extract::rejection::JsonRejection>,
+) -> std::result::Result<Json<WorkView>, ApiError> {
+    if headers.contains_key("x-prospero-session-id") {
+        return Err(Error::Forbidden.into());
+    }
+    let Json(request) =
+        body.map_err(|error| Error::Invalid(format!("invalid Bot work request: {error}")))?;
+    Ok(Json(api.bots.work_command(request).await?))
 }
 
 #[derive(Deserialize)]
