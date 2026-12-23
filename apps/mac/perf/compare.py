@@ -32,7 +32,7 @@ try:
     sid = call("/v1/terminals", {"title": "bench", "agent": "custom", "workspace": str(work), "size": {"cols": 120, "rows": 40},
         "command": f"BLOBS={os.environ.get('BLOBS','1')} /usr/bin/python3 -u {here}/bench.py {run}"})["id"]
     until((run / "ready").exists, "session")
-    env = dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_ATTACH=sid, PROSPERO_WINDOW=(sys.argv[1:] or ["660x376"])[0])
+    env = dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_ATTACH=sid, PROSPERO_WINDOW=(sys.argv[1:] or ["660x376"])[0])
     log = open(run / "app.log", "w")
     app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero")], env=env, stdout=log, stderr=log)
     until(lambda: "live" in (run / "app.log").read_text(), "attach")

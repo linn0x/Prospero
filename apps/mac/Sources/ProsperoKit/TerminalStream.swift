@@ -51,6 +51,7 @@ public final class TerminalStream: @unchecked Sendable {
   private var desired: TerminalSize?
   private var granted: TerminalSize?
   private var unacknowledged = 0
+  private var checking = false
 
   public init(session: String, endpoint: @escaping @Sendable () -> DaemonEndpoint?, handlers: Handlers) {
     self.session = session
@@ -144,11 +145,42 @@ public final class TerminalStream: @unchecked Sendable {
     if case .exited = status.phase { return }
     if case .failed = status.phase { return }
     publish { $0.phase = .reconnecting(reason) }
+    checkEnded()
     let delay = min(5, 0.1 * pow(2, Double(retry)))
     retry += 1
     queue.asyncAfter(deadline: .now() + delay) { [weak self] in
       guard let self, self.connection == nil else { return }
+      if case .exited = self.status.phase { return }
       self.connect()
+    }
+  }
+
+  /// The daemon closes the stream of an archived or ended terminal without a
+  /// word. Its last screen can still be read, and then there is nothing to wait for.
+  private func checkEnded() {
+    guard !checking, let endpoint = endpoint() else { return }
+    checking = true
+    let client = DaemonClient(endpoint), path = "/v1/terminals/\(session)"
+    Task { [weak self] in
+      struct Screen: Decodable { struct Size: Decodable { var cols, rows: UInt16 }; var seq: UInt64; var size: Size; var dataB64: String }
+      struct Page: Decodable { var exited: Bool; var exitCode: Int? }
+      let screen: Screen? = try? await client.get(path + "/snapshot")
+      let page: Page? = try? await client.get(path + "/output", ["afterSeq": String(screen?.seq ?? 0)])
+      self?.queue.async {
+        guard let self else { return }
+        self.checking = false
+        guard page?.exited == true, !self.ready, !self.closed else { return }
+        if case .exited = self.status.phase { return }
+        self.connection?.cancel()
+        self.connection = nil
+        if let screen, let data = Data(base64Encoded: screen.dataB64), self.cursor != screen.seq {
+          self.filter.reset()
+          self.handlers.grid(TerminalSize(cols: screen.size.cols, rows: screen.size.rows))
+          self.draw(Data([27, UInt8(ascii: "c")]))
+          self.draw(data)
+        }
+        self.publish { $0.phase = .exited(page?.exitCode) }
+      }
     }
   }
 

@@ -60,6 +60,9 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       app.chooseProject(in: view.window)
     }
     footer.isBordered = false
+    footer.refusesFirstResponder = true
+    footer.target = self
+    footer.action = #selector(footerClicked)
     footer.font = .systemFont(ofSize: 11)
     footer.contentTintColor = .secondaryLabelColor
     footer.alignment = .left
@@ -146,11 +149,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       outline.enumerateAvailableRowViews { row, _ in self.configure(row) }
     }
     markSelection()
-    footer.title = switch app.store.link {
-    case .online: L("Connected", "已连接")
-    case .connecting: L("Connecting…", "正在连接…")
-    case .offline: L("Daemon offline. Reconnecting…", "后台服务离线，正在重连…")
-    }
+    footer.title = app.daemonStatus
+    footer.toolTip = app.daemonProblem
   }
 
   private func matches(_ session: Session) -> Bool {
@@ -209,6 +209,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   func focusSearch() { view.window?.makeFirstResponder(search) }
 
   // MARK: Actions
+
+  @objc private func footerClicked() { if app.store.link != .online { app.startDaemon() } }
 
   @objc private func clicked() { activate(outline.clickedRow) }
   @objc private func doubleClicked() {

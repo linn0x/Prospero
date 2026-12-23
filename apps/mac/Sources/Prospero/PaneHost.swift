@@ -24,8 +24,39 @@ class Pane: NSView {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
-  override func layout() { super.layout(); shade.frame = bounds }
+  override func layout() { super.layout(); shade.frame = bounds; layoutFind() }
   func close() { removeFromSuperview() }
+
+  // MARK: Find
+
+  private(set) var finder: FindBar?
+  func find(_ text: String) {}
+  func findNext(_ step: Int) {}
+  func findEnded() {}
+
+  func showFind() {
+    if finder == nil {
+      let bar = FindBar(search: { [weak self] in self?.find($0) }, step: { [weak self] in self?.findNext($0) }, end: { [weak self] in self?.hideFind() })
+      finder = bar
+      addSubview(bar)
+      layoutFind()
+    }
+    window?.makeFirstResponder(finder?.field)
+    finder?.field.selectText(nil)
+  }
+  func hideFind() {
+    guard let bar = finder else { return }
+    let focused = (window?.firstResponder as? NSText)?.delegate === bar.field
+    finder = nil
+    bar.removeFromSuperview()
+    findEnded()
+    if focused { window?.makeFirstResponder(focusTarget) }
+  }
+  var findTop: CGFloat { 8 }
+  func layoutFind() {
+    let size = FindBar.size
+    finder?.frame = NSRect(x: max(4, bounds.width - size.width - 12), y: findTop, width: size.width, height: size.height)
+  }
 
   /// Dims an unfocused pane; clicks go through it.
   private final class Shade: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
@@ -49,6 +80,10 @@ final class SessionPane: Pane {
       terminal = view
       addSubview(view, positioned: .below, relativeTo: subviews.first)
       view.onFocus = onFocus
+      view.attachments = app.attachments(session.id)
+      view.onSearch = { [weak self] total, selected in
+        self?.finder?.show(total == 0 ? L("Not found", "没有结果") : selected.map { "\($0 + 1) / \(total)" } ?? "\(total)")
+      }
       view.onStatus = { [weak self] in self?.show($0, app) }
     } else {
       let note = NSTextField(wrappingLabelWithString: L("Chat is not part of the native app yet. Open this session in the current Prospero app.",
@@ -102,7 +137,8 @@ final class SessionPane: Pane {
     case .reconnecting: text = L("Reconnecting…", "正在重新连接…")
     case .exited(let code):
       text = code.map { L("The process ended with code \($0).", "进程已结束，退出码 \($0)。") } ?? L("The process ended.", "进程已结束。")
-      title = L("Resume", "恢复")
+      // The daemon does not keep the command of a custom session.
+      if app.store.sessions[id]?.agent != .custom { title = L("Resume", "恢复") }
       action = { [weak self] in if let self, let session = app.store.sessions[self.id] { app.setArchived(session, false) } }
       becomeReady()
     case .failed(let reason): text = reason; becomeReady()
@@ -120,6 +156,10 @@ final class SessionPane: Pane {
   }
 
   override func close() { terminal?.close(); super.close() }
+
+  override func find(_ text: String) { terminal?.search(text) }
+  override func findNext(_ step: Int) { terminal?.searchNext(step) }
+  override func findEnded() { terminal?.endSearch() }
 }
 
 /// Lays out the current tab. Terminals of other tabs stay attached but hidden,
@@ -144,6 +184,7 @@ final class PaneHost: NSView {
   override var isFlipped: Bool { true }
 
   var focusedView: NSView? { model.current.flatMap { panes[$0]?.focusTarget } }
+  var currentPane: Pane? { model.current.flatMap { panes[$0] } }
   var browserPane: BrowserPane? { model.current.flatMap { panes[$0] as? BrowserPane } }
 
   func update() {

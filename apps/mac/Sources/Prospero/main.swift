@@ -46,11 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-    if app.windows.isEmpty { (app.preferences.values.windows.first.map { [$0] } ?? [WindowLayout()]).forEach { app.openWindow($0) } }
+    if app.windows.isEmpty { app.showWindow() }
     return true
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-  func applicationWillTerminate(_ notification: Notification) { app?.browser.stop(); app?.preferences.save() }
+  func applicationWillTerminate(_ notification: Notification) { app?.stop() }
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)

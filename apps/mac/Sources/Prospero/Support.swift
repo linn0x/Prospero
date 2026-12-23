@@ -8,6 +8,11 @@ enum Language {
   static let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
 }
 
+extension NSPasteboard {
+  /// Tests use one of their own and leave the user's alone.
+  @MainActor static let shared = ProcessInfo.processInfo.environment["PROSPERO_PASTEBOARD"].map { NSPasteboard(name: .init($0)) } ?? .general
+}
+
 /// Runs a closure now and again after anything observable that it read changes.
 /// Several changes in one turn of the run loop cause one run.
 @MainActor

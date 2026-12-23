@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import ProsperoKit
+import SwiftUI
 
 /// Shared by every window: the daemon's data, this Mac's preferences, and the
 /// actions that change them.
@@ -12,6 +13,9 @@ final class AppModel {
   @ObservationIgnored private let home: URL
   @ObservationIgnored let endpoint: @Sendable () -> DaemonEndpoint?
   @ObservationIgnored private(set) var windows: [WindowController] = []
+  @ObservationIgnored private var daemon: DaemonProcess!
+  private(set) var daemonState = DaemonProcess.State.idle
+  @ObservationIgnored private var attention: Attention?
   @ObservationIgnored private var watchers: [Watcher] = []
   @ObservationIgnored private var known: [String: (open: [String], revision: Int64)] = [:]
   @ObservationIgnored private var publishing: [String: Int] = [:]
@@ -24,17 +28,64 @@ final class AppModel {
     store = SessionStore(locate: endpoint)
     preferences = Preferences(home: home)
     browser = Browser(app: self, home: home)
+    let bundled = ProcessInfo.processInfo.environment["PROSPERO_APP_DAEMON"].map { URL(fileURLWithPath: $0) }
+      ?? Bundle.main.resourceURL?.appendingPathComponent("runtime/prosperod-rs")
+    daemon = DaemonProcess(folder: home.appendingPathComponent("daemon"), binary: bundled, locate: endpoint)
+    daemon.onChange = { [weak self] in self?.daemonState = $0 }
   }
 
   func start() {
     // Before any session starts: agents learn of the browser from its file.
     browser.start(folder: home.appendingPathComponent("daemon"))
     store.start()
+    attention = Attention(self)
+    Task { [weak self] in
+      // A daemon that is only restarting comes back by itself.
+      var away = self?.endpoint() == nil ? 2 : 0
+      while let self {
+        if case .offline = store.link { away += 1 } else { away = 0 }
+        if away > 2 { await ensureDaemon(now: false) }
+        try? await Task.sleep(for: .seconds(away == 2 ? 0.2 : 1))
+      }
+    }
     watchers = [
       Watcher { [weak self] in self?.mergeTabs() },
       Watcher { [weak self] in self?.markUnread() },
     ]
   }
+
+  func stop() {
+    browser.stop()
+    daemon.stop()
+    preferences.save()
+  }
+
+  // MARK: Background service
+
+  private func ensureDaemon(now: Bool) async {
+    await daemon.ensure(now: now)
+    if daemon.state == .idle, store.link != .online, endpoint() != nil { store.stop(); store.start() }
+  }
+  func startDaemon() {
+    if daemon.binary == nil, endpoint() == nil {
+      return perform(L("Could not start the background service", "无法启动后台服务")) { _ in }
+    }
+    Task { await ensureDaemon(now: true) }
+  }
+  func restartDaemon() { Task { await daemon.restart(); if store.link != .online { store.stop(); store.start() } } }
+
+  var daemonStatus: String {
+    switch (store.link, daemonState) {
+    case (.online, _): L("Connected", "已连接")
+    case (_, .starting): L("Starting background service…", "正在启动后台服务…")
+    case (_, .failed): L("Could not start. Click to retry", "启动失败，点击重试")
+    case (.connecting, _): L("Connecting…", "正在连接…")
+    case (.offline, _): L("Offline. Click to start", "后台服务离线，点击启动")
+    }
+  }
+  var daemonProblem: String? { if case .failed(let reason) = daemonState { reason } else { nil } }
+
+  func attachments(_ session: String) -> URL { home.appendingPathComponent("desktop/terminal-attachments/\(session)") }
 
   // MARK: Windows
 
@@ -49,6 +100,14 @@ final class AppModel {
     browser.sync(windows.map(\.model.layout))
     controller.showWindow(nil)
     return controller
+  }
+
+  @discardableResult
+  func showWindow() -> WindowController {
+    let window = front ?? openWindow(preferences.values.windows.first ?? WindowLayout())
+    NSApp.activate(ignoringOtherApps: true)
+    window.window?.makeKeyAndOrderFront(nil)
+    return window
   }
 
   func closed(_ window: WindowController) {
@@ -114,7 +173,7 @@ final class AppModel {
 
   // MARK: Unread
 
-  private func isVisible(_ id: String) -> Bool {
+  func isVisible(_ id: String) -> Bool {
     NSApp.isActive && windows.contains { $0.window?.isKeyWindow == true && $0.model.layout.tab?.tree.contains(id) == true }
   }
 
@@ -160,8 +219,18 @@ final class AppModel {
   }
 
   func setArchived(_ session: Session, _ archived: Bool) {
+    guard session.needsLink, !(archived && session.hasEnded), let window = front?.window, window.attachedSheet == nil else { return archive(session, archived, nil) }
+    let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    sheet.contentViewController = NSHostingController(rootView: LinkForm(app: self, session: session, archiving: archived) { [weak window, weak sheet] go, conversation in
+      if let sheet { window?.endSheet(sheet) }
+      if go { self.archive(session, archived, conversation) }
+    })
+    window.beginSheet(sheet)
+  }
+
+  private func archive(_ session: Session, _ archived: Bool, _ conversation: String?) {
     perform(archived ? L("Could not archive the session", "无法归档会话") : L("Could not resume the session", "无法恢复会话")) { client in
-      let next = if archived { try await client.archive(session.id) } else { try await client.resume(session.id) }
+      let next = if archived { try await client.archive(session.id, nativeId: conversation) } else { try await client.resume(session.id, nativeId: conversation) }
       self.store.adopt(next)
       if archived {
         self.preferences.values.pinnedSessions.remove(session.id)
@@ -272,14 +341,30 @@ final class WindowModel {
 
   func workspace(of id: String) -> String? { layout.groups.first { $0.value.sessions.contains(id) }?.key }
 
+  @ObservationIgnored private var visits = Visits()
+  private func exists(_ id: String) -> Bool { app.store.sessions[id] != nil || app.browser.pages[id] != nil }
+  func canGo(_ step: Int) -> Bool { visits.peek(step, where: exists) != nil }
+  func go(_ step: Int) {
+    if let current { visits.visit(current) }
+    guard let id = visits.go(step, where: exists) else { return }
+    if let workspace = app.store.sessions[id]?.workspace ?? workspace(of: id) { change { $0.open(id, in: workspace) } }
+  }
+
   private func change(_ edit: (inout WindowLayout) -> Void) {
+    let before = current
     var next = layout
     edit(&next)
     guard next != layout else { return }
     let touched = Set(layout.groups.keys).union(next.groups.keys).filter { layout.groups[$0]?.sessions != next.groups[$0]?.sessions
       || layout.groups[$0]?.current?.focused != next.groups[$0]?.current?.focused }
     layout = next
-    if let current { app.markRead(current); if WindowLayout.isPage(current) { app.browser.active = current } }
+    if let current {
+      // `go` has already moved to the place it opens.
+      if let before, visits.current != current { visits.visit(before) }
+      visits.visit(current)
+      app.markRead(current)
+      if WindowLayout.isPage(current) { app.browser.active = current }
+    }
     touched.forEach(app.publishTabs)
   }
 

@@ -148,8 +148,8 @@ public struct DaemonClient: Sendable {
     return try await post("/v1/sessions/\(id)", Body(title: title, revision: session(id).revision), method: "PATCH")
   }
 
-  public func archive(_ id: String) async throws -> Session {
-    try await post("/v1/sessions/\(id)/archive", [String: String](), timeout: 180)
+  public func archive(_ id: String, nativeId: String? = nil) async throws -> Session {
+    try await post("/v1/sessions/\(id)/archive", nativeId.map { ["nativeId": $0] } ?? [:], timeout: 180)
   }
 
   public func resume(_ id: String, nativeId: String? = nil) async throws -> Session {

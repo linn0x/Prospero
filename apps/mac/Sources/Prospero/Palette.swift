@@ -4,18 +4,22 @@ import ProsperoKit
 /// ⌘K commands and ⌘P sessions and projects. It is a separate panel, so the
 /// main window keeps its focused terminal and gets the keyboard back on close.
 final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+  enum Mode { case commands, open, archived }
   private struct Entry { var title: String; var detail: String; var symbol: String; var run: () -> Void }
   private unowned let controller: WindowController
-  private let commands: Bool
+  private let mode: Mode
+  private var commands: Bool { mode == .commands }
+  private var archived: [Session] = []
+  private var loading: Task<Void, Never>?
   private let field = NSTextField()
   private let table = NSTableView()
   private let scroll = NSScrollView()
   private var entries: [Entry] = []
   private var closing = false
 
-  init(_ controller: WindowController, commands: Bool) {
+  init(_ controller: WindowController, _ mode: Mode) {
     self.controller = controller
-    self.commands = commands
+    self.mode = mode
     super.init(contentRect: NSRect(x: 0, y: 0, width: 580, height: 380), styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
     isOpaque = false
     backgroundColor = .clear
@@ -28,7 +32,11 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     back.layer?.cornerRadius = 12
     back.layer?.masksToBounds = true
     contentView = back
-    field.placeholderString = commands ? L("Type a command or session", "输入命令或会话") : L("Open a session or project", "打开会话或项目")
+    field.placeholderString = switch mode {
+    case .commands: L("Type a command or session", "输入命令或会话")
+    case .open: L("Open a session or project", "打开会话或项目")
+    case .archived: L("Search archived sessions", "搜索已归档的会话")
+    }
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
@@ -66,6 +74,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
   override func close() {
     guard !closing else { return }
     closing = true
+    loading?.cancel()
     let owner = parent
     owner?.removeChildWindow(self)
     super.close()
@@ -84,6 +93,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
 
   private func refresh() {
     let model = controller.model, app = model.app, query = field.stringValue.trimmingCharacters(in: .whitespaces)
+    if mode == .archived { return refreshArchived(query) }
     var all: [Entry] = []
     if commands {
       func add(_ title: String, _ keys: String, _ symbol: String, _ action: Selector) {
@@ -98,6 +108,8 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
         add(L("Rename Session…", "重命名会话…"), "", "pencil", #selector(WindowController.renameSession(_:)))
         add(L("Archive Session", "归档会话"), "", "archivebox", #selector(WindowController.archiveSession(_:)))
       }
+      add(L("Archived Sessions…", "已归档的会话…"), "", "archivebox", #selector(WindowController.showArchived(_:)))
+      add(L("Find…", "查找…"), "⌘F", "magnifyingglass", #selector(WindowController.find(_:)))
       add(L("Toggle Sidebar", "显示或隐藏侧栏"), "⌘B", "sidebar.left", #selector(WindowController.toggleSidebar(_:)))
       add(L("Focus Mode", "专注模式"), "⌥⌘F", "rectangle.center.inset.filled", #selector(WindowController.toggleFocusMode(_:)))
     }
@@ -115,6 +127,26 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     }
     entries = Array(all.enumerated().compactMap { index, entry in Self.score(query, entry.title, entry.detail).map { ($0, index, entry) } }
       .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2).prefix(60))
+    showEntries()
+  }
+
+  /// The daemon searches: archived sessions are not all kept here.
+  private func refreshArchived(_ query: String) {
+    loading?.cancel()
+    let model = controller.model, app = model.app
+    loading = Task {
+      if !query.isEmpty { try? await Task.sleep(for: .milliseconds(120)) }
+      guard !Task.isCancelled, let page = try? await app.store.client?.sessions(archived: true, text: query.isEmpty ? nil : query), !Task.isCancelled else { return }
+      let dates = RelativeDateTimeFormatter()
+      entries = page.items.map { session in
+        let when = dates.localizedString(for: Date(timeIntervalSince1970: Double(session.updatedAt) / 1000), relativeTo: Date())
+        return Entry(title: session.label, detail: "\(app.projectName(session.workspace)) · \(when)", symbol: "archivebox") { app.store.adopt(session); model.open(session.id) }
+      }
+      showEntries()
+    }
+  }
+
+  private func showEntries() {
     table.reloadData()
     if !entries.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false); table.scrollRowToVisible(0) }
   }

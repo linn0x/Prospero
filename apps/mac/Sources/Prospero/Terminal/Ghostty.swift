@@ -32,8 +32,9 @@ final class Ghostty {
     runtime.write_clipboard_cb = { _, _, contents, count, _ in
       guard let contents else { return }
       for item in UnsafeBufferPointer(start: contents, count: count) where String(cString: item.mime) == "text/plain" {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(String(cString: item.data), forType: .string)
+        let text = String(cString: item.data)
+        // A program's own copy request can arrive from Ghostty's IO thread.
+        DispatchQueue.main.async { NSPasteboard.shared.clearContents(); NSPasteboard.shared.setString(text, forType: .string) }
         return
       }
     }
@@ -63,6 +64,13 @@ final class Ghostty {
         NSWorkspace.shared.open(url)
       }
       return true
+    case GHOSTTY_ACTION_SEARCH_TOTAL:
+      view.found(total: Int(action.action.search_total.total))
+      return true
+    case GHOSTTY_ACTION_SEARCH_SELECTED:
+      view.found(selected: Int(action.action.search_selected.selected))
+      return true
+    case GHOSTTY_ACTION_START_SEARCH, GHOSTTY_ACTION_END_SEARCH: return true
     case GHOSTTY_ACTION_SCROLLBAR, GHOSTTY_ACTION_READONLY: return true
     default: return false
     }

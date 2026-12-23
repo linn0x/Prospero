@@ -11,17 +11,19 @@ struct NewSessionForm: View {
     var models: [Model]
   }
   @State private var agent = "claude"
-  @State private var chat = false
   @State private var policy = "standard"
   @State private var model = ""
   @State private var effort = ""
   @State private var catalog: Catalog?
+  @State private var accounts: [Account] = []
+  @State private var account = ""
   @State private var creating = false
   @State private var error: String?
 
   private static let agents = ["claude", "codex", "agy", "pi", "opencode", "grok", "trae", "shell"]
   /// These accept a model and effort at launch.
   private var choosesModel: Bool { ["claude", "codex", "agy", "pi"].contains(agent) }
+  private var choices: [Account] { accounts.filter { $0.runs == agent && $0.opensTerminals } }
   private var efforts: [String] { catalog?.models.first { $0.id == model }?.supportedEfforts ?? [] }
 
   var body: some View {
@@ -33,6 +35,11 @@ struct NewSessionForm: View {
         }
         Picker("Agent", selection: $agent) {
           ForEach(Self.agents, id: \.self) { Text(Session.agentNames[$0] ?? $0).tag($0) }
+        }
+        if choices.count > 1 {
+          Picker(L("Account", "账号"), selection: $account) {
+            ForEach(choices) { Text($0.usable ? $0.name : $0.name + L(" (not signed in)", "（未登录）")).tag($0.id) }
+          }
         }
         if choosesModel {
           Picker(L("Model", "模型"), selection: $model) {
@@ -54,6 +61,10 @@ struct NewSessionForm: View {
           }
         }
       }
+      if !choices.isEmpty, !choices.contains(where: \.usable) {
+        Text(L("\(Session.agentNames[agent] ?? agent) is not installed or not signed in on this Mac.", "这台 Mac 上没有安装或没有登录 \(Session.agentNames[agent] ?? agent)。"))
+          .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+      }
       if let error { Text(error).foregroundStyle(.red).font(.callout).fixedSize(horizontal: false, vertical: true) }
       HStack {
         Button(L("Add Project…", "添加项目…")) { app.chooseProject(in: nil) { project = $0 } }
@@ -68,12 +79,16 @@ struct NewSessionForm: View {
     .disabled(creating)
     .onAppear { agent = app.preferences.values.newSessionAgent }
     .onChange(of: model) { effort = "" }
-    .task(id: agent) {
+    .task { accounts = (try? await app.store.client?.accounts()) ?? []; chooseAccount() }
+    .onChange(of: agent) { chooseAccount() }
+    .task(id: agent + account) {
       model = ""; catalog = nil
       guard choosesModel, let client = app.store.client else { return }
-      catalog = try? await client.get("/v1/launch/models", ["agent": agent], timeout: 30)
+      catalog = try? await client.get("/v1/launch/models", ["agent": agent, "accountId": account.isEmpty ? nil : account], timeout: 30)
     }
   }
+
+  private func chooseAccount() { account = (choices.first { $0.isDefault } ?? choices.first)?.id ?? "" }
 
   private func create() {
     creating = true
@@ -86,6 +101,7 @@ struct NewSessionForm: View {
         var request = NewTerminal(title: agent == "shell" ? "Terminal" : "\(name) · \((project as NSString).lastPathComponent)",
           workspace: project, agent: AgentKind(rawValue: agent))
         request.approvalPolicy = policy
+        request.accountId = account.isEmpty ? nil : account
         request.model = model.isEmpty ? nil : model
         request.effort = effort.isEmpty ? nil : effort
         let session = try await client.create(request)

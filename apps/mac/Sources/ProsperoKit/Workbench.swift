@@ -1,0 +1,226 @@
+import Foundation
+
+/// The sessions a window has shown, for Back and Forward.
+public struct Visits: Equatable, Sendable {
+  private var items: [String] = []
+  private var place = -1
+  private static let limit = 100
+  public init() {}
+
+  public mutating func visit(_ id: String) {
+    guard place < 0 || items[place] != id else { return }
+    items.removeSubrange((place + 1)...)
+    items.append(id)
+    if items.count > Self.limit { items.removeFirst(items.count - Self.limit) }
+    place = items.count - 1
+  }
+
+  public var current: String? { items.indices.contains(place) ? items[place] : nil }
+
+  /// The nearest one that still exists and is not the current one.
+  public func peek(_ step: Int, where exists: (String) -> Bool) -> String? { find(step, exists).map { items[$0] } }
+  public mutating func go(_ step: Int, where exists: (String) -> Bool) -> String? {
+    guard let next = find(step, exists) else { return nil }
+    place = next
+    return items[next]
+  }
+  private func find(_ step: Int, _ exists: (String) -> Bool) -> Int? {
+    guard step != 0, items.indices.contains(place) else { return nil }
+    var index = place + step
+    while items.indices.contains(index) {
+      if items[index] != items[place], exists(items[index]) { return index }
+      index += step
+    }
+    return nil
+  }
+}
+
+/// Which sessions have begun to wait for the user, and which no longer do.
+public struct AttentionTracker: Sendable {
+  private var waiting: [String: SessionStatus]?
+  public init() {}
+
+  /// Sessions already waiting on the first read are not news.
+  public mutating func update(_ sessions: some Sequence<Session>) -> (began: [Session], ended: [String]) {
+    let now = sessions.filter { $0.needsAttention && !$0.isArchived }
+    let next = Dictionary(now.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
+    defer { waiting = next }
+    guard let waiting else { return ([], []) }
+    return (now.filter { waiting[$0.id] != $0.status }, waiting.keys.filter { next[$0] == nil }.sorted())
+  }
+}
+
+public struct Account: Decodable, Identifiable, Hashable, Sendable {
+  public struct Capabilities: Decodable, Hashable, Sendable { public var sessionKinds: [String]? }
+  public var id, name, status: String
+  public var agent: AgentKind
+  public var engine: String?
+  public var isDefault: Bool
+  public var capabilities: Capabilities?
+  public var usable: Bool { status != "unavailable" && status != "signed_out" }
+  /// An account made for one agent can drive another one.
+  public var runs: String { engine ?? agent.rawValue }
+  public var opensTerminals: Bool { capabilities?.sessionKinds?.contains("pty") ?? true }
+}
+
+public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
+  public var id, title: String
+  public var preview: String?
+  public var updatedAt: Int64
+}
+
+extension Session {
+  /// A terminal whose agent conversation is not known. Once archived it can be
+  /// continued only if the conversation was linked before.
+  public var needsLink: Bool {
+    guard kind == .pty, ["claude", "codex", "agy"].contains(agent.rawValue), !title.hasSuffix(" · 登录") else { return false }
+    guard let nativeSession else { return true }
+    return nativeSession.nativeId == nil && !nativeSession.managed && !["binding", "resuming", "archiving", "failed"].contains(nativeSession.state)
+  }
+  public var hasEnded: Bool { ["completed", "failed", "cancelled"].contains(status.rawValue) }
+}
+
+extension DaemonClient {
+  public func accounts() async throws -> [Account] {
+    struct Result: Decodable { var accounts: [Account] }
+    let result: Result = try await post("/v1/accounts", ["type": "agent.accounts.list", "requestId": UUID().uuidString], timeout: 30)
+    return result.accounts
+  }
+  public func conversations(for session: String, matching query: String) async throws -> [Conversation] {
+    try await get("/v1/sessions/\(session)/native-candidates", ["query": query], timeout: 30)
+  }
+  public func shutdown() async throws { _ = try await send("POST", "/v1/shutdown", body: [String: String](), timeout: 3) }
+}
+
+/// Runs the bundled daemon when nothing else does.
+@MainActor
+public final class DaemonProcess {
+  public enum State: Equatable, Sendable { case idle, starting, failed(String) }
+  public private(set) var state = State.idle { didSet { if state != oldValue { onChange?(state) } } }
+  public var onChange: ((State) -> Void)?
+  public let binary: URL?
+  private let folder: URL
+  private let locate: @Sendable () -> DaemonEndpoint?
+  private var child: Process?
+  private var busy = false
+  private var failures = 0
+  private var retry = Date.distantPast
+  private static let agent = "ai.prospero.daemon.rust"
+
+  public init(folder: URL, binary: URL?, locate: @escaping @Sendable () -> DaemonEndpoint?) {
+    self.folder = folder
+    self.binary = binary.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }
+    self.locate = locate
+  }
+
+  public var owned: Bool { child?.isRunning == true }
+
+  /// Starts the daemon unless one answers. A second one is harmless: the data
+  /// folder is locked, so it ends at once. Repeated failures wait longer.
+  public func ensure(now: Bool = false) async {
+    guard !busy, !owned, now || Date() >= retry else { return }
+    busy = true
+    defer { busy = false }
+    if let endpoint = locate(), (try? await DaemonClient(endpoint).health()) != nil { state = .idle; return }
+    if launchAgentOwnsFolder {
+      // launchd keeps it running; a second copy here would fight over the folder.
+      state = .starting
+      _ = await Self.run("/bin/launchctl", ["kickstart", "gui/\(getuid())/\(Self.agent)"], seconds: 5)
+    } else {
+      guard let binary else { return }
+      state = .starting
+      do { try await launch(binary) } catch { return fail(error.localizedDescription) }
+    }
+    for _ in 0..<200 {
+      if let endpoint = locate(), (try? await DaemonClient(endpoint).health()) != nil { state = .idle; failures = 0; return }
+      if let child, !child.isRunning { return fail(lastWords ?? "exit \(child.terminationStatus)") }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    fail("timeout")
+  }
+
+  private func fail(_ reason: String) {
+    child = child?.isRunning == true ? child : nil
+    failures += 1
+    retry = Date().addingTimeInterval(min(60, pow(2, Double(failures))))
+    state = .failed(reason)
+  }
+
+  /// Sessions keep running: their terminals belong to a process of their own.
+  public func restart() async {
+    guard !busy, let endpoint = locate() else { return await ensure(now: true) }
+    busy = true
+    state = .starting
+    let client = DaemonClient(endpoint)
+    try? await client.shutdown()
+    for _ in 0..<80 where locate() == endpoint || owned { try? await Task.sleep(for: .milliseconds(100)) }
+    busy = false
+    await ensure(now: true)
+  }
+
+  /// Ends only a daemon that this app started.
+  public func stop() { if owned { child?.terminate() }; child = nil }
+
+  private func launch(_ binary: URL) async throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let process = Process()
+    process.executableURL = binary
+    process.arguments = ["serve", "--data-dir", folder.path, "--remote-ws"]
+    var environment = ProcessInfo.processInfo.environment
+    let path = await Self.loginPath(environment)
+    environment["PATH"] = Self.join([binary.deletingLastPathComponent().path, path ?? "", environment["PATH"] ?? "", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"])
+    process.environment = environment
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = FileHandle.nullDevice
+    FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    process.standardError = try FileHandle(forWritingTo: log)
+    try process.run()
+    child = process
+  }
+
+  private var log: URL { folder.appendingPathComponent("app-launch.log") }
+  private var lastWords: String? {
+    guard let data = try? Data(contentsOf: log) else { return nil }
+    return String(decoding: data.suffix(2000), as: UTF8.self).split(separator: "\n").last.map { String($0.prefix(300)) }
+  }
+
+  private var launchAgentOwnsFolder: Bool {
+    let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(Self.agent).plist")
+    guard let plist = NSDictionary(contentsOf: file), let arguments = plist["ProgramArguments"] as? [String] else { return false }
+    let ours = Set([folder.path, folder.resolvingSymlinksInPath().path])
+    return arguments.contains { ours.contains($0) || ours.contains(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path) }
+  }
+
+  /// Apps opened from the Dock do not get the user's PATH, where the agents are.
+  /// Marked, because startup files may print things of their own.
+  nonisolated static func loginPath(_ environment: [String: String]) async -> String? {
+    let mark = "<<prospero-path>>"
+    let text = await run(environment["SHELL"] ?? "/bin/zsh", ["-lc", "printf '\(mark)%s\\n' \"$PATH\""], seconds: 5)
+    return text?.split(separator: "\n").last { $0.hasPrefix(mark) }.map { String($0.dropFirst(mark.count)) }
+  }
+
+  nonisolated static func join(_ paths: [String]) -> String {
+    var seen = Set<Substring>()
+    return paths.flatMap { $0.split(separator: ":") }.filter { seen.insert($0).inserted }.joined(separator: ":")
+  }
+
+  nonisolated static func run(_ tool: String, _ arguments: [String], seconds: Double) async -> String? {
+    await withCheckedContinuation { done in
+      DispatchQueue.global().async {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return done.resume(returning: nil) }
+        let limit = DispatchWorkItem { process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: limit)
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        limit.cancel()
+        done.resume(returning: String(decoding: data, as: UTF8.self))
+      }
+    }
+  }
+}

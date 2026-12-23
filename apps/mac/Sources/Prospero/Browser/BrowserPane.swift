@@ -1,5 +1,6 @@
 import AppKit
 import ProsperoKit
+import WebKit
 
 /// Toolbar and page. The page itself belongs to `Browser`.
 final class BrowserPane: Pane, NSTextFieldDelegate {
@@ -84,6 +85,16 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
   private var full: String { page.url?.absoluteString ?? "" }
   /// Without the scheme, so a narrow pane still shows the site.
   private var short: String { full.replacing(/^https?:\/\//, with: "").replacing(/^([^\/]+)\/$/) { $0.1 } }
+
+  override var findTop: CGFloat { bar.frame.maxY + 8 }
+  private var needle = ""
+  override func find(_ text: String) { needle = text; findNext(1) }
+  override func findNext(_ step: Int) {
+    guard !needle.isEmpty else { return }
+    let configuration = WKFindConfiguration()
+    configuration.backwards = step < 0
+    page.web.find(needle, configuration: configuration) { [weak self] in self?.finder?.show($0.matchFound ? "" : L("Not found", "没有结果")) }
+  }
 
   func editAddress() { window?.makeFirstResponder(field); field.selectText(nil) }
 

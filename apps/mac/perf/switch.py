@@ -31,7 +31,7 @@ daemon = subprocess.Popen([binary, "serve", "--data-dir", str(data)], stdout=sub
 try:
     until((data / "connection.json").exists, "daemon"); project = work / "project"; project.mkdir()
     for colour in "124": call("/v1/terminals", {"title": colour * 3, "agent": "custom", "workspace": str(project), "size": {"cols": 113, "rows": 45}, "command": f"/usr/bin/python3 {work}/fill.py {colour}"})
-    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], env=dict(os.environ, PROSPERO_RUST_HOME=str(work)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), *FRAME], env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(3)
     rec = subprocess.Popen([str(mac / ".build/flash"), str(app.pid), "9", str(work / "go")], stdout=subprocess.PIPE, text=True)
     until((work / "go").exists, "recorder"); time.sleep(.3)

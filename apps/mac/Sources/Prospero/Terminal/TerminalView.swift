@@ -16,6 +16,9 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   let session: String
   var onStatus: ((TerminalStatus) -> Void)?
   var onFocus: (() -> Void)?
+  var onSearch: ((_ total: Int, _ selected: Int?) -> Void)?
+  /// Where pasted pictures are saved for the agent to read.
+  var attachments: URL?
   private(set) var status = TerminalStatus()
 
   private let io = SurfaceIO()
@@ -30,6 +33,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     self.session = session
     super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     wantsLayer = true
+    registerForDraggedTypes([.fileURL])
     setAccessibilityElement(true)
     setAccessibilityRole(.textArea)
     setAccessibilityLabel("Terminal")
@@ -240,11 +244,56 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   @objc func paste(_ sender: Any?) { if status.acceptsInput { binding("paste_from_clipboard") } }
   override func selectAll(_ sender: Any?) { binding("select_all") }
 
+  // MARK: Find
+
+  private var matches = 0, match: Int?
+  func search(_ text: String) {
+    matches = 0; match = nil
+    binding("search:" + text.replacingOccurrences(of: "\n", with: " "))
+  }
+  /// Ghostty counts from the newest line up, so "next" goes back in time.
+  func searchNext(_ step: Int) { binding(step > 0 ? "navigate_search:next" : "navigate_search:previous") }
+  func endSearch() { binding("end_search") }
+  func found(total: Int) {
+    guard total >= 0 else { return }
+    matches = total
+    if total > 0, match == nil { searchNext(1) }
+    onSearch?(total, match)
+  }
+  func found(selected: Int) {
+    match = selected >= 0 ? selected : nil
+    onSearch?(matches, match)
+  }
+
+  // MARK: Dropped files
+
+  private func files(_ info: NSDraggingInfo) -> [URL] {
+    info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+  }
+  override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { status.acceptsInput && !files(info).isEmpty ? .copy : [] }
+  override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+    let files = files(info)
+    guard status.acceptsInput, !files.isEmpty else { return false }
+    window?.makeFirstResponder(self)
+    send(files.map(\.path.shellQuoted).joined(separator: " ") + " ")
+    return true
+  }
+
+  /// Saves a copied picture, such as a screenshot, and returns its path.
+  private func savePicture(_ board: NSPasteboard) -> String? {
+    guard let attachments, let data = board.data(forType: .png) ?? board.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }),
+      data.count <= 20 << 20 else { return nil }
+    let file = attachments.appendingPathComponent(UUID().uuidString.lowercased() + ".png")
+    try? FileManager.default.createDirectory(at: attachments, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    return FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]) ? file.path : nil
+  }
+
   func completePaste(_ state: UnsafeMutableRawPointer?) -> Bool {
     guard let surface else { return false }
-    let board = NSPasteboard.general
+    let board = NSPasteboard.shared
     let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-    let text = files.isEmpty ? board.string(forType: .string) ?? "" : files.map(\.path.shellQuoted).joined(separator: " ")
+    // Copied text that carries a picture of itself, as from a spreadsheet, is text.
+    let text = files.isEmpty ? board.string(forType: .string) ?? savePicture(board)?.shellQuoted ?? "" : files.map(\.path.shellQuoted).joined(separator: " ")
     text.withCString { ghostty_surface_complete_clipboard_request(surface, $0, state, false) }
     return true
   }

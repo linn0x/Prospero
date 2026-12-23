@@ -140,12 +140,22 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func reloadPage(_ sender: Any?) { if !repeating { page?.reload() } }
   @objc func pageBack(_ sender: Any?) { page?.web.goBack() }
   @objc func pageForward(_ sender: Any?) { page?.web.goForward() }
+  @objc func find(_ sender: Any?) { content.host.currentPane?.showFind() }
+  @objc func findNext(_ sender: Any?) { content.host.currentPane?.findNext(1) }
+  @objc func findPrevious(_ sender: Any?) { content.host.currentPane?.findNext(-1) }
+  @objc func goBack(_ sender: Any?) { model.go(-1) }
+  @objc func goForward(_ sender: Any?) { model.go(1) }
+  @objc func showArchived(_ sender: Any?) { showPalette(.archived) }
   /// Disabled, these leave their keys to the terminal.
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(editAddress(_:)), #selector(reloadPage(_:)): page != nil
     case #selector(pageBack(_:)): page?.canGoBack == true
     case #selector(pageForward(_:)): page?.canGoForward == true
+    case #selector(find(_:)): content.host.currentPane != nil
+    case #selector(findNext(_:)), #selector(findPrevious(_:)): content.host.currentPane?.finder != nil
+    case #selector(goBack(_:)): model.canGo(-1)
+    case #selector(goForward(_:)): model.canGo(1)
     default: true
     }
   }
@@ -171,13 +181,13 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     update()
     sidebar.focusSearch()
   }
-  @objc func commandPalette(_ sender: Any?) { showPalette(commands: true) }
-  @objc func quickOpen(_ sender: Any?) { showPalette(commands: false) }
+  @objc func commandPalette(_ sender: Any?) { showPalette(.commands) }
+  @objc func quickOpen(_ sender: Any?) { showPalette(.open) }
 
-  private func showPalette(commands: Bool) {
+  private func showPalette(_ mode: Palette.Mode) {
     guard !repeating, let window, window.attachedSheet == nil else { return }
     if let palette, palette.isVisible { return palette.close() }
-    let new = Palette(self, commands: commands)
+    let new = Palette(self, mode)
     palette = new
     new.present(over: window)
   }
