@@ -769,6 +769,10 @@ impl SwarmSupervisor {
 
         let swarm_id = format!("swm-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         if mode == SwarmMode::Blackboard {
+            // The background pass must not see an explorer between its claim and
+            // its prompt: an idle session would count as one that found nothing.
+            let lock = self.swarm_lock(&swarm_id).await;
+            let _guard = lock.lock().await;
             if blackboard_config.reason_agent.is_none() {
                 blackboard_config.reason_agent = Some(label(agent)?);
                 blackboard_config.reason_account_id = resolved_account.clone();
