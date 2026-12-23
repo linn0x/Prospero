@@ -2864,7 +2864,7 @@ function NewSessionDialog({
               )}
               {useSource ? (
                 <Suspense fallback={null}>
-                  <SourceSelector sources={sourceState.sources} loading={sourceState.loading} error={sourceState.error} value={sourceSelection} agent={sourceRuntimeAgent} effort={input.effort} onEffortChange={effort => setInput({ ...input, effort: effort as SessionCreateInput["effort"] })} onChange={setSourceSelection} onRefresh={() => void sourceState.refresh()} disabled={busy} />
+                  <SourceSelector allowAddKey sources={sourceState.sources} loading={sourceState.loading} error={sourceState.error} value={sourceSelection} agent={sourceRuntimeAgent} effort={input.effort} onEffortChange={effort => setInput({ ...input, effort: effort as SessionCreateInput["effort"] })} onChange={setSourceSelection} onRefresh={() => void sourceState.refresh()} disabled={busy} />
                 </Suspense>
               ) : (
                 <>

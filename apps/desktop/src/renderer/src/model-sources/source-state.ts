@@ -42,7 +42,6 @@ export function defaultSourceSelection(sources: readonly ModelSource[], preferre
     if (route) {
       const overrideCredentialId = preferred?.sourceId === source.id
         && preferred.credentialId
-        && preferred.credentialId !== route.credentialId
         && source.credentials.some(item => item.id === preferred.credentialId)
         ? preferred.credentialId
         : undefined;

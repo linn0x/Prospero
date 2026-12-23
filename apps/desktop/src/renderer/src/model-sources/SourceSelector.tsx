@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ModelSource } from "../../../shared/types";
 import { Button } from "../components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "../components/ui/field";
@@ -6,12 +6,14 @@ import { NativeSelect, NativeSelectOption } from "../components/ui/native-select
 import { accountApiProtocolLabel } from "../account-profile-form";
 import { useLocale } from "../locale";
 import { defaultSourceSelection, sourceRouteLabel, rememberedSourceSelection, selectedSourceRoute, sourceRouteSupportsAgent, type SourceRuntimeAgent, type SourceSelection } from "./source-state";
+import { SourceCredentialDialog } from "./SourceDialogs";
 import "./model-sources.css";
 
-export function SourceSelector({ sources, loading, error, value, agent, effort, onEffortChange, onChange, onRefresh, disabled }: {
-  sources: ModelSource[]; loading: boolean; error: string | undefined; value: SourceSelection | undefined; agent?: SourceRuntimeAgent; effort?: string | undefined; onEffortChange?: ((value: string | undefined) => void) | undefined; onChange: (value: SourceSelection | undefined) => void; onRefresh: () => void; disabled: boolean;
+export function SourceSelector({ allowAddKey, sources, loading, error, value, agent, effort, onEffortChange, onChange, onRefresh, disabled }: {
+  allowAddKey?: boolean; sources: ModelSource[]; loading: boolean; error: string | undefined; value: SourceSelection | undefined; agent?: SourceRuntimeAgent; effort?: string | undefined; onEffortChange?: ((value: string | undefined) => void) | undefined; onChange: (value: SourceSelection | undefined) => void; onRefresh: () => void; disabled: boolean;
 }) {
   const { t } = useLocale();
+  const [addingTo, setAddingTo] = useState<ModelSource>();
   const preferred = useRef(rememberedSourceSelection());
   const change = useRef(onChange);
   change.current = onChange;
@@ -25,7 +27,7 @@ export function SourceSelector({ sources, loading, error, value, agent, effort, 
   const selection = selectedSourceRoute(sources, value, agent);
   const supportedEfforts = selection?.route.protocol !== "openai_chat_completions" ? (selection?.route.modelCapabilities?.supportedEfforts ?? []) : [];
   const activeEffort = effort && supportedEfforts.some(level => level === effort) ? effort : selection?.route.defaultEffort;
-  const activeCredentialId = selection?.credential.id ?? selection?.route.credentialId ?? "";
+  const activeCredentialId = value?.credentialId ?? "";
   return <div className="model-source-selector">
     <div className="model-source-selector-fields">
       <Field>
@@ -44,23 +46,19 @@ export function SourceSelector({ sources, loading, error, value, agent, effort, 
         </div>
         <NativeSelect id="session-source-route" disabled={disabled || loading || !source} value={selection?.route.id ?? ""} onChange={event => {
           if (!source) return;
-          const nextRoute = source.routes.find(item => item.id === event.target.value);
-          const preservedCredentialId = value?.credentialId
-            && nextRoute
-            && value.credentialId !== nextRoute.credentialId
-            && source.credentials.some(item => item.id === value.credentialId)
-            ? value.credentialId
-            : undefined;
-          onChange({ sourceId: source.id, routeId: event.target.value, revision: source.revision, ...(preservedCredentialId ? { credentialId: preservedCredentialId } : {}), ...(agent ? { agent } : {}) });
+          onChange({ sourceId: source.id, routeId: event.target.value, revision: source.revision, ...(value?.credentialId ? { credentialId: value.credentialId } : {}), ...(agent ? { agent } : {}) });
         }}>
           <NativeSelectOption value="" disabled>{t("选择已启用的模型", "Choose enabled model")}</NativeSelectOption>
           {source?.routes.map(route => <NativeSelectOption key={route.id} value={route.id} disabled={!route.enabled || route.modelCapabilities?.tools === false || !sourceRouteSupportsAgent(route, agent)}>{sourceRouteLabel(route)}</NativeSelectOption>)}
         </NativeSelect>
       </Field>
-      {source && source.credentials.length > 1 && (
+      {source && (allowAddKey || source.credentials.length > 1) && (
         <Field>
           <div className="flex items-center justify-between gap-2 min-h-6">
             <FieldLabel htmlFor="session-source-credential">{t("凭据（API Key）", "Credential (API key)")}</FieldLabel>
+            {allowAddKey && <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" disabled={disabled || loading || !selection || source.credentials.length >= 32} onClick={() => setAddingTo(source)}>
+              {t("＋ 添加 Key", "+ Add key")}
+            </Button>}
           </div>
           <NativeSelect id="session-source-credential" disabled={disabled || loading || !selection} value={activeCredentialId} onChange={event => {
             if (!source || !selection) return;
@@ -69,10 +67,11 @@ export function SourceSelector({ sources, loading, error, value, agent, effort, 
               sourceId: source.id,
               routeId: selection.route.id,
               revision: source.revision,
-              ...(chosenId !== selection.route.credentialId ? { credentialId: chosenId } : {}),
+              ...(chosenId ? { credentialId: chosenId } : {}),
               ...(agent ? { agent } : {}),
             });
           }}>
+            <NativeSelectOption value="">{t("跟随模型默认", "Use model default")} · {source.credentials.find(item => item.id === selection?.route.credentialId)?.name}</NativeSelectOption>
             {source.credentials.map(cred => (
               <NativeSelectOption key={cred.id} value={cred.id}>
                 {cred.name}{cred.id === selection?.route.credentialId ? t("（路由默认）", " (route default)") : ""}
@@ -93,6 +92,13 @@ export function SourceSelector({ sources, loading, error, value, agent, effort, 
         </Field>
       )}
     </div>
+    {addingTo && <SourceCredentialDialog source={addingTo} onClose={() => setAddingTo(undefined)} onSaved={updated => {
+      const next = updated.find(item => item.id === addingTo.id);
+      const added = next?.credentials.filter(cred => !addingTo.credentials.some(old => old.id === cred.id));
+      if (next && added?.length === 1 && value?.sourceId === next.id) {
+        onChange({ ...value, revision: next.revision, credentialId: added[0]!.id });
+      } else onRefresh();
+    }} />}
     {error && <p role="alert">{error}</p>}
     {selection && <div className="session-auth-status-bar">
       <span>{t("协议：", "Protocol: ")}{accountApiProtocolLabel(selection.route.protocol)} · {t("模型：", "Model: ")}<code>{selection.route.model}</code>{selection.route.modelCapabilities?.contextWindow ? ` · ${t("上下文：", "Context: ")}${selection.route.modelCapabilities.contextWindow.toLocaleString()}` : ""} · {t("凭据：", "Key: ")}{selection.credential.name}{activeEffort ? ` · ${activeEffort}` : ""}</span>

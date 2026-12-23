@@ -20,7 +20,7 @@ import { parseSourceHeaders, retainSourceRouteDrafts, sourceDraftRoutes, type So
 const protocols: AccountApiProtocol[] = ["openai_responses", "openai_chat_completions", "anthropic"];
 function validEffort(value: string): value is AgentReasoningEffort { return (accountReasoningEfforts as readonly string[]).includes(value); }
 
-function EditorFrame({ title, children, onClose, action, dirty, valid = true }: { title: string; children: ReactNode; onClose: () => void; action: () => ModelSourceAction; dirty: boolean; valid?: boolean }) {
+function EditorFrame({ title, children, onClose, onSaved, action, dirty, valid = true }: { title: string; children: ReactNode; onSaved?: ((sources: ModelSource[]) => void) | undefined; onClose: () => void; action: () => ModelSourceAction; dirty: boolean; valid?: boolean }) {
   const { t } = useLocale();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -30,14 +30,14 @@ function EditorFrame({ title, children, onClose, action, dirty, valid = true }: 
   const save = async () => {
     if (pending.current || !valid) return;
     pending.current = true; setBusy(true); setError(undefined);
-    try { await runModelSourceAction(action()); onClose(); }
+    try { const result = await runModelSourceAction(action()); if (result.sources) onSaved?.(result.sources); onClose(); }
     catch (reason) { setError(reportError(reason)); }
     finally { pending.current = false; setBusy(false); }
   };
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent className="model-source-dialog" showCloseButton={!busy} closeLabel={t("关闭", "Close")}>
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{t("连接和模型的更改用于通过模型源新建的会话；已有会话绑定不变。", "Connection and model changes apply to new source sessions. Existing session bindings stay unchanged.")}</DialogDescription></DialogHeader>
-      <form onSubmit={event => { event.preventDefault(); void save(); }}>
+      <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); void save(); }}>
         <fieldset disabled={busy} className="model-source-form">{children}</fieldset>
         {error && <div className="model-source-error" role="alert">{error}<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>{t("关闭并重新载入", "Close and reload")}</Button></div>}
         <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={close}>{t("取消", "Cancel")}</Button><Button type="submit" disabled={busy || !valid}>{busy && <Spinner />}{t("保存", "Save")}</Button></DialogFooter>
@@ -84,12 +84,12 @@ export function SourceConnectionDialog({ source, onClose }: { source?: ModelSour
   </EditorFrame>;
 }
 
-export function SourceCredentialDialog({ source, credentialId, onClose }: { source: ModelSource; credentialId?: string | undefined; onClose: () => void }) {
+export function SourceCredentialDialog({ source, credentialId, onClose, onSaved }: { source: ModelSource; onSaved?: (sources: ModelSource[]) => void; credentialId?: string | undefined; onClose: () => void }) {
   const { t } = useLocale();
   const credential = source.credentials.find(item => item.id === credentialId);
   const [name, setName] = useState(credential?.name ?? "");
   const [apiKey, setApiKey] = useState("");
-  return <EditorFrame title={credential ? t("编辑或轮换凭据", "Edit or rotate credential") : t("添加凭据", "Add credential")} dirty={name !== (credential?.name ?? "") || !!apiKey} valid={!!name.trim() && (!!credential || !!apiKey.trim())} onClose={onClose} action={() => ({ kind: "credential.set", sourceId: source.id, revision: source.revision, name: name.trim(), ...(credential ? { credentialId: credential.id } : {}), ...(apiKey.trim() ? { apiKey } : {}) })}>
+  return <EditorFrame onSaved={onSaved} title={credential ? t("编辑或轮换凭据", "Edit or rotate credential") : t(`添加 API Key · ${source.name}`, `Add API key · ${source.name}`)} dirty={name !== (credential?.name ?? "") || !!apiKey} valid={!!name.trim() && (!!credential || !!apiKey.trim())} onClose={onClose} action={() => ({ kind: "credential.set", sourceId: source.id, revision: source.revision, name: name.trim(), ...(credential ? { credentialId: credential.id } : {}), ...(apiKey.trim() ? { apiKey } : {}) })}>
     <Field><FieldLabel htmlFor="credential-name">{t("凭据名称", "Credential name")}</FieldLabel><Input id="credential-name" value={name} onChange={event => setName(event.target.value)} required maxLength={80} autoFocus /></Field>
     <Field><FieldLabel htmlFor="credential-key">{credential ? t("新 API Key（留空保留）", "New API key (leave empty to retain)") : "API Key"}</FieldLabel><Input id="credential-key" type="password" value={apiKey} onChange={event => setApiKey(event.target.value)} maxLength={8192} required={!credential} autoComplete="new-password" /></Field>
     <p className="model-source-hint">{t("不会显示已保存的 Key。轮换后新会话使用新版本，旧会话继续保留原凭据。", "Saved keys are never displayed. New sessions use the rotated key; existing sessions keep their original credential.")}</p>

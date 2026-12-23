@@ -139,10 +139,12 @@ describe("model source selection and IPC", () => {
   });
 
   it("displays source and model controls without requiring the user to pick a duplicated account", () => {
-    const html = renderToStaticMarkup(<SourceSelector sources={[source]} loading={false} error={undefined} value={defaultSourceSelection([source], undefined, "codex")} agent="codex" disabled={false} onChange={() => {}} onRefresh={() => {}} />);
+    const html = renderToStaticMarkup(<SourceSelector allowAddKey sources={[source]} loading={false} error={undefined} value={defaultSourceSelection([source], undefined, "codex")} agent="codex" disabled={false} onChange={() => {}} onRefresh={() => {}} />);
     expect(html).toContain('id="session-model-source"');
     expect(html).toContain('id="session-source-route"');
-    expect(html).not.toContain('id="session-source-credential"');
+    expect(html).toContain('id="session-source-credential"');
+    expect(html).toContain("+ Add key");
+    expect(html).toContain("Use model default");
     expect(html).toContain("Shared key");
     expect(html).toContain("model-b");
     expect(html).not.toContain('type="password"');
@@ -154,6 +156,9 @@ describe("model source selection and IPC", () => {
         { id: "credential-b", name: "Account B", revision: 1 },
       ],
     };
+    const pinned = defaultSourceSelection([multiCredSource], { sourceId: source.id, routeId: "route-a", credentialId: "credential" }, "codex");
+    expect(pinned?.credentialId).toBe("credential");
+    expect(defaultSourceSelection([{ ...source, id: "another" }], pinned, "codex")?.credentialId).toBeUndefined();
     const defaultMultiSel = defaultSourceSelection([multiCredSource], undefined, "codex");
     expect(defaultMultiSel).toEqual({ sourceId: "source", routeId: "route-b", revision: 2, agent: "codex" });
     expect(selectedSourceRoute([multiCredSource], { ...defaultMultiSel!, credentialId: "credential-b" }, "codex")?.credential.name).toBe("Account B");
