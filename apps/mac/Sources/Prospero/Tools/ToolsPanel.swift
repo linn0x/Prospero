@@ -672,6 +672,9 @@ private final class GitList: ToolList {
 private final class CommitText: NSTextView {
   var onChange: ((String) -> Void)?, onCommit: (() -> Void)?
   override func didChangeText() { super.didChangeText(); onChange?(string) }
+  override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+    item.action == #selector(paste(_:)) ? NSPasteboard.shared.string(forType: .string) != nil : super.validateUserInterfaceItem(item)
+  }
   override func paste(_ sender: Any?) { if let text = NSPasteboard.shared.string(forType: .string) { insertText(text, replacementRange: selectedRange()) } }
   /// Tab goes on to the next control, ⌘Return commits.
   override func insertTab(_ sender: Any?) { window?.selectNextKeyView(self) }

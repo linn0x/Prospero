@@ -66,6 +66,9 @@ final class CodeText: NSTextView {
   }
   override func copy(_ sender: Any?) { if selectedRange().length > 0 { Clipboard.set((string as NSString).substring(with: selectedRange())) } }
   override func cut(_ sender: Any?) { if isEditable, selectedRange().length > 0 { copy(sender); insertText("", replacementRange: selectedRange()) } }
+  override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+    item.action == #selector(paste(_:)) ? isEditable && NSPasteboard.shared.string(forType: .string) != nil : super.validateUserInterfaceItem(item)
+  }
   override func paste(_ sender: Any?) {
     guard isEditable, let text = NSPasteboard.shared.string(forType: .string) else { return }
     // The ends of lines follow the file.

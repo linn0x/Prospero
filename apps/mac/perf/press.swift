@@ -10,12 +10,15 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   if role == kAXButtonRole || role == kAXCheckBoxRole || role == kAXRadioButtonRole {
     let title = (get(e, kAXTitleAttribute) as? String).flatMap { $0.isEmpty ? nil : $0 } ?? get(e, kAXDescriptionAttribute) as? String ?? ""
     if wanted == "-" { print(title) }
+    if title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
+  }
+  if wanted.hasPrefix("!"), role == kAXButtonRole || role == kAXStaticTextRole {
     let pick = wanted.dropFirst().split(separator: "|").map(String.init)
-    if wanted.hasPrefix("!"), pick.count == 2, title == pick[0] {
+    let label = [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute].compactMap { get(e, $0) as? String }
+    if label.contains(where: { $0.hasPrefix(pick[0]) }) {
       var names: CFArray?; AXUIElementCopyActionNames(e, &names)
       for name in names as? [String] ?? [] where name.contains("Name:" + pick[1]) { return AXUIElementPerformAction(e, name as CFString) == .success }
     }
-    if title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
   }
   if role == kAXTextAreaRole || role == kAXTextFieldRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
   if wanted.hasPrefix("@"), role == kAXTextAreaRole || role == kAXStaticTextRole, (get(e, kAXValueAttribute) as? String ?? "").contains(wanted.dropFirst()), let v = get(e, kAXPositionAttribute) {
@@ -26,7 +29,7 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
     AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     return AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &all)!) == .success
   }
-  // "~label" focuses a text with that label; "!button|item" opens the button's context menu and picks an item.
+  // "~label" focuses a text with that label; "!row|action" runs another action of the row whose label starts so.
   if wanted.hasPrefix("~"), role == kAXTextAreaRole || role == kAXTextFieldRole, get(e, kAXDescriptionAttribute) as? String == String(wanted.dropFirst()) { return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
   if role == kAXStaticTextRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
   if role == kAXMenuItemRole, get(e, kAXTitleAttribute) as? String == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }

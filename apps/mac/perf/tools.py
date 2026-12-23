@@ -33,6 +33,8 @@ def shown(name): return name in buttons().split("\n")
 def shot(name):
     if shots: time.sleep(.5); w = [l.split() for l in run("pointer", app.pid, "windows").stdout.split("\n") if l][0][0]; subprocess.run(["screencapture", "-x", "-o", "-l", w, str(shots / f"{name}.png")])
 def paste(text): run("board", board, text); key(9, "c")
+# Plain fields read the user's own clipboard, so they get digits; "/" is the one of the keypad, which input methods leave alone.
+def digits(text): [key({"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "0": 29, "/": 75}[c]) for c in text]
 def git(*args): return subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *args], cwd=project, capture_output=True, text=True, check=True).stdout
 done = []
 def ok(name): done.append(name); print("ok  ", name, flush=True)
@@ -66,6 +68,7 @@ try:
 
     press(T("Tools: files, search and git", "工具：文件、搜索与 Git")); until(lambda: shown("README.md") and shown("src"), "the tree"); assert ".git" not in buttons().split("\n")
     key(19); key(36); until(lambda: typed("111") == "1\n2\n", "opening the tools leaves the keyboard alone"); shot("files")
+    press(T("Expand tools", "展开工具面板")); time.sleep(.3)  # lists stay beside the file
     press("src"); press("auth"); press("login.ts"); until(lambda: "findUser(name)" in texts(), "the file"); shot("editor"); ok("tree and file")
 
     login_file = project / "src/auth/login.ts"; before = login_file.read_bytes()
@@ -86,19 +89,19 @@ try:
     press("crlf.txt"); until(lambda: "a\r\nb\r\n" in texts() or "crlf" in buttons(), "crlf"); until(lambda: run("press", app.pid, "+a\r\nb").returncode == 0, "select"); key(126, "c"); key(18); key(36); key(1, "c"); until(lambda: (project / "crlf.txt").read_bytes() == b"1\r\na\r\nb\r\n", "Return follows the file"); ok("line ends")
     press("gbk.txt"); until(lambda: T("not UTF-8", "不是 UTF-8") in texts(), "gbk"); press("data.bin"); until(lambda: T("Binary file", "二进制文件") in texts(), "binary"); press("dot.png"); time.sleep(.4); press("README.md"); until(lambda: "small" in texts() and "**small**" not in texts(), "markdown is shown as it reads"); shot("markdown"); press(T("Editor", "编辑器")); until(lambda: "**small**" in texts(), "its source"); ok("other kinds of files")
 
-    key(3, "cs"); time.sleep(.3); paste("value777"); until(lambda: T("1 results in 1 files", "1 条结果 · 1 个文件") in texts(), "search"); shot("search"); press("export const value777 = 777"); until(lambda: T("Ln 777, Col 1", "行 777, 列 1") in texts(), "the line of the result"); shot("result"); ok("search")
+    key(3, "cs"); time.sleep(.3); digits("777"); until(lambda: T("1 results in 1 files", "1 条结果 · 1 个文件") in texts(), "search"); shot("search"); press("export const value777 = 777"); until(lambda: T("Ln 777, Col 1", "行 777, 列 1") in texts(), "the line of the result"); shot("result"); ok("search")
     key(35, "c"); time.sleep(.4); [key(18) for _ in range(4)]; time.sleep(.2); shot("quick-open"); key(36); until(lambda: "quick\n" in texts(), "quick open"); time.sleep(.3); key(26); until(lambda: "7quick" in texts() or "quick\n7" in texts(), "typing in the file at once"); key(6, "c"); time.sleep(.3); key(13, "c"); until(lambda: not shown("1111.txt, x") and "quick\n" not in texts(), "⌘W closes the file"); ok("quick open")
 
     press("Git"); until(lambda: shown("login.ts, src/auth, M") and shown("added.ts, U") and shown("new-name.ts, R"), "changes"); press("login.ts, src/auth, M"); until(lambda: "await session.save()" in texts() and "redirect('/home')" in texts(), "both sides"); shot("diff")
-    press(T("Side-by-side diff", "并排对比")); time.sleep(.4); shot("diff-unified"); press(T("Side-by-side diff", "并排对比"))
-    press(T("Stage ", "暂存 ") + "src/auth/login.ts"); until(lambda: git("diff", "--cached", "--name-only").count("login.ts") == 1, "staged"); press(T("Unstage ", "取消暂存 ") + "src/auth/login.ts"); until(lambda: "login.ts" not in git("diff", "--cached", "--name-only"), "unstaged")
-    press(T("Stage all", "暂存全部")); until(lambda: git("diff", "--name-only") == "" and "added.ts" in git("diff", "--cached", "--name-only"), "all staged"); until(lambda: T("Working tree clean", "工作区干净") in texts(), "clean")
+    until(lambda: "find(name) // look it up\n  const user = await findUser(name)" in texts(), "one column when narrow")  # two columns: tools.py inside
+    press("!login.ts, src/auth|" + T("Stage ", "暂存 ") + "src/auth/login.ts"); until(lambda: git("diff", "--cached", "--name-only").count("login.ts") == 1, "staged"); press("!login.ts, src/auth|" + T("Unstage ", "取消暂存 ") + "src/auth/login.ts"); until(lambda: "login.ts" not in git("diff", "--cached", "--name-only"), "unstaged")
+    press("!" + T("Changes", "工作区变更") + "|" + T("Stage all", "暂存全部")); until(lambda: git("diff", "--name-only") == "" and "added.ts" in git("diff", "--cached", "--name-only"), "all staged"); until(lambda: T("Working tree clean", "工作区干净") in texts(), "clean")
     assert run("press", app.pid, "~" + T("Commit message", "提交说明")).returncode == 0; paste("Save the session first"); time.sleep(.3); shot("git"); press(T("Commit staged changes", "提交已暂存的更改")); until(lambda: git("log", "-1", "--format=%s") == "Save the session first\n" and T("Commit created", "提交成功") in texts(), "commit"); until(lambda: "Save the session first" in texts(), "history"); ok("git")
 
-    press(T("Files", "文件")); press(T("New file", "新建文件")); time.sleep(.4); paste("notes.md"); key(36); until(lambda: (project / "notes.md").exists() and shown("notes.md"), "new file"); press(T("New folder", "新建文件夹")); time.sleep(.4); paste("a/b"); key(36); until(lambda: T("Enter a valid", "请输入有效") in texts(), "a bad name"); key(36); assert not (project / "a").exists()
-    time.sleep(.5); press(T("New folder", "新建文件夹")); time.sleep(.4); paste("docs"); key(36); until(lambda: (project / "docs").is_dir() and shown("docs"), "new folder"); ok("new files and folders")
-    run("press", app.pid, "!gone.txt|" + T("Rename", "重命名")); time.sleep(.5); paste("went.txt"); key(36); until(lambda: (project / "went.txt").exists() and shown("went.txt"), "rename")
-    run("press", app.pid, "!went.txt|" + T("Move to Trash", "移入回收站")); time.sleep(.5); press(T("Move to Trash", "移入回收站")); until(lambda: (work / "trash/went.txt").exists() and not shown("went.txt"), "trash"); ok("rename and trash")
+    press(T("Files", "文件")); press(T("New file", "新建文件")); time.sleep(.4); digits("88"); key(36); until(lambda: (project / "88").exists() and shown("88"), "new file"); press(T("New folder", "新建文件夹")); time.sleep(.4); digits("5/5"); key(36); until(lambda: T("Enter a valid", "请输入有效") in texts(), "a bad name"); key(36); assert not (project / "5").exists()
+    time.sleep(.5); press(T("New folder", "新建文件夹")); time.sleep(.4); digits("99"); key(36); until(lambda: (project / "99").is_dir() and shown("99"), "new folder"); ok("new files and folders")
+    press("!gone.txt|" + T("Rename", "重命名")); time.sleep(.5); key(0, "c"); digits("66"); key(36); until(lambda: (project / "66").exists() and shown("66"), "rename")
+    press("!66|" + T("Move to Trash", "移入回收站")); time.sleep(.5); press(T("Move to Trash", "移入回收站")); until(lambda: (work / "trash/66").exists() and not shown("66"), "trash"); ok("rename and trash")
 
     until(lambda: any(d["visible"] for d in prefs()["docks"].values()), "remembered"); press(T("Hide tools", "隐藏工具")); until(lambda: not shown("README.md"), "hidden"); time.sleep(.3); key(23); key(36); until(lambda: typed("111").endswith("5\n"), "the terminal has the keyboard again"); ok("hide")
     print("all", len(done), "passed")
@@ -109,4 +112,5 @@ finally:
     for pid in subprocess.run(["pgrep", "-f", str(work)], capture_output=True, text=True).stdout.split():
         try: os.kill(int(pid), signal.SIGTERM)
         except ProcessLookupError: pass
+    if shots and (work / "app.log").exists(): shutil.copy(work / "app.log", shots / "app.log")
     shutil.rmtree(work, ignore_errors=True)

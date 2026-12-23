@@ -121,11 +121,11 @@ final class RowView: NSView {
     needsDisplay = true
   }
   override func accessibilityPerformPress() -> Bool { look.press?(); return look.press != nil }
-  override func accessibilityChildren() -> [Any]? { button.map { [$0] } }
-  /// The context menu, for those who cannot click with the right button.
+  /// The button at the end and the context menu: what is inside a button cannot be reached otherwise.
   override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-    guard let list = enclosing(RowList.self), let table = list.documentView as? NSTableView, let menu = list.menuFor?(table.row(for: self)) else { return nil }
-    return menu.items.filter(\.isEnabled).map { item in NSAccessibilityCustomAction(name: item.title) { _ = item.target?.perform(item.action, with: item); return true } }
+    let end = look.action.flatMap { action in action.enabled ? [NSAccessibilityCustomAction(name: action.label) { action.run(); return true }] : nil } ?? []
+    guard let list = enclosing(RowList.self), let table = list.documentView as? NSTableView, let menu = list.menuFor?(table.row(for: self)) else { return end }
+    return end + menu.items.filter(\.isEnabled).map { item in NSAccessibilityCustomAction(name: item.title) { _ = item.target?.perform(item.action, with: item); return true } }
   }
 
   override func mouseDown(with event: NSEvent) {
