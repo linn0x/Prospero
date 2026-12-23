@@ -41,7 +41,7 @@ try:
     key(40, "c"); shot("palette"); key(53)
     key(45, "c"); time.sleep(1.6); shot("new-session"); key(53); time.sleep(.4)
     key(43, "c"); shot("settings"); key(13, "c")
-    key(11, "c"); shot("rail"); key(11, "c")
+    key(11, "c"); shot("rail"); key(11, "c"); shot("hover")
     key(2, "c"); time.sleep(1); shot("split")
     print("ok", out)
 finally:
