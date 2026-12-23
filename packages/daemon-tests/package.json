@@ -1,0 +1,18 @@
+{
+  "name": "@prospero/daemon-tests",
+  "version": "0.0.14",
+  "private": true,
+  "description": "Terminal stream and snapshot contract tests against the real Rust daemon",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:daemon": "vitest run"
+  },
+  "devDependencies": {
+    "@prospero/protocol": "*",
+    "@types/ws": "^8.5.13",
+    "@xterm/xterm": "^6.0.0",
+    "vitest": "^3.2.7",
+    "ws": "^8.21.3"
+  }
+}

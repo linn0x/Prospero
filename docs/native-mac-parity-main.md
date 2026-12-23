@@ -1,5 +1,8 @@
 # Native macOS parity: Electron main process
 
+> The Electron app was removed from the tree. Paths under `apps/desktop` refer to commit `26512c96`;
+> read them with `git show 26512c96:apps/desktop/<path>`.
+
 Inventory of what the Electron main process does, so nothing is lost when it is deleted.
 Source state: `d949abdd` plus the untracked `apps/mac`. Read from source only; nothing was run.
 

@@ -1,9 +1,11 @@
 # Native macOS app plan
 
 Decided 2026-12-23: replace the Electron desktop app with a fully native Swift
-app in one step, and stop the Windows desktop app. The Electron app stays in
-use until the native one passes the gates below. The daemon, its API, the
-mobile client and the daemon's own Windows support are not affected.
+app in one step, and stop the Windows desktop app. The Electron app and the
+Windows desktop build were removed from the tree on 2026-12-23 without a data
+migration: remote computers must be paired again and unsent chat drafts are not
+carried over. The last commit with them is `26512c96`; the installed app keeps
+working until the native one replaces it.
 
 ## Architecture
 
@@ -16,7 +18,7 @@ mobile client and the daemon's own Windows support are not affected.
   patch adds an IO backend without a child process, which removes the
   `login -> relay -> socket -> PTY` hops the Electron app needs. Network,
   parsing and acknowledgement run off the main thread.
-- Daemon API changes are additive only: the Electron and mobile clients use it.
+- Daemon API changes are additive only: the installed Electron and mobile clients use it.
 
 ## Spike result (2026-12-23, M5, 60 Hz display, 80x24)
 
@@ -71,4 +73,3 @@ accounts and chat sessions in New Session, notifications, menu bar item.
 4. Settings, accounts, model sources, devices, relay, remote hosts.
 5. Orchestration, bots, swarm, skills, built-in browser.
 6. Data migration, packaging with the existing bundle id and certificate, swap.
-   Then delete Electron and the Windows desktop build.

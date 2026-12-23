@@ -1,5 +1,8 @@
 # Native macOS app: renderer parity inventory
 
+> The Electron app was removed from the tree. Paths under `apps/desktop` refer to commit `26512c96`;
+> read them with `git show 26512c96:apps/desktop/<path>`.
+
 Source: static reading of apps/desktop (source baseline: commit d949abdd; apps/desktop is unchanged up to 35c526e8). Nothing was run, so runtime behaviour is described as the code reads; anything not confirmed says "unverified".
 
 Conventions

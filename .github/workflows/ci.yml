@@ -86,72 +86,22 @@ jobs:
       - run: npm run lint -w @prospero/mobile
       - run: npm test
 
-  macos-desktop:
-    name: macOS Electron desktop
+  macos-app:
+    name: macOS native app
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm run typecheck -w @prospero/desktop
-      - run: npm run build -w @prospero/desktop
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
-      - name: Build bundled Rust daemon and CLI
+      - name: Build the daemon the live tests run against
         run: cargo build --release -p prosperod-rs --bins --locked
-      - name: Stage the bundled daemon runtime
-        run: node apps/desktop/scripts/prepare-runtime.mjs
-
-  windows-desktop:
-    name: Windows Electron desktop
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm run typecheck -w @prospero/desktop
-      - uses: dtolnay/rust-toolchain@1.95.0
-      - uses: Swatinem/rust-cache@v2
-      - name: Build bundled Rust daemon and CLI
-        run: cargo build --release -p prosperod-rs --bins --locked
-      - name: Build the sandboxed Electron workbench and self-contained x64 package
-        run: ./apps/desktop/scripts/package.ps1 -Architecture x64
+      # The app itself links libghostty, which needs a pinned Zig, the Metal
+      # toolchain and an older SDK; it is built and measured locally.
+      - name: Test the data layer against the real daemon
+        working-directory: apps/mac
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
-      - name: Start packaged UI and its bundled daemon
-        run: |
-          $smokeHome = Join-Path $env:RUNNER_TEMP 'prospero-windows-electron-smoke'
-          New-Item -ItemType Directory -Path $smokeHome -Force | Out-Null
-          try {
-            $env:PROSPERO_HOME = $smokeHome
-            $process = Start-Process -FilePath ./dist/desktop/win-unpacked/Prospero.exe -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait -PassThru
-            if ($process.ExitCode -ne 0) {
-              Get-Content -LiteralPath (Join-Path $smokeHome 'desktop.log') -ErrorAction SilentlyContinue
-              throw "Windows Electron smoke test failed with exit code $($process.ExitCode)"
-            }
-          } finally {
-            Remove-Item Env:\PROSPERO_HOME -ErrorAction SilentlyContinue
-          }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: prospero-windows-x64-ci
-          path: |
-            dist/desktop/Prospero-*-windows-x64.exe
-            dist/desktop/Prospero-*-windows-x64.zip
-          if-no-files-found: error
+          PROSPERO_TEST_DAEMON: ${{ github.workspace }}/target/release/prosperod-rs
+        run: swift test
 
   secret-scan:
     name: Secret scan

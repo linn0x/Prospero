@@ -3,7 +3,7 @@
 New hosts retain a private disk journal so a null snapshot can fall back to
 contiguous replay after memory pruning. See [recovery coverage and older-host limits](terminal-stream-known-issues.md).
 
-Scope: Rust daemon + Electron desktop. Keep the existing terminal engine and
+Scope: Rust daemon and its desktop client. Keep the existing terminal engine and
 SQLite schema initially. Do not install or restart the daily application during
 development. Existing HTTP management and legacy view routes remain available.
 
@@ -146,12 +146,8 @@ legacy Base64 representation inside persistence/compatibility adapters.
 - Real hosted PTY tests cover two-client takeover, legacy bypass prevention,
   restart of the control daemon while the Host retains its epoch/lease, resume,
   stale epoch, duplicate input, invalid ACK, slow observer and pruned history.
-- `npm run check:terminal:stream -w @prospero/desktop` exercises the actual
-  Electron/preload/MessagePort/Rust/Host chain in an isolated profile. The debug
-  `prosperod-rs` binary must be built first. It checks visible controls, keyboard,
-  observation without resize, reload/lease cleanup, Unicode paste over 8 KiB,
-  and preservation of the same terminal canvas/final output after process exit.
-- `check:terminal` retains the legacy-path UI regression checks.
+- `npm run rust:terminal:test` runs these (`packages/daemon-tests`). The native
+  app has its own checks in `apps/mac/perf`.
 - Cross-engine snapshot integration tests cover actual RGB colors and Tab
   continuation, not just string substitutions in generated ANSI.
 

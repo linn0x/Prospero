@@ -1,6 +1,6 @@
 # Prospero for macOS
 
-The native replacement for `apps/desktop`. AppKit and SwiftUI on top of the
+The native Mac app; it replaced the Electron one (last in `26512c96`). AppKit and SwiftUI on top of the
 Rust daemon; no Electron or Node. Only the built-in browser may use WebKit. Until the parity lists are done,
 the Electron app remains the one people use.
 
