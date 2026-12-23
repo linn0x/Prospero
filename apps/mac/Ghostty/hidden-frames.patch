@@ -1,0 +1,33 @@
+--- a/src/renderer/generic.zig
++++ b/src/renderer/generic.zig
+@@ -1063,6 +1063,30 @@
+                 } else {
+                     display_link.stop() catch {};
+                 }
++            }
++            if (!visible) self.releaseHiddenFrames();
++        }
++
++        /// A hidden terminal keeps the picture that is in its layer and gives
++        /// up the others. drawFrame makes them again at the right size.
++        fn releaseHiddenFrames(self: *Self) void {
++            // OpenGL presents its last target again; the layer keeps Metal's.
++            if (comptime @hasField(GraphicsAPI, "last_target")) return;
++            self.draw_mutex.lock();
++            defer self.draw_mutex.unlock();
++            const chain = &self.swap_chain;
++            if (chain.defunct) return;
++
++            // The GPU must be done with all of them.
++            for (0..SwapChain.buf_count) |_| chain.frame_sema.wait();
++            defer for (0..SwapChain.buf_count) |_| chain.frame_sema.post();
++
++            for (&chain.frames, 0..) |*frame, i| {
++                if (i == chain.frame_index) continue;
++                if (frame.target.width == 1 and frame.target.height == 1) continue;
++                frame.resize(self.api, 1, 1) catch |err| {
++                    log.warn("could not release a hidden frame err={}", .{err});
++                };
+             }
+         }
+ 

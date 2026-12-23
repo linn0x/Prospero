@@ -66,6 +66,7 @@ python3 perf/compare.py          # frame pacing, 20 MB drain, memory
 python3 perf/interact.py         # real keys, live resize, daemon restart
 python3 perf/workspace.py        # tabs, splits, palette, focus, exact screen text
 python3 perf/switch.py           # blank frames while switching tabs
+python3 perf/memory.py           # memory by kind with 1 and more terminals; needs no front window
 python3 perf/chat.py             # a whole conversation with a fake agent; also: history
 python3 perf/tools.py            # files, search, Git; also: inside (needs BENCH=1 build, no screen)
 python3 perf/browser.py          # every browser action through the real CLI and MCP server

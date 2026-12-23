@@ -51,8 +51,15 @@ Typing, live resize and recovery from a killed daemon (114 ms) pass in
 
 Open: Rex drains in about 138 ms; the daemon's screen model is what remains.
 Memory was not compared with Rex at the same number of terminals.
-Three live terminals measured again after chat and the tools panel: 215-216 MB,
-the same as just before the tools panel; the growth since 163 MB is not explained yet.
+
+Those 92 / 163 MB came from a smaller window: the test did not set its size then.
+Each terminal keeps up to three pictures of its area, so memory follows the window.
+The same build and the present one, by `perf/memory.py` (1 / 3 / 8 terminals, MB):
+
+| Window | `26512c96` | After chat and tools | Hidden terminals keep one picture |
+|---|---|---|---|
+| 1180x760 | 122 / 213 / 442 | 122 / 211 / - | 123 / 172 / 293 |
+| 900x600 | 106 / 165 / - | 108 / 173 / - | 108 / 146 / - |
 
 A terminal's grid changes only when the session's resize arrives in its output
 stream. A window resize merely requests one. Drawing a snapshot at another

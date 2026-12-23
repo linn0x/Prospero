@@ -38,7 +38,7 @@ const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: source, encoding: "u
 if (head !== revision) throw new Error(`Ghostty revision mismatch: expected ${revision}, got ${head}`);
 run("git", ["checkout", "--force", "--", "."], { cwd: source });
 rmSync(join(source, "src/termio/External.zig"), { force: true });
-for (const patch of ["standalone-library.patch", "external-io.patch"]) run("git", ["apply", join(root, "Ghostty", patch)], { cwd: source });
+for (const patch of ["standalone-library.patch", "external-io.patch", "hidden-frames.patch"]) run("git", ["apply", join(root, "Ghostty", patch)], { cwd: source });
 const developerDir = process.env.PROSPERO_GHOSTTY_DEVELOPER_DIR || "/Library/Developer/CommandLineTools";
 // Only libSystem's own (first) `targets:` list matters; later re-exported documents in
 // the same .tbd may still mention arm64 when libSystem itself is arm64e-only.
