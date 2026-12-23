@@ -15,7 +15,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     layer?.cornerRadius = 8
     layer?.borderWidth = 1
     field.placeholderString = L("Find", "查找")
-    field.font = .systemFont(ofSize: 12)
+    field.font = .ui(ofSize: 12)
     field.textColor = Theme.text
     field.isBordered = false
     field.drawsBackground = false

@@ -75,9 +75,9 @@ final class SkillList: Surface {
       self.over = over
       self.press = press
       super.init(frame: .zero)
-      name.font = .systemFont(ofSize: 13, weight: .semibold)
+      name.font = .ui(ofSize: 13, weight: .semibold)
       name.textColor = Theme.text
-      detail.font = .systemFont(ofSize: 12)
+      detail.font = .ui(ofSize: 12)
       detail.textColor = Theme.muted
       for label in [name, detail] { label.lineBreakMode = .byTruncatingTail; label.setAccessibilityElement(false); addSubview(label) }
       toolTip = item.detail

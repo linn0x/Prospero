@@ -24,20 +24,22 @@ class Block: NSView {
 
 /// How the text of a message looks.
 struct ChatStyle: Equatable {
-  var size: CGFloat = 16
-  var line: CGFloat = 25.6
+  /// The size chosen in the settings.
+  nonisolated(unsafe) static var base: CGFloat = 16
+  var size = ChatStyle.base
+  var line = ChatStyle.base * 1.6
   var color = Theme.text
-  static let answer = ChatStyle()
-  static let trace = ChatStyle(size: 14, line: 22.75)
+  static var answer: ChatStyle { ChatStyle() }
+  static var trace: ChatStyle { ChatStyle(size: max(14, base - 2), line: max(14, base - 2) * 1.625) }
 }
 
 @MainActor
 private enum Fonts {
   static var made: [String: NSFont] = [:]
   static func get(_ size: CGFloat, bold: Bool = false, italic: Bool = false, mono: Bool = false) -> NSFont {
-    let key = "\(size)\(bold)\(italic)\(mono)"
+    let key = "\(size)\(bold)\(italic)\(mono)\(Theme.family ?? "")"
     if let font = made[key] { return font }
-    var font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular) : NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+    var font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular) : NSFont.ui(ofSize: size, weight: bold ? .semibold : .regular)
     if italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
     made[key] = font
     return font
@@ -356,7 +358,7 @@ final class TableText: Block {
         shape.minimumLineHeight = (size * 1.8).rounded()
         shape.maximumLineHeight = shape.minimumLineHeight
         shape.alignment = align[column] == .center ? .center : align[column] == .right ? .right : .left
-        cell.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: size)]))
+        cell.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.ui(ofSize: size)]))
         cell.addAttribute(.paragraphStyle, value: shape, range: NSRange(location: 0, length: cell.length))
         out.append(cell)
       }
@@ -385,12 +387,12 @@ final class CodeBox: Block {
   private let text = ChatTextView.make(), scroll = SideScroll()
   private var shown = "", language = ""
   private let limit: CGFloat
-  private lazy var button = IconButton(nil, L("Copy code", "复制代码"), title: L("Copy", "复制"), font: .systemFont(ofSize: 13), radius: 6) { [weak self] in self?.copyAll() }
+  private lazy var button = IconButton(nil, L("Copy code", "复制代码"), title: L("Copy", "复制"), font: .ui(ofSize: 13), radius: 6) { [weak self] in self?.copyAll() }
 
   init(limit: CGFloat = 576) {
     self.limit = limit
     super.init(frame: .zero)
-    title.font = .systemFont(ofSize: 13)
+    title.font = .ui(ofSize: 13)
     title.textColor = Theme.muted
     scroll.drawsBackground = false
     scroll.hasHorizontalScroller = true

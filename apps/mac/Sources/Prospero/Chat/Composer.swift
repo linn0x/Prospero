@@ -13,10 +13,10 @@ final class Composer: NSView {
   let field = Field()
   private var pictures: [ChatAttachment] = [], chips: [IconButton] = [], rows: [(item: QueuedMessage, view: QueueRow)] = []
   private lazy var model: PillButton = PillButton(L("Model", "模型"), .plain, radius: 7) { [weak self] in self?.owner?.chooseModel(from: self!.model) }
-  private lazy var options: IconButton = IconButton(nil, L("Options", "选项"), font: .systemFont(ofSize: 13)) { [weak self] in self?.owner?.chooseOptions(from: self!.options) }
+  private lazy var options: IconButton = IconButton(nil, L("Options", "选项"), font: .ui(ofSize: 13)) { [weak self] in self?.owner?.chooseOptions(from: self!.options) }
   private lazy var queue = PillButton(L("Queue", "排队"), .plain, radius: 7) { [weak self] in self?.steers = false }
   private lazy var steer = PillButton(L("Steer", "引导"), .plain, radius: 7) { [weak self] in self?.steers = true }
-  private lazy var attach = IconButton("paperclip", L("Attach pictures", "添加图片"), title: L("Attach", "附件"), font: .systemFont(ofSize: 13)) { [weak self] in self?.choosePictures() }
+  private lazy var attach = IconButton("paperclip", L("Attach pictures", "添加图片"), title: L("Attach", "附件"), font: .ui(ofSize: 13)) { [weak self] in self?.choosePictures() }
   private lazy var send = PillButton(L("Send", "发送"), .primary, icon: "send") { [weak self] in self?.submit() }
   weak var owner: ChatView?
   private static var prompt: String { L("Send a message; type $ to load a skill…", "发送消息；输入 $ 加载 Skill…") }
@@ -84,7 +84,7 @@ final class Composer: NSView {
       guide = IconButton(nil, L("Send now to steer the agent", "现在引导"), title: L("Steer Now", "现在引导")) { act(true) }
       remove = IconButton("x", L("Remove from the queue", "移出排队"), size: 13) { act(false) }
       super.init(frame: .zero)
-      text.font = .systemFont(ofSize: 13)
+      text.font = .ui(ofSize: 13)
       text.textColor = Theme.muted
       text.lineBreakMode = .byTruncatingTail
       [text, guide, remove].forEach(addSubview)
@@ -103,7 +103,7 @@ final class Composer: NSView {
     super.init(frame: .zero)
     addSubview(box)
     field.composer = self
-    field.font = .systemFont(ofSize: 16)
+    field.font = .ui(ofSize: 16)
     field.textColor = Theme.text
     field.insertionPointColor = Theme.text
     field.drawsBackground = false
@@ -125,15 +125,15 @@ final class Composer: NSView {
     scroll.automaticallyAdjustsContentInsets = false
     scroll.documentView = field
     hint.stringValue = Self.prompt
-    hint.font = .systemFont(ofSize: 16)
+    hint.font = .ui(ofSize: 16)
     hint.textColor = Theme.muted
-    note.font = .systemFont(ofSize: 13)
+    note.font = .ui(ofSize: 13)
     note.textColor = Theme.red
     note.lineBreakMode = .byTruncatingTail
     note.isHidden = true
-    model.font = .systemFont(ofSize: 13)
-    queue.font = .systemFont(ofSize: 13)
-    steer.font = .systemFont(ofSize: 13)
+    model.font = .ui(ofSize: 13)
+    queue.font = .ui(ofSize: 13)
+    steer.font = .ui(ofSize: 13)
     queue.chosen = true
     model.opens = true
     options.opens = true
@@ -201,7 +201,7 @@ final class Composer: NSView {
     if chips.map(\.label) != pictures.map({ $0.name ?? "" }) {
       chips.forEach { $0.removeFromSuperview() }
       chips = pictures.enumerated().map { index, picture in
-        let chip = IconButton("image", L("Remove \(picture.name ?? "")", "移除 \(picture.name ?? "")"), title: picture.name ?? "", font: .systemFont(ofSize: 13), tint: Theme.text) { [weak self] in
+        let chip = IconButton("image", L("Remove \(picture.name ?? "")", "移除 \(picture.name ?? "")"), title: picture.name ?? "", font: .ui(ofSize: 13), tint: Theme.text) { [weak self] in
           self?.pictures.remove(at: index); self?.edited()
         }
         box.addSubview(chip)

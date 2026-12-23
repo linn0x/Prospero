@@ -23,7 +23,7 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
     ready = true
     layer?.backgroundColor = Theme.content.cgColor
     field.placeholderString = L("Address", "输入网址")
-    field.font = .systemFont(ofSize: 12)
+    field.font = .ui(ofSize: 12)
     field.bezelStyle = .roundedBezel
     field.controlSize = .small
     field.lineBreakMode = .byTruncatingTail
@@ -32,9 +32,9 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
     field.onFocus = onFocus
     field.beforeEditing = { [weak self] in if let self { field.stringValue = full } }
     page.web.onFocus = onFocus
-    badge.font = .systemFont(ofSize: 10, weight: .medium)
+    badge.font = .ui(ofSize: 10, weight: .medium)
     badge.textColor = Theme.accent
-    notice.font = .systemFont(ofSize: 11)
+    notice.font = .ui(ofSize: 11)
     notice.textColor = Theme.red
     notice.lineBreakMode = .byTruncatingTail
     line.wantsLayer = true
@@ -187,8 +187,8 @@ final class BrowserRequestBar: NSView {
     self.browser = browser
     super.init(frame: .zero)
     wantsLayer = true
-    title.font = .systemFont(ofSize: 12, weight: .semibold)
-    detail.font = .systemFont(ofSize: 11)
+    title.font = .ui(ofSize: 12, weight: .semibold)
+    detail.font = .ui(ofSize: 11)
     title.textColor = Theme.text
     detail.textColor = Theme.muted
     layer?.cornerRadius = 12

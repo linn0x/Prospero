@@ -114,12 +114,28 @@ public final class DaemonProcess {
   }
 
   public var owned: Bool { child?.isRunning == true }
+  /// The user stopped it, so it is not started again by itself.
+  public private(set) var halted = false
+
+  /// Lets the daemon save its state; its terminals keep running.
+  public func halt() async {
+    guard owned, !busy, let child else { return }
+    busy = true
+    halted = true
+    if let endpoint = locate() { try? await DaemonClient(endpoint).shutdown() }
+    for _ in 0..<80 where child.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+    if child.isRunning { child.terminate() }
+    self.child = nil
+    state = .idle
+    busy = false
+  }
 
   /// Starts the daemon unless one answers. A second one is harmless: the data
   /// folder is locked, so it ends at once. Repeated failures wait longer.
   public func ensure(now: Bool = false) async {
     guard !busy, !owned, now || Date() >= retry else { return }
     busy = true
+    halted = false
     defer { busy = false }
     if let endpoint = locate(), (try? await DaemonClient(endpoint).health()) != nil { state = .idle; return }
     if launchAgentOwnsFolder {
@@ -171,22 +187,41 @@ public final class DaemonProcess {
     environment["PATH"] = Self.join([binary.deletingLastPathComponent().path, path ?? "", environment["PATH"] ?? "", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"])
     process.environment = environment
     process.standardInput = FileHandle.nullDevice
-    process.standardOutput = FileHandle.nullDevice
-    FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
-    process.standardError = try FileHandle(forWritingTo: log)
+    FileManager.default.createFile(atPath: logFile.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    // Appending, so the file can be emptied while the daemon writes to it.
+    let descriptor = open(logFile.path, O_WRONLY | O_APPEND | O_CLOEXEC)
+    guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+    let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    process.standardOutput = output
+    process.standardError = output
     try process.run()
     child = process
   }
 
-  private var log: URL { folder.appendingPathComponent("app-launch.log") }
-  private var lastWords: String? {
-    guard let data = try? Data(contentsOf: log) else { return nil }
-    return String(decoding: data.suffix(2000), as: UTF8.self).split(separator: "\n").last.map { String($0.prefix(300)) }
+  private var logFile: URL { folder.appendingPathComponent("app-launch.log") }
+  private var lastWords: String? { Self.tail([logFile], bytes: 2000).split(separator: "\n").last.map { String($0.prefix(300)) } }
+
+  /// What the daemon printed: its last 500 lines, without secrets.
+  public var log: String { LogText.clean(Self.tail(logFiles, bytes: 1 << 20)) }
+  public func clearLog() throws {
+    for file in logFiles where FileManager.default.fileExists(atPath: file.path) { try FileHandle(forWritingTo: file).truncate(atOffset: 0) }
   }
+  private var logFiles: [URL] {
+    guard launchAgentOwnsFolder, let plist = NSDictionary(contentsOf: Self.agentFile) else { return [logFile] }
+    var seen = Set<String>()
+    return ["StandardOutPath", "StandardErrorPath"].compactMap { plist[$0] as? String }.filter { seen.insert($0).inserted }.map { URL(fileURLWithPath: $0) }
+  }
+  private static func tail(_ files: [URL], bytes: UInt64) -> String {
+    files.compactMap { file in
+      guard let handle = try? FileHandle(forReadingFrom: file), let end = try? handle.seekToEnd() else { return nil }
+      try? handle.seek(toOffset: end > bytes ? end - bytes : 0)
+      return (try? handle.readToEnd()).map { String(decoding: $0, as: UTF8.self) }
+    }.joined(separator: "\n")
+  }
+  private static var agentFile: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(agent).plist") }
 
   private var launchAgentOwnsFolder: Bool {
-    let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(Self.agent).plist")
-    guard let plist = NSDictionary(contentsOf: file), let arguments = plist["ProgramArguments"] as? [String] else { return false }
+    guard let plist = NSDictionary(contentsOf: Self.agentFile), let arguments = plist["ProgramArguments"] as? [String] else { return false }
     let ours = Set([folder.path, folder.resolvingSymlinksInPath().path])
     return arguments.contains { ours.contains($0) || ours.contains(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path) }
   }

@@ -41,17 +41,17 @@ struct NewSessionForm: View {
 
   private func field(_ title: String, note: String? = nil, @ViewBuilder _ control: () -> some View) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text(title).font(.system(size: 14, weight: .medium))
+      Text(title).font(.ui(size: 14, weight: .medium))
       control()
-      if let note { Text(note).font(.system(size: 13)).foregroundStyle(Color(Theme.muted)).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+      if let note { Text(note).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 8) {
-        Text(L("New Session", "新建会话")).font(.system(size: 16, weight: .medium))
-        Text(L("Choose a workspace, an agent and a model.", "选择工作区、Agent 和模型。")).font(.system(size: 14)).foregroundStyle(Color(Theme.muted))
+        Text(L("New Session", "新建会话")).font(.ui(size: 16, weight: .medium))
+        Text(L("Choose a workspace, an agent and a model.", "选择工作区、Agent 和模型。")).font(.ui(size: 14)).foregroundStyle(Color(Theme.muted))
       }.padding(EdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18))
       VStack(alignment: .leading, spacing: 20) {
         field(L("Workspace", "工作区"), note: project.isEmpty ? nil : (project as NSString).abbreviatingWithTildeInPath) {
@@ -68,7 +68,7 @@ struct NewSessionForm: View {
         field(L("Session type", "会话类型")) { Choice(value: $kind, options: kinds, name: L("Session type", "会话类型")).disabled(kinds.count < 2) }
         if choosesModel || choices.count > 1 {
           VStack(alignment: .leading, spacing: 14) {
-            Text(L("Account and model", "账号与模型")).font(.system(size: 13, weight: .semibold))
+            Text(L("Account and model", "账号与模型")).font(.ui(size: 13, weight: .semibold))
             if choices.count > 1 {
               field(L("Account", "订阅账号")) { Choice(value: $account, options: choices.map { ($0.id, $0.usable ? $0.name : $0.name + L(" (not signed in)", "（未登录）")) }, name: L("Account", "订阅账号")) }
             }
@@ -89,9 +89,9 @@ struct NewSessionForm: View {
         }
         if !choices.isEmpty, !choices.contains(where: \.usable) {
           Text(L("\(Session.agentNames[agent] ?? agent) is not installed or not signed in on this Mac.", "这台 Mac 上没有安装或没有登录 \(Session.agentNames[agent] ?? agent)。"))
-            .foregroundStyle(Color(Theme.yellow)).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(Color(Theme.yellow)).font(.ui(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
-        if let error { Text(error).foregroundStyle(Color(Theme.red)).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true) }
+        if let error { Text(error).foregroundStyle(Color(Theme.red)).font(.ui(size: 13)).fixedSize(horizontal: false, vertical: true) }
       }.padding(.horizontal, 18).padding(.bottom, 20)
       Rectangle().fill(Color(Theme.border)).frame(height: 1)
       HStack(spacing: 8) {

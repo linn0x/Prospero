@@ -15,7 +15,7 @@ final class PillButton: NSButton {
     super.init(frame: .zero)
     self.title = title
     isBordered = false
-    font = .systemFont(ofSize: 14, weight: .medium)
+    font = .ui(ofSize: 14, weight: .medium)
     setAccessibilityLabel(title)
     refusesFirstResponder = true
     target = self
@@ -52,7 +52,7 @@ final class PillButton: NSButton {
 
 @MainActor private func label(_ text: String, _ size: CGFloat, _ color: NSColor = Theme.text, _ weight: NSFont.Weight = .regular) -> NSTextField {
   let field = NSTextField(wrappingLabelWithString: text)
-  field.font = .systemFont(ofSize: size, weight: weight)
+  field.font = .ui(ofSize: size, weight: weight)
   field.textColor = color
   field.isSelectable = false
   return field
@@ -116,7 +116,7 @@ private final class UserMessage: Block {
     let names = attachments.enumerated().map { $1.name ?? L("Image \($0 + 1)", "图片 \($0 + 1)") }
     guard names != chips.compactMap({ ($0 as? IconButton)?.label }) else { return }
     chips.forEach { $0.removeFromSuperview() }
-    chips = names.map { let chip = IconButton("image", $0, title: $0, font: .systemFont(ofSize: 13), tint: Theme.onBubble) {}; bubble.addSubview(chip); return chip }
+    chips = names.map { let chip = IconButton("image", $0, title: $0, font: .ui(ofSize: 13), tint: Theme.onBubble) {}; bubble.addSubview(chip); return chip }
     changed()
   }
 
@@ -164,7 +164,7 @@ private final class TraceText: Block {
   private var open: Bool
   init(thoughts: Bool) {
     var flip: (() -> Void)?
-    toggle = thoughts ? IconButton("chevron-right", L("Reasoning", "思考过程"), title: L("Reasoning", "思考过程"), size: 13, font: .systemFont(ofSize: 13)) { flip?() } : nil
+    toggle = thoughts ? IconButton("chevron-right", L("Reasoning", "思考过程"), title: L("Reasoning", "思考过程"), size: 13, font: .ui(ofSize: 13)) { flip?() } : nil
     open = !thoughts
     super.init(frame: .zero)
     toggle?.leftAligned = true
@@ -195,7 +195,7 @@ private final class TraceText: Block {
 private final class ToolView: Block {
   private let mark = IconMark("code-xml", 15), name = label("", 14), state = label("", 12, Theme.muted), summary = Prose(.trace), line = Surface(Theme.hairline)
   private var output: CodeBox?, record: TimelineRecord?, loading = false, shown = ""
-  private lazy var more = IconButton("external-link", L("Show output", "查看输出"), title: L("Show Output", "查看输出"), size: 13, font: .systemFont(ofSize: 12, weight: .medium), tint: Theme.text) { [weak self] in self?.toggle() }
+  private lazy var more = IconButton("external-link", L("Show output", "查看输出"), title: L("Show Output", "查看输出"), size: 13, font: .ui(ofSize: 12, weight: .medium), tint: Theme.text) { [weak self] in self?.toggle() }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -372,8 +372,8 @@ private final class QuestionCard: Card {
     required init?(coder: NSCoder) { fatalError("not used") }
     @objc private func fire() { run(self); needsDisplay = true }
     private var words: NSAttributedString {
-      let text = NSMutableAttributedString(string: option.label, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: Theme.text])
-      if let more = option.description, !more.isEmpty { text.append(NSAttributedString(string: "\n" + more, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.muted])) }
+      let text = NSMutableAttributedString(string: option.label, attributes: [.font: NSFont.ui(ofSize: 14, weight: .medium), .foregroundColor: Theme.text])
+      if let more = option.description, !more.isEmpty { text.append(NSAttributedString(string: "\n" + more, attributes: [.font: NSFont.ui(ofSize: 13), .foregroundColor: Theme.muted])) }
       return text
     }
     func height(for width: CGFloat) -> CGFloat { ceil(words.boundingRect(with: NSSize(width: width - 24, height: 10_000), options: [.usesLineFragmentOrigin]).height) + 20 }
@@ -406,7 +406,7 @@ private final class QuestionCard: Card {
       if question.allowOther || question.options.isEmpty {
         let field = NSTextField()
         field.placeholderString = question.options.isEmpty ? L("Your answer", "你的回答") : L("Other", "其他")
-        field.font = .systemFont(ofSize: 14)
+        field.font = .ui(ofSize: 14)
         field.bezelStyle = .roundedBezel
         field.setAccessibilityLabel(field.placeholderString)
         box.addSubview(field)
@@ -535,7 +535,7 @@ private final class ProcessButton: NSButton {
     setAccessibilityLabel(text)
     needsDisplay = true
   }
-  private var words: NSAttributedString { NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.8), .foregroundColor: Theme.muted]) }
+  private var words: NSAttributedString { NSAttributedString(string: text, attributes: [.font: NSFont.ui(ofSize: 12.8), .foregroundColor: Theme.muted]) }
   var wantedWidth: CGFloat { ceil(words.size().width) + 62 }
   override func draw(_ rect: NSRect) {
     if isHighlighted { Theme.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill() }

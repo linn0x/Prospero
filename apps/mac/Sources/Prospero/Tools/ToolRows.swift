@@ -133,10 +133,10 @@ final class RowView: NSView {
     look.press?()
   }
 
-  static func font(_ look: RowLook) -> NSFont { look.mono ? .monospacedSystemFont(ofSize: 11, weight: .regular) : .systemFont(ofSize: look.press == nil && !look.bold ? 12 : 13, weight: look.bold ? .medium : .regular) }
+  static func font(_ look: RowLook) -> NSFont { look.mono ? .monospacedSystemFont(ofSize: 11, weight: .regular) : .ui(ofSize: look.press == nil && !look.bold ? 12 : 13, weight: look.bold ? .medium : .regular) }
   /// For messages, which use as many lines as they need.
   static func height(_ text: String, _ width: CGFloat) -> CGFloat {
-    ceil((text as NSString).boundingRect(with: NSSize(width: max(40, width - 28), height: 1000), options: .usesLineFragmentOrigin, attributes: [.font: NSFont.systemFont(ofSize: 12)]).height) + 20
+    ceil((text as NSString).boundingRect(with: NSSize(width: max(40, width - 28), height: 1000), options: .usesLineFragmentOrigin, attributes: [.font: NSFont.ui(ofSize: 12)]).height) + 20
   }
 
   override func layout() { super.layout(); button?.frame = NSRect(x: bounds.width - 32, y: ((bounds.height - 24) / 2).rounded(), width: 24, height: 24) }
@@ -166,7 +166,7 @@ final class RowView: NSView {
       draw(text, font, Theme.muted, NSRect(x: x, y: middle(15), width: width, height: 15)); x += width + 12
     }
     for (text, chip) in [(look.badge, true), (look.tail, false)] where !text.isEmpty {
-      let small = NSFont.systemFont(ofSize: 11, weight: chip ? .medium : .regular), width = ceil((text as NSString).size(withAttributes: [.font: small]).width)
+      let small = NSFont.ui(ofSize: 11, weight: chip ? .medium : .regular), width = ceil((text as NSString).size(withAttributes: [.font: small]).width)
       let area = NSRect(x: end - width - (chip ? 6 : 0), y: middle(14), width: width + 1, height: 14)
       if chip { Theme.borderStrong.setStroke(); NSBezierPath(roundedRect: area.insetBy(dx: -5.5, dy: -1.5), xRadius: 5, yRadius: 5).stroke() }
       draw(text, small, Theme.muted, area)
@@ -177,7 +177,7 @@ final class RowView: NSView {
     else if look.small.isEmpty { let height = ceil(font.ascender - font.descender); draw(look.title, font, look.ink, NSRect(x: x, y: middle(height), width: width, height: height + 1)) }
     else {
       draw(look.title, font, look.ink, NSRect(x: x, y: middle(31), width: width, height: 17))
-      draw(look.small, .systemFont(ofSize: 11), Theme.muted, NSRect(x: x, y: middle(31) + 17, width: width, height: 14))
+      draw(look.small, .ui(ofSize: 11), Theme.muted, NSRect(x: x, y: middle(31) + 17, width: width, height: 14))
     }
   }
 }
@@ -193,8 +193,8 @@ final class FieldBox: Surface, NSTextFieldDelegate {
   var onChange: ((String) -> Void)?, onKey: ((Selector) -> Bool)?
   init(_ placeholder: String, icon: String? = nil) {
     super.init(Theme.field, line: Theme.border, radius: 9)
-    field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.muted])
-    field.font = .systemFont(ofSize: 13)
+    field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.font: NSFont.ui(ofSize: 13), .foregroundColor: Theme.muted])
+    field.font = .ui(ofSize: 13)
     field.textColor = Theme.text
     field.isBordered = false
     field.drawsBackground = false

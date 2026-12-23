@@ -31,8 +31,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
   override func loadView() {
     search.placeholderAttributedString = NSAttributedString(string: L("Search sessions, status or path", "搜索会话、状态或路径"),
-      attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: Theme.muted])
-    search.font = .systemFont(ofSize: 12)
+      attributes: [.font: NSFont.ui(ofSize: 12), .foregroundColor: Theme.muted])
+    search.font = .ui(ofSize: 12)
     search.textColor = Theme.text
     search.isBordered = false
     search.drawsBackground = false
@@ -68,12 +68,13 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     scroll.scrollerStyle = .overlay
     let ink = Theme.text
     view = SidebarFrame(search: search, scroll: scroll,
-      new: IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 15, font: .systemFont(ofSize: 12, weight: .medium), radius: 99, tint: ink) { [weak self] in self?.controller?.newSession(nil) },
-      toggle: IconButton("panel-left", L("Toggle Sidebar (⌘B)", "收起或展开侧边栏 (⌘B)"), radius: 99) { [weak self] in self?.controller?.switchSidebar(nil) },
-      add: IconButton("plus", L("Add Workspace", "新增工作区"), tint: ink) { [weak self] in if let self { app.chooseProject(in: view.window) } },
-      more: IconButton("ellipsis", L("Workspace Actions", "工作区更多操作"), tint: ink) { [weak self] in self?.showMore() },
-      daemon: IconButton(nil, "Daemon", title: "Daemon", font: .systemFont(ofSize: 13), radius: 8, tint: ink) { [weak self] in self?.daemonClicked() },
-      settings: IconButton("settings", L("Settings (⌘,)", "设置 (⌘,)"), title: L("Settings", "设置"), size: 16, font: .systemFont(ofSize: 13), radius: 8, tint: ink) { [weak self] in self?.controller?.showSettings(nil) })
+      new: IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 15, font: .ui(ofSize: 13, weight: .medium), radius: 8, tint: ink) { [weak self] in self?.controller?.newSession(nil) },
+      toggle: IconButton("panel-left", L("Toggle Sidebar (⌘B)", "收起或展开侧边栏 (⌘B)"), radius: 8) { [weak self] in self?.controller?.switchSidebar(nil) },
+      find: IconButton("search", L("Search sessions", "搜索会话"), radius: 8) { [weak self] in if let self { if frame.searching { endSearch() } else { focusSearch() } } },
+      add: IconButton("plus", L("Add Workspace", "新增工作区")) { [weak self] in if let self { app.chooseProject(in: view.window) } },
+      more: IconButton("ellipsis", L("Workspace Actions", "工作区更多操作")) { [weak self] in self?.showMore() },
+      daemon: IconButton(nil, "Daemon", title: "Daemon", font: .ui(ofSize: 12), radius: 8) { [weak self] in self?.daemonClicked() },
+      settings: IconButton("settings", L("Settings (⌘,)", "设置 (⌘,)"), title: L("Settings", "设置"), size: 16, font: .ui(ofSize: 13), radius: 8, tint: ink) { [weak self] in self?.controller?.showSettings(nil) })
   }
 
   private func showMore() {
@@ -102,7 +103,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   }
 
   private func daemonClicked() {
-    if app.store.link == .online { model.settings = .runtime } else { app.startDaemon() }
+    if app.store.link == .online { model.show(.service) } else { app.startDaemon() }
   }
 
   private var controller: WindowController? { view.window?.windowController as? WindowController }
@@ -170,8 +171,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     }
     markSelection()
     let link = app.store.link, starting = link != .online && (app.daemonState == .starting || link == .connecting)
-    frame.update(rail: model.rail, settings: model.settings != nil, daemon: link == .online ? Theme.green : starting ? Theme.yellow : Theme.red,
-      status: app.daemonStatus, problem: app.daemonProblem)
+    frame.update(rail: model.rail, settings: model.page != nil, daemon: link == .online ? Theme.green : starting ? Theme.yellow : Theme.red,
+      online: link == .online, status: app.daemonStatus, problem: app.daemonProblem)
   }
 
   private func matches(_ session: Session) -> Bool {
@@ -180,7 +181,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   }
 
   private func markSelection() {
-    let current = model.settings == nil ? model.current : nil
+    let current = model.page == nil ? model.current : nil
     var target = -1
     for row in 0..<outline.numberOfRows {
       if case .session(let id) = (outline.item(atRow: row) as? Node)?.kind, id == current {
@@ -228,7 +229,13 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     return true
   }
 
-  func focusSearch() { view.window?.makeFirstResponder(search) }
+  func focusSearch() { frame.searching = true; frame.layoutSubtreeIfNeeded(); view.window?.makeFirstResponder(search) }
+  private func endSearch() {
+    if !search.stringValue.isEmpty { search.stringValue = ""; controlTextDidChange(Notification(name: NSControl.textDidChangeNotification)) }
+    if search.currentEditor() != nil { view.window?.makeFirstResponder(nil) }
+    frame.searching = false
+  }
+  func controlTextDidEndEditing(_ notification: Notification) { if search.stringValue.isEmpty { frame.searching = false } }
 
   // MARK: Actions
 
@@ -361,35 +368,48 @@ final class SidebarFrame: NSView {
   private let glass = NSImageView(image: Icon.image("search", 13))
   private let line = Surface(Theme.border.withAlphaComponent(0.72))
   private let search: NSTextField, scroll: NSScrollView
-  private let new, toggle, add, daemon, settings: IconButton
+  private let new, toggle, find, add, daemon, settings: IconButton
   let more: IconButton
   private let dot = Surface(Theme.red, radius: 3.5), halo = Surface(Theme.red.withAlphaComponent(0.12), radius: 6.5)
   private var rail = false
+  /// The search field is there only while it is used.
+  var searching = false { didSet { if searching != oldValue { update() } } }
 
-  init(search: NSTextField, scroll: NSScrollView, new: IconButton, toggle: IconButton, add: IconButton, more: IconButton, daemon: IconButton, settings: IconButton) {
-    self.search = search; self.scroll = scroll; self.new = new; self.toggle = toggle
+  init(search: NSTextField, scroll: NSScrollView, new: IconButton, toggle: IconButton, find: IconButton, add: IconButton, more: IconButton, daemon: IconButton, settings: IconButton) {
+    self.search = search; self.scroll = scroll; self.new = new; self.toggle = toggle; self.find = find
     self.add = add; self.more = more; self.daemon = daemon; self.settings = settings
     super.init(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
-    heading.font = .systemFont(ofSize: 12, weight: .medium)
+    heading.font = .ui(ofSize: 12, weight: .medium)
     heading.textColor = Theme.muted
     glass.contentTintColor = Theme.muted
-    ([card, heading, pill, glass, search, scroll, line, new, toggle, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
+    new.leftAligned = true
+    settings.leftAligned = true
+    ([card, heading, pill, glass, search, scroll, line, new, toggle, find, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
+    update()
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
   override var mouseDownCanMoveWindow: Bool { true }
 
-  func update(rail: Bool, settings open: Bool, daemon color: NSColor, status: String, problem: String?) {
+  func update(rail: Bool, settings open: Bool, daemon color: NSColor, online: Bool, status: String, problem: String?) {
     self.rail = rail
-    for item in [heading, pill, glass, search, scroll, add, more] as [NSView] { item.isHidden = rail }
     settings.chosen = open
-    settings.showsLabel = !rail
-    daemon.label = rail ? "" : "      Daemon"
-    daemon.leftAligned = true
-    daemon.toolTip = [status, problem].compactMap { $0 }.joined(separator: "\n")
+    // A service that runs is only a dot; anything else says what is wrong.
+    daemon.label = rail || online ? "" : "     " + status
+    daemon.leftAligned = !daemon.label.isEmpty
+    daemon.toolTip = [L("Background service: ", "后台服务：") + status, problem, online ? nil : L("Click to start it", "点击启动")].compactMap { $0 }.joined(separator: "\n")
     daemon.setAccessibilityLabel("Daemon, \(status)")
     dot.fill = color
     halo.fill = color.withAlphaComponent(0.12)
+    update()
+  }
+  private func update() {
+    for item in [heading, scroll, add, more, find] as [NSView] { item.isHidden = rail }
+    for item in [pill, glass, search] as [NSView] { item.isHidden = rail || !searching }
+    find.chosen = searching
+    for item in [new, settings] { item.showsLabel = !rail }
+    new.leftAligned = !rail
+    settings.leftAligned = !rail
     needsLayout = true
   }
 
@@ -397,32 +417,34 @@ final class SidebarFrame: NSView {
     super.layout()
     let width = bounds.width, height = bounds.height
     card.frame = NSRect(x: 8, y: 8, width: width - 8, height: height - 16)
+    var center: CGPoint
     if rail {
       let middle = (8 + width) / 2
-      new.showsLabel = false
       new.frame = NSRect(x: middle - 30, y: 53, width: 28, height: 28)
       toggle.frame = NSRect(x: middle + 2, y: 53, width: 28, height: 28)
       line.frame = NSRect(x: 17, y: height - 91, width: width - 26, height: 1)
       daemon.frame = NSRect(x: middle - 14, y: height - 79, width: 28, height: 28)
       settings.frame = NSRect(x: middle - 14, y: height - 47, width: 28, height: 28)
+      center = NSPoint(x: daemon.frame.midX, y: daemon.frame.midY)
     } else {
-      toggle.frame = NSRect(x: width - 38, y: 15, width: 28, height: 28)
-      new.showsLabel = width >= 224
-      let wide = new.showsLabel ? new.wantedWidth : 28
-      new.frame = NSRect(x: width - 42 - wide, y: 15, width: wide, height: 28)
-      heading.frame = NSRect(x: 25, y: 64, width: 120, height: 16)
-      more.frame = NSRect(x: width - 42, y: 57, width: 28, height: 28)
-      add.frame = NSRect(x: width - 70, y: 57, width: 28, height: 28)
-      pill.frame = NSRect(x: 25, y: 91, width: width - 43, height: 30)
-      glass.frame = NSRect(x: 36, y: 99, width: 13, height: 13)
-      search.frame = NSRect(x: 53, y: 98, width: width - 43 - 28 - 12, height: 16)
-      line.frame = NSRect(x: 17, y: height - 58, width: width - 26, height: 1)
-      scroll.frame = NSRect(x: 9, y: 127, width: width - 11, height: max(0, height - 58 - 127))
-      let gear = settings.wantedWidth
-      settings.frame = NSRect(x: width - 10 - gear, y: height - 49, width: gear, height: 32)
-      daemon.frame = NSRect(x: 17, y: height - 49, width: max(0, width - 10 - gear - 4 - 17), height: 32)
+      toggle.frame = NSRect(x: width - 38, y: 9, width: 28, height: 28)
+      find.frame = NSRect(x: width - 70, y: 9, width: 28, height: 28)
+      new.frame = NSRect(x: 17, y: 53, width: width - 27, height: 32)
+      let top: CGFloat = searching ? 38 : 0
+      pill.frame = NSRect(x: 17, y: 91, width: width - 27, height: 30)
+      glass.frame = NSRect(x: 26, y: 99, width: 14, height: 14)
+      search.frame = NSRect(x: 45, y: 98, width: width - 27 - 28 - 10, height: 16)
+      heading.frame = NSRect(x: 25, y: 101 + top, width: 120, height: 16)
+      more.frame = NSRect(x: width - 38, y: 95 + top, width: 28, height: 28)
+      add.frame = NSRect(x: width - 68, y: 95 + top, width: 28, height: 28)
+      line.frame = NSRect(x: 17, y: height - 55, width: width - 26, height: 1)
+      scroll.frame = NSRect(x: 9, y: 127 + top, width: width - 11, height: max(0, height - 55 - 127 - top))
+      let gear = settings.wantedWidth + 4, room = max(28, width - 10 - 17 - gear - 4)
+      settings.frame = NSRect(x: 17, y: height - 47, width: gear, height: 32)
+      let wide = daemon.label.isEmpty ? 28 : min(room, daemon.wantedWidth)
+      daemon.frame = NSRect(x: width - 10 - wide, y: height - 47, width: wide, height: 32)
+      center = NSPoint(x: daemon.label.isEmpty ? daemon.frame.midX : daemon.frame.minX + 14, y: daemon.frame.midY)
     }
-    let center = NSPoint(x: rail ? daemon.frame.midX : 31, y: daemon.frame.midY)
     halo.frame = NSRect(x: center.x - 6.5, y: center.y - 6.5, width: 13, height: 13)
     dot.frame = NSRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)
   }
@@ -539,7 +561,7 @@ final class SidebarRow: NSTableCellView {
     title.stringValue = text
     detail.stringValue = more
     toolTip = tip
-    title.font = .systemFont(ofSize: style == .project ? 14 : 12, weight: style == .header || unread ? .medium : .regular)
+    title.font = .ui(ofSize: style == .project ? 14 : 12, weight: style == .header || unread ? .medium : .regular)
     title.textColor = [.header, .note, .more].contains(style) ? Theme.muted : Theme.text
     dot.show(mark)
     setAccessibilityLabel([text, more, mark.spoken, unread ? L("unread", "未读") : ""].filter { !$0.isEmpty }.joined(separator: ", "))

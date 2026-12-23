@@ -8,10 +8,24 @@ enum Theme {
     var border, borderStrong, text, muted, accent, accentHover, onAccent, accentSoft: NSColor
     var glow: [NSColor]
     var isLight: Bool { text.brightnessComponent < 0.5 }
+    mutating func flatten() {
+      sidebar = canvas.blended(withFraction: sidebar.alphaComponent, of: sidebar.withAlphaComponent(1)) ?? canvas
+      glow = glow.map { $0.withAlphaComponent(0) }
+    }
   }
   nonisolated(unsafe) private static var light = crystal.light
   nonisolated(unsafe) private static var dark = crystal.dark
-  static func set(tint: String) { (light, dark) = tint == "mist" ? mist : tint == "quartz" ? quartz : crystal }
+  static func set(tint: String, glass: Bool, font: String) {
+    (light, dark) = tint == "mist" ? mist : tint == "quartz" ? quartz : crystal
+    if !glass { light.flatten(); dark.flatten() }
+    self.glass = glass
+    family = font.split(separator: ",").lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
+      .first { NSFontManager.shared.availableMembers(ofFontFamily: $0)?.isEmpty == false }
+  }
+  /// Frosted, see-through surfaces; otherwise flat colours.
+  nonisolated(unsafe) static private(set) var glass = true
+  /// The chosen interface font, when this Mac has it.
+  nonisolated(unsafe) static private(set) var family: String?
 
   private static func hex(_ value: UInt32, _ alpha: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: CGFloat(value >> 16 & 255) / 255, green: CGFloat(value >> 8 & 255) / 255, blue: CGFloat(value & 255) / 255, alpha: alpha)
@@ -40,7 +54,8 @@ enum Theme {
   static func glow(_ index: Int) -> NSColor { color { $0.glow[index] } }
 
   /// The outline of the floating surfaces, and the fill of what is selected on them.
-  static let edge = color(hex(0xffffff, 0.78), hex(0xffffff, 0.11))
+  static var edge: NSColor { glass ? glassEdge : border }
+  private static let glassEdge = color(hex(0xffffff, 0.78), hex(0xffffff, 0.11))
   static let pill = color(hex(0xffffff, 0.92), hex(0xffffff, 0.11))
   static let shine = color(hex(0xffffff, 0.92), hex(0xffffff, 0.14))
   static let hairline = color(hex(0x0f172a, 0.075), hex(0xffffff, 0.085))
@@ -92,6 +107,17 @@ enum Theme {
     dark: Colors(canvas: hex(0x110e0d), sidebar: hex(0x201b19, 0.6), raised: hex(0x2b2422), popover: hex(0x2b2422), surface: hex(0x1b1716), sunken: hex(0x151110), secondary: hex(0x282220), strong: hex(0x332b28),
       border: hex(0x332b28), borderStrong: hex(0x473d39), text: hex(0xf1eae7), muted: hex(0xaba09b), accent: hex(0xefa898), accentHover: hex(0xf6bfb3), onAccent: hex(0x44160e), accentSoft: hex(0xefa898, 0.13),
       glow: [hex(0xd29480, 0.075), hex(0xbe9b87, 0.045)]))
+}
+
+extension NSFont {
+  /// The interface font.
+  static func ui(ofSize size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+    let system = NSFont.systemFont(ofSize: size, weight: weight)
+    guard let family = Theme.family else { return system }
+    // AppKit counts weights from 0 to 15; 5 is regular.
+    let level = weight.rawValue >= NSFont.Weight.bold.rawValue ? 9 : weight.rawValue >= NSFont.Weight.semibold.rawValue ? 8 : weight.rawValue >= NSFont.Weight.medium.rawValue ? 6 : 5
+    return NSFontManager.shared.font(withFamily: family, traits: [], weight: level, size: size) ?? system
+  }
 }
 
 extension NSAppearance { var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua } }
@@ -218,7 +244,7 @@ final class IconButton: NSButton {
   private var hovering = false { didSet { needsDisplay = true } }
 
   /// `title` is drawn; `label` is spoken and shown as a tooltip.
-  init(_ icon: String?, _ label: String, title: String = "", size: CGFloat = 15, font: NSFont = .systemFont(ofSize: 12), radius: CGFloat = 7, tint: NSColor = Theme.muted, action: @escaping () -> Void) {
+  init(_ icon: String?, _ label: String, title: String = "", size: CGFloat = 15, font: NSFont = .ui(ofSize: 12), radius: CGFloat = 7, tint: NSColor = Theme.muted, action: @escaping () -> Void) {
     run = action
     self.icon = icon.map { Icon.image($0, size) }
     self.label = title

@@ -44,7 +44,7 @@ final class AppModel {
       var away = self?.endpoint() == nil ? 2 : 0
       while let self {
         if case .offline = store.link { away += 1 } else { away = 0 }
-        if away > 2, preferences.values.startsDaemon { await ensureDaemon(now: false) }
+        if away > 2, preferences.values.startsDaemon, !daemon.halted { await ensureDaemon(now: false) }
         try? await Task.sleep(for: .seconds(away == 2 ? 0.2 : 1))
       }
     }
@@ -72,16 +72,34 @@ final class AppModel {
     }
     Task { await ensureDaemon(now: true) }
   }
+  /// Only a service that this app started; it stays off until started again.
+  var ownsDaemon: Bool { daemon.owned }
+  func stopDaemon() { Task { await daemon.halt() } }
+  func daemonLog() -> String { daemon.log }
+  func clearDaemonLog() throws { try daemon.clearLog() }
   func restartDaemon() { Task { await daemon.restart(); if store.link != .online { store.stop(); store.start() } } }
 
   var daemonStatus: String {
     switch (store.link, daemonState) {
     case (.online, _): L("Connected", "已连接")
-    case (_, .starting): L("Starting background service…", "正在启动后台服务…")
-    case (_, .failed): L("Could not start. Click to retry", "启动失败，点击重试")
+    case (_, .starting): L("Starting…", "正在启动…")
+    case (_, .failed): L("Could not start", "启动失败")
     case (.connecting, _): L("Connecting…", "正在连接…")
-    case (.offline, _): L("Offline. Click to start", "后台服务离线，点击启动")
+    case (.offline, _): L("Offline", "离线")
     }
+  }
+  /// Asks before something that cannot be undone.
+  func confirm(_ title: String, _ about: String, _ action: String, in window: NSWindow? = nil, _ done: @escaping @MainActor () -> Void) {
+    let alert = NSAlert()
+    alert.messageText = title
+    alert.informativeText = about
+    // Return must not delete anything.
+    let button = alert.addButton(withTitle: action)
+    button.hasDestructiveAction = true
+    button.keyEquivalent = ""
+    alert.addButton(withTitle: L("Cancel", "取消")).keyEquivalent = "\u{1b}"
+    guard let window = window ?? front?.window else { if alert.runModal() == .alertFirstButtonReturn { done() }; return }
+    alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { done() } }
   }
   var daemonProblem: String? { if case .failed(let reason) = daemonState { reason } else { nil } }
 
@@ -99,7 +117,9 @@ final class AppModel {
   func applyAppearance() {
     let values = preferences.values
     Language.set(values.language)
-    Theme.set(tint: values.tint)
+    Theme.set(tint: values.tint, glass: values.glass, font: values.interfaceFont)
+    ChatStyle.base = values.conversationFontSize
+    if Ghostty.fonts.isEmpty { Ghostty.fonts = values.terminalFont }
     NSApp.appearance = values.theme == "light" ? NSAppearance(named: .aqua) : values.theme == "dark" ? NSAppearance(named: .darkAqua) : nil
   }
   func appearanceChanged(rebuild: Bool) {
@@ -376,8 +396,8 @@ final class WindowModel {
   var narrow = false { didSet { widened = false } }
   /// The user opened the sidebar in a narrow window.
   private var widened = false
-  /// The page shown instead of the sessions.
-  var settings: SettingsPage.Category?
+  /// Shown instead of the sessions.
+  var page: Page?
 
   /// The sidebar shows only its buttons.
   var rail: Bool { app.preferences.values.sidebarHidden || narrow && !widened }
@@ -414,12 +434,12 @@ final class WindowModel {
   var toolsBeside = false
   var root: String? { session?.workspace ?? current.flatMap(workspace(of:)) ?? workspace }
   var tools: ProjectTools? { root.map(app.tools) }
-  var showsTools: Bool { dock.visible && !focusMode && settings == nil }
+  var showsTools: Bool { dock.visible && !focusMode && page == nil }
   func widened(_ on: Bool) { toolsWide = on }
   func toggleTools() { if focusMode { focusMode = false; dock.visible = true } else { dock.visible.toggle() } }
   func showTool(_ tool: ToolsDock.Tool) {
     focusMode = false
-    settings = nil
+    page = nil
     dock.show(tool)
     tools?.showsList = true
     if !toolsBeside { tools?.showsFile = false }
@@ -428,7 +448,7 @@ final class WindowModel {
   func openFile(_ path: String, line: Int? = nil) {
     guard let tools else { return }
     focusMode = false
-    settings = nil
+    page = nil
     if dock.active == nil { dock.show(.files) } else { dock.visible = true }
     tools.open(path, line: line)
   }
@@ -445,7 +465,7 @@ final class WindowModel {
   }
 
   private func change(_ edit: (inout WindowLayout) -> Void) {
-    settings = nil
+    page = nil
     let before = current
     var next = layout
     edit(&next)
@@ -486,8 +506,8 @@ final class WindowModel {
   }
   func show(page id: String, in workspace: String) { change { $0.open(id, in: workspace) } }
   func place(page id: String, beside other: String?, in workspace: String, focus: Bool) {
-    let page = settings
-    defer { if !focus { settings = page } }
+    let shown = page
+    defer { if !focus { page = shown } }
     change { layout in
       if focus { layout.open(id, in: workspace) } else { layout.add(id, beside: other, in: workspace) }
     }

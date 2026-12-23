@@ -139,7 +139,7 @@ final class TabItem: NSView {
     tabID = id
     super.init(frame: .zero)
     wantsLayer = true
-    title.font = .systemFont(ofSize: 12)
+    title.font = .ui(ofSize: 12)
     title.lineBreakMode = .byTruncatingTail
     [title, dot, close].forEach(addSubview)
     setAccessibilityElement(true)
@@ -157,7 +157,7 @@ final class TabItem: NSView {
     self.icon = icon
     dot.show(mark, breathes: selected)
     self.selected = selected
-    title.font = .systemFont(ofSize: 12, weight: selected ? .medium : .regular)
+    title.font = .ui(ofSize: 12, weight: selected ? .medium : .regular)
     setAccessibilityLabel([name, mark.spoken].filter { !$0.isEmpty }.joined(separator: ", "))
     setAccessibilityValue(selected)
     refresh()
@@ -215,15 +215,14 @@ final class TabItem: NSView {
 /// What can be done with the session in front, at the right of the tabs.
 final class Toolbar: NSView {
   private let model: WindowModel
-  private lazy var stop = IconButton("square", L("Stop the current turn", "停止当前轮次"), title: L("Stop", "停止"), size: 14) { [model] in
+  private lazy var stop = IconButton("square", L("Stop the current turn", "停止当前轮次"), size: 14) { [model] in
     if let session = model.session { model.app.interrupt(session) }
   }
-  private lazy var browser = IconButton("globe", L("Built-in browser (⇧⌘B)", "内置浏览器 (⇧⌘B)"), title: L("Browser", "浏览器"), size: 14) { [weak self] in self?.controller?.newBrowser(nil) }
-  private lazy var tools = IconButton("panel-right", L("Tools: files, search and git", "工具：文件、搜索与 Git"), title: L("Tools", "工具"), size: 14) { [model] in model.toggleTools() }
-  private lazy var focus = IconButton("maximize-2", L("Focus mode (⌥⌘F)", "专注模式 (⌥⌘F)"), title: L("Focus", "专注"), size: 14) { [model] in model.focusMode.toggle() }
+  private lazy var browser = IconButton("globe", L("Built-in browser (⇧⌘B)", "内置浏览器 (⇧⌘B)"), size: 14) { [weak self] in self?.controller?.newBrowser(nil) }
+  private lazy var tools = IconButton("panel-right", L("Tools: files, search and git", "工具：文件、搜索与 Git"), size: 14) { [model] in model.toggleTools() }
+  private lazy var focus = IconButton("maximize-2", L("Focus mode (⌥⌘F)", "专注模式 (⌥⌘F)"), size: 14) { [model] in model.focusMode.toggle() }
   private lazy var more = IconButton("ellipsis", L("Session actions", "会话操作"), size: 15) { [weak self] in self?.showMenu() }
   private var controller: WindowController? { window?.windowController as? WindowController }
-  var compact = false { didSet { if compact != oldValue { [stop, browser, tools, focus].forEach { $0.showsLabel = !compact }; needsLayout = true } } }
 
   init(_ model: WindowModel) {
     self.model = model
@@ -234,7 +233,7 @@ final class Toolbar: NSView {
   override var isFlipped: Bool { true }
 
   private var shown: [IconButton] { [stop, browser, tools, focus, more].filter { !$0.isHidden } }
-  var wantedWidth: CGFloat { shown.reduce(CGFloat(shown.count - 1) * 2) { $0 + ($1 === more ? 28 : $1.wantedWidth) } }
+  var wantedWidth: CGFloat { CGFloat(shown.count) * 30 - 2 }
 
   func update() {
     let active: [SessionStatus] = [.running, .starting, .waitingInput, .waitingPermission]
@@ -249,7 +248,7 @@ final class Toolbar: NSView {
     super.layout()
     var x: CGFloat = 0
     for button in shown {
-      let width = button === more ? 28 : button.wantedWidth
+      let width: CGFloat = 28
       button.frame = NSRect(x: x, y: (bounds.height - 26) / 2, width: width, height: 26)
       x += width + 2
     }

@@ -67,7 +67,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   }
 
   private func update() {
-    let name = model.settings != nil ? L("Settings", "设置") : model.session.map { "\($0.label) — \(model.app.projectName($0.workspace))" } ?? model.current.flatMap(model.app.name) ?? "Prospero"
+    let name = model.page.map { L("Settings", "设置") + " — " + $0.title } ?? model.session.map { "\($0.label) — \(model.app.projectName($0.workspace))" } ?? model.current.flatMap(model.app.name) ?? "Prospero"
     if window?.title != name { window?.title = name }
     // A new terminal must see its final size, or its session is resized twice.
     root.update()
@@ -124,7 +124,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func reloadPage(_ sender: Any?) { if !repeating { page?.reload() } }
   @objc func pageBack(_ sender: Any?) { page?.web.goBack() }
   @objc func pageForward(_ sender: Any?) { page?.web.goForward() }
-  @objc func find(_ sender: Any?) { if model.settings == nil, !findInFile(.showFindInterface) { content.host.currentPane?.showFind() } }
+  @objc func find(_ sender: Any?) { if model.page == nil, !findInFile(.showFindInterface) { content.host.currentPane?.showFind() } }
   @objc func findNext(_ sender: Any?) { if !findInFile(.nextMatch) { content.host.currentPane?.findNext(1) } }
   @objc func findPrevious(_ sender: Any?) { if !findInFile(.previousMatch) { content.host.currentPane?.findNext(-1) } }
 
@@ -249,7 +249,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func closePane(_ sender: Any?) {
     if repeating { return }
     if inTools, let file { return closeFile(file) }
-    if model.settings != nil { model.settings = nil } else if let current = model.current { model.close(current) } else { window?.performClose(nil) }
+    if model.page != nil { model.page = nil } else if let current = model.current { model.close(current) } else { window?.performClose(nil) }
   }
   @objc func archiveSession(_ sender: Any?) { if !repeating, let session = model.session { model.app.setArchived(session, true) } }
   @objc func renameSession(_ sender: Any?) { if !repeating, let session = model.session { model.app.rename(session, in: window) } }
@@ -262,7 +262,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     if repeating { return }
     model.setSidebar(shown: model.focusMode || model.rail)
   }
-  @objc func showSettings(_ sender: Any?) { model.focusMode = false; model.settings = model.settings ?? .general }
+  @objc func showSettings(_ sender: Any?) { if model.page == nil { model.show(.general) } }
+  @objc func showPage(_ sender: NSMenuItem) { model.show(Page.allCases[sender.tag]) }
   @objc func searchSessions(_ sender: Any?) {
     model.setSidebar(shown: true)
     update()
@@ -373,7 +374,7 @@ final class ContentView: NSView {
   private let corners = [Corner(right: false, bottom: false), Corner(right: true, bottom: false), Corner(right: false, bottom: true), Corner(right: true, bottom: true)]
   private let empty = NSStackView()
   private let request: BrowserRequestBar
-  private var settings: NSView?
+  private var pageView: NSView?
   /// Made when it is first shown.
   private(set) var panel: ToolsPanel?
   private lazy var handle = ToolsHandle(model)
@@ -388,12 +389,12 @@ final class ContentView: NSView {
     empty.orientation = .vertical
     empty.spacing = 10
     let title = NSTextField(labelWithString: L("No session open", "没有打开的会话"))
-    title.font = .systemFont(ofSize: 15, weight: .medium)
+    title.font = .ui(ofSize: 15, weight: .medium)
     title.textColor = Theme.text
     let hint = NSTextField(labelWithString: L("⌘N new session   ⌘T new terminal   ⌘K search", "⌘N 新建会话   ⌘T 新建终端   ⌘K 搜索"))
-    hint.font = .systemFont(ofSize: 12)
+    hint.font = .ui(ofSize: 12)
     hint.textColor = Theme.muted
-    let new = IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 14, font: .systemFont(ofSize: 13, weight: .medium), radius: 99, tint: Theme.text) { [weak self] in
+    let new = IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 14, font: .ui(ofSize: 13, weight: .medium), radius: 99, tint: Theme.text) { [weak self] in
       (self?.window?.windowController as? WindowController)?.newSession(nil)
     }
     new.widthAnchor.constraint(equalToConstant: new.wantedWidth + 8).isActive = true
@@ -407,7 +408,7 @@ final class ContentView: NSView {
   override var mouseDownCanMoveWindow: Bool { true }
 
   func update() {
-    let page = model.settings != nil, blank = model.layout.tab == nil
+    let page = model.page != nil, blank = model.layout.tab == nil
     tabs.isHidden = model.focusMode || page
     tools.isHidden = tabs.isHidden
     host.update()
@@ -417,13 +418,13 @@ final class ContentView: NSView {
     corners.forEach { $0.isHidden = host.isHidden }
     card.fill = blank || page ? Theme.content : .clear
     empty.isHidden = !blank || page
-    if page, settings == nil {
-      let view = SettingsPage.make(model)
-      settings = view
+    if page, pageView == nil {
+      let view = PageView.make(model)
+      pageView = view
       addSubview(view)
       window?.makeFirstResponder(self)
-    } else if !page, let view = settings {
-      settings = nil
+    } else if !page, let view = pageView {
+      pageView = nil
       view.removeFromSuperview()
       host.takeFocus()
     }
@@ -448,7 +449,7 @@ final class ContentView: NSView {
   override func layout() {
     super.layout()
     let inner = Self.insets
-    let page = settings != nil, top: CGFloat = page ? 8 : 44
+    let page = pageView != nil, top: CGFloat = page ? 8 : 44
     let space = max(0, bounds.width - 16), shown = panel?.isHidden == false
     let fit = ToolsDock.width(model.toolsWide ? ToolsDock.most : model.app.preferences.values.toolsWidth, in: space)
     let aside = shown && !fit.over ? fit.width + ToolsDock.gap : 0, edge = bounds.width - 8 - aside
@@ -459,7 +460,6 @@ final class ContentView: NSView {
       if model.toolsOver != fit.over { DispatchQueue.main.async { [model] in model.toolsOver = fit.over } }
     }
     card.frame = NSRect(x: 8, y: top, width: max(0, edge - 8), height: max(0, bounds.height - top - 8))
-    tools.compact = bounds.width < 820
     let wide = tools.wantedWidth
     tools.frame = NSRect(x: bounds.width - 10 - wide, y: 6, width: wide, height: 32)
     tabs.frame = NSRect(x: 10, y: 6, width: max(0, bounds.width - 20 - wide - 6), height: 32)
@@ -469,7 +469,7 @@ final class ContentView: NSView {
       corner.frame = NSRect(x: index % 2 == 0 ? 8 : edge - r, y: index < 2 ? 44 : bounds.height - 8 - r, width: r, height: r)
       corner.needsDisplay = true
     }
-    settings?.frame = card.frame
+    pageView?.frame = card.frame
     // Over the panes, not beside them, so terminals keep their size; at the
     // top, because the line being typed is usually at the bottom.
     request.frame = NSRect(x: 8, y: 44, width: max(0, bounds.width - 16), height: 48)

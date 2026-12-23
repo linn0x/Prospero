@@ -71,10 +71,10 @@ final class ChatView: NSView, LinkOpener {
     scroll.automaticallyAdjustsContentInsets = false
     scroll.documentView = list
     scroll.contentView.postsBoundsChangedNotifications = true
-    notice.font = .systemFont(ofSize: 13)
+    notice.font = .ui(ofSize: 13)
     notice.textColor = Theme.muted
     notice.alignment = .center
-    latest.font = .systemFont(ofSize: 13, weight: .medium)
+    latest.font = .ui(ofSize: 13, weight: .medium)
     latest.isHidden = true
     nav.go = { [weak self] in self?.show(turn: $0) }
     fade.wantsLayer = true

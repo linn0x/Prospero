@@ -27,14 +27,14 @@ final class FileView: NSView {
   init(_ document: FileDocument, _ tools: ProjectTools) {
     self.document = document; self.tools = tools
     super.init(frame: .zero)
-    for label in [path, left, right] { label.font = .systemFont(ofSize: label === path ? 12 : 11); label.textColor = Theme.muted; label.lineBreakMode = label === path ? .byTruncatingHead : .byTruncatingTail }
+    for label in [path, left, right] { label.font = .ui(ofSize: label === path ? 12 : 11); label.textColor = Theme.muted; label.lineBreakMode = label === path ? .byTruncatingHead : .byTruncatingTail }
     right.alignment = .right
-    warning.font = .systemFont(ofSize: 12)
-    message.font = .systemFont(ofSize: 13)
+    warning.font = .ui(ofSize: 12)
+    message.font = .ui(ofSize: 13)
     message.textColor = Theme.muted
     message.alignment = .center
-    save.font = .systemFont(ofSize: 12, weight: .medium)
-    [take, keep].forEach { $0.font = .systemFont(ofSize: 12, weight: .medium) }
+    save.font = .ui(ofSize: 12, weight: .medium)
+    [take, keep].forEach { $0.font = .ui(ofSize: 12, weight: .medium) }
     [warning, take, keep].forEach(banner.addSubview)
     ([message, path, topLine, bottomLine, left, right, banner] + buttons).forEach(addSubview)
     watcher = Watcher { [weak self] in self?.update() }

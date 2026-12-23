@@ -38,7 +38,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = .systemFont(ofSize: 14)
+    field.font = .ui(ofSize: 14)
     field.textColor = Theme.text
     field.delegate = self
     table.addTableColumn(NSTableColumn(identifier: .init("main")))
@@ -60,7 +60,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     glass.contentTintColor = Theme.muted
     escape.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
     escape.textColor = Theme.muted
-    count.font = .systemFont(ofSize: 12)
+    count.font = .ui(ofSize: 12)
     count.textColor = Theme.muted
     scroll.scrollerStyle = .overlay
     box.frame = NSRect(x: 9, y: 9, width: 558, height: 34)
@@ -129,6 +129,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
       add(L("Find…", "查找…"), "⌘F", "search", #selector(WindowController.find(_:)))
       add(L("Toggle Sidebar", "显示或隐藏侧栏"), "⌘B", "panel-left", #selector(WindowController.switchSidebar(_:)))
       add(L("Settings", "打开设置"), "⌘,", "settings", #selector(WindowController.showSettings(_:)))
+      for page in Page.allCases where page != .general { all.append(Entry(title: page.title, detail: L("Settings", "设置"), symbol: page.icon) { model.show(page) }) }
       add(L("Focus Mode", "专注模式"), "⌥⌘F", "maximize-2", #selector(WindowController.toggleFocusMode(_:)))
     }
     if !commands || !query.isEmpty {
@@ -242,8 +243,8 @@ private final class PaletteRow: NSView {
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = .byTruncatingTail
     let width = bounds.width - 42 - 40
-    (title as NSString).draw(in: NSRect(x: 42, y: detail.isEmpty ? 17 : 8, width: width, height: 18), withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink, .paragraphStyle: style])
-    (detail as NSString).draw(in: NSRect(x: 42, y: 27, width: width, height: 16), withAttributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: soft, .paragraphStyle: style])
+    (title as NSString).draw(in: NSRect(x: 42, y: detail.isEmpty ? 17 : 8, width: width, height: 18), withAttributes: [.font: NSFont.ui(ofSize: 13, weight: .semibold), .foregroundColor: ink, .paragraphStyle: style])
+    (detail as NSString).draw(in: NSRect(x: 42, y: 27, width: width, height: 16), withAttributes: [.font: NSFont.ui(ofSize: 12), .foregroundColor: soft, .paragraphStyle: style])
     Icon.image("chevron-right", 16).drawTemplate(in: NSRect(x: bounds.width - 32, y: (bounds.height - 16) / 2, width: 16, height: 16), soft)
   }
 }

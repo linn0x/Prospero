@@ -18,7 +18,7 @@ final class ToolsPanel: Surface {
     strip = ToolsStrip(model)
     super.init(Theme.content, line: Theme.edge, radius: Corner.radius)
     clipsToBounds = true
-    empty.font = .systemFont(ofSize: 13)
+    empty.font = .ui(ofSize: 13)
     empty.textColor = Theme.muted
     empty.alignment = .center
     [strip, empty].forEach(addSubview)
@@ -213,9 +213,9 @@ private final class ToolTab: NSView {
     close.setAccessibilityLabel(L("Close ", "关闭 ") + name)
     refresh()
   }
-  private var font: NSFont { .systemFont(ofSize: 12, weight: selected ? .medium : .regular) }
+  private var font: NSFont { .ui(ofSize: 12, weight: selected ? .medium : .regular) }
   private func width(_ text: String, _ font: NSFont) -> CGFloat { text.isEmpty ? 0 : ceil((text as NSString).size(withAttributes: [.font: font]).width) }
-  var wantedWidth: CGFloat { small ? 28 : min(180, 27 + width(name, .systemFont(ofSize: 12, weight: .medium)) + (note.isEmpty ? 0 : width(note, .systemFont(ofSize: 10)) + 6) + 26) }
+  var wantedWidth: CGFloat { small ? 28 : min(180, 27 + width(name, .ui(ofSize: 12, weight: .medium)) + (note.isEmpty ? 0 : width(note, .ui(ofSize: 10)) + 6) + 26) }
   private func refresh() { close.isHidden = small || !(hovering || selected && !dirty); needsDisplay = true }
   override func layout() { super.layout(); close.frame = NSRect(x: bounds.width - 21, y: 4, width: 18, height: 18) }
 
@@ -228,7 +228,7 @@ private final class ToolTab: NSView {
     let ink = selected || hovering ? Theme.text : Theme.muted
     Icon.image(icon, 13).drawTemplate(in: NSRect(x: small ? 7.5 : 8, y: 6.5, width: 13, height: 13), tint ?? ink)
     if small { return }
-    let style = NSMutableParagraphStyle(), tail = NSFont.systemFont(ofSize: 10), noted = width(note, tail)
+    let style = NSMutableParagraphStyle(), tail = NSFont.ui(ofSize: 10), noted = width(note, tail)
     style.lineBreakMode = .byTruncatingMiddle
     let end = bounds.width - 23, roomy = noted > 0 && end - 32 - noted >= 48
     (name as NSString).draw(with: NSRect(x: 26, y: 5, width: max(0, end - 26 - (roomy ? noted + 6 : 0)), height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
@@ -258,19 +258,19 @@ private final class ProjectView: NSView {
   private var lists: [ToolsDock.Tool: ToolList] = [:], active: ToolsDock.Tool?
   private var file: FileView?
   private var controller: WindowController? { window?.windowController as? WindowController }
-  private lazy var opened = IconButton(nil, "", title: "", font: .systemFont(ofSize: 12)) { [tools] in tools.showsFile = true }
+  private lazy var opened = IconButton(nil, "", title: "", font: .ui(ofSize: 12)) { [tools] in tools.showsFile = true }
   private lazy var quick = IconButton("file-search", L("Quick Open (⌘P)", "快速打开文件 (⌘P)"), size: 14) { [weak self] in self?.controller?.quickOpen(nil) }
   private lazy var newFile = IconButton("file-plus-2", L("New file", "新建文件"), size: 14) { [weak self] in if let self { controller?.create(in: tools, at: "", folder: false) } }
   private lazy var newFolder = IconButton("folder-plus", L("New folder", "新建文件夹"), size: 14) { [weak self] in if let self { controller?.create(in: tools, at: "", folder: true) } }
   private lazy var reload = IconButton("refresh-cw", L("Refresh project", "刷新项目"), size: 14) { [tools] in tools.refresh(); if !tools.query.text.isEmpty { tools.search() } }
-  private lazy var back = IconButton("arrow-left", "", title: " ", size: 14, font: .systemFont(ofSize: 12)) { [tools] in tools.showsFile = false; tools.showsList = true }
+  private lazy var back = IconButton("arrow-left", "", title: " ", size: 14, font: .ui(ofSize: 12)) { [tools] in tools.showsFile = false; tools.showsList = true }
 
   init(_ tools: ProjectTools, _ model: WindowModel) {
     self.tools = tools; self.model = model
     super.init(frame: .zero)
     clipsToBounds = true
     folder.contentTintColor = Theme.muted
-    name.font = .systemFont(ofSize: 13, weight: .medium)
+    name.font = .ui(ofSize: 13, weight: .medium)
     name.textColor = Theme.muted
     name.lineBreakMode = .byTruncatingTail
     name.toolTip = tools.root
@@ -478,7 +478,7 @@ private final class SearchList: ToolList {
       if key == #selector(NSResponder.moveDown(_:)), let self { window?.makeFirstResponder(list.focusTarget); return true }
       return false
     }
-    summary.font = .systemFont(ofSize: 12)
+    summary.font = .ui(ofSize: 12)
     summary.textColor = Theme.muted
     summary.lineBreakMode = .byTruncatingTail
     [text, filter, matchCase, wholeWord, summary, line, list].forEach(addSubview)
@@ -547,18 +547,18 @@ private final class GitList: ToolList {
   override init(_ tools: ProjectTools) {
     super.init(tools)
     mark.contentTintColor = Theme.muted
-    branch.font = .systemFont(ofSize: 13, weight: .semibold)
+    branch.font = .ui(ofSize: 13, weight: .semibold)
     branch.lineBreakMode = .byTruncatingTail
     branch.textColor = Theme.text
     ahead.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     ahead.textColor = Theme.muted
     ahead.alignment = .right
-    caption.font = .systemFont(ofSize: 13, weight: .medium)
+    caption.font = .ui(ofSize: 13, weight: .medium)
     caption.textColor = Theme.text
-    hint.font = .systemFont(ofSize: 13)
+    hint.font = .ui(ofSize: 13)
     hint.textColor = Theme.muted
-    note.font = .systemFont(ofSize: 12)
-    message.font = .systemFont(ofSize: 13)
+    note.font = .ui(ofSize: 12)
+    message.font = .ui(ofSize: 13)
     message.textColor = Theme.text
     message.insertionPointColor = Theme.accent
     message.drawsBackground = false
@@ -576,8 +576,8 @@ private final class GitList: ToolList {
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.scrollerStyle = .overlay
-    commit.font = .systemFont(ofSize: 13, weight: .medium)
-    retry.font = .systemFont(ofSize: 12, weight: .medium)
+    commit.font = .ui(ofSize: 13, weight: .medium)
+    retry.font = .ui(ofSize: 12, weight: .medium)
     [box, scroll, hint].forEach(addSubview)
     [mark, branch, ahead, caption, commit, note, retry, list].forEach(addSubview)
     watch()

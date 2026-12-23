@@ -12,10 +12,7 @@ final class Ghostty {
     guard let resources = Self.resources else { return }
     setenv("GHOSTTY_RESOURCES_DIR", resources.appendingPathComponent("ghostty").path, 1)
     guard ghostty_init(0, nil) == GHOSTTY_SUCCESS else { return }
-    let config = ghostty_config_new()
-    ghostty_config_load_file(config, resources.appendingPathComponent("terminal.conf").path)
-    ghostty_config_finalize(config)
-    self.config = config
+    config = Self.configuration(Self.fonts)
     var runtime = ghostty_runtime_config_s()
     runtime.wakeup_cb = { _ in DispatchQueue.main.async { MainActor.assumeIsolated { Ghostty.shared.tick() } } }
     runtime.action_cb = { _, target, action in
@@ -40,6 +37,36 @@ final class Ghostty {
     }
     runtime.close_surface_cb = { _, _ in }
     app = ghostty_app_new(&runtime, config)
+  }
+
+  /// Families by order of preference, before the first terminal opens.
+  static var fonts = ""
+
+  private static func configuration(_ fonts: String) -> ghostty_config_t? {
+    guard let resources else { return nil }
+    let config = ghostty_config_new()
+    ghostty_config_load_file(config, resources.appendingPathComponent("terminal.conf").path)
+    let names = fonts.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains(where: \.isNewline) }
+    if !names.isEmpty {
+      // An empty value forgets the fonts named before it.
+      let text = (["font-family = \"\""] + names.map { "font-family = \"\($0.replacingOccurrences(of: "\"", with: ""))\"" }).joined(separator: "\n") + "\n"
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent("prospero-terminal-\(getpid()).conf")
+      if (try? Data(text.utf8).write(to: file, options: .atomic)) != nil {
+        ghostty_config_load_file(config, file.path)
+        try? FileManager.default.removeItem(at: file)
+      }
+    }
+    ghostty_config_finalize(config)
+    return config
+  }
+
+  /// Applies to every open terminal; each keeps its font size.
+  func setFonts(_ fonts: String) {
+    Self.fonts = fonts
+    guard let app, let next = Self.configuration(fonts) else { return }
+    ghostty_app_update_config(app, next)
+    if let config { ghostty_config_free(config) }
+    config = next
   }
 
   private static var resources: URL? {

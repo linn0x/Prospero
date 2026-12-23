@@ -1,2 +1,3 @@
 .build/
 .ghostty/
+__pycache__/

@@ -30,6 +30,11 @@ public final class Preferences {
     public var theme = "system"
     /// "crystal", "mist" or "quartz".
     public var tint = "crystal"
+    public var glass = true
+    /// A family name; empty for the system's font.
+    public var interfaceFont = ""
+    public var conversationFontSize = 16.0
+    public var terminalFont = "Menlo"
     public var startsDaemon = true
     /// Closing the last window keeps Prospero in the menu bar.
     public var keepsRunning = true

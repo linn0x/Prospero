@@ -1,13 +1,13 @@
 import AppKit
 // press <pid> <title>: presses a button, tab or menu item through accessibility.
 // "-" lists the buttons, "=" the texts on screen, "@text" says how far down the first text with it is,
-// "+text" selects all of it.
+// "+text" selects all of it, ":label=text" fills in the field with that label.
 let app = AXUIElementCreateApplication(pid_t(CommandLine.arguments[1])!), wanted = CommandLine.arguments[2]
 func get(_ e: AXUIElement, _ key: String) -> AnyObject? { var v: AnyObject?; AXUIElementCopyAttributeValue(e, key as CFString, &v); return v }
 func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   let role = get(e, kAXRoleAttribute) as? String
   if role == "AXWebArea" { return false }
-  if role == kAXButtonRole || role == kAXCheckBoxRole || role == kAXRadioButtonRole {
+  if role == kAXButtonRole || role == kAXCheckBoxRole || role == kAXRadioButtonRole || role == kAXPopUpButtonRole || role == kAXMenuButtonRole {
     let title = (get(e, kAXTitleAttribute) as? String).flatMap { $0.isEmpty ? nil : $0 } ?? get(e, kAXDescriptionAttribute) as? String ?? ""
     if wanted == "-" { print(title) }
     if title == wanted {
@@ -33,8 +33,15 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
     AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     return AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &all)!) == .success
   }
+  if wanted.hasPrefix(":"), [kAXTextFieldRole, kAXTextAreaRole, kAXSliderRole].contains(role ?? ""), let cut = wanted.firstIndex(of: "="),
+    [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: { get(e, $0) as? String == String(wanted[wanted.index(after: wanted.startIndex)..<cut]) }) {
+    let text = String(wanted[wanted.index(after: cut)...])
+    let result = AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, role == kAXSliderRole ? Double(text)! as CFNumber : text as CFString)
+    if result != .success { FileHandle.standardError.write(Data("fill: error \(result.rawValue)\n".utf8)) }
+    return result == .success
+  }
   // "~label" focuses a text with that label; "!row|action" runs another action of the row whose label starts so.
-  if wanted.hasPrefix("~"), role == kAXTextAreaRole || role == kAXTextFieldRole, get(e, kAXDescriptionAttribute) as? String == String(wanted.dropFirst()) { return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
+  if wanted.hasPrefix("~"), role == kAXTextAreaRole || role == kAXTextFieldRole, [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: { get(e, $0) as? String == String(wanted.dropFirst()) }) { return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
   if role == kAXStaticTextRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
   if role == kAXMenuItemRole, get(e, kAXTitleAttribute) as? String == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
   return depth < 24 && (get(e, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { walk($0, depth + 1) }

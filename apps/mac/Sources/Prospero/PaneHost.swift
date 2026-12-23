@@ -69,7 +69,7 @@ final class SessionPane: Pane {
   private(set) var chat: ChatView?
   private let bar = Surface(Theme.popover, line: Theme.borderStrong, radius: 9)
   private let message = NSTextField(labelWithString: "")
-  private lazy var button = IconButton(nil, "", font: .systemFont(ofSize: 12, weight: .medium), radius: 6, tint: Theme.accent) { [weak self] in self?.action?() }
+  private lazy var button = IconButton(nil, "", font: .ui(ofSize: 12, weight: .medium), radius: 6, tint: Theme.accent) { [weak self] in self?.action?() }
   private var action: (() -> Void)?
   override var focusTarget: NSView? { terminal ?? chat?.composer.field }
 
@@ -95,7 +95,7 @@ final class SessionPane: Pane {
       view.onFind = { [weak self] total, at in self?.finder?.show(total == 0 ? L("Not found", "没有结果") : "\((at ?? 0) + 1) / \(total)") }
     }
     message.lineBreakMode = .byTruncatingTail
-    message.font = .systemFont(ofSize: 12)
+    message.font = .ui(ofSize: 12)
     message.textColor = Theme.text
     bar.addSubview(message)
     bar.addSubview(button)
