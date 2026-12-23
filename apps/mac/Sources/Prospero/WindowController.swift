@@ -68,7 +68,6 @@ final class WindowController: NSWindowController, NSWindowDelegate {
   required init?(coder: NSCoder) { fatalError("not used") }
 
   private func update() {
-    content.update()
     let name = model.session.map { "\($0.label) — \(model.app.projectName($0.workspace))" } ?? "Prospero"
     if window?.title != name { window?.title = name }
     let hidden = model.focusMode || model.app.preferences.values.sidebarHidden
@@ -77,6 +76,9 @@ final class WindowController: NSWindowController, NSWindowDelegate {
       split.splitViewItems[0].isCollapsed = hidden
       sidebarMoved()
     }
+    // A new terminal must see its final size, or its session is resized twice.
+    window?.layoutIfNeeded()
+    content.update()
   }
 
   private func sidebarMoved() {

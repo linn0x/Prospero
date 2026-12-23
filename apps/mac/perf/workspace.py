@@ -6,7 +6,7 @@ here = pathlib.Path(__file__).resolve().parent; mac = here.parent
 binary = os.environ.get("PROSPERO_RUST_BINARY", str(mac.parent.parent / "target/release/prosperod-rs"))
 work = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix="prospero-mac-"))); data = work / "daemon"; log = work / "app.log"
 shots = pathlib.Path(os.environ["SHOTS"]) if "SHOTS" in os.environ else None
-for tool in ("key", "hold"):
+for tool in ("key", "hold", "screen"):
     if not (mac / f".build/{tool}").exists(): subprocess.run(["swiftc", "-O", str(here / f"{tool}.swift"), "-o", str(mac / f".build/{tool}")], check=True)
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def call(path, body=None):
@@ -19,7 +19,7 @@ def until(test, what, seconds=10):
     while time.time() < end:
         if test(): return True
         time.sleep(.03)
-    raise SystemExit(f"FAIL {what}\nlayout {json.dumps(layout())}\n{log.read_text() if log.exists() else ''}")
+    raise SystemExit(f"FAIL {what}\nlayout {json.dumps(layout())}\nscreen {screen() if app else None}\n{log.read_text() if log.exists() else ''}")
 def key(code, mods=""): subprocess.run([str(mac / ".build/key"), str(app.pid), str(code), mods], check=True); time.sleep(.12)
 def hold(code, mods, n): subprocess.run([str(mac / ".build/hold"), str(app.pid), str(code), mods, str(n)], check=True); time.sleep(.2)
 def layout():
@@ -36,7 +36,9 @@ def shot(name):
     if not shots: return
     windows = subprocess.run(["swift", "-e", f"import CoreGraphics\nfor w in CGWindowListCopyWindowInfo([.optionOnScreenOnly],0) as! [[String:Any]] where w[\"kCGWindowOwnerPID\"] as? Int == {app.pid} {{ print(w[\"kCGWindowNumber\"]!) }}"], capture_output=True, text=True).stdout.split()
     for index, window in enumerate(windows): subprocess.run(["screencapture", "-x", "-o", "-l", window, str(shots / f"{name}-{index}.png")])
-def marker(sid): return work / f"typed-{sid}"
+def screen():
+    text = subprocess.run([str(mac / ".build/screen"), str(app.pid)], capture_output=True, text=True).stdout
+    return [line.rstrip() for line in text.rstrip().split("\n")]
 def stop_hosts():
     # The terminal host outlives its daemon by design. This one is ours alone.
     for pid in subprocess.run(["pgrep", "-f", str(work)], capture_output=True, text=True).stdout.split():
@@ -62,7 +64,7 @@ try:
     key(18); key(36); until(lambda: (work / "typed-111").exists() and (work / "typed-111").read_text() == "1\n", "typing after quick open"); done.append("quick open and type")
     shot("3-alpha")
     key(30, "cs"); until(lambda: current() == b, "next tab"); key(19); key(36)
-    until(lambda: (work / "typed-222").exists() and (work / "typed-222").read_text() == "2\n", "typing after tab switch"); done.append("switch tab and type")
+    until(lambda: (work / "typed-222").exists() and (work / "typed-222").read_text() == "2\n", "typing after tab switch"); until(lambda: screen() == ["222 is ready", "2", "got 2"], f"screen after attach") ; done.append("switch tab and type, screen is exact")
     # Splits create one shell each, even when the shortcut is held.
     before = active(); hold(2, "c", 8); until(lambda: any(len(t) == 2 for t in tabs()), "split"); time.sleep(.6)
     assert active() == before + 1, f"held split made {active() - before} sessions"
@@ -74,7 +76,7 @@ try:
     key(40, "c"); time.sleep(.2); key(53); time.sleep(.2); key(21); key(36)
     until(lambda: (work / "typed-222").read_text() == "2\n3\n4\n", "typing after the palette closed"); done.append("focus returns from the palette")
     key(11, "c"); time.sleep(.4); shot("5-no-sidebar"); key(23); key(36); key(11, "c")
-    until(lambda: (work / "typed-222").read_text() == "2\n3\n4\n5\n", "typing without sidebar"); done.append("focus survives the sidebar")
+    until(lambda: (work / "typed-222").read_text() == "2\n3\n4\n5\n", "typing without sidebar"); until(lambda: screen() == ["222 is ready"] + [x for n in "2345" for x in (n, "got " + n)], "screen after resizes"); done.append("focus and screen survive resizes")
     # Closing a pane closes only the view, one per press.
     count, running = sum(map(len, tabs())), active(); hold(13, "c", 8); until(lambda: sum(map(len, tabs())) == count - 1, "close pane"); time.sleep(.4)
     assert sum(map(len, tabs())) == count - 1 and active() == running; done.append("held close closes one pane, session keeps running")

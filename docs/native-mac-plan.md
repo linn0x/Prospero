@@ -37,7 +37,29 @@ item: run them apart, keeping a snapshot exact for its sequence number.
 Typing, live resize and recovery from a killed daemon (114 ms) pass in
 `perf/interact.py`.
 
+## Workspace gate (2026-12-23, same machine)
+
+| Check | Result |
+|---|---|
+| Dropped frames of 300 | 0 |
+| Blank frames over 180 tab switches, first visits included | 0 |
+| 20 MB drain | 213-243 ms (journal moved to its own thread) |
+| App memory, 1 / 3 live terminals | 92 / 163 MB |
+| Held shortcuts, focus after palette and sidebar, exact screen text | pass |
+
+Open: Rex drains in about 138 ms; the daemon's screen model is what remains.
+Memory was not compared with Rex at the same number of terminals.
+
+A terminal's grid changes only when the session's resize arrives in its output
+stream. A window resize merely requests one. Drawing a snapshot at another
+width than it was made for puts text in the wrong place.
+
 ## Order
+
+Steps 1 and 2 are built. Missing from step 2 against the parity list: starting
+the daemon, find in terminal, image paste, back and forward, archived list,
+accounts and chat sessions in New Session, notifications, menu bar item.
+
 
 1. Data layer: daemon client, event stream, reconnect; models tested against
    recorded daemon responses.

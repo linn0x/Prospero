@@ -24,7 +24,6 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   private var marked = ""
   private var markedSelection = NSRange(location: 0, length: 0)
   private var keyText: String?
-  private var sessionGrid: TerminalSize?
   private var screenObserver: NSObjectProtocol?
 
   init(session: String, endpoint: @escaping @Sendable () -> DaemonEndpoint?, fontSize: Float = 0) {
@@ -38,7 +37,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     let io = io
     io.stream = TerminalStream(session: session, endpoint: endpoint, handlers: .init(
       feed: { bytes in ghostty_surface_feed(io.surface, bytes.baseAddress, bytes.count) },
-      grid: { size in DispatchQueue.main.async { io.view?.adopt(size) } },
+      grid: { size in ghostty_surface_feed_grid(io.surface, size.cols, size.rows) },
       status: { status in DispatchQueue.main.async { io.view?.apply(status) } }))
 
     guard let app = Ghostty.shared.app else { return }
@@ -91,15 +90,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   func takeControl() { io.stream.takeControl() }
 
   private func apply(_ new: TerminalStatus) {
-    let observed = status.observing
     status = new
-    if observed != new.observing { syncSize() }
     onStatus?(new)
-  }
-
-  private func adopt(_ size: TerminalSize) {
-    sessionGrid = size
-    if status.observing { syncSize() }
   }
 
   // MARK: Geometry
@@ -139,19 +131,11 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     ghostty_surface_set_display_id(surface, id.uint32Value)
   }
 
+  /// Tells the session how much fits here. The grid on screen follows once the
+  /// session has changed, so bytes are always drawn at the width they were made for.
   private func syncSize() {
-    guard let surface, let window, bounds.width > 0, bounds.height > 0 else { return }
-    var size = convertToBacking(bounds.size)
-    // An observer must show the owner's grid; reflowing it would corrupt a TUI.
-    if status.observing, let grid = sessionGrid {
-      let now = ghostty_surface_size(surface)
-      if now.cell_width_px > 0, now.cell_height_px > 0 {
-        let padding = (now.width_px - UInt32(now.columns) * now.cell_width_px, now.height_px - UInt32(now.rows) * now.cell_height_px)
-        size.width = CGFloat(UInt32(grid.cols) * now.cell_width_px + min(padding.0, 60))
-        size.height = CGFloat(UInt32(grid.rows) * now.cell_height_px + min(padding.1, 60))
-      }
-    }
-    _ = window
+    guard let surface, window != nil, bounds.width > 0, bounds.height > 0 else { return }
+    let size = convertToBacking(bounds.size)
     ghostty_surface_set_size(surface, UInt32(size.width), UInt32(size.height))
   }
 

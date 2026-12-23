@@ -37,6 +37,7 @@ try:
     app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero")], env=env, stdout=log, stderr=log)
     until(lambda: "live" in (run / "app.log").read_text(), "attach")
     time.sleep(1.2)
+    print(subprocess.run(["footprint", "-p", str(app.pid)], capture_output=True, text=True).stdout.split("Footprint:")[1].split("(")[0].strip(), "app footprint, one live terminal")
     prof = None
     if os.environ.get("PROFILE"):
         host = json.loads(next((data / "terminal-hosts").glob("*/host.json")).read_text())
@@ -44,7 +45,6 @@ try:
     with open(run / "rec", "w") as out: subprocess.run([str(rec), str(app.pid), "6.2", str(run)], stdout=out)
     until((run / "res").exists, "result")
     subprocess.run([sys.executable, str(here / "sum.py"), "Native", str(run)])
-    print(subprocess.run(["footprint", "-p", str(app.pid)], capture_output=True, text=True).stdout.split("Footprint:")[1].split("(")[0].strip(), "app footprint")
 finally:
     if (run / "app.log").exists(): print((run / "app.log").read_text()[-600:])
     if app: app.terminate(); app.wait(10)

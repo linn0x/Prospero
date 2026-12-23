@@ -42,6 +42,7 @@ try:
     app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero")], stdout=open(log, "w"), stderr=subprocess.STDOUT,
         env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_ATTACH=sid, PROSPERO_WINDOW="660x376"))
     until(lambda: "live" in log.read_text(), "attach"); time.sleep(.8)
+    opened = (work / "size").read_text().split(); assert len(opened) == 2, f"attaching resized the session more than once: {opened}"
     press("123\n"); ok["typing"] = until(lambda: typed() == "123\n", "typing")
     before = (work / "size").read_text().split()
     script = f'tell application "System Events" to tell (first process whose unix id is {app.pid}) to set size of window 1 to {{{{%d, %d}}}}'

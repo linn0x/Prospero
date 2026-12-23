@@ -1,5 +1,5 @@
 diff --git a/include/ghostty.h b/include/ghostty.h
-index 40ff55c..accf7c1 100644
+index 40ff55c..0c1b3a6 100644
 --- a/include/ghostty.h
 +++ b/include/ghostty.h
 @@ -450,6 +450,11 @@ typedef struct {
@@ -14,11 +14,12 @@ index 40ff55c..accf7c1 100644
  } ghostty_surface_config_s;
  
  typedef struct {
-@@ -1095,6 +1100,7 @@ bool ghostty_surface_key(ghostty_surface_t, ghostty_input_key_s);
+@@ -1095,6 +1100,8 @@ bool ghostty_surface_key(ghostty_surface_t, ghostty_input_key_s);
  bool ghostty_surface_key_is_binding(ghostty_surface_t,
                                      ghostty_input_key_s,
                                      ghostty_binding_flags_e*);
 +void ghostty_surface_feed(ghostty_surface_t, const uint8_t*, size_t);
++void ghostty_surface_feed_grid(ghostty_surface_t, uint16_t, uint16_t);
  void ghostty_surface_text(ghostty_surface_t, const char*, uintptr_t);
  void ghostty_surface_preedit(ghostty_surface_t, const char*, uintptr_t);
  bool ghostty_surface_mouse_captured(ghostty_surface_t);
@@ -129,7 +130,7 @@ index 8ffd3bb..e19594e 100644
      const runtime_str = try std.fmt.allocPrint(alloc, "{d} ms", .{info.runtime_ms});
  
 diff --git a/src/apprt/embedded.zig b/src/apprt/embedded.zig
-index 0d5a4f8..227f6c1 100644
+index 0d5a4f8..73439ea 100644
 --- a/src/apprt/embedded.zig
 +++ b/src/apprt/embedded.zig
 @@ -409,6 +409,7 @@ pub const Surface = struct {
@@ -157,7 +158,7 @@ index 0d5a4f8..227f6c1 100644
              .userdata = opts.userdata,
              .core_surface = undefined,
              .content_scale = .{
-@@ -1804,6 +1809,12 @@ pub const CAPI = struct {
+@@ -1804,6 +1809,20 @@ pub const CAPI = struct {
          surface.textCallback(ptr[0..len]);
      }
  
@@ -165,6 +166,14 @@ index 0d5a4f8..227f6c1 100644
 +    /// thread at a time; must not race ghostty_surface_free.
 +    export fn ghostty_surface_feed(surface: *Surface, ptr: [*]const u8, len: usize) void {
 +        if (len > 0) surface.core_surface.io.processOutput(ptr[0..len]);
++    }
++
++    /// Set the grid of a surface with an external backend, in order with
++    /// ghostty_surface_feed and under the same threading rule.
++    export fn ghostty_surface_feed_grid(surface: *Surface, columns: u16, rows: u16) void {
++        if (columns == 0 or rows == 0) return;
++        surface.core_surface.io.feedGrid(columns, rows) catch |err|
++            log.err("error resizing an external terminal err={}", .{err});
 +    }
 +
      /// Set the preedit text for the surface. This is used for IME
@@ -228,11 +237,58 @@ index 0000000..27e1ca7
 +    defer alloc.free(expanded);
 +    cb(self.config.userdata, expanded.ptr, expanded.len);
 +}
+diff --git a/src/termio/Termio.zig b/src/termio/Termio.zig
+index dcd0d8c..ff3da90 100644
+--- a/src/termio/Termio.zig
++++ b/src/termio/Termio.zig
+@@ -491,6 +491,12 @@ pub fn resize(
+         self.renderer_state.mutex.lock();
+         defer self.renderer_state.mutex.unlock();
+ 
++        // An external session owns its grid. The size above is only a request;
++        // the terminal changes in feedGrid, in order with the session's output.
++        if (self.backend == .external) {
++            self.terminal.width_px = self.terminal.cols * self.size.cell.width;
++            self.terminal.height_px = self.terminal.rows * self.size.cell.height;
++        } else {
+         // Update the size of our terminal state
+         try self.terminal.resize(
+             self.alloc,
+@@ -510,6 +516,7 @@ pub fn resize(
+         if (self.terminal.modes.get(.in_band_size_reports)) {
+             try self.sizeReportLocked(td, .mode_2048);
+         }
++        }
+     }
+ 
+     // Mail the renderer so that it can update the GPU and re-render
+@@ -517,6 +524,21 @@ pub fn resize(
+     self.renderer_wakeup.notify() catch {};
+ }
+ 
++/// Set the grid of a terminal whose session lives elsewhere. Called from the
++/// thread that feeds its output, between the bytes before and after the change.
++pub fn feedGrid(self: *Termio, columns: u16, rows: u16) !void {
++    {
++        self.renderer_state.mutex.lock();
++        defer self.renderer_state.mutex.unlock();
++        if (self.terminal.cols == columns and self.terminal.rows == rows) return;
++        try self.terminal.resize(self.alloc, columns, rows);
++        self.terminal.width_px = self.terminal.cols * self.size.cell.width;
++        self.terminal.height_px = self.terminal.rows * self.size.cell.height;
++        self.terminal.modes.set(.synchronized_output, false);
++    }
++    self.renderer_wakeup.notify() catch {};
++}
++
+ /// Make a size report.
+ pub fn sizeReport(self: *Termio, td: *ThreadData, style: termio.Message.SizeReport) !void {
+     self.renderer_state.mutex.lock();
 diff --git a/src/termio/backend.zig b/src/termio/backend.zig
-index ae0e200..ffd9772 100644
+index ae0e200..c1dbc0b 100644
 --- a/src/termio/backend.zig
 +++ b/src/termio/backend.zig
-@@ -10,28 +10,32 @@ const termio = @import("../termio.zig");
+@@ -10,28 +10,33 @@ const termio = @import("../termio.zig");
  const WRITE_REQ_PREALLOC = std.math.pow(usize, 2, 5);
  
  /// The kinds of backends.
@@ -262,11 +318,12 @@ index ae0e200..ffd9772 100644
      pub fn initTerminal(self: *Backend, t: *terminal.Terminal) void {
          switch (self.*) {
              .exec => |*exec| exec.initTerminal(t),
-+            .external => |*ext| ext.resize(.{ .columns = t.cols, .rows = t.rows }),
++            // The view has no real size yet, so there is nothing to ask for.
++            .external => {},
          }
      }
  
-@@ -43,12 +47,14 @@ pub const Backend = union(Kind) {
+@@ -43,12 +48,14 @@ pub const Backend = union(Kind) {
      ) !void {
          switch (self.*) {
              .exec => |*exec| try exec.threadEnter(alloc, io, td),
@@ -281,7 +338,7 @@ index ae0e200..ffd9772 100644
          }
      }
  
-@@ -59,6 +65,7 @@ pub const Backend = union(Kind) {
+@@ -59,6 +66,7 @@ pub const Backend = union(Kind) {
      ) !void {
          switch (self.*) {
              .exec => |*exec| try exec.focusGained(td, focused),
@@ -289,7 +346,7 @@ index ae0e200..ffd9772 100644
          }
      }
  
-@@ -69,6 +76,7 @@ pub const Backend = union(Kind) {
+@@ -69,6 +77,7 @@ pub const Backend = union(Kind) {
      ) !void {
          switch (self.*) {
              .exec => |*exec| try exec.resize(grid_size, screen_size),
@@ -297,7 +354,7 @@ index ae0e200..ffd9772 100644
          }
      }
  
-@@ -81,6 +89,7 @@ pub const Backend = union(Kind) {
+@@ -81,6 +90,7 @@ pub const Backend = union(Kind) {
      ) !void {
          switch (self.*) {
              .exec => |*exec| try exec.queueWrite(alloc, td, data, linefeed),
@@ -305,7 +362,7 @@ index ae0e200..ffd9772 100644
          }
      }
  
-@@ -98,6 +107,7 @@ pub const Backend = union(Kind) {
+@@ -98,6 +108,7 @@ pub const Backend = union(Kind) {
                  exit_code,
                  runtime_ms,
              ),
@@ -313,7 +370,7 @@ index ae0e200..ffd9772 100644
          }
      }
  };
-@@ -105,10 +115,12 @@ pub const Backend = union(Kind) {
+@@ -105,10 +116,12 @@ pub const Backend = union(Kind) {
  /// Termio thread data. See termio.ThreadData for docs.
  pub const ThreadData = union(Kind) {
      exec: termio.Exec.ThreadData,
