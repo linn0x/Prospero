@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Swarms: a team with its board, members and pictures, and a blackboard.
 Isolated, with a fake agent. swarm.py [dark|light] [zh|en]"""
-import subprocess, sys, pathlib
+import json, subprocess, sys, pathlib
 from ui import App
 theme, language = (sys.argv[1:] + ["dark", "zh"][len(sys.argv) - 1:])[:2]
 fake = pathlib.Path(__file__).with_name("fake-claude.py")
@@ -22,6 +22,12 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     a.press(T("Add Member", "加成员")); a.fill(T("Name", "名称"), "UI", enter=False); a.press(f":{T('Task', '任务')}=Build the form"); a.shot("member-form"); a.press(T("Add", "添加"))
     a.offers("ui", seconds=25); act("add", swarmId=sid, name="backend", brief="Session API", agent="claude", workspace="branch", addedBy="user")
     a.offers("backend"); a.until(lambda: tabs() == ["swarm:" + sid], "no tabs for members"); assert "[Swarm]" not in a.texts(); a.ok("members")
+
+    # A terminal beside the swarm keeps its size, whichever of the two has the focus.
+    a.run("key", a.app.pid, 2, "c"); a.until(lambda: any(s["agent"] == "shell" for s in a.call("/v1/sessions?limit=50")["items"]), "a terminal beside it"); out = a.project / "size"
+    a.type(f"trap 'stty size >> {out}' WINCH; stty size > {out}"); a.until(lambda: out.read_text(), "its size"); time.sleep(1); before = out.read_text()
+    a.press(T("Board", "留言板")); a.press(T("Overview", "概览")); a.press("~Terminal"); a.press(T("Board", "留言板")); time.sleep(1); assert out.read_text() == before, (before, out.read_text()); a.shot("beside")
+    a.type("exit"); a.press("~Terminal"); a.run("key", a.app.pid, 13, "c"); a.until(lambda: tabs() == ["swarm:" + sid] and "split" not in json.dumps(a.prefs()["windows"][0]["groups"]), "only the swarm again"); a.press(T("Overview", "概览")); a.ok("beside a terminal")
 
     act("post", swarmId=sid, author="ui", text="@coordinator [done] The **form** is ready.\n\n- keeps `redirect`\n- screenshot: login.png | New login page")
     act("post", swarmId=sid, author="backend", text="Working on the session API.")

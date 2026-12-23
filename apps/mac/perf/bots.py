@@ -14,11 +14,15 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     jobs = lambda parent=chat: a.call(f"/v1/bots/work?parent={parent}")["jobs"]
     def say(text): a.fill(T("Message", "消息"), text)
     def tab(en, zh): a.press(T(en, zh))
+    def work(words):
+        """What the first request did opens beside the Bot, not in it."""
+        a.press(T("Show Work", "查看过程")); worker = jobs()[0]["worker"]; a.until(lambda: tabs() == ["bot:master", worker], f"a tab of its own, now {tabs()}"); a.sees(words); a.gone("one two" if len(jobs()) > 1 else T("Working on it", "处理中"))
+        a.run("key", a.app.pid, 13, "c"); a.until(lambda: tabs() == ["bot:master"], "closed again")
 
     a.press("!" + name + "|" + T("Open", "打开")); a.offers(T("Chat", "对话"), T("Memory", "记忆")); a.until(lambda: tabs() == ["bot:master"], f"one tab of the Bot, now {tabs()}"); a.shot("empty"); a.ok("open")
-    say("wait first"); a.sees(T("Working on it", "处理中")); say("one two"); a.sees("echo", "one two", seconds=20)
+    say("wait first"); a.sees(T("Working on it", "处理中")); a.until(lambda: jobs()[0].get("worker"), "a worker"); work("wait first"); say("one two"); a.sees("echo", "one two", seconds=20)
     a.until(lambda: [j["state"] for j in jobs()] == ["running", "done"], f"side by side {[j['state'] for j in jobs()]}"); a.shot("requests")
-    a.press(T("Stop", "停止")); a.until(lambda: jobs()[0]["state"] == "cancelled", "stopped", 20); a.sees(T("Stopped", "已停止")); a.offers(T("Try Again", "重试"))
+    a.press(T("Stop", "停止")); a.until(lambda: jobs()[0]["state"] == "cancelled", "stopped", 20); a.sees(T("Stopped", "已停止")); a.offers(T("Try Again", "重试")); work("wait first")
     say("approve it"); a.sees(T("Needs you", "等你处理"), seconds=20); a.shot("approval"); a.press(T("Allow Once", "允许一次")); a.sees("allowed", seconds=20)
     say("fail please"); a.sees(T("This did not work out", "没有完成"), seconds=20)
     assert "[Bot]" not in a.texts() and tabs() == ["bot:master"], "workers are not shown"; assert "workspace" not in a.texts().split("\n"), "their folder is no project"; a.ok("requests")
