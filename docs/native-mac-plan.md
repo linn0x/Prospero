@@ -58,10 +58,9 @@ width than it was made for puts text in the wrong place.
 
 ## Order
 
-Steps 1 and 2 are built. Missing from step 2 against the parity list: starting
-the daemon, find in terminal, image paste, back and forward, archived list,
-accounts and chat sessions in New Session, notifications, menu bar item.
-
+Steps 1 to 3 are built. The tools panel has files, search and Git with diffs;
+its other tabs (tasks, runs, terminal, trace, swarm, browser) come with step 5.
+Chat was tried only with a fake Claude, not with Codex or DeepSeek.
 
 1. Data layer: daemon client, event stream, reconnect; models tested against
    recorded daemon responses.

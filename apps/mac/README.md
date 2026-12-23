@@ -43,6 +43,22 @@ Limits compared with the Chromium version:
   timers continue. `tabs` reports `visible`.
 - Web Inspector opens through WebKit settings that are not public API.
 
+## Tools
+
+The panel on the right shows the files, search and Git of the session's
+project. What is open, unsaved edits included, belongs to the project folder
+and is shared by its sessions and windows (`Tools/ProjectTools.swift`).
+
+- Saving sends the version that was read; if the file changed on disk, the user chooses.
+- Bytes other than the edits stay as they were: BOM, line ends, last newline.
+  A file that is not UTF-8 is only shown.
+- Git runs in the daemon, from the top of the repository.
+- ⌘P opens a file, ⇧⌘P a session or project, ⇧⌘F searches the project.
+
+Not as in the Electron app: a diff shows the changed blocks, not the whole
+file, and wraps lines only in one column; two columns need a file area of
+720 points. No folding, minimap, several cursors or language diagnostics.
+
 ## Measure
 
 ```sh
@@ -50,7 +66,10 @@ python3 perf/compare.py          # frame pacing, 20 MB drain, memory
 python3 perf/interact.py         # real keys, live resize, daemon restart
 python3 perf/workspace.py        # tabs, splits, palette, focus, exact screen text
 python3 perf/switch.py           # blank frames while switching tabs
+python3 perf/chat.py             # a whole conversation with a fake agent; also: history
+python3 perf/tools.py            # files, search, Git; also: inside (needs BENCH=1 build, no screen)
 python3 perf/browser.py          # every browser action through the real CLI and MCP server
 ```
 
-All start and stop their own daemon in a temporary folder.
+All start and stop their own daemon in a temporary folder. Run them one at a time on an idle, unlocked Mac:
+they need the front window, and a user or another program that takes it makes them fail.
