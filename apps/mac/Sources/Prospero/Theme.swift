@@ -63,6 +63,11 @@ enum Theme {
   static let removedFill = color(hex(0xfdecec), hex(0x3b1f24))
   static let yellow = color(hex(0x9a5d0e), hex(0xf0b45a))
   static let red = color(hex(0xc03535), hex(0xf08080))
+  /// Kinds of files.
+  static let filePink = color(hex(0xab4a79), hex(0xe6a0c4))
+  static let fileRust = color(hex(0xba583b), hex(0xe89579))
+  static let fileBlue = color(hex(0x387ba2), hex(0x80b8dc))
+  static let fileGold = color(hex(0x926931), hex(0xdbb474))
   /// The terminal's own background, from Ghostty/config.
   static let terminal = hex(0x16171a)
 

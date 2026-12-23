@@ -57,6 +57,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     palette?.close()
     watcher?.stop()
     root?.content.host.closeAll()
+    root?.content.panel?.close()
     root = RootView(model)
     window?.backgroundColor = Theme.canvas
     window?.contentView = root
@@ -88,6 +89,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   func windowDidBecomeKey(_ notification: Notification) {
     if let current = model.current { model.app.markRead(current) }
     content.host.takeFocus()
+    if model.showsTools { model.tools?.refresh() }
   }
   func windowDidResize(_ notification: Notification) {
     (window as? MainWindow)?.placeButtons()
@@ -100,6 +102,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     watcher?.stop()
     model.app.closed(self)
     content.host.closeAll()
+    content.panel?.close()
   }
 
   // MARK: Commands
@@ -121,9 +124,110 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func reloadPage(_ sender: Any?) { if !repeating { page?.reload() } }
   @objc func pageBack(_ sender: Any?) { page?.web.goBack() }
   @objc func pageForward(_ sender: Any?) { page?.web.goForward() }
-  @objc func find(_ sender: Any?) { if model.settings == nil { content.host.currentPane?.showFind() } }
-  @objc func findNext(_ sender: Any?) { content.host.currentPane?.findNext(1) }
-  @objc func findPrevious(_ sender: Any?) { content.host.currentPane?.findNext(-1) }
+  @objc func find(_ sender: Any?) { if model.settings == nil, !findInFile(.showFindInterface) { content.host.currentPane?.showFind() } }
+  @objc func findNext(_ sender: Any?) { if !findInFile(.nextMatch) { content.host.currentPane?.findNext(1) } }
+  @objc func findPrevious(_ sender: Any?) { if !findInFile(.previousMatch) { content.host.currentPane?.findNext(-1) } }
+
+  // MARK: Tools
+
+  /// The keyboard is in the tools panel.
+  private var inTools: Bool { (window?.firstResponder as? NSView)?.enclosing(ToolsPanel.self) != nil }
+  private func findInFile(_ action: NSTextFinder.Action) -> Bool {
+    guard inTools, let text = content.panel?.finder else { return false }
+    let item = NSMenuItem()
+    item.tag = action.rawValue
+    if action == .showFindInterface { window?.makeFirstResponder(text) }
+    text.performTextFinderAction(item)
+    return true
+  }
+  private var file: FileDocument? { model.showsTools && model.tools?.showsFile == true ? model.tools?.selected : nil }
+  @objc func saveFile(_ sender: Any?) { if let file { Task { await file.save() } } }
+  @objc func toggleTools(_ sender: Any?) { if !repeating { model.toggleTools(); if !model.showsTools { content.host.takeFocus() } } }
+  @objc func searchProject(_ sender: Any?) {
+    if repeating || model.root == nil { return }
+    model.showTool(.search)
+    update()
+    content.panel?.focus(.search)
+  }
+  func openFile(_ path: String, line: Int? = nil) { model.openFile(path, line: line) }
+  /// From the keyboard: the file gets it.
+  func openQuickly(_ path: String) {
+    model.openFile(path)
+    update()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in content.panel?.focusFile() }
+  }
+
+  func closeFile(_ file: FileDocument) {
+    guard let tools = model.tools, let window, window.attachedSheet == nil else { return }
+    let finish = { [self] in tools.close(file); if tools.selected == nil, inTools || window.firstResponder === window { content.host.takeFocus() } }
+    guard file.dirty else { return finish() }
+    let alert = NSAlert()
+    alert.messageText = L("Save the changes to “\(ProjectPath.name(file.path))”?", "要保存对“\(ProjectPath.name(file.path))”的修改吗？")
+    alert.informativeText = L("Your changes are lost if you do not save them.", "如果不保存，修改将会丢失。")
+    alert.addButton(withTitle: L("Save", "保存"))
+    alert.addButton(withTitle: L("Cancel", "取消"))
+    alert.addButton(withTitle: L("Discard Changes", "放弃修改")).hasDestructiveAction = true
+    alert.beginSheetModal(for: window) { answer in
+      if answer == .alertThirdButtonReturn { finish() } else if answer == .alertFirstButtonReturn { Task { if await file.save() { finish() } } }
+    }
+  }
+
+  func create(in tools: ProjectTools, at folder: String, folder makes: Bool) {
+    if !folder.isEmpty { tools.setFolder(folder, open: true) }
+    askName(makes ? L("New folder", "新建文件夹") : L("New file", "新建文件"), folder.isEmpty ? model.app.projectName(tools.root) : folder, "") { name in
+      self.model.app.perform(makes ? L("Could not create the folder", "无法新建文件夹") : L("Could not create the file", "无法新建文件"), in: self.window) { _ in try await tools.create(ProjectPath.join(folder, name), folder: makes) }
+    }
+  }
+  func rename(_ path: String, in tools: ProjectTools) {
+    keepingEdits(under: path, in: tools) { [self] in
+      askName(L("Rename", "重命名"), path, ProjectPath.name(path)) { name in
+        self.model.app.perform(L("Could not rename", "无法重命名"), in: self.window) { _ in try await tools.rename(path, to: ProjectPath.join(ProjectPath.parent(path), name)) }
+      }
+    }
+  }
+  func trash(_ path: String, in tools: ProjectTools) {
+    keepingEdits(under: path, in: tools) { [self] in
+      confirm(L("Move to Trash", "移入回收站"), L("“\(path)” and its contents move to the Trash.", "将“\(path)”及其内容移入系统回收站。"), L("Move to Trash", "移入回收站")) {
+        self.model.app.perform(L("Could not move to the Trash", "无法移入回收站"), in: self.window) { _ in try await tools.trash(path) }
+      }
+    }
+  }
+  private func keepingEdits(under path: String, in tools: ProjectTools, _ go: @escaping () -> Void) {
+    guard tools.documents(under: path).contains(where: \.dirty) else { return go() }
+    confirm(L("Unsaved changes", "有尚未保存的修改"), L("Continuing discards unsaved edits to the affected files. Cancel to save them first.", "继续会丢弃相关文件的未保存修改。你也可以取消，先保存文件。"), L("Discard and Continue", "放弃并继续"), go)
+  }
+  private func confirm(_ title: String, _ text: String, _ button: String, _ go: @escaping () -> Void) {
+    guard let window, window.attachedSheet == nil else { return }
+    let alert = NSAlert()
+    alert.messageText = title
+    alert.informativeText = text
+    alert.addButton(withTitle: button).hasDestructiveAction = true
+    alert.addButton(withTitle: L("Cancel", "取消"))
+    // After the sheet has gone, so that the next one can open.
+    alert.beginSheetModal(for: window) { answer in if answer == .alertFirstButtonReturn { DispatchQueue.main.async(execute: go) } }
+  }
+  private func askName(_ title: String, _ place: String, _ value: String, _ done: @escaping (String) -> Void) {
+    guard let window, window.attachedSheet == nil else { return }
+    let alert = NSAlert(), field = NSTextField(string: value)
+    alert.messageText = title
+    alert.informativeText = place
+    field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+    field.setAccessibilityLabel(L("Name", "名称"))
+    alert.accessoryView = field
+    alert.addButton(withTitle: value.isEmpty ? L("Create", "创建") : L("Rename", "重命名"))
+    alert.addButton(withTitle: L("Cancel", "取消"))
+    alert.window.initialFirstResponder = field
+    alert.beginSheetModal(for: window) { [self] answer in
+      let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard answer == .alertFirstButtonReturn, name != value else { return }
+      DispatchQueue.main.async { [self] in
+        if ProjectPath.accepts(name: name) { return done(name) }
+        let refused = NSAlert()
+        refused.messageText = L("Enter a valid file or folder name", "请输入有效的文件或文件夹名称")
+        refused.beginSheetModal(for: window)
+      }
+    }
+  }
   @objc func goBack(_ sender: Any?) { model.go(-1) }
   @objc func goForward(_ sender: Any?) { model.go(1) }
   @objc func showArchived(_ sender: Any?) { showPalette(.archived) }
@@ -133,8 +237,10 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     case #selector(editAddress(_:)), #selector(reloadPage(_:)): page != nil
     case #selector(pageBack(_:)): page?.canGoBack == true
     case #selector(pageForward(_:)): page?.canGoForward == true
-    case #selector(find(_:)): content.host.currentPane != nil
-    case #selector(findNext(_:)), #selector(findPrevious(_:)): content.host.currentPane?.finder != nil
+    case #selector(saveFile(_:)): file?.dirty == true
+    case #selector(toggleTools(_:)), #selector(searchProject(_:)): model.root != nil
+    case #selector(find(_:)): content.host.currentPane != nil || inTools
+    case #selector(findNext(_:)), #selector(findPrevious(_:)): inTools ? content.panel?.finder != nil : content.host.currentPane?.finder != nil
     case #selector(goBack(_:)): model.canGo(-1)
     case #selector(goForward(_:)): model.canGo(1)
     default: true
@@ -142,6 +248,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   }
   @objc func closePane(_ sender: Any?) {
     if repeating { return }
+    if inTools, let file { return closeFile(file) }
     if model.settings != nil { model.settings = nil } else if let current = model.current { model.close(current) } else { window?.performClose(nil) }
   }
   @objc func archiveSession(_ sender: Any?) { if !repeating, let session = model.session { model.app.setArchived(session, true) } }
@@ -162,7 +269,9 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     sidebar.focusSearch()
   }
   @objc func commandPalette(_ sender: Any?) { showPalette(.commands) }
-  @objc func quickOpen(_ sender: Any?) { showPalette(.open) }
+  @objc func openSession(_ sender: Any?) { showPalette(.open) }
+  /// Files of the project in front; without one, sessions.
+  @objc func quickOpen(_ sender: Any?) { showPalette(model.root == nil || model.app.store.sessions.values.allSatisfy { $0.workspace != model.root } ? .open : .files) }
 
   private func showPalette(_ mode: Palette.Mode) {
     guard !repeating, let window, window.attachedSheet == nil else { return }
@@ -265,6 +374,9 @@ final class ContentView: NSView {
   private let empty = NSStackView()
   private let request: BrowserRequestBar
   private var settings: NSView?
+  /// Made when it is first shown.
+  private(set) var panel: ToolsPanel?
+  private lazy var handle = ToolsHandle(model)
 
   init(_ model: WindowModel) {
     self.model = model
@@ -278,7 +390,7 @@ final class ContentView: NSView {
     let title = NSTextField(labelWithString: L("No session open", "没有打开的会话"))
     title.font = .systemFont(ofSize: 15, weight: .medium)
     title.textColor = Theme.text
-    let hint = NSTextField(labelWithString: L("⌘N new session   ⌘T new terminal   ⌘P open", "⌘N 新建会话   ⌘T 新建终端   ⌘P 打开"))
+    let hint = NSTextField(labelWithString: L("⌘N new session   ⌘T new terminal   ⌘K search", "⌘N 新建会话   ⌘T 新建终端   ⌘K 搜索"))
     hint.font = .systemFont(ofSize: 12)
     hint.textColor = Theme.muted
     let new = IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 14, font: .systemFont(ofSize: 13, weight: .medium), radius: 99, tint: Theme.text) { [weak self] in
@@ -315,6 +427,19 @@ final class ContentView: NSView {
       view.removeFromSuperview()
       host.takeFocus()
     }
+    let shown = model.showsTools
+    if shown, panel == nil {
+      let view = ToolsPanel(model)
+      panel = view
+      addSubview(handle, positioned: .below, relativeTo: request)
+      addSubview(view, positioned: .below, relativeTo: request)
+    }
+    if let panel {
+      if shown, panel.isHidden { model.tools?.refresh() }
+      if !shown, !panel.isHidden, let held = window?.firstResponder as? NSView, held.isDescendant(of: panel) { window?.makeFirstResponder(nil) }
+      panel.isHidden = !shown
+      if shown { panel.update() }
+    }
     // Every window shows it: the user may be looking at any of them.
     request.update()
     needsLayout = true
@@ -324,15 +449,24 @@ final class ContentView: NSView {
     super.layout()
     let inner = Self.insets
     let page = settings != nil, top: CGFloat = page ? 8 : 44
-    card.frame = NSRect(x: 8, y: top, width: max(0, bounds.width - 16), height: max(0, bounds.height - top - 8))
+    let space = max(0, bounds.width - 16), shown = panel?.isHidden == false
+    let fit = ToolsDock.width(model.toolsWide ? ToolsDock.most : model.app.preferences.values.toolsWidth, in: space)
+    let aside = shown && !fit.over ? fit.width + ToolsDock.gap : 0, edge = bounds.width - 8 - aside
+    if let panel {
+      panel.frame = NSRect(x: bounds.width - 8 - fit.width, y: 44, width: fit.width, height: max(0, bounds.height - 52))
+      handle.frame = NSRect(x: panel.frame.minX - 8, y: 44, width: 8, height: panel.frame.height)
+      handle.isHidden = !shown || fit.over
+      if model.toolsOver != fit.over { DispatchQueue.main.async { [model] in model.toolsOver = fit.over } }
+    }
+    card.frame = NSRect(x: 8, y: top, width: max(0, edge - 8), height: max(0, bounds.height - top - 8))
     tools.compact = bounds.width < 820
     let wide = tools.wantedWidth
     tools.frame = NSRect(x: bounds.width - 10 - wide, y: 6, width: wide, height: 32)
     tabs.frame = NSRect(x: 10, y: 6, width: max(0, bounds.width - 20 - wide - 6), height: 32)
-    host.frame = NSRect(x: inner.left, y: inner.top, width: max(0, bounds.width - inner.left - inner.right), height: max(0, bounds.height - inner.top - inner.bottom))
+    host.frame = NSRect(x: inner.left, y: inner.top, width: max(0, edge + 8 - inner.left - inner.right), height: max(0, bounds.height - inner.top - inner.bottom))
     let r = Corner.radius
     for (index, corner) in corners.enumerated() {
-      corner.frame = NSRect(x: index % 2 == 0 ? 8 : bounds.width - 8 - r, y: index < 2 ? 44 : bounds.height - 8 - r, width: r, height: r)
+      corner.frame = NSRect(x: index % 2 == 0 ? 8 : edge - r, y: index < 2 ? 44 : bounds.height - 8 - r, width: r, height: r)
       corner.needsDisplay = true
     }
     settings?.frame = card.frame
@@ -340,6 +474,6 @@ final class ContentView: NSView {
     // top, because the line being typed is usually at the bottom.
     request.frame = NSRect(x: 8, y: 44, width: max(0, bounds.width - 16), height: 48)
     let size = empty.fittingSize
-    empty.frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+    empty.frame = NSRect(x: ((edge + 8 - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
   }
 }

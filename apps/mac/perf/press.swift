@@ -1,5 +1,5 @@
 import AppKit
-// press <pid> <title>: presses a button or menu item through accessibility.
+// press <pid> <title>: presses a button, tab or menu item through accessibility.
 // "-" lists the buttons, "=" the texts on screen, "@text" says how far down the first text with it is,
 // "+text" selects all of it.
 let app = AXUIElementCreateApplication(pid_t(CommandLine.arguments[1])!), wanted = CommandLine.arguments[2]
@@ -7,9 +7,14 @@ func get(_ e: AXUIElement, _ key: String) -> AnyObject? { var v: AnyObject?; AXU
 func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   let role = get(e, kAXRoleAttribute) as? String
   if role == "AXWebArea" { return false }
-  if role == kAXButtonRole || role == kAXCheckBoxRole {
+  if role == kAXButtonRole || role == kAXCheckBoxRole || role == kAXRadioButtonRole {
     let title = (get(e, kAXTitleAttribute) as? String).flatMap { $0.isEmpty ? nil : $0 } ?? get(e, kAXDescriptionAttribute) as? String ?? ""
     if wanted == "-" { print(title) }
+    let pick = wanted.dropFirst().split(separator: "|").map(String.init)
+    if wanted.hasPrefix("!"), pick.count == 2, title == pick[0] {
+      var names: CFArray?; AXUIElementCopyActionNames(e, &names)
+      for name in names as? [String] ?? [] where name.contains("Name:" + pick[1]) { return AXUIElementPerformAction(e, name as CFString) == .success }
+    }
     if title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
   }
   if role == kAXTextAreaRole || role == kAXTextFieldRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
@@ -21,6 +26,8 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
     AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     return AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &all)!) == .success
   }
+  // "~label" focuses a text with that label; "!button|item" opens the button's context menu and picks an item.
+  if wanted.hasPrefix("~"), role == kAXTextAreaRole || role == kAXTextFieldRole, get(e, kAXDescriptionAttribute) as? String == String(wanted.dropFirst()) { return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
   if role == kAXStaticTextRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
   if role == kAXMenuItemRole, get(e, kAXTitleAttribute) as? String == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
   return depth < 24 && (get(e, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { walk($0, depth + 1) }

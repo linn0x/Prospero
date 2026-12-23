@@ -455,13 +455,13 @@ private final class ErrorCard: Card {
 /// The files that a turn changed.
 private final class ChangesView: Block {
   private let title = label("", 13, Theme.muted)
-  private var rows: [(diff: FileDiff, button: IconButton, count: NSTextField, box: CodeBox?)] = []
+  private var rows: [(diff: FileDiff, button: IconButton, count: NSTextField, box: CodeBox?, open: IconButton)] = []
   override init(frame: NSRect) { super.init(frame: frame); addSubview(title) }
   required init?(coder: NSCoder) { fatalError("not used") }
 
   func show(_ diffs: [FileDiff], _ workspace: String) {
     guard diffs != rows.map(\.diff) else { return }
-    for row in rows { row.button.removeFromSuperview(); row.count.removeFromSuperview(); row.box?.removeFromSuperview() }
+    for row in rows { row.button.removeFromSuperview(); row.count.removeFromSuperview(); row.box?.removeFromSuperview(); row.open.removeFromSuperview() }
     title.stringValue = L("\(diffs.count) files changed", "更改了 \(diffs.count) 个文件")
     rows = diffs.map { diff in
       let name = diff.path.hasPrefix(workspace + "/") ? String(diff.path.dropFirst(workspace.count + 1)) : diff.path
@@ -473,7 +473,10 @@ private final class ChangesView: Block {
       count.attributedStringValue = text
       addSubview(button)
       addSubview(count)
-      return (diff, button, count, nil)
+      let open = IconButton("external-link", L("Open file ", "打开文件 ") + name, size: 13) { [weak self] in if let self { ChatView.of(self)?.openFile(name) } }
+      open.isHidden = name.hasPrefix("/")
+      addSubview(open)
+      return (diff, button, count, nil, open)
     }
     changed()
   }
@@ -493,9 +496,10 @@ private final class ChangesView: Block {
     title.frame = NSRect(x: 0, y: 0, width: width, height: 18)
     var y: CGFloat = 24
     for row in rows {
-      let count = ceil(row.count.attributedStringValue.size().width) + 6
+      let count = ceil(row.count.attributedStringValue.size().width) + 6 + 28
       row.button.frame = NSRect(x: 0, y: y, width: min(row.button.wantedWidth, width - count - 10), height: 26)
-      row.count.frame = NSRect(x: row.button.frame.maxX + 6, y: y + 4, width: count, height: 18)
+      row.count.frame = NSRect(x: row.button.frame.maxX + 6, y: y + 4, width: count - 28, height: 18)
+      row.open.frame = NSRect(x: row.count.frame.maxX, y: y, width: 26, height: 26)
       y += 28
       if let box = row.box { let height = box.fit(width); box.frame = NSRect(x: 0, y: y, width: width, height: height); y += height + 8 }
     }

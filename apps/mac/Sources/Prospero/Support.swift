@@ -34,6 +34,14 @@ final class Watcher {
   }
 }
 
+extension NSView {
+  func enclosing<T: NSView>(_ kind: T.Type) -> T? {
+    var view: NSView? = self
+    while let next = view { if let found = next as? T { return found }; view = next.superview }
+    return nil
+  }
+}
+
 /// A menu item that runs a closure.
 final class ActionItem: NSMenuItem {
   private let run: () -> Void

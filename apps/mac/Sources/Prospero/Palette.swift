@@ -4,12 +4,12 @@ import ProsperoKit
 /// ⌘K commands and ⌘P sessions and projects. It is a separate panel, so the
 /// main window keeps its focused terminal and gets the keyboard back on close.
 final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
-  enum Mode { case commands, open, archived }
+  enum Mode { case commands, open, files, archived }
   private struct Entry { var title: String; var detail: String; var symbol: String; var run: () -> Void }
   private unowned let controller: WindowController
   private let mode: Mode
   private var commands: Bool { mode == .commands }
-  private var archived: [Session] = []
+  private var files: [String]?, problem: String?
   private var loading: Task<Void, Never>?
   private let field = NSTextField()
   private let table = NSTableView()
@@ -32,6 +32,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     field.placeholderString = switch mode {
     case .commands: L("Type a command or session", "输入命令或会话")
     case .open: L("Open a session or project", "打开会话或项目")
+    case .files: L("Type a filename or path to open…", "输入文件名或路径跳转到文件…")
     case .archived: L("Search archived sessions", "搜索已归档的会话")
     }
     field.isBordered = false
@@ -106,6 +107,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
   private func refresh() {
     let model = controller.model, app = model.app, query = field.stringValue.trimmingCharacters(in: .whitespaces)
     if mode == .archived { return refreshArchived(query) }
+    if mode == .files { return refreshFiles(query) }
     var all: [Entry] = []
     if commands {
       func add(_ title: String, _ keys: String, _ symbol: String, _ action: Selector) {
@@ -121,6 +123,9 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
         add(L("Archive Session", "归档会话"), "", "archive", #selector(WindowController.archiveSession(_:)))
       }
       add(L("Archived Sessions…", "已归档的会话…"), "", "archive", #selector(WindowController.showArchived(_:)))
+      add(L("Open File Quickly…", "快速打开文件…"), "⌘P", "file-search", #selector(WindowController.quickOpen(_:)))
+      add(L("Search in Project", "搜索项目内容"), "⇧⌘F", "search", #selector(WindowController.searchProject(_:)))
+      add(L("Toggle Tools", "显示或隐藏工具"), "", "panel-right", #selector(WindowController.toggleTools(_:)))
       add(L("Find…", "查找…"), "⌘F", "search", #selector(WindowController.find(_:)))
       add(L("Toggle Sidebar", "显示或隐藏侧栏"), "⌘B", "panel-left", #selector(WindowController.switchSidebar(_:)))
       add(L("Settings", "打开设置"), "⌘,", "settings", #selector(WindowController.showSettings(_:)))
@@ -141,6 +146,20 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     entries = Array(all.enumerated().compactMap { index, entry in Self.score(query, entry.title, entry.detail).map { ($0, index, entry) } }
       .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2).prefix(60))
     showEntries()
+  }
+
+  /// The list is read each time this opens; the words are matched here.
+  private func refreshFiles(_ query: String) {
+    guard let tools = controller.model.tools else { return }
+    if files == nil, loading == nil {
+      loading = Task {
+        do { files = try await tools.access().files().paths } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        if !Task.isCancelled { refresh() }
+      }
+    }
+    entries = FileTree.find(query, in: files ?? []).map { path in Entry(title: ProjectPath.name(path), detail: ProjectPath.parent(path), symbol: ProjectPath.look(path).icon) { [controller] in controller.openQuickly(path) } }
+    showEntries()
+    if let problem { count.stringValue = problem } else if files == nil { count.stringValue = L("Indexing project files…", "正在索引项目文件…") } else if entries.isEmpty { count.stringValue = L("No matching files", "没有匹配的文件") }
   }
 
   /// The daemon searches: archived sessions are not all kept here.

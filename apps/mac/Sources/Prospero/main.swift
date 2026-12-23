@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     (saved.isEmpty ? [WindowLayout()] : saved).forEach { app.openWindow($0) }
     app.start()
     NSApp.activate(ignoringOtherApps: true)
+    #if BENCH
+    if let out = environment["PROSPERO_TOOLS_BENCH"] { Task { await ToolsBench.run(app, out) } }
+    #endif
   }
 
   /// For perf/: one session in focus mode, at a fixed terminal size.
@@ -52,6 +55,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return true
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !app.preferences.values.keepsRunning }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    let files = app?.unsavedFiles ?? []
+    if files.isEmpty { return .terminateNow }
+    let alert = NSAlert()
+    alert.messageText = L("\(files.count) files have unsaved changes", "有 \(files.count) 个文件尚未保存")
+    alert.informativeText = files.prefix(8).map(\.path).joined(separator: "\n") + (files.count > 8 ? "\n…" : "")
+    alert.addButton(withTitle: L("Save All and Quit", "全部保存并退出"))
+    alert.addButton(withTitle: L("Cancel", "取消"))
+    alert.addButton(withTitle: L("Discard and Quit", "放弃修改并退出")).hasDestructiveAction = true
+    switch alert.runModal() {
+    case .alertThirdButtonReturn: return .terminateNow
+    case .alertFirstButtonReturn:
+      Task {
+        var saved = true
+        for file in files { let done = await file.save(); saved = saved && done }
+        sender.reply(toApplicationShouldTerminate: saved)
+      }
+      return .terminateLater
+    default: return .terminateCancel
+    }
+  }
   func applicationWillTerminate(_ notification: Notification) { app?.stop() }
 }
 

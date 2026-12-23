@@ -60,7 +60,7 @@ try:
     until(lambda: sum(len(g["tabs"]) for g in layout().get("groups", {}).values()) == 3, "tabs from the daemon"); done.append("restore tabs")
     time.sleep(.5); shot("1-start")
     # Open quickly: ⌘P, "111", Return; the terminal has the keyboard at once.
-    key(35, "c"); time.sleep(.2); shot("2-palette")
+    key(35, "cs"); time.sleep(.2); shot("2-palette")
     for code in (18, 18, 18): key(code)
     key(36); until(lambda: current() == a, "quick open"); time.sleep(.6)
     key(18); key(36); until(lambda: (work / "typed-111").exists() and (work / "typed-111").read_text() == "1\n", "typing after quick open"); done.append("quick open and type")

@@ -85,6 +85,15 @@ final class AppModel {
   }
   var daemonProblem: String? { if case .failed(let reason) = daemonState { reason } else { nil } }
 
+  // MARK: Project tools
+
+  @ObservationIgnored private var projectTools: [String: ProjectTools] = [:]
+  /// Made when the panel first opens; kept, because it may hold edits.
+  func tools(_ root: String) -> ProjectTools {
+    projectTools[root] ?? { let new = ProjectTools(root: root, app: self); projectTools[root] = new; return new }()
+  }
+  var unsavedFiles: [FileDocument] { projectTools.values.flatMap(\.unsaved) }
+
   // MARK: Appearance
 
   func applyAppearance() {
@@ -384,6 +393,45 @@ final class WindowModel {
   var session: Session? { current.flatMap { app.store.sessions[$0] } }
   /// Where a new session goes when nothing else is said.
   var workspace: String? { layout.workspace ?? app.projects.first }
+
+  // MARK: Tools
+
+  /// A session remembers its own tools; a project without one has them too.
+  private var dockKey: String? { current ?? workspace.map { "project:" + $0 } }
+  var dock: ToolsDock {
+    get { dockKey.flatMap { app.preferences.values.docks[$0] } ?? ToolsDock() }
+    set {
+      guard let key = dockKey, newValue != dock else { return }
+      var docks = app.preferences.values.docks
+      docks[key] = newValue
+      if docks.count > 100 { docks = docks.filter { $0.key == key || $0.key.hasPrefix("project:") || app.store.sessions[$0.key] != nil } }
+      app.preferences.values.docks = docks
+    }
+  }
+  var toolsWide = false
+  /// Set by the layout: the panel lies over the session; the list is beside the file.
+  var toolsOver = false
+  var toolsBeside = false
+  var root: String? { session?.workspace ?? current.flatMap(workspace(of:)) ?? workspace }
+  var tools: ProjectTools? { root.map(app.tools) }
+  var showsTools: Bool { dock.visible && !focusMode && settings == nil }
+  func widened(_ on: Bool) { toolsWide = on }
+  func toggleTools() { if focusMode { focusMode = false; dock.visible = true } else { dock.visible.toggle() } }
+  func showTool(_ tool: ToolsDock.Tool) {
+    focusMode = false
+    settings = nil
+    dock.show(tool)
+    tools?.showsList = true
+    if !toolsBeside { tools?.showsFile = false }
+  }
+  func closeTool(_ tool: ToolsDock.Tool) { dock.close(tool) }
+  func openFile(_ path: String, line: Int? = nil) {
+    guard let tools else { return }
+    focusMode = false
+    settings = nil
+    if dock.active == nil { dock.show(.files) } else { dock.visible = true }
+    tools.open(path, line: line)
+  }
 
   func workspace(of id: String) -> String? { layout.groups.first { $0.value.sessions.contains(id) }?.key }
 

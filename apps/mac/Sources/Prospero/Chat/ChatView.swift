@@ -2,7 +2,7 @@ import AppKit
 import ProsperoKit
 
 /// A conversation: its turns below each other and the message field.
-final class ChatView: NSView {
+final class ChatView: NSView, LinkOpener {
   let id: String
   var onFocus: (() -> Void)?
   var onReady: (() -> Void)?
@@ -158,9 +158,16 @@ final class ChatView: NSView {
 
   func openLink(_ link: String) {
     if let url = ChatLink.url(link) { NSWorkspace.shared.open(url) }
-    else if let folder = app.store.sessions[id]?.workspace, let file = ChatLink.file(link, in: folder) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+    else if let folder = app.store.sessions[id]?.workspace, let file = ChatLink.file(link, in: folder) {
+      var directory: ObjCBool = false
+      if FileManager.default.fileExists(atPath: file.path, isDirectory: &directory), directory.boolValue { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+      else { openFile(String(file.path.dropFirst(URL(fileURLWithPath: folder).resolvingSymlinksInPath().path.count + 1)), line: ChatLink.line(link)) }
+    }
     else { composer.report(L("This link cannot be opened: ", "无法打开这个链接：") + link.prefix(200)) }
   }
+
+  /// Beside the conversation, in the tools.
+  func openFile(_ path: String, line: Int? = nil) { (window?.windowController as? WindowController)?.openFile(path, line: line) }
 
   // MARK: Choices
 

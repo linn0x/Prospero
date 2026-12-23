@@ -241,13 +241,18 @@ final class PaneHost: NSView {
 
   /// Gives the keyboard to the focused pane, unless a dialog or field has it.
   func takeFocus() {
-    guard let window, let view = focusedView, window.firstResponder !== view, window.attachedSheet == nil else { return }
+    guard let window, let view = focusedView, window.firstResponder !== view, window.attachedSheet == nil else { taken = model.current; return }
+    // So do the tools: a file being edited keeps the keyboard until another pane is chosen.
+    if let held = window.firstResponder as? NSView, held.enclosing(ToolsPanel.self) != nil, taken == model.current { return }
+    taken = model.current
     if let text = window.firstResponder as? NSText {
       // An address field gives way only when another pane was chosen.
       guard let owner = text.delegate as? NSView, let pane = panes.values.first(where: { owner.isDescendant(of: $0) }), pane.id != model.current else { return }
     }
     window.makeFirstResponder(view)
   }
+
+  private var taken: String?
 
   private func drop(_ id: String) {
     panes.removeValue(forKey: id)?.close()

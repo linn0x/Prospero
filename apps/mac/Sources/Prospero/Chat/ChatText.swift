@@ -75,6 +75,9 @@ private final class ChatLayout: NSLayoutManager, NSLayoutManagerDelegate {
   }
 }
 
+/// Where the links of a text lead.
+@MainActor protocol LinkOpener: NSView { func openLink(_ link: String) }
+
 /// Selectable text that never edits. Typing in it goes to the message field.
 final class ChatTextView: NSTextView, NSTextViewDelegate {
   static func make() -> ChatTextView {
@@ -96,12 +99,13 @@ final class ChatTextView: NSTextView, NSTextViewDelegate {
     return view
   }
 
-  private var chat: ChatView? {
+  private func above<T>(_ kind: T.Type) -> T? {
     var view = superview
-    while let next = view { if let chat = next as? ChatView { return chat }; view = next.superview }
+    while let next = view { if let found = next as? T { return found }; view = next.superview }
     return nil
   }
-  func textView(_ view: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool { chat?.openLink(link as? String ?? "") ; return true }
+  private var chat: ChatView? { above(ChatView.self) }
+  func textView(_ view: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool { above(LinkOpener.self)?.openLink(link as? String ?? ""); return true }
   func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at index: Int) -> NSMenu? {
     let menu = NSMenu()
     if selectedRange().length > 0 { menu.addItem(ActionItem(L("Copy", "复制"), icon: "copy") { [weak self] in self?.copy(nil) }) }

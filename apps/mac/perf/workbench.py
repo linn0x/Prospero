@@ -48,7 +48,7 @@ try:
     b = session("222", f"while read x; do echo \"$x\" >> {work}/typed-b; done")
     until(lambda: call("/v1/sessions/summary")["active"] == 2, "sessions"); time.sleep(1); 
     def open_quickly(code):
-        key(35, "c"); time.sleep(.25)
+        key(35, "cs"); time.sleep(.25)
         for _ in range(3): key(code)
         key(36); time.sleep(.4)
     open_quickly(18); until(lambda: current() == a, "open"); until(lambda: screen()[-1].startswith("row 300"), "drawn")

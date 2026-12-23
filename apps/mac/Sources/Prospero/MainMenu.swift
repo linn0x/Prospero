@@ -36,11 +36,13 @@ enum MainMenu {
       item(L("New Session…", "新建会话…"), #selector(W.newSession(_:)), "n"),
       item(L("New Browser Page", "新建网页"), #selector(W.newBrowser(_:)), "b", [.command, .shift]),
       item(L("New Window", "新建窗口"), #selector(AppDelegate.newWindow(_:)), "n", [.command, .shift]), .separator(),
-      item(L("Open Quickly…", "快速打开…"), #selector(W.quickOpen(_:)), "p"),
+      item(L("Open File Quickly…", "快速打开文件…"), #selector(W.quickOpen(_:)), "p"),
+      item(L("Open Session or Project…", "打开会话或项目…"), #selector(W.openSession(_:)), "p", [.command, .shift]),
       item(L("Command Palette…", "命令面板…"), #selector(W.commandPalette(_:)), "k"), .separator(),
       item(L("Archived Sessions…", "已归档的会话…"), #selector(W.showArchived(_:))),
       item(L("Rename Session…", "重命名会话…"), #selector(W.renameSession(_:))),
       item(L("Archive Session", "归档会话"), #selector(W.archiveSession(_:))), .separator(),
+      item(L("Save File", "保存文件"), #selector(W.saveFile(_:)), "s"),
       item(L("Close", "关闭"), #selector(W.closePane(_:)), "w"),
       item(L("Close Window", "关闭窗口"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
     ])
@@ -50,12 +52,14 @@ enum MainMenu {
       item(L("Paste", "粘贴"), #selector(NSText.paste(_:)), "v"), item(L("Select All", "全选"), #selector(NSText.selectAll(_:)), "a"), .separator(),
       item(L("Find…", "查找…"), #selector(W.find(_:)), "f"), item(L("Find Next", "查找下一个"), #selector(W.findNext(_:)), "g"),
       item(L("Find Previous", "查找上一个"), #selector(W.findPrevious(_:)), "g", [.command, .shift]), .separator(),
-      item(L("Search Sessions", "搜索会话"), #selector(W.searchSessions(_:)), "f", [.command, .shift]),
+      item(L("Search in Project", "搜索项目内容"), #selector(W.searchProject(_:)), "f", [.command, .shift]),
+      item(L("Search Sessions", "搜索会话"), #selector(W.searchSessions(_:))),
     ])
     let arrows = [NSLeftArrowFunctionKey, NSRightArrowFunctionKey, NSUpArrowFunctionKey, NSDownArrowFunctionKey].map { String(UnicodeScalar($0)!) }
     let edges = [L("Focus Left Pane", "切到左侧分屏"), L("Focus Right Pane", "切到右侧分屏"), L("Focus Upper Pane", "切到上方分屏"), L("Focus Lower Pane", "切到下方分屏")]
     _ = menu(L("View", "显示"), [
       item(L("Toggle Sidebar", "显示或隐藏侧栏"), #selector(W.switchSidebar(_:)), "b"),
+      item(L("Toggle Tools", "显示或隐藏工具"), #selector(W.toggleTools(_:))),
       item(L("Focus Mode", "专注模式"), #selector(W.toggleFocusMode(_:)), "f", [.command, .option]), .separator(),
       item(L("Split Right", "向右分屏"), #selector(W.splitRight(_:)), "d"),
       item(L("Split Down", "向下分屏"), #selector(W.splitDown(_:)), "d", [.command, .shift]),

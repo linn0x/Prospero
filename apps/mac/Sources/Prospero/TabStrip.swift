@@ -219,26 +219,29 @@ final class Toolbar: NSView {
     if let session = model.session { model.app.interrupt(session) }
   }
   private lazy var browser = IconButton("globe", L("Built-in browser (⇧⌘B)", "内置浏览器 (⇧⌘B)"), title: L("Browser", "浏览器"), size: 14) { [weak self] in self?.controller?.newBrowser(nil) }
+  private lazy var tools = IconButton("panel-right", L("Tools: files, search and git", "工具：文件、搜索与 Git"), title: L("Tools", "工具"), size: 14) { [model] in model.toggleTools() }
   private lazy var focus = IconButton("maximize-2", L("Focus mode (⌥⌘F)", "专注模式 (⌥⌘F)"), title: L("Focus", "专注"), size: 14) { [model] in model.focusMode.toggle() }
   private lazy var more = IconButton("ellipsis", L("Session actions", "会话操作"), size: 15) { [weak self] in self?.showMenu() }
   private var controller: WindowController? { window?.windowController as? WindowController }
-  var compact = false { didSet { if compact != oldValue { [stop, browser, focus].forEach { $0.showsLabel = !compact }; needsLayout = true } } }
+  var compact = false { didSet { if compact != oldValue { [stop, browser, tools, focus].forEach { $0.showsLabel = !compact }; needsLayout = true } } }
 
   init(_ model: WindowModel) {
     self.model = model
     super.init(frame: .zero)
-    [stop, browser, focus, more].forEach(addSubview)
+    [stop, browser, tools, focus, more].forEach(addSubview)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
 
-  private var shown: [IconButton] { [stop, browser, focus, more].filter { !$0.isHidden } }
+  private var shown: [IconButton] { [stop, browser, tools, focus, more].filter { !$0.isHidden } }
   var wantedWidth: CGFloat { shown.reduce(CGFloat(shown.count - 1) * 2) { $0 + ($1 === more ? 28 : $1.wantedWidth) } }
 
   func update() {
     let active: [SessionStatus] = [.running, .starting, .waitingInput, .waitingPermission]
     stop.isHidden = !(model.session.map { active.contains($0.status) && !$0.isArchived } ?? false)
     more.isHidden = model.layout.tab == nil
+    tools.isHidden = model.root == nil
+    tools.chosen = model.showsTools
     needsLayout = true
   }
 

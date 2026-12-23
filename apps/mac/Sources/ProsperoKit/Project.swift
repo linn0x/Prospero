@@ -11,6 +11,7 @@ public struct FileContent: Sendable {
   public var data: Data
   public var size: Int
   public var truncated, binary: Bool
+  public init(data: Data, size: Int, truncated: Bool, binary: Bool) { self.data = data; self.size = size; self.truncated = truncated; self.binary = binary }
   /// Saving sends it back, so a file changed by someone else is not overwritten.
   public var version: String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 }
@@ -110,6 +111,7 @@ public struct TextCoding: Equatable, Sendable {
   public var marked = false
   /// What Return inserts.
   public var lineEnd = "\n"
+  public init() {}
 
   public static func decode(_ data: Data) -> (text: String, coding: TextCoding)? {
     var coding = TextCoding(), rest = data
@@ -302,6 +304,14 @@ public struct Patch: Equatable, Sendable {
     }
     flush()
     return out
+  }
+
+  /// Lines that belong to neither side.
+  public static func plain(_ text: String) -> Patch {
+    var patch = Patch("")
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    patch.hunks = [Hunk(title: lines.first ?? "", lines: lines.dropFirst().map { Line(kind: .same, text: $0) })]
+    return patch
   }
 
   /// The part of two lines that differs, in UTF-16; nil when little is shared.
