@@ -68,7 +68,13 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   /// Start the stream once the view has its real size, so the session is
   /// resized at most once on attach.
-  func open() { if surface != nil { io.stream.open() } }
+  func open() {
+    guard surface != nil, !isOpen else { return }
+    isOpen = true
+    syncSize()
+    io.stream.open()
+  }
+  private(set) var isOpen = false
 
   /// Detach. The session keeps running in the daemon.
   func close() {
@@ -216,10 +222,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   override func menu(for event: NSEvent) -> NSMenu? {
     window?.makeFirstResponder(self)
     let menu = NSMenu()
-    menu.addItem(withTitle: String(localized: "Copy"), action: #selector(copy(_:)), keyEquivalent: "")
-    menu.addItem(withTitle: String(localized: "Paste"), action: #selector(paste(_:)), keyEquivalent: "")
+    menu.addItem(withTitle: L("Copy", "拷贝"), action: #selector(copy(_:)), keyEquivalent: "")
+    menu.addItem(withTitle: L("Paste", "粘贴"), action: #selector(paste(_:)), keyEquivalent: "")
     menu.addItem(.separator())
-    menu.addItem(withTitle: String(localized: "Select All"), action: #selector(selectAll(_:)), keyEquivalent: "")
+    menu.addItem(withTitle: L("Select All", "全选"), action: #selector(selectAll(_:)), keyEquivalent: "")
     return menu
   }
 
@@ -267,10 +273,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     // Programs in the terminal may not read the clipboard.
     guard request == GHOSTTY_CLIPBOARD_REQUEST_PASTE, let window else { return finish(false) }
     let alert = NSAlert()
-    alert.messageText = String(localized: "Paste multiple lines?")
-    alert.informativeText = String(localized: "The text contains several lines and could run commands.")
-    alert.addButton(withTitle: String(localized: "Paste"))
-    alert.addButton(withTitle: String(localized: "Cancel"))
+    alert.messageText = L("Paste multiple lines?", "粘贴多行内容？")
+    alert.informativeText = L("The text contains several lines and could run commands.", "内容有多行，粘贴后可能会直接执行命令。")
+    alert.addButton(withTitle: L("Paste", "粘贴"))
+    alert.addButton(withTitle: L("Cancel", "取消"))
     alert.beginSheetModal(for: window) { finish($0 == .alertFirstButtonReturn) }
   }
 

@@ -5,6 +5,9 @@ public struct DaemonError: Error, Equatable, LocalizedError, Sendable {
   public var code, message: String
   public var retryable: Bool
   public var errorDescription: String? { message }
+  public init(status: Int, code: String, message: String, retryable: Bool) {
+    self.status = status; self.code = code; self.message = message; self.retryable = retryable
+  }
 }
 
 extension DaemonEndpoint {

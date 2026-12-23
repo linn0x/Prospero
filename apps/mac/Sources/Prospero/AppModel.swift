@@ -1,0 +1,295 @@
+import AppKit
+import Observation
+import ProsperoKit
+
+/// Shared by every window: the daemon's data, this Mac's preferences, and the
+/// actions that change them.
+@MainActor @Observable
+final class AppModel {
+  let store: SessionStore
+  let preferences: Preferences
+  @ObservationIgnored let endpoint: @Sendable () -> DaemonEndpoint?
+  @ObservationIgnored private(set) var windows: [WindowController] = []
+  @ObservationIgnored private var watchers: [Watcher] = []
+  @ObservationIgnored private var known: [String: (open: [String], revision: Int64)] = [:]
+  @ObservationIgnored private var publishing: [String: Int] = [:]
+  @ObservationIgnored private var statuses: [String: SessionStatus] = [:]
+
+  init(home: URL) {
+    let endpoint: @Sendable () -> DaemonEndpoint? = { DaemonEndpoint.read(home: home) }
+    self.endpoint = endpoint
+    store = SessionStore(locate: endpoint)
+    preferences = Preferences(home: home)
+  }
+
+  func start() {
+    store.start()
+    watchers = [
+      Watcher { [weak self] in self?.mergeTabs() },
+      Watcher { [weak self] in self?.markUnread() },
+    ]
+  }
+
+  // MARK: Windows
+
+  var front: WindowController? {
+    windows.first { $0.window?.isKeyWindow == true } ?? windows.first { $0.window?.isMainWindow == true } ?? windows.first
+  }
+
+  @discardableResult
+  func openWindow(_ layout: WindowLayout = WindowLayout()) -> WindowController {
+    let controller = WindowController(app: self, layout: layout, order: windows.count)
+    windows.append(controller)
+    controller.showWindow(nil)
+    return controller
+  }
+
+  func closed(_ window: WindowController) {
+    windows.removeAll { $0 === window }
+    // Closing the last window leaves its layout for the next launch.
+    if !windows.isEmpty { saveWindows() }
+  }
+
+  func saveWindows() { preferences.values.windows = windows.map(\.model.layout) }
+
+  /// A session in the front window, or any window that shows it.
+  func reveal(_ id: String) {
+    let controller = windows.first { $0.model.layout.tab?.tree.contains(id) == true } ?? front ?? openWindow()
+    controller.window?.makeKeyAndOrderFront(nil)
+    controller.model.open(id)
+  }
+
+  // MARK: Tabs shared with the phone
+
+  private func mergeTabs() {
+    let tabs = store.tabs
+    guard store.loaded else { return }
+    for (workspace, entry) in tabs where publishing[workspace] == nil && entry.revision > known[workspace]?.revision ?? -1 {
+      for (index, window) in windows.enumerated() {
+        let group = window.model.layout.groups[workspace]
+        // On the first read, a restored tab missing from the daemon was closed since.
+        let before = known[workspace]?.open ?? group?.sessions.filter { store.sessions[$0]?.isArchived != true } ?? []
+        let elsewhere = windows.contains { $0 !== window && entry.openSessionIds.allSatisfy($0.model.layout.sessions.contains) }
+        window.model.layout.merge(workspace: workspace, open: entry.openSessionIds, known: before, adding: index == 0 && !elsewhere)
+      }
+      known[workspace] = (entry.openSessionIds, entry.revision)
+    }
+    // A window that shows nothing yet starts with the project used last.
+    for window in windows where window.model.layout.workspace == nil {
+      window.model.layout.workspace = projects.first { window.model.layout.groups[$0]?.tabs.isEmpty == false }
+    }
+  }
+
+  /// Tells the daemon which tabs are open here. Rapid changes send one request.
+  func publishTabs(_ workspace: String) {
+    let ticket = (publishing[workspace] ?? 0) + 1
+    publishing[workspace] = ticket
+    Task {
+      try? await Task.sleep(for: .milliseconds(60))
+      guard publishing[workspace] == ticket else { return }
+      var seen = Set<String>()
+      let open = windows.flatMap { $0.model.layout.groups[workspace]?.sessions ?? [] }.filter { seen.insert($0).inserted }
+      let active = front?.model.layout.groups[workspace]?.current?.focused
+      let entry = try? await store.client?.setTabs(workspace: workspace, open: open, active: active)
+      guard publishing[workspace] == ticket else { return }
+      publishing[workspace] = nil
+      if let entry { known[workspace] = (entry.openSessionIds, entry.revision) }
+      mergeTabs()
+    }
+  }
+
+  // MARK: Unread
+
+  private func isVisible(_ id: String) -> Bool {
+    NSApp.isActive && windows.contains { $0.window?.isKeyWindow == true && $0.model.layout.tab?.tree.contains(id) == true }
+  }
+
+  private func markUnread() {
+    let sessions = store.sessions
+    var unread = preferences.values.unreadSessions
+    for (id, session) in sessions {
+      let before = statuses.updateValue(session.status, forKey: id)
+      guard before == .running, session.status == .idle || session.status == .completed, !isVisible(id) else { continue }
+      unread.insert(id)
+    }
+    if unread != preferences.values.unreadSessions { preferences.values.unreadSessions = unread }
+  }
+
+  func markRead(_ id: String) {
+    if preferences.values.unreadSessions.contains(id) { preferences.values.unreadSessions.remove(id) }
+  }
+
+  // MARK: Actions
+
+  /// Runs a request and shows its error over the window that asked for it.
+  func perform(_ title: String, in window: NSWindow? = nil, _ work: @escaping @MainActor (DaemonClient) async throws -> Void) {
+    Task {
+      do {
+        guard let client = store.client else { throw DaemonError(status: 0, code: "offline",
+          message: L("The Prospero daemon is not running.", "Prospero 后台服务没有运行。"), retryable: true) }
+        try await work(client)
+      } catch {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        if let window = window ?? front?.window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
+      }
+    }
+  }
+
+  func newTerminal(in workspace: String, _ show: @escaping @MainActor (Session) -> Void) {
+    perform(L("Could not open a terminal", "无法打开终端")) { client in
+      let session = try await client.create(NewTerminal(title: "Terminal", workspace: workspace, agent: .shell))
+      self.store.adopt(session)
+      show(session)
+    }
+  }
+
+  func setArchived(_ session: Session, _ archived: Bool) {
+    perform(archived ? L("Could not archive the session", "无法归档会话") : L("Could not resume the session", "无法恢复会话")) { client in
+      let next = if archived { try await client.archive(session.id) } else { try await client.resume(session.id) }
+      self.store.adopt(next)
+      if archived {
+        self.preferences.values.pinnedSessions.remove(session.id)
+        for window in self.windows { window.model.close(session.id) }
+      }
+    }
+  }
+
+  func rename(_ session: Session, in window: NSWindow?) {
+    ask(L("Rename session", "重命名会话"), value: session.title, limit: 120, in: window) { title in
+      self.perform(L("Could not rename the session", "无法重命名会话")) { self.store.adopt(try await $0.rename(session.id, to: title)) }
+    }
+  }
+
+  func renameProject(_ path: String, in window: NSWindow?) {
+    ask(L("Project name", "项目名称"), value: projectName(path), limit: 80, in: window) { name in
+      self.preferences.values.projectNames[path.lowercased()] = name == (path as NSString).lastPathComponent ? nil : name
+    }
+  }
+
+  private func ask(_ title: String, value: String, limit: Int, in window: NSWindow?, _ done: @escaping (String) -> Void) {
+    guard let window = window ?? front?.window else { return }
+    let alert = NSAlert()
+    alert.messageText = title
+    let field = NSTextField(string: value)
+    field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+    alert.accessoryView = field
+    alert.addButton(withTitle: L("Save", "保存"))
+    alert.addButton(withTitle: L("Cancel", "取消"))
+    alert.window.initialFirstResponder = field
+    alert.beginSheetModal(for: window) { response in
+      let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      if response == .alertFirstButtonReturn, !text.isEmpty, text != value { done(String(text.prefix(limit))) }
+    }
+  }
+
+  func togglePin(session id: String) { toggle(&preferences.values.pinnedSessions, id) }
+  func togglePin(project path: String) { toggle(&preferences.values.pinnedProjects, path) }
+  private func toggle(_ set: inout Set<String>, _ value: String) { if set.remove(value) == nil { set.insert(value) } }
+
+  func chooseProject(in window: NSWindow?, _ done: ((String) -> Void)? = nil) {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.prompt = L("Add Project", "添加项目")
+    let finish = { (response: NSApplication.ModalResponse) in
+      guard response == .OK, let url = panel.url else { return }
+      let path = url.resolvingSymlinksInPath().path
+      if !self.projects.contains(path) { self.preferences.values.projects.append(path) }
+      done?(path)
+    }
+    if let window, window.attachedSheet == nil { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+  }
+
+  // MARK: Projects
+
+  func projectName(_ path: String) -> String {
+    preferences.values.projectNames[path.lowercased()] ?? (path as NSString).lastPathComponent
+  }
+
+  /// Pinned projects first, then the most recently used or by name.
+  var projects: [String] {
+    var recent: [String: Int64] = [:]
+    for session in store.sessions.values { recent[session.workspace] = max(recent[session.workspace] ?? 0, session.updatedAt) }
+    var seen = Set<String>()
+    let all = (preferences.values.projects + store.workspaces.map(\.workspace)).filter { seen.insert($0.lowercased()).inserted }
+    let pinned = preferences.values.pinnedProjects, byName = preferences.values.sortByName
+    return all.sorted { a, b in
+      if pinned.contains(a) != pinned.contains(b) { return pinned.contains(a) }
+      if !byName, recent[a] ?? 0 != recent[b] ?? 0 { return recent[a] ?? 0 > recent[b] ?? 0 }
+      return projectName(a).localizedStandardCompare(projectName(b)) == .orderedAscending
+    }
+  }
+
+  /// Waiting sessions first, then unread, active and pinned ones, newest first.
+  /// The selected session has no say, so a click never reorders the list.
+  func sorted(_ sessions: some Sequence<Session>) -> [Session] {
+    let unread = preferences.values.unreadSessions, pinned = preferences.values.pinnedSessions
+    func rank(_ s: Session) -> Int {
+      if s.needsAttention { return 0 }
+      if unread.contains(s.id) { return 1 }
+      if s.status == .running || s.status == .starting { return 2 }
+      return pinned.contains(s.id) ? 3 : 4
+    }
+    let ranked: [(rank: Int, session: Session)] = sessions.map { (rank($0), $0) }
+    return ranked.sorted { a, b in
+      if a.rank != b.rank { return a.rank < b.rank }
+      if a.session.createdAt != b.session.createdAt { return a.session.createdAt > b.session.createdAt }
+      return a.session.id < b.session.id
+    }.map(\.session)
+  }
+}
+
+/// One window's tabs, splits and focus.
+@MainActor @Observable
+final class WindowModel {
+  @ObservationIgnored unowned let app: AppModel
+  var layout: WindowLayout { didSet { if layout != oldValue { app.saveWindows() } } }
+  var focusMode = false
+
+  init(app: AppModel, layout: WindowLayout) { self.app = app; self.layout = layout }
+
+  var current: String? { layout.tab?.focused }
+  var session: Session? { current.flatMap { app.store.sessions[$0] } }
+  /// Where a new session goes when nothing else is said.
+  var workspace: String? { layout.workspace ?? app.projects.first }
+
+  private func change(_ edit: (inout WindowLayout) -> Void) {
+    var next = layout
+    edit(&next)
+    guard next != layout else { return }
+    let touched = Set(layout.groups.keys).union(next.groups.keys).filter { layout.groups[$0]?.sessions != next.groups[$0]?.sessions
+      || layout.groups[$0]?.current?.focused != next.groups[$0]?.current?.focused }
+    layout = next
+    if let current { app.markRead(current) }
+    touched.forEach(app.publishTabs)
+  }
+
+  func open(_ id: String) {
+    guard let session = app.store.sessions[id] else { return }
+    change { $0.open(id, in: session.workspace) }
+  }
+  func close(_ id: String) { change { $0.close(id) } }
+  func closeTab(_ tab: SessionTab) { change { layout in tab.tree.sessions.forEach { layout.close($0) } } }
+  func focus(_ id: String) { if current != id { change { $0.focus(id) } } }
+  func focus(_ edge: PaneTree.Edge) { change { $0.focus(edge) } }
+  func step(_ offset: Int) { change { $0.step(offset) } }
+  func select(_ id: UUID) { change { $0.select(id) } }
+  func select(index: Int) {
+    let tabs = layout.group.tabs
+    if let tab = index == 8 ? tabs.last : tabs.indices.contains(index) ? tabs[index] : nil { select(tab.id) }
+  }
+  func move(_ id: UUID, to index: Int) { change { $0.move(id, to: index) } }
+  func setRatio(_ ratio: Double, at path: [Bool]) { layout.setRatio(ratio, at: path) }
+
+  func split(_ edge: PaneTree.Edge) {
+    guard let session else { return }
+    app.newTerminal(in: session.workspace) { new in self.change { $0.split(new.id, at: edge) } }
+  }
+  func newTerminal() {
+    guard let workspace else { return app.chooseProject(in: nil) { path in self.app.newTerminal(in: path) { self.open($0.id) } } }
+    app.newTerminal(in: workspace) { self.open($0.id) }
+  }
+}

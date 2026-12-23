@@ -1,0 +1,256 @@
+import AppKit
+import ProsperoKit
+
+/// One session on screen: its terminal, plus a bar when it needs a decision.
+final class SessionPane: NSView {
+  let id: String
+  let runtime: String?
+  private(set) var terminal: TerminalView?
+  /// Something has been drawn, so showing this pane cannot flash an empty one.
+  private(set) var ready = false
+  var onReady: (() -> Void)?
+  private let bar = NSStackView()
+  private let message = NSTextField(labelWithString: "")
+  private lazy var button = NSButton(title: "", target: self, action: #selector(act))
+  private var action: (() -> Void)?
+  private let shade = NSView()
+
+  var focused = true { didSet { shade.isHidden = focused } }
+
+  init(_ session: Session, app: AppModel, onFocus: @escaping () -> Void) {
+    id = session.id
+    runtime = session.nativeSession?.runtimeId
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.backgroundColor = Theme.terminal.cgColor
+    if session.kind == .pty {
+      let view = TerminalView(session: session.id, endpoint: app.endpoint, fontSize: Float(app.preferences.values.terminalFontSize))
+      terminal = view
+      addSubview(view)
+      view.onFocus = onFocus
+      view.onStatus = { [weak self] in self?.show($0, app) }
+    } else {
+      let note = NSTextField(wrappingLabelWithString: L("Chat is not part of the native app yet. Open this session in the current Prospero app.",
+        "原生版还没有聊天页面，请在现有的 Prospero 里打开这个会话。"))
+      note.alignment = .center
+      note.textColor = .secondaryLabelColor
+      note.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(note)
+      NSLayoutConstraint.activate([note.centerXAnchor.constraint(equalTo: centerXAnchor), note.centerYAnchor.constraint(equalTo: centerYAnchor),
+        note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.7)])
+      ready = true
+    }
+    shade.wantsLayer = true
+    shade.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+    shade.isHidden = true
+    addSubview(shade)
+    message.lineBreakMode = .byTruncatingTail
+    message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    button.bezelStyle = .rounded
+    button.controlSize = .small
+    bar.addArrangedSubview(message)
+    bar.addArrangedSubview(button)
+    bar.edgeInsets = NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 8)
+    bar.wantsLayer = true
+    bar.isHidden = true
+    addSubview(bar)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  override var isFlipped: Bool { true }
+
+  /// Clicks go through the shade that dims an unfocused pane.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === shade ? terminal ?? self : hit
+  }
+
+  override func layout() {
+    super.layout()
+    terminal?.frame = bounds
+    shade.frame = bounds
+    let height: CGFloat = 32
+    bar.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+    bar.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.96).cgColor
+  }
+
+  @objc private func act() { action?() }
+
+  private func show(_ status: TerminalStatus, _ app: AppModel) {
+    if CommandLine.arguments.count > 0, ProcessInfo.processInfo.environment["PROSPERO_ATTACH"] != nil { print("[status]", status) }
+    var text: String?, title: String?
+    switch status.phase {
+    case .connecting: break
+    case .live:
+      if !ready {
+        // One more refresh gives Ghostty time to draw what just arrived.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self] in self?.becomeReady() }
+      }
+      if status.observing {
+        text = L("Another device is using this terminal.", "另一台设备正在使用这个终端。")
+        title = L("Take Control", "接管")
+        action = { [weak self] in self?.terminal?.takeControl() }
+      }
+    case .reconnecting: text = L("Reconnecting…", "正在重新连接…")
+    case .exited(let code):
+      text = code.map { L("The process ended with code \($0).", "进程已结束，退出码 \($0)。") } ?? L("The process ended.", "进程已结束。")
+      title = L("Resume", "恢复")
+      action = { [weak self] in if let self, let session = app.store.sessions[self.id] { app.setArchived(session, false) } }
+      becomeReady()
+    case .failed(let reason): text = reason; becomeReady()
+    }
+    message.stringValue = text ?? ""
+    button.title = title ?? ""
+    button.isHidden = title == nil
+    bar.isHidden = text == nil
+  }
+
+  func becomeReady() {
+    guard !ready else { return }
+    ready = true
+    onReady?()
+  }
+
+  func close() { terminal?.close(); removeFromSuperview() }
+}
+
+/// Lays out the current tab. Terminals of other tabs stay attached but hidden,
+/// so returning to one shows its last frame at once.
+final class PaneHost: NSView {
+  private let model: WindowModel
+  private var panes: [String: SessionPane] = [:]
+  /// Least recently shown first.
+  private var recent: [String] = []
+  private var visible: [String] = []
+  private var dividers: [Divider] = []
+  private var switching = 0
+  private static let retained = 16
+
+  init(_ model: WindowModel) {
+    self.model = model
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.backgroundColor = Theme.terminal.cgColor
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override var isFlipped: Bool { true }
+
+  var focusedView: NSView? { model.current.flatMap { panes[$0]?.terminal } }
+
+  func update() {
+    let store = model.app.store, tab = model.layout.tab
+    let wanted = tab?.tree.sessions.filter { store.sessions[$0] != nil } ?? []
+    // A resumed session has a new process, and needs a new terminal.
+    for (id, pane) in panes where store.sessions[id]?.nativeSession?.runtimeId != pane.runtime && store.loaded && store.sessions[id] != nil {
+      drop(id)
+    }
+    for id in wanted where panes[id] == nil {
+      guard let session = store.sessions[id] else { continue }
+      let pane = SessionPane(session, app: model.app) { [weak self] in self?.model.focus(id) }
+      pane.onReady = { [weak self] in self?.finishSwitch() }
+      pane.isHidden = true
+      panes[id] = pane
+      addSubview(pane, positioned: .below, relativeTo: subviews.first)
+    }
+    let open = model.layout.sessions
+    for id in panes.keys where !open.contains(id) { drop(id) }
+    recent = recent.filter { panes[$0] != nil && !wanted.contains($0) } + wanted.filter { panes[$0] != nil }
+    while recent.count > max(Self.retained, wanted.count) { drop(recent[0]) }
+
+    let changed = visible != wanted
+    visible = wanted
+    place()
+    for id in wanted {
+      guard let pane = panes[id] else { continue }
+      pane.focused = wanted.count < 2 || id == tab?.focused
+      if pane.isHidden { pane.isHidden = false }
+      if pane.terminal != nil, pane.terminal?.isOpen == false { pane.terminal?.open() }
+    }
+    if changed {
+      switching += 1
+      let token = switching
+      finishSwitch()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in if self?.switching == token { self?.finishSwitch(force: true) } }
+    }
+    takeFocus()
+  }
+
+  /// Hides the previous tab once every new pane has something to show.
+  private func finishSwitch(force: Bool = false) {
+    guard force || visible.allSatisfy({ panes[$0]?.ready != false }) else { return }
+    for (id, pane) in panes where !visible.contains(id) && !pane.isHidden { pane.isHidden = true }
+  }
+
+  /// Gives the keyboard to the focused pane, unless a dialog or field has it.
+  func takeFocus() {
+    guard let window, let view = focusedView, window.firstResponder !== view, window.attachedSheet == nil else { return }
+    if window.firstResponder is NSText { return }
+    window.makeFirstResponder(view)
+  }
+
+  private func drop(_ id: String) {
+    panes.removeValue(forKey: id)?.close()
+    recent.removeAll { $0 == id }
+  }
+
+  func closeAll() { panes.keys.forEach(drop) }
+
+  override func layout() { super.layout(); place() }
+
+  private func place() {
+    guard bounds.width > 0, let tab = model.layout.tab else {
+      dividers.forEach { $0.removeFromSuperview() }
+      dividers = []
+      return
+    }
+    var used = 0
+    func divide(_ tree: PaneTree, _ rect: NSRect, _ path: [Bool]) {
+      switch tree {
+      case .leaf(let id):
+        if let pane = panes[id], pane.frame != rect { pane.frame = rect }
+      case .split(let axis, let ratio, let first, let second):
+        let along = axis == .horizontal ? rect.width : rect.height
+        let point = ((along - 1) * ratio).rounded()
+        let (a, rest) = rect.divided(atDistance: point, from: axis == .horizontal ? .minXEdge : .minYEdge)
+        let (line, b) = rest.divided(atDistance: 1, from: axis == .horizontal ? .minXEdge : .minYEdge)
+        if used == dividers.count { dividers.append(Divider()) }
+        let divider = dividers[used]
+        used += 1
+        divider.place(line, axis: axis, area: rect) { [weak self] in self?.model.setRatio($0, at: path) }
+        if divider.superview == nil || subviews.last !== divider { addSubview(divider) }
+        divide(first, a, path + [false])
+        divide(second, b, path + [true])
+      }
+    }
+    divide(tab.tree, bounds, [])
+    while dividers.count > used { dividers.removeLast().removeFromSuperview() }
+  }
+}
+
+/// The line between two panes, with a wider area to grab.
+private final class Divider: NSView {
+  private var axis = PaneTree.Axis.horizontal
+  private var area = NSRect.zero
+  private var change: ((Double) -> Void)?
+
+  override var isFlipped: Bool { true }
+
+  func place(_ line: NSRect, axis: PaneTree.Axis, area: NSRect, change: @escaping (Double) -> Void) {
+    self.axis = axis; self.area = area; self.change = change
+    let next = axis == .horizontal ? line.insetBy(dx: -3, dy: 0) : line.insetBy(dx: 0, dy: -3)
+    if frame != next { frame = next; window?.invalidateCursorRects(for: self) }
+  }
+
+  override func draw(_ rect: NSRect) {
+    NSColor.white.withAlphaComponent(0.13).setFill()
+    (axis == .horizontal ? NSRect(x: 3, y: 0, width: 1, height: bounds.height) : NSRect(x: 0, y: 3, width: bounds.width, height: 1)).fill()
+  }
+
+  override func resetCursorRects() { addCursorRect(bounds, cursor: axis == .horizontal ? .resizeLeftRight : .resizeUpDown) }
+  override func mouseDown(with event: NSEvent) { if event.clickCount == 2 { change?(0.5) } }
+  override func mouseDragged(with event: NSEvent) {
+    guard let superview else { return }
+    let point = superview.convert(event.locationInWindow, from: nil)
+    change?(axis == .horizontal ? (point.x - area.minX) / area.width : (point.y - area.minY) / area.height)
+  }
+}

@@ -1,0 +1,74 @@
+import AppKit
+
+@MainActor
+enum MainMenu {
+  static func install() {
+    let main = NSMenu()
+    func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
+      let menu = NSMenu(title: title)
+      items.forEach(menu.addItem)
+      let item = NSMenuItem()
+      item.submenu = menu
+      main.addItem(item)
+      return menu
+    }
+    func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, tag: Int = 0) -> NSMenuItem {
+      let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+      item.keyEquivalentModifierMask = mods
+      item.tag = tag
+      return item
+    }
+    typealias W = WindowController
+    let services = item(L("Services", "服务"), nil)
+    services.submenu = NSMenu()
+    NSApp.servicesMenu = services.submenu
+    _ = menu("Prospero", [
+      item(L("About Prospero", "关于 Prospero"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
+      services, .separator(),
+      item(L("Hide Prospero", "隐藏 Prospero"), #selector(NSApplication.hide(_:)), "h"),
+      item(L("Hide Others", "隐藏其他"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+      item(L("Show All", "全部显示"), #selector(NSApplication.unhideAllApplications(_:))), .separator(),
+      item(L("Quit Prospero", "退出 Prospero"), #selector(NSApplication.terminate(_:)), "q"),
+    ])
+    _ = menu(L("File", "文件"), [
+      item(L("New Terminal", "新建终端"), #selector(W.newTerminal(_:)), "t"),
+      item(L("New Session…", "新建会话…"), #selector(W.newSession(_:)), "n"),
+      item(L("New Window", "新建窗口"), #selector(AppDelegate.newWindow(_:)), "n", [.command, .shift]), .separator(),
+      item(L("Open Quickly…", "快速打开…"), #selector(W.quickOpen(_:)), "p"),
+      item(L("Command Palette…", "命令面板…"), #selector(W.commandPalette(_:)), "k"), .separator(),
+      item(L("Rename Session…", "重命名会话…"), #selector(W.renameSession(_:))),
+      item(L("Archive Session", "归档会话"), #selector(W.archiveSession(_:))), .separator(),
+      item(L("Close", "关闭"), #selector(W.closePane(_:)), "w"),
+      item(L("Close Window", "关闭窗口"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
+    ])
+    _ = menu(L("Edit", "编辑"), [
+      item(L("Undo", "撤销"), Selector(("undo:")), "z"), item(L("Redo", "重做"), Selector(("redo:")), "z", [.command, .shift]), .separator(),
+      item(L("Cut", "剪切"), #selector(NSText.cut(_:)), "x"), item(L("Copy", "拷贝"), #selector(NSText.copy(_:)), "c"),
+      item(L("Paste", "粘贴"), #selector(NSText.paste(_:)), "v"), item(L("Select All", "全选"), #selector(NSText.selectAll(_:)), "a"), .separator(),
+      item(L("Search Sessions", "搜索会话"), #selector(W.searchSessions(_:)), "f", [.command, .shift]),
+    ])
+    let arrows = [NSLeftArrowFunctionKey, NSRightArrowFunctionKey, NSUpArrowFunctionKey, NSDownArrowFunctionKey].map { String(UnicodeScalar($0)!) }
+    let edges = [L("Focus Left Pane", "切到左侧分屏"), L("Focus Right Pane", "切到右侧分屏"), L("Focus Upper Pane", "切到上方分屏"), L("Focus Lower Pane", "切到下方分屏")]
+    _ = menu(L("View", "显示"), [
+      item(L("Toggle Sidebar", "显示或隐藏侧栏"), #selector(W.toggleSidebar(_:)), "b"),
+      item(L("Focus Mode", "专注模式"), #selector(W.toggleFocusMode(_:)), "f", [.command, .option]), .separator(),
+      item(L("Split Right", "向右分屏"), #selector(W.splitRight(_:)), "d"),
+      item(L("Split Down", "向下分屏"), #selector(W.splitDown(_:)), "d", [.command, .shift]),
+    ] + edges.indices.map { item(edges[$0], #selector(W.focusPane(_:)), arrows[$0], [.command, .option], tag: $0) } + [
+      .separator(), item(L("Enter Full Screen", "进入全屏幕"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+    ])
+    let alternates = [item("", #selector(W.nextTab(_:)), "\t", .control), item("", #selector(W.previousTab(_:)), "\u{19}", [.control, .shift])]
+    for (alternate, title) in zip(alternates, [L("Next Tab", "下一个标签"), L("Previous Tab", "上一个标签")]) {
+      alternate.title = title
+      alternate.isHidden = true
+      alternate.allowsKeyEquivalentWhenHidden = true
+    }
+    let window = menu(L("Window", "窗口"), [
+      item(L("Minimize", "最小化"), #selector(NSWindow.performMiniaturize(_:)), "m"), item(L("Zoom", "缩放"), #selector(NSWindow.performZoom(_:))), .separator(),
+      item(L("Previous Tab", "上一个标签"), #selector(W.previousTab(_:)), "[", [.command, .shift]),
+      item(L("Next Tab", "下一个标签"), #selector(W.nextTab(_:)), "]", [.command, .shift]),
+    ] + alternates + (0..<9).map { item($0 == 8 ? L("Last Tab", "最后一个标签") : L("Tab \($0 + 1)", "标签 \($0 + 1)"), #selector(W.selectTab(_:)), String($0 + 1), tag: $0) })
+    NSApp.windowsMenu = window
+    NSApp.mainMenu = main
+  }
+}

@@ -1,35 +1,56 @@
 import AppKit
 import ProsperoKit
 
-/// Spike shell: one window attached to one existing session. The workspace
-/// replaces this file.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-  var window: NSWindow!
-  var terminal: TerminalView!
+  private var app: AppModel!
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let environment = ProcessInfo.processInfo.environment
-    guard let home = environment["PROSPERO_RUST_HOME"], let session = environment["PROSPERO_ATTACH"] else {
-      print("PROSPERO_RUST_HOME and PROSPERO_ATTACH are required"); return NSApp.terminate(nil)
+    // Until migration exists this build must not touch the installed app's data.
+    guard let home = environment["PROSPERO_RUST_HOME"], !home.isEmpty else {
+      let alert = NSAlert()
+      alert.messageText = "PROSPERO_RUST_HOME is not set"
+      alert.informativeText = "The development build needs its own data folder. See apps/mac/README.md."
+      alert.runModal()
+      return NSApp.terminate(nil)
     }
-    let connection = URL(fileURLWithPath: home).appendingPathComponent("daemon/connection.json")
-    terminal = TerminalView(session: session) {
-      (try? Data(contentsOf: connection)).flatMap { try? JSONDecoder().decode(DaemonEndpoint.self, from: $0) }
-    }
-    terminal.onStatus = { print("[status]", $0) }
-    let size = (environment["PROSPERO_WINDOW"] ?? "812x437").split(separator: "x").compactMap { Double($0) }
-    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: size[0], height: size[1]),
-      styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-    window.title = "Prospero"
-    window.contentView = terminal
-    window.center()
-    window.makeKeyAndOrderFront(nil)
-    window.makeFirstResponder(terminal)
+    MainMenu.install()
+    app = AppModel(home: URL(fileURLWithPath: home))
+    let saved = app.preferences.values.windows
+    if let attach = environment["PROSPERO_ATTACH"] { return openOnly(attach, size: environment["PROSPERO_WINDOW"]) }
+    (saved.isEmpty ? [WindowLayout()] : saved).forEach { app.openWindow($0) }
+    app.start()
     NSApp.activate(ignoringOtherApps: true)
-    terminal.open()
   }
 
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  /// For perf/: one session in focus mode, at a fixed terminal size.
+  private var opener: Watcher?
+  private func openOnly(_ session: String, size: String?) {
+    let window = app.openWindow()
+    window.model.focusMode = true
+    let size = (size ?? "812x437").split(separator: "x").compactMap { Double($0) }
+    window.window?.setContentSize(NSSize(width: size[0], height: size[1] + WindowController.barHeight))
+    opener = Watcher { [app, weak self] in
+      guard app!.store.sessions[session] != nil else { return }
+      DispatchQueue.main.async { window.model.open(session); self?.opener?.stop() }
+    }
+    app.start()
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
+  @objc func newWindow(_ sender: Any?) {
+    if NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.isARepeat == true { return }
+    let layout = WindowLayout()
+    app.openWindow(layout).model.layout.workspace = app.windows.first?.model.layout.workspace
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    if app.windows.isEmpty { (app.preferences.values.windows.first.map { [$0] } ?? [WindowLayout()]).forEach { app.openWindow($0) } }
+    return true
+  }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationWillTerminate(_ notification: Notification) { app?.preferences.save() }
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)
