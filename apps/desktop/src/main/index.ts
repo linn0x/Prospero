@@ -2,6 +2,7 @@ import { BotWorkQueue } from "./bot-work";
 import type { WorkCommand } from "../shared/bot-work";
 import { windowMenuRequest } from "../shared/window-menu";
 import { popupWindowMenu } from "./window-menu";
+import { recoverRenderer } from "./renderer-recovery";
 import { installApplicationMenu } from "./application-menu";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -515,6 +516,7 @@ function createWindow(): BrowserWindow {
     }
   });
   contents.on("render-process-gone", () => { sessionPageRequests.cancelAll(); terminalStreamBridge.closeAllForId(contentsId); nativeGhosttyManager.closeAllForContents(contentsId); browserManager.setBounds({ x: 0, y: 0, width: 0, height: 0, visible: false }); });
+  recoverRenderer(window, isQuitting);
   contents.once("destroyed", () => { sessionPageRequests.cancelAll(); terminalStreamBridge.closeAllForId(contentsId); nativeGhosttyManager.closeAllForContents(contentsId); browserManager.setBounds({ x: 0, y: 0, width: 0, height: 0, visible: false }); });
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
