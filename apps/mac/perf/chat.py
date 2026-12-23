@@ -90,6 +90,8 @@ try:
     crash(); until(lambda: call("/v1/sessions/" + s)["lifecycle"] == "archived", "an interrupted conversation is archived")
     call(f"/v1/sessions/{s}/resume", {"nativeId": None}); time.sleep(1.5); key(18, "c"); until(lambda: "第 3 节" in texts(), "its messages are there after resuming"); say("333 again"); until(lambda: "echo 333 again" in texts(), "and it goes on", 20); until(idle, "idle"); ok("daemon crash during an answer")
 
+    say("colors"); until(lambda: "red words" in texts() and "the plan" in texts(), "plain words"); assert "[31m" not in texts(); until(idle, "idle"); ok("no color codes")
+
     say("fail"); until(lambda: "boom" in texts() and T("Turn failed", "本轮失败") in texts(), "failure"); until(idle, "idle"); ok("failed turn")
     say("stream"); until(lambda: "第 40 节" in texts(), "a long answer to its end", 60); until(idle, "idle"); assert "item" in texts(); ok("answer longer than a preview")
     key(3, "c"); time.sleep(.2); [key(c) for c in (20, 20, 20)]; until(lambda: re.search(r"\n1 / [1-9]\d*\n", texts()), "find"); key(36); shot("chat-find"); key(53); ok("find")

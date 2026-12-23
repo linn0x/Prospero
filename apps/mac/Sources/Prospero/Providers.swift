@@ -119,6 +119,8 @@ struct Buttons: View {
   let save: String
   let ready: Bool
   let busy: Bool
+  /// Not where Return belongs to a search field.
+  var byReturn = true
   let cancel: () -> Void
   let done: () -> Void
   var body: some View {
@@ -126,7 +128,7 @@ struct Buttons: View {
       Spacer()
       if busy { ProgressView().controlSize(.small) }
       Button(L("Cancel", "取消"), action: cancel).buttonStyle(PillStyle())
-      Button(save, action: done).buttonStyle(PillStyle(prominent: true)).keyboardShortcut(.defaultAction).disabled(!ready || busy)
+      Button(save, action: done).buttonStyle(PillStyle(prominent: true)).keyboardShortcut(byReturn ? .defaultAction : nil).disabled(!ready || busy)
     }
   }
 }

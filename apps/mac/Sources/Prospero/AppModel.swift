@@ -682,6 +682,17 @@ final class WindowModel {
     guard layout.tab != nil, let workspace = isBot ? folder : session?.workspace ?? layout.workspace else { return }
     app.newTerminal(in: workspace) { new in self.change { $0.split(new, at: edge) } }
   }
+  /// An open or closed session of the same project, beside the one that is shown.
+  func canPlace(_ id: String) -> Bool {
+    page == nil && !isBot && current != nil && current != id && app.store.sessions[id].map { !$0.isArchived && home(of: id) == layout.workspace } == true
+  }
+  func place(_ id: String, _ edge: PaneTree.Edge) { change { $0.split(id, at: edge) } }
+  var isSplit: Bool { (layout.tab?.tree.sessions.count ?? 0) > 1 }
+  /// The focused half of a split gets a tab of its own.
+  func detach() {
+    guard isSplit, let id = current, let workspace = layout.workspace else { return }
+    change { $0.close(id); $0.open(id, in: workspace) }
+  }
   func show(page id: String, in workspace: String) { change { $0.open(id, in: workspace) } }
   func place(page id: String, beside other: String?, in workspace: String, focus: Bool) {
     let shown = page

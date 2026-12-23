@@ -148,15 +148,20 @@ private final class UserMessage: Block {
 private final class AgentMessage: Block {
   private let avatar = IconMark("bot", 16, circle: true), name = label("Agent", 12, Theme.muted), text = RichText(.answer)
   private var content = ""
-  private lazy var copy = IconButton("copy", L("Copy Message", "复制消息"), size: 13) { [weak self] in if let self { Clipboard.set(content) } }
-  override init(frame: NSRect) { super.init(frame: frame); [avatar, name, text, copy].forEach(addSubview) }
+  private lazy var copier: IconButton = IconButton("copy", L("Copy Message", "复制消息"), size: 13) { [weak self] in
+    guard let self else { return }
+    Clipboard.set(content)
+    copier.icon = Icon.image("check", 13)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.copier.icon = Icon.image("copy", 13) }
+  }
+  override init(frame: NSRect) { super.init(frame: frame); [avatar, name, text, copier].forEach(addSubview) }
   required init?(coder: NSCoder) { fatalError("not used") }
   func show(_ content: String, _ voices: TurnView.Voices) { self.content = content; if let agent = voices.agent { name.stringValue = agent }; text.show(content) }
   override func arrange(_ width: CGFloat) -> CGFloat {
     let height = text.fit(width - 42), called = min(ceil(name.intrinsicContentSize.width) + 4, width - 80)
     avatar.frame = NSRect(x: 0, y: 0, width: 32, height: 32)
     name.frame = NSRect(x: 40, y: 0, width: called, height: 16)
-    copy.frame = NSRect(x: 40 + called, y: -4, width: 24, height: 24)
+    copier.frame = NSRect(x: 40 + called, y: -4, width: 24, height: 24)
     text.frame = NSRect(x: 41, y: 27, width: width - 42, height: height)
     return max(32, 27 + height)
   }
@@ -217,7 +222,7 @@ private final class ToolView: Block {
     name.stringValue = tool
     state.stringValue = switch status { case .running: L("Running", "运行中"); case .success: L("Done", "已完成"); case .failed: L("Failed", "失败") }
     state.textColor = status == .failed ? Theme.red : Theme.muted
-    let source = status == .running || !text.isEmpty ? text : record.preview
+    let source = ChatRender.uncolored(status == .running || !text.isEmpty ? text : record.preview)
     var lines = source.split(separator: "\n", maxSplits: 9, omittingEmptySubsequences: false).prefix(9).map { String($0.prefix(400)) }
     if lines.count > 8 { lines[8] = "…" }
     let short = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -615,7 +620,8 @@ private final class ProcessButton: NSButton {
   required init?(coder: NSCoder) { fatalError("not used") }
   @objc private func fire() { run() }
   func show(_ count: Int, open: Bool, done: Bool) {
-    text = "\(done ? L("Work", "查看过程") : L("Working", "执行过程"))  \(count)"
+    isEnabled = count > 0
+    text = count == 0 ? L("Working…", "处理中…") : "\(done ? L("Work", "查看过程") : L("Working", "执行过程"))  \(count)"
     self.open = open
     self.done = done
     spinner.isHidden = done
@@ -630,7 +636,7 @@ private final class ProcessButton: NSButton {
     if done { Icon.image("check", 15).drawTemplate(in: NSRect(x: 11, y: 6.5, width: 15, height: 15), Theme.muted, 1) }
     let words = words
     words.draw(at: NSPoint(x: 34, y: ((bounds.height - words.size().height) / 2).rounded()))
-    Icon.image(open ? "chevron-up" : "chevron-down", 14).drawTemplate(in: NSRect(x: bounds.width - 23, y: 7, width: 14, height: 14), Theme.muted, 1)
+    if isEnabled { Icon.image(open ? "chevron-up" : "chevron-down", 14).drawTemplate(in: NSRect(x: bounds.width - 23, y: 7, width: 14, height: 14), Theme.muted, 1) }
   }
 }
 
@@ -731,7 +737,7 @@ final class TurnView: Block {
       if record.isChildReport { let note = view(record, "n") { NoteView() }; note.show("bot", L("News of the child sessions went to the agent.", "子会话的进展已交给 Agent。")); return note }
       if voices.agent != nil, let task = BotText.scheduled(store.text(record)) {
         let note = view(record, "n") { NoteView() }
-        note.show("bell", L("Scheduled: ", "定时任务：") + BotText.taskLabel(task.name) + " — " + BotText.plain(task.text).prefix(600))
+        note.show("bell", L("Scheduled: ", "定时任务：") + BotText.taskLabel(task.name) + " — " + BotText.plain(task.text).prefix(4000))
         return note
       }
       let message = view(record, "u") { UserMessage() }
@@ -747,7 +753,8 @@ final class TurnView: Block {
     for view in users + trace + outcomes where view.superview !== self { addSubview(view) }
     while dots.count < trace.count { let dot = Surface(Theme.muted, radius: 3.5); dots.append(dot); addSubview(dot) }
     while dots.count > trace.count { dots.removeLast().removeFromSuperview() }
-    process.isHidden = turn.activity.isEmpty
+    // Also before the first step, so a message that was sent shows that it is being answered.
+    process.isHidden = turn.activity.isEmpty && (turn.completed || turn.job != nil || !turn.outcomes.isEmpty)
     process.show(turn.activity.count, open: isOpen, done: turn.completed)
     if turn.completed, !turn.diffs.isEmpty {
       let list = changes ?? ChangesView()

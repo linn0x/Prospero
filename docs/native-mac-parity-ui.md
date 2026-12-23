@@ -5,6 +5,9 @@
 
 Source: static reading of apps/desktop (source baseline: commit d949abdd; apps/desktop is unchanged up to 35c526e8). Nothing was run, so runtime behaviour is described as the code reads; anything not confirmed says "unverified".
 
+State, 2026-12-23: `[x]` is built, `[-]` was dropped with its reason, `[ ]` says what is missing. Judged by reading the
+Swift code; `perf/` covers the main paths, not every line. Not tried at all: Feishu, real accounts, a real phone or second computer.
+
 Conventions
 - Paths are relative to apps/desktop/src/renderer/src. Other roots: main/, shared/, preload/ are under apps/desktop/src; native/ is apps/desktop/native; protocol/ is packages/protocol/src; paths starting with apps/ are from the repository root.
 - API names are methods of window.prospero.
@@ -27,25 +30,25 @@ Sources: main.tsx, boot.css, state.ts, App.tsx (3270-4495), app-shell/AppShellTo
 Reached from: app launch.
 
 Actions
-- [ ] Switch top-level view: remote, mobile, workspaces, providers, skills, diagnostics, settings (App.tsx:360-376). Stored legacy values overview/inbox/files/search/git/runs must map to workspaces (App.tsx:381).
-- [ ] Switch shell mode Workspaces / Bots (App.tsx:1708-1743), persisted.
-- [ ] Back / Forward across views, sessions and remote workspaces; 60 entries (app-shell/use-navigation-history.ts:11; App.tsx:4139).
-- [ ] Focus mode: hides the tab rail and sidebar chrome; workspaces view only; persisted; exit button in the sidebar header (App.tsx:4028-4049, 4154, 1705).
-- [ ] Pending new-session draft banner "Continue creating your session after setup": Continue creation / Discard draft, shown in providers and workspaces (App.tsx:4260-4271).
-- [ ] Session-action error banner with Dismiss (App.tsx:4272).
-- [ ] Skip-to-content link (App.tsx:4211) - native equivalent is full keyboard access and VoiceOver landmarks.
-- [ ] Window: close hides to the menu bar when `minimizeToTray` is on, otherwise quits the app (main/index.ts:527-543).
-- [ ] Window: size, position and maximized state restored, clamped to a visible display, minimum 760x560 (main/index.ts:267-286, 454-466).
-- [ ] Menu bar item: Open Prospero, Start daemon, Restart daemon (enabled if managed or running), Quit; double-click opens (main/index.ts:597-611). Its labels are Chinese-only today.
-- [ ] Second launch focuses the existing window (main/index.ts:249-253).
-- [ ] Quit or reload with unsaved file edits asks Cancel / Discard (main/index.ts:498-502).
+- [x] Switch top-level view: remote, mobile, workspaces, providers, skills, diagnostics, settings (App.tsx:360-376). Stored legacy values overview/inbox/files/search/git/runs must map to workspaces (App.tsx:381). — built (WindowController.swift)
+- [-] Switch shell mode Workspaces / Bots (App.tsx:1708-1743), persisted. — dropped: became a section of the sidebar
+- [ ] Back / Forward across views, sessions and remote workspaces; 60 entries (app-shell/use-navigation-history.ts:11; App.tsx:4139). — partly: settings pages are not in the history
+- [ ] Focus mode: hides the tab rail and sidebar chrome; workspaces view only; persisted; exit button in the sidebar header (App.tsx:4028-4049, 4154, 1705). — partly: not remembered after a restart; no visible exit button (menu or shortcut only)
+- [ ] Pending new-session draft banner "Continue creating your session after setup": Continue creation / Discard draft, shown in providers and workspaces (App.tsx:4260-4271). — remaining
+- [x] Session-action error banner with Dismiss (App.tsx:4272). — built (AppModel.swift)
+- [-] Skip-to-content link (App.tsx:4211) - native equivalent is full keyboard access and VoiceOver landmarks. — dropped: web only; native accessibility instead
+- [x] Window: close hides to the menu bar when `minimizeToTray` is on, otherwise quits the app (main/index.ts:527-543). — built (main.swift)
+- [x] Window: size, position and maximized state restored, clamped to a visible display, minimum 760x560 (main/index.ts:267-286, 454-466). — built (WindowController.swift)
+- [x] Menu bar item: Open Prospero, Start daemon, Restart daemon (enabled if managed or running), Quit; double-click opens (main/index.ts:597-611). Its labels are Chinese-only today. — built (Attention.swift)
+- [x] Second launch focuses the existing window (main/index.ts:249-253). — built (main.swift)
+- [x] Quit or reload with unsaved file edits asks Cancel / Discard (main/index.ts:498-502). — built (main.swift)
 
 States
-- [ ] "Connecting to Prospero…" spinner, "Unable to load Prospero" + error + Retry, "Preparing workspace…" (main.tsx:13-46).
-- [ ] Dock progress: indeterminate while any session is running or starting, paused-full when approvals/questions are pending, none otherwise (main/index.ts:434-442).
-- [ ] New approval or question: dock bounce plus system notification "Prospero 等待你的处理" with a count (main/index.ts:443-447). Chinese-only.
-- [ ] Theme light/dark/system applied live (App.tsx:3582-3595); custom UI font (App.tsx:3597-3604).
-- [ ] Sidebar glass: vibrancy `sidebar`, material stays active when the window is unfocused, hidden-inset title bar (main/index.ts:470-483).
+- [x] "Connecting to Prospero…" spinner, "Unable to load Prospero" + error + Retry, "Preparing workspace…" (main.tsx:13-46). — built (Sidebar.swift)
+- [ ] Dock progress: indeterminate while any session is running or starting, paused-full when approvals/questions are pending, none otherwise (main/index.ts:434-442). — partly: the Dock shows a badge for waiting sessions only, nothing while sessions run
+- [x] New approval or question: dock bounce plus system notification "Prospero 等待你的处理" with a count (main/index.ts:443-447). Chinese-only. — built (Attention.swift)
+- [x] Theme light/dark/system applied live (App.tsx:3582-3595); custom UI font (App.tsx:3597-3604). — built (AppModel.swift)
+- [x] Sidebar glass: vibrancy `sidebar`, material stays active when the window is unfocused, hidden-inset title bar (main/index.ts:470-483). — built (WindowController.swift)
 
 API: getSnapshot, subscribeSnapshot, subscribeMenuAction, setMenuLanguage, setWorkspaceTabs, listSessions, startDaemon, updateSettings, browser.subscribeReveal, botAction, swarmAction.
 
@@ -66,28 +69,28 @@ Obsolete natively: WindowsTitlebar (returns null on macOS, app-shell/WindowsTitl
 Sources: App.tsx (478-2254), workspace-sidebar-state.ts, managed-workspaces.ts, WorkspaceHistory.tsx, workspace-session-pager.ts, workspace/session-presentation.tsx, workspace/use-session-unread.ts, workspace/session-status.ts, workspace/chat-branch.ts, AgentLogo.tsx, attention/attention-state.ts, components/ui/sidebar.tsx, hooks/use-mobile.ts.
 
 Actions
-- [ ] Header: New session (New thread in Bots mode), collapse sidebar, Exit focus (App.tsx:1662-1706).
-- [ ] Needs attention group: only shown with pending approvals, pending questions or an offline daemon. The offline row starts the daemon and is disabled while starting; up to 4 approval and 4 question sessions with counts (App.tsx:1776-1838).
-- [ ] Pinned group with Load more and spinner, pages of 24 (App.tsx:1839-1901).
-- [ ] Swarms group for active swarms that match no project; Archived nested; rows show working/waiting counts (App.tsx:1902-1958).
-- [ ] Workspaces group: Add workspace; More menu with Archived chats, Add workspace, Expand all, Collapse all, Sort by Recent / Name (App.tsx:1970-2046).
-- [ ] Session search: 500 chars, 150 ms debounce, daemon query 60 per page, 120 visible cap, Retry; archived chats are included (App.tsx:2047-2140).
-- [ ] Project row: expand/collapse (persisted), hover "+" for a new session, count badge (hidden on hover, styles.css), pinned mark, "Cleaned" tag for removed worktrees.
-- [ ] Project context menu - see section 3.
-- [ ] Swarm rows nested inside their project.
-- [ ] Task workspaces: managed worktrees grouped under the parent repo with "N running · N pending" (App.tsx:1620-1654; managed-workspaces.ts:32-112).
-- [ ] Session row: open, hover Pin and Archive buttons (they replace the status mark, styles.css:1660-1667), context menu - see section 3.
-- [ ] Per-project history: first 6, then pages of 24 with First / Previous / Next / Show fewer, and Retry on failure (WorkspaceHistory.tsx; workspace-session-pager.ts).
-- [ ] Show more workspaces; Remote workspaces list with error + Retry; empty state "Add workspace".
-- [ ] Footer "Connections & tools": Remote computers, Mobile, Agents, Skills, Diagnostics (App.tsx:397-403, 2195); Settings; Daemon button (App.tsx:2202-2245).
-- [ ] Daemon button: opens Settings when running, starts the daemon otherwise. Hover card "Online agents" with sessions per agent and remaining usage % (App.tsx:686-759, 2204-2232).
-- [ ] Resize: default 240, min 200, max 420 or window-480; dragging below 144 collapses; double-click resets; Left/Right step 10 px, Home/End min/max, Esc cancels a drag (components/ui/sidebar.tsx:31-105, 325-448).
-- [ ] Bots mode: offline row, bot roster - see Bots.
+- [ ] Header: New session (New thread in Bots mode), collapse sidebar, Exit focus (App.tsx:1662-1706). — partly: no Exit Focus button
+- [ ] Needs attention group: only shown with pending approvals, pending questions or an offline daemon. The offline row starts the daemon and is disabled while starting; up to 4 approval and 4 question sessions with counts (App.tsx:1776-1838). — partly: no counts per session
+- [x] Pinned group with Load more and spinner, pages of 24 (App.tsx:1839-1901). — built (Sidebar.swift)
+- [ ] Swarms group for active swarms that match no project; Archived nested; rows show working/waiting counts (App.tsx:1902-1958). — partly: no working/waiting counts on the rows
+- [x] Workspaces group: Add workspace; More menu with Archived chats, Add workspace, Expand all, Collapse all, Sort by Recent / Name (App.tsx:1970-2046). — built (Sidebar.swift)
+- [ ] Session search: 500 chars, 150 ms debounce, daemon query 60 per page, 120 visible cap, Retry; archived chats are included (App.tsx:2047-2140). — partly: a failed search says so, without a Retry button
+- [ ] Project row: expand/collapse (persisted), hover "+" for a new session, count badge (hidden on hover, styles.css), pinned mark, "Cleaned" tag for removed worktrees. — partly: no pinned mark, no "Cleaned" tag
+- [x] Project context menu - see section 3. — built (Sidebar.swift)
+- [x] Swarm rows nested inside their project. — built (Sidebar.swift)
+- [ ] Task workspaces: managed worktrees grouped under the parent repo with "N running · N pending" (App.tsx:1620-1654; managed-workspaces.ts:32-112). — remaining
+- [ ] Session row: open, hover Pin and Archive buttons (they replace the status mark, styles.css:1660-1667), context menu - see section 3. — partly: no "Copy Session Configuration" in the menu
+- [ ] Per-project history: first 6, then pages of 24 with First / Previous / Next / Show fewer, and Retry on failure (WorkspaceHistory.tsx; workspace-session-pager.ts). — partly: no "Show fewer"; the list cannot be shortened again
+- [x] Show more workspaces; Remote workspaces list with error + Retry; empty state "Add workspace". — built (Sidebar.swift)
+- [x] Footer "Connections & tools": Remote computers, Mobile, Agents, Skills, Diagnostics (App.tsx:397-403, 2195); Settings; Daemon button (App.tsx:2202-2245). — built (Sidebar.swift)
+- [x] Daemon button: opens Settings when running, starts the daemon otherwise. Hover card "Online agents" with sessions per agent and remaining usage % (App.tsx:686-759, 2204-2232). — built (Sidebar.swift)
+- [ ] Resize: default 240, min 200, max 420 or window-480; dragging below 144 collapses; double-click resets; Left/Right step 10 px, Home/End min/max, Esc cancels a drag (components/ui/sidebar.tsx:31-105, 325-448). — partly: mouse only, no arrow keys, Home/End or Esc
+- [x] Bots mode: offline row, bot roster - see Bots. — built (Bots.swift, Sidebar.swift)
 
 States
-- [ ] Row status: approval/input blink, running "breathes" only when `busySince` is set, unread bounce for completed/idle, terminated; all animation off under Reduce Motion (workspace/session-status.ts:4-16).
-- [ ] "Search incomplete; showing loaded sessions only" when the daemon query fails; local matches appear immediately.
-- [ ] Auto-collapse at window width <=1080 and expand at >=1320 (workspace-sidebar-state.ts:7-8; App.tsx:3611-3626); below 768 px the sidebar becomes a drawer (hooks/use-mobile.ts:3).
+- [ ] Row status: approval/input blink, running "breathes" only when `busySince` is set, unread bounce for completed/idle, terminated; all animation off under Reduce Motion (workspace/session-status.ts:4-16). — partly: marks in the sidebar never animate; only the selected tab breathes
+- [ ] "Search incomplete; showing loaded sessions only" when the daemon query fails; local matches appear immediately. — partly: local matches appear at once, but a failed service search is silent
+- [x] Auto-collapse at window width <=1080 and expand at >=1320 (workspace-sidebar-state.ts:7-8; App.tsx:3611-3626); below 768 px the sidebar becomes a drawer (hooks/use-mobile.ts:3). — built (WindowController.swift)
 
 API: listSessions, setSessionPinned, setSessionArchived, setSessionUnread, renameSession, renameProject, setProjectPinned, forgetProject, forgetMissingSession, forkSession, createSession, interruptSession, revealPath, openWindowsTerminal, updateSettings (workspaceSort), getUsage, startDaemon.
 
@@ -106,15 +109,15 @@ Non-obvious
 
 Sources: app-shell/WorkspaceTabs.tsx, components/TabStrip.tsx, components/tab-strip-state.ts, app-shell/workspace-tab-ids.ts, workspace/session-tab-labels.ts, App.tsx (3664-3684, 3904-3959).
 
-- [ ] Tabs show only sessions of the active workspace, falling back to all (app-shell/workspace-tab-ids.ts:17-22).
-- [ ] Fixed "Prospero Bot" tab with a model badge.
-- [ ] Session tab: click, middle-click closes, hover Pin and Close; the active tab's Close is always visible (styles.css:1642-1648).
-- [ ] Swarm tab with counts; its Close only hides the pane.
-- [ ] "+" starts a session in the current workspace; right side hosts the active pane's toolbar.
-- [ ] Overflow: scroll buttons and an "All tabs" menu; a vertical wheel scrolls horizontally.
-- [ ] Drag reorder: 6 px threshold, edge auto-scroll, drop marker, Esc / blur / lost capture cancels, click suppressed for 250 ms after a drop (components/TabStrip.tsx:100-180).
-- [ ] Keyboard: Left/Right (wrap), Home, End select; Delete closes; Shift+Cmd+Left/Right reorders with a spoken position (components/TabStrip.tsx:195-217).
-- [ ] Duplicate titles are numbered "name · 1" (workspace/session-tab-labels.ts).
+- [x] Tabs show only sessions of the active workspace, falling back to all (app-shell/workspace-tab-ids.ts:17-22). — built (TabStrip.swift)
+- [-] Fixed "Prospero Bot" tab with a model badge. — dropped: Bots are a section of the sidebar
+- [ ] Session tab: click, middle-click closes, hover Pin and Close; the active tab's Close is always visible (styles.css:1642-1648). — partly: no pin on tabs
+- [ ] Swarm tab with counts; its Close only hides the pane. — partly: no counts on the tab
+- [-] "+" starts a session in the current workspace; right side hosts the active pane's toolbar. — dropped: no "+" beside the tabs, by decision
+- [ ] Overflow: scroll buttons and an "All tabs" menu; a vertical wheel scrolls horizontally. — partly: no "All tabs" menu or scroll buttons; a vertical wheel does not scroll
+- [ ] Drag reorder: 6 px threshold, edge auto-scroll, drop marker, Esc / blur / lost capture cancels, click suppressed for 250 ms after a drop (components/TabStrip.tsx:100-180). — partly: Esc does not cancel a drag
+- [ ] Keyboard: Left/Right (wrap), Home, End select; Delete closes; Shift+Cmd+Left/Right reorders with a spoken position (components/TabStrip.tsx:195-217). — partly: tabs cannot be reordered or closed with arrow/Delete keys
+- [x] Duplicate titles are numbered "name · 1" (workspace/session-tab-labels.ts). — built (TabStrip.swift)
 
 Non-obvious: with `bots.v1` the Prospero Bot tab goes to Bots mode; without it, it opens or unarchives a remembered session or silently creates a codex structured YOLO session (App.tsx:3904-3959). The current daemon always reports `bots.v1` (apps/daemon-rs/src/server.rs:4919), so the fallback can probably be dropped (unverified against every supported daemon).
 
@@ -123,24 +126,24 @@ Non-obvious: with `bots.v1` the Prospero Bot tab goes to Bots mode; without it, 
 Sources: App.tsx (2442-2997), workspace/session-launch-preferences.ts, shared/session-launch-options.ts, model-sources/source-state.ts and source selector, remote-workspaces/AddWorkspaceDialog.tsx (WorkspacePicker), workspace/LaunchModelFields.tsx.
 Reached from: Cmd+N, sidebar header, project "+", tab "+", command palette, Quick open on a project without sessions.
 
-- [ ] Switch between New session, New workspace (workspace picker) and New Swarm.
-- [ ] Workspace selector grouped into Projects, Worktrees, Remote workspaces; default is explicit project, else the longest matching path of the active session (shared/session-launch-options.ts:141-150).
-- [ ] Remote workspace: button becomes "Create remote Shell".
-- [ ] Agent: codex, claude, agy, pi, opencode, deepseek, grok, trae, shell.
-- [ ] Session type Conversation (structured) or Agent TUI (pty). DeepSeek is structured only; grok, trae and shell are pty only; an `openai_chat_completions` profile forces structured (workspace/session-launch-preferences.ts:15-20; shared/session-launch-options.ts:124-127).
-- [ ] Sign-in card: subscription login (account count) or API model source; account or source + route selection; opencode also offers "Local OpenCode CLI"; "Manage subscriptions & model sources" stashes the draft and opens that view.
-- [ ] Model and reasoning effort.
-- [ ] Action approval: Strict, Tiered, Auto (YOLO); PTY sessions keep a separate default (terminalApprovalPolicy).
-- [ ] Blocker text explains why Create is disabled; the dialog cannot be closed while creating.
+- [x] Switch between New session, New workspace (workspace picker) and New Swarm. — built (NewSession.swift)
+- [ ] Workspace selector grouped into Projects, Worktrees, Remote workspaces; default is explicit project, else the longest matching path of the active session (shared/session-launch-options.ts:141-150). — partly: one plain list, no groups, remote folders are not offered
+- [x] Remote workspace: button becomes "Create remote Shell". — built (WindowController.swift)
+- [x] Agent: codex, claude, agy, pi, opencode, deepseek, grok, trae, shell. — built (NewSession.swift)
+- [x] Session type Conversation (structured) or Agent TUI (pty). DeepSeek is structured only; grok, trae and shell are pty only; an `openai_chat_completions` profile forces structured (workspace/session-launch-preferences.ts:15-20; shared/session-launch-options.ts:124-127). — built (NewSession.swift)
+- [ ] Sign-in card: subscription login (account count) or API model source; account or source + route selection; opencode also offers "Local OpenCode CLI"; "Manage subscriptions & model sources" stashes the draft and opens that view. — partly: no account count and no link to add an account or source
+- [x] Model and reasoning effort. — built (Runtime.swift)
+- [ ] Action approval: Strict, Tiered, Auto (YOLO); PTY sessions keep a separate default (terminalApprovalPolicy). — partly: no separate default for terminals
+- [ ] Blocker text explains why Create is disabled; the dialog cannot be closed while creating. — partly: Create is often disabled without saying why
 
 States
-- [ ] "Unable to create session" alert (App.tsx:2708-2716)
-- [ ] Blockers: choose a workspace, remote workspace unavailable, loading model sources, choose a source and model, account cannot launch this type, loading models (App.tsx:2619-2633)
-- [ ] "No subscription accounts (switch to API model source above)" (App.tsx:2892-2896)
-- [ ] "This account supports conversation sessions only." (App.tsx:2846)
-- [ ] Approval select disabled with "This terminal uses the CLI's own approval configuration." (App.tsx:2946, 2958)
-- [ ] No workspace yet: "Add your first workspace" (App.tsx:2759-2764)
-- [ ] Creating: fields disabled, "Creating your session…" (App.tsx:2969-2984)
+- [x] "Unable to create session" alert (App.tsx:2708-2716) — built (NewSession.swift)
+- [ ] Blockers: choose a workspace, remote workspace unavailable, loading model sources, choose a source and model, account cannot launch this type, loading models (App.tsx:2619-2633) — partly: only a missing source or model and a missing sign-in are explained
+- [x] "No subscription accounts (switch to API model source above)" (App.tsx:2892-2896) — built (Runtime.swift)
+- [x] "This account supports conversation sessions only." (App.tsx:2846) — built (Runtime.swift)
+- [ ] Approval select disabled with "This terminal uses the CLI's own approval configuration." (App.tsx:2946, 2958) — partly: stays enabled for Grok and Trae, without the note
+- [ ] No workspace yet: "Add your first workspace" (App.tsx:2759-2764) — partly: no "add your first workspace" text, only a folder button
+- [x] Creating: fields disabled, "Creating your session…" (App.tsx:2969-2984) — built (NewSession.swift)
 
 Accounts are refreshed each time the dialog opens (App.tsx:2539).
 API: createSession, accountAction (`agent.accounts.list`, App.tsx:2539), modelSourceAction (`bind`, before createSession), getLaunchModels; the workspace picker's calls are listed under Remote workspaces.
@@ -150,9 +153,9 @@ Non-obvious: last agent and type per agent are remembered, as is the last source
 
 Sources: App.tsx (2999-3265); file quick open is project-tools/QuickOpenDialog.tsx.
 
-- [ ] Cmd+K command mode: go to each view, Open Settings, New Session, New Swarm (also typed `/swarm`); once you type, up to 12 matching sessions.
-- [ ] Quick mode: projects (opens the most recent session, or New session if none) and all sessions.
-- [ ] Max 60 results, arrows wrap, Enter, Esc, hover selects.
+- [ ] Cmd+K command mode: go to each view, Open Settings, New Session, New Swarm (also typed `/swarm`); once you type, up to 12 matching sessions. — partly: typing "/swarm" finds nothing
+- [x] Quick mode: projects (opens the most recent session, or New session if none) and all sessions. — built (Palette.swift)
+- [ ] Max 60 results, arrows wrap, Enter, Esc, hover selects. — partly: hovering does not select
 
 Non-obvious: two handlers claim Cmd+P. The focused workspace opens the project file finder (workspace/WorkspacePane.tsx:334-337); App opens the project/session switcher when nothing handled the key first (App.tsx:3965). Order depends on listener registration, so pick one rule natively: file finder when a workspace pane is focused, switcher otherwise.
 
@@ -160,9 +163,9 @@ Non-obvious: two handlers claim Cmd+P. The focused workspace opens the project f
 
 Sources: App.tsx (2256-2434), ArchivedChatsDialog.tsx, NativeSessionBindingDialog.tsx, TimelineBodyDialog.tsx.
 
-- [ ] Rename workspace (80 chars) and rename session (120 chars); Enter saves, ignored during IME composition.
-- [ ] Archived chats: 100 per page, View history, Resume, Show more, Retry.
-- [ ] Link native conversation: searchable candidates (250 ms debounce); archiving offers "Archive without linking" / "Link, stop and archive"; resuming offers "Resume without linking" / "Link and resume".
+- [x] Rename workspace (80 chars) and rename session (120 chars); Enter saves, ignored during IME composition. — built (AppModel.swift)
+- [ ] Archived chats: 100 per page, View history, Resume, Show more, Retry. — partly: first 100 only, no Show more; a failed load shows an empty list
+- [x] Link native conversation: searchable candidates (250 ms debounce); archiving offers "Archive without linking" / "Link, stop and archive"; resuming offers "Resume without linking" / "Link and resume". — built (LinkForm.swift)
 
 API: renameProject, renameSession, listSessions, setSessionArchived(id, archived, nativeId), nativeConversationCandidates.
 
@@ -170,8 +173,8 @@ API: renameProject, renameSession, listSessions, setSessionArchived(id, archived
 Sources: attention/attention-state.ts
 Reached from: sidebar section (App.tsx:943,1776-1835), workspace home (workspace/WorkspacePane.tsx:50-51,96-135)
 Actions:
-- [ ] Sidebar: collapsible "Needs attention" + count; "Daemon offline · Reconnect"; up to 4 approval and 4 question sessions, click opens (App.tsx:1792-1832)
-- [ ] Workbench: same with up to 3 each and "Daemon is offline"/"Reconnect" (workspace/WorkspacePane.tsx:104-133)
+- [ ] Sidebar: collapsible "Needs attention" + count; "Daemon offline · Reconnect"; up to 4 approval and 4 question sessions, click opens (App.tsx:1792-1832) — partly: cannot be collapsed and has no count
+- [ ] Workbench: same with up to 3 each and "Daemon is offline"/"Reconnect" (workspace/WorkspacePane.tsx:104-133) — partly: only in the sidebar, not on the start screen
 API: startDaemon
 Non-obvious:
 - Count = max(reported count, 1 if status is waiting); ended sessions excluded (attention/attention-state.ts:9-25)
@@ -182,9 +185,9 @@ Non-obvious:
 Sources: notifications/DesktopToasts.tsx, notifications/notifications.ts, notifications/notifications.css
 Reached from: wraps the whole app (main.tsx:46)
 Actions:
-- [ ] "Dismiss notification" X, swipe right to dismiss (notifications/DesktopToasts.tsx:24,27)
+- [ ] "Dismiss notification" X, swipe right to dismiss (notifications/DesktopToasts.tsx:24,27) — partly: no toasts; alerts and in-place notices instead
 States:
-- [ ] Kinds error/warning/reminder; default titles "Action failed"/"Attention"; error 12 s, others 8 s (notifications/DesktopToasts.tsx:13,25); max 3 visible (notifications/DesktopToasts.tsx:33); top right under the title bar, 360px (notifications/notifications.css:1)
+- [ ] Kinds error/warning/reminder; default titles "Action failed"/"Attention"; error 12 s, others 8 s (notifications/DesktopToasts.tsx:13,25); max 3 visible (notifications/DesktopToasts.tsx:33); top right under the title bar, 360px (notifications/notifications.css:1) — partly: no toasts; alerts, in-place notices and system notifications instead
 API: none. Sources: reportError (state.ts:91), daemon lastError (App.tsx:3270), unread bot notices (App.tsx:3824-3833; also a web Notification when the window is hidden and permission is granted, App.tsx:3834-3836), chat errors/approvals (ChatPane.tsx:1362,1365), native terminal (NativeTerminalPane.tsx:83), any unhandled rejection except AbortError (notifications/DesktopToasts.tsx:15-22)
 Non-obvious:
 - Same key (or kind+message) suppressed for 30 s, even after dismissal; 100 keys kept (notifications/notifications.ts:4-16); up to 3 queued before mount (notifications/notifications.ts:22-28)
@@ -195,8 +198,8 @@ Non-obvious:
 Sources: design-system/tokens.css, design-system/appearance.ts, design-system/icons.tsx, shared/window-appearance.ts, chat/use-conversation-font.ts
 Reached from: main.tsx:43-44 at boot; Settings > Appearance
 States:
-- [ ] Light/dark x crystal/mist/quartz x glass/solid (design-system/tokens.css:1,153,256,281,319,350,392)
-- [ ] Reduce Transparency or Increase Contrast forces opaque surfaces (shared/window-appearance.ts:8-19; styles.css:1319-1350); macOS vibrancy material "sidebar" only when neither is set (main/index.ts:418-419)
+- [x] Light/dark x crystal/mist/quartz x glass/solid (design-system/tokens.css:1,153,256,281,319,350,392) — built (Theme.swift)
+- [x] Reduce Transparency or Increase Contrast forces opaque surfaces (shared/window-appearance.ts:8-19; styles.css:1319-1350); macOS vibrancy material "sidebar" only when neither is set (main/index.ts:418-419) — built (Theme.swift)
 Non-obvious:
 - Base type: caption 12, small 13, body 14, lead 15, chat 16; motion 120/170/200/110 ms; radii 8/12/16 (design-system/tokens.css:5-15,135-137)
 - Accents: crystal light #2d5bd0 / dark #8eaeff; mist #5248d4 / #aba5ff; quartz #9e4b3b / #efa898 (design-system/tokens.css:37,179,261,293,326,362)
@@ -210,18 +213,18 @@ Non-obvious:
 Sources: workspace/WorkspacePane.tsx:38-227
 Reached from: App.tsx:4338 renders WorkspacePane; shown when there is no active session (workspace/WorkspacePane.tsx:448, 646)
 Actions:
-- [ ] "New session" with a shortcut hint (⌘N; the key itself comes from the app menu, main/application-menu.ts:35) (workspace/WorkspacePane.tsx:84-88)
-- [ ] "Add workspace" (workspace/WorkspacePane.tsx:89-92)
-- [ ] Daemon row "Daemon is offline" / "Connecting to local daemon…": click calls startDaemon, disabled while starting (workspace/WorkspacePane.tsx:103-115)
-- [ ] Attention rows, open the session: max 3 "N approval", max 3 "N reply" (workspace/WorkspacePane.tsx:116-133)
-- [ ] Active / recent session rows, max 6 (workspace/WorkspacePane.tsx:52-68, 138-167)
-- [ ] Workspace row, max 8: opens that workspace's newest session, or New session if it has none (workspace/WorkspacePane.tsx:69-72, 189)
-- [ ] "+" on a workspace row: "New session in X" (workspace/WorkspacePane.tsx:200-209)
-- [ ] "Choose folder" when there are no workspaces (workspace/WorkspacePane.tsx:214-221)
+- [x] "New session" with a shortcut hint (⌘N; the key itself comes from the app menu, main/application-menu.ts:35) (workspace/WorkspacePane.tsx:84-88) — built (WindowController.swift)
+- [ ] "Add workspace" (workspace/WorkspacePane.tsx:89-92) — partly: only in the sidebar, the start screen offers just New Session
+- [ ] Daemon row "Daemon is offline" / "Connecting to local daemon…": click calls startDaemon, disabled while starting (workspace/WorkspacePane.tsx:103-115) — partly: only in the sidebar
+- [ ] Attention rows, open the session: max 3 "N approval", max 3 "N reply" (workspace/WorkspacePane.tsx:116-133) — partly: only in the sidebar
+- [ ] Active / recent session rows, max 6 (workspace/WorkspacePane.tsx:52-68, 138-167) — partly: no recent sessions on the start screen
+- [ ] Workspace row, max 8: opens that workspace's newest session, or New session if it has none (workspace/WorkspacePane.tsx:69-72, 189) — partly: only in the sidebar; a click folds the project instead of opening its newest session
+- [ ] "+" on a workspace row: "New session in X" (workspace/WorkspacePane.tsx:200-209) — partly: only in the sidebar
+- [ ] "Choose folder" when there are no workspaces (workspace/WorkspacePane.tsx:214-221) — partly: only the sidebar button
 States:
-- [ ] Attention section only if approvals+questions > 0 or daemon not running (workspace/WorkspacePane.tsx:96)
-- [ ] Offline subtitle is daemon.lastError, else "Click to reconnect local runtime" (workspace/WorkspacePane.tsx:112)
-- [ ] Empty recent-sessions hint (workspace/WorkspacePane.tsx:163-165); empty workspaces (workspace/WorkspacePane.tsx:214-221)
+- [x] Attention section only if approvals+questions > 0 or daemon not running (workspace/WorkspacePane.tsx:96) — built (Sidebar.swift)
+- [ ] Offline subtitle is daemon.lastError, else "Click to reconnect local runtime" (workspace/WorkspacePane.tsx:112) — partly: the reason is only in a tooltip and on the Service page
+- [ ] Empty recent-sessions hint (workspace/WorkspacePane.tsx:163-165); empty workspaces (workspace/WorkspacePane.tsx:214-221) — partly: only a sidebar note
 API: startDaemon, platform
 Non-obvious:
 - Shows active sessions (running/starting/waiting_approval/waiting_input) if any, otherwise recent; excludes bot and archived sessions; pinned/unread sort (workspace/WorkspacePane.tsx:52-68)
@@ -232,15 +235,15 @@ Non-obvious:
 Sources: workspace/WorkspacePane.tsx:229-504, workspace/dock-state.ts, workspace/DockSlot.tsx
 Reached from: WorkspacePane, one instance per visible or retained session
 Actions:
-- [ ] "Current project" select, no session only; topbar variant shows it only with more than 1 project (workspace/WorkspacePane.tsx:418-435)
-- [ ] "Toggle tools", disabled without a root (workspace/WorkspacePane.tsx:426, 437)
-- [ ] ⌘⇧F Search, ⌘⇧B Browser, ⌘P Files + Quick Open (needs a root) (workspace/WorkspacePane.tsx:323-339)
-- [ ] Dock resizer: drag; double-click = default 560; Esc cancels; Home = min, End = max, ←/→ ±20 (workspace/WorkspacePane.tsx:452-492)
-- [ ] Expand/restore dock: target is min(max, max(720, 65% of available)) (workspace/WorkspacePane.tsx:364-368)
+- [ ] "Current project" select, no session only; topbar variant shows it only with more than 1 project (workspace/WorkspacePane.tsx:418-435) — partly: no project selector; the tools follow the last used project
+- [x] "Toggle tools", disabled without a root (workspace/WorkspacePane.tsx:426, 437) — built (TabStrip.swift)
+- [x] ⌘⇧F Search, ⌘⇧B Browser, ⌘P Files + Quick Open (needs a root) (workspace/WorkspacePane.tsx:323-339) — built (MainMenu.swift)
+- [ ] Dock resizer: drag; double-click = default 560; Esc cancels; Home = min, End = max, ←/→ ±20 (workspace/WorkspacePane.tsx:452-492) — partly: mouse only, no arrow keys, Home/End or Esc
+- [x] Expand/restore dock: target is min(max, max(720, 65% of available)) (workspace/WorkspacePane.tsx:364-368) — built (ToolsPanel.swift)
 States:
-- [ ] "Loading session…" (workspace/WorkspacePane.tsx:447)
-- [ ] Narrow window: dock becomes a right-side sheet (workspace/WorkspacePane.tsx:496-501)
-- [ ] Focus mode hides toolbar and dock; a pty using the fallback view keeps a floating mouse toggle (workspace/WorkspacePane.tsx:278, 293, 446)
+- [ ] "Loading session…" (workspace/WorkspacePane.tsx:447) — partly: nothing is shown while a session loads
+- [x] Narrow window: dock becomes a right-side sheet (workspace/WorkspacePane.tsx:496-501) — built (WindowController.swift)
+- [x] Focus mode hides toolbar and dock; a pty using the fallback view keeps a floating mouse toggle (workspace/WorkspacePane.tsx:278, 293, 446) — built (WindowController.swift)
 API: browser.subscribeReveal, platform
 Non-obvious:
 - View choice: no session → workbench; pty → native or xterm; else ChatPane. Keyed by session id + nativeSession.runtimeId, so a restarted runtime makes a new view (workspace/WorkspacePane.tsx:448)
@@ -256,12 +259,12 @@ Non-obvious:
 Sources: workspace/WorkspacePane.tsx:526-669, workspace/pane-layout-state.ts, workspace/retained-terminals.ts
 Reached from: "Split sessions" in the session menu
 Actions:
-- [ ] "Split sessions": needs another open tab and no current split; opens the first other tab (workspace/WorkspacePane.tsx:606)
-- [ ] "Split session" select; "Close split view" (workspace/WorkspacePane.tsx:591-597)
-- [ ] Splitter: drag; double-click = 50; Esc cancels; Home 25, End 75, arrows ±5 (workspace/WorkspacePane.tsx:609-645)
-- [ ] Click or focus in a pane makes it the focused pane and clears its unread mark (workspace/WorkspacePane.tsx:564-568)
+- [ ] "Split sessions": needs another open tab and no current split; opens the first other tab (workspace/WorkspacePane.tsx:606) — partly: beside another session from the sidebar's menu; no picker for the other side
+- [ ] "Split session" select; "Close split view" (workspace/WorkspacePane.tsx:591-597) — partly: no selector for the other session; no way to end a split and keep both open
+- [ ] Splitter: drag; double-click = 50; Esc cancels; Home 25, End 75, arrows ±5 (workspace/WorkspacePane.tsx:609-645) — partly: mouse only, no arrow keys, Home/End or Esc
+- [x] Click or focus in a pane makes it the focused pane and clears its unread mark (workspace/WorkspacePane.tsx:564-568) — built (PaneHost.swift)
 States:
-- [ ] Stacks vertically under 900 px stack width (workspace/WorkspacePane.tsx:555, workspace/pane-layout-state.ts:1-4)
+- [ ] Stacks vertically under 900 px stack width (workspace/WorkspacePane.tsx:555, workspace/pane-layout-state.ts:1-4) — remaining
 API: setSessionUnread
 Non-obvious:
 - Split is in memory only. Selecting the split peer's tab swaps the panes (workspace/pane-layout-state.ts:40-49); closing puts focus on the active session (workspace/pane-layout-state.ts:93-102)
@@ -272,15 +275,15 @@ Non-obvious:
 Sources: workspace/SessionToolbar.tsx, workspace/TerminalMouseToggle.tsx
 Reached from: workspace/WorkspacePane.tsx:394. Merged into the window topbar unless split (workspace/WorkspacePane.tsx:390)
 Actions:
-- [ ] Model source switcher, API-profile pty sessions only (workspace/SessionToolbar.tsx:43, 47)
-- [ ] Stop current turn: running/starting/waiting_input/waiting_approval; no confirmation (workspace/SessionToolbar.tsx:48)
-- [ ] Resume: archived, or an ended pty (workspace/SessionToolbar.tsx:49)
-- [ ] Browser toggle; Tools toggle; Focus mode (⌥⌘F) (workspace/SessionToolbar.tsx:50-52)
-- [ ] "⋯" menu, full entries in section 3 (workspace/SessionToolbar.tsx:53-66)
+- [x] Model source switcher, API-profile pty sessions only (workspace/SessionToolbar.tsx:43, 47) — built (AppModel.swift, TabStrip.swift)
+- [x] Stop current turn: running/starting/waiting_input/waiting_approval; no confirmation (workspace/SessionToolbar.tsx:48) — built (TabStrip.swift)
+- [x] Resume: archived, or an ended pty (workspace/SessionToolbar.tsx:49) — built (PaneHost.swift)
+- [x] Browser toggle; Tools toggle; Focus mode (⌥⌘F) (workspace/SessionToolbar.tsx:50-52) — built (TabStrip.swift)
+- [ ] "⋯" menu, full entries in section 3 (workspace/SessionToolbar.tsx:53-66) — partly: no Request, Release or Reconnect terminal entries
 States:
-- [ ] One action at a time; controls disable while busy (workspace/SessionToolbar.tsx:24-35)
-- [ ] Error bar with "Dismiss"; success is announced to screen readers only (workspace/SessionToolbar.tsx:73-74, 91-92)
-- [ ] Split variant also shows status mark, path, "agent · Shell/TUI/Chat", model (workspace/SessionToolbar.tsx:78-88)
+- [ ] One action at a time; controls disable while busy (workspace/SessionToolbar.tsx:24-35) — partly: controls stay active while an action runs
+- [x] Error bar with "Dismiss"; success is announced to screen readers only (workspace/SessionToolbar.tsx:73-74, 91-92) — built (AppModel.swift, TabStrip.swift)
+- [ ] Split variant also shows status mark, path, "agent · Shell/TUI/Chat", model (workspace/SessionToolbar.tsx:78-88) — partly: split panes have no header; the details are in the "…" menu of the focused pane
 API: interruptSession, setSessionArchived, openWindowsTerminal, revealPath, platform
 Non-obvious:
 - "Open in external terminal" calls openWindowsTerminal on Mac too (workspace/SessionToolbar.tsx:57): name is misleading, do not drop
@@ -292,21 +295,21 @@ Non-obvious:
 Sources: NativeTerminalPane.tsx, main/native-ghostty.ts, main/threaded-ghostty.ts, native/ghostty/ghostty.mm, native/ghostty/config, terminal-stream-controller.ts
 Reached from: workspace/WorkspacePane.tsx:448. Requires darwin, pty, terminalMode "events", non-read-only status (NativeTerminalPane.tsx:23-25). Read-only statuses are all ended ones plus "idle" (shared/session-state.ts:38-41)
 Actions:
-- [ ] ⌘C copy, ⌘V paste, ⌘A select all (native/ghostty/ghostty.mm:458-462)
-- [ ] ⌘F find, ⌘⇧F project search, ⌥⌘F focus mode (native/ghostty/ghostty.mm:466-470)
-- [ ] Shift+Enter sends CSI 13;2u for every agent (native/ghostty/config:40-41)
-- [ ] Right-click menu: Copy (needs selection), Paste (not read-only); English only (native/ghostty/ghostty.mm:406-414)
-- [ ] Paste order: copied files as shell-escaped paths; then image; then text (native/ghostty/ghostty.mm:446-454)
-- [ ] Multi-line paste alert "Paste multiple lines?" Cancel / Paste; English only (native/ghostty/ghostty.mm:787-798)
-- [ ] Image paste: saves the image, inserts its path; needs control and a supported agent (NativeTerminalPane.tsx:240-270)
-- [ ] Links open externally after URL normalisation (main/native-ghostty.ts:201-206)
-- [ ] Find bar: live search, Enter next, Shift+Enter previous, Esc close, ↑ ↓ × (NativeTerminalPane.tsx:523-536)
-- [ ] Request / Take over / Release control, Reconnect: from the session menu (NativeTerminalPane.tsx:509-518)
+- [x] ⌘C copy, ⌘V paste, ⌘A select all (native/ghostty/ghostty.mm:458-462) — built (TerminalView.swift)
+- [x] ⌘F find, ⌘⇧F project search, ⌥⌘F focus mode (native/ghostty/ghostty.mm:466-470) — built (TerminalView.swift)
+- [x] Shift+Enter sends CSI 13;2u for every agent (native/ghostty/config:40-41) — built (TerminalView.swift)
+- [x] Right-click menu: Copy (needs selection), Paste (not read-only); English only (native/ghostty/ghostty.mm:406-414) — built (TerminalView.swift)
+- [x] Paste order: copied files as shell-escaped paths; then image; then text (native/ghostty/ghostty.mm:446-454) — built (TerminalView.swift)
+- [x] Multi-line paste alert "Paste multiple lines?" Cancel / Paste; English only (native/ghostty/ghostty.mm:787-798) — built (TerminalView.swift)
+- [x] Image paste: saves the image, inserts its path; needs control and a supported agent (NativeTerminalPane.tsx:240-270) — built (TerminalView.swift)
+- [x] Links open externally after URL normalisation (main/native-ghostty.ts:201-206) — built (Ghostty.swift)
+- [x] Find bar: live search, Enter next, Shift+Enter previous, Esc close, ↑ ↓ × (NativeTerminalPane.tsx:523-536) — built (FindBar.swift)
+- [ ] Request / Take over / Release control, Reconnect: from the session menu (NativeTerminalPane.tsx:509-518) — partly: only Take Control; no Request or Release; reconnecting is automatic
 States:
-- [ ] Disconnected banner covering the pane: "Reconnect", "Built-in view" (NativeTerminalPane.tsx:537-545)
-- [ ] Connected but observing: read-only, input rejected (main/native-ghostty.ts:783)
-- [ ] "Loading terminal…" while the fallback view loads (NativeTerminalPane.tsx:520)
-- [ ] Falls back to xterm on matching open errors (NativeTerminalPane.tsx:213)
+- [x] Disconnected banner covering the pane: "Reconnect", "Built-in view" (NativeTerminalPane.tsx:537-545) — built (TerminalView.swift)
+- [x] Connected but observing: read-only, input rejected (main/native-ghostty.ts:783) — built (TerminalView.swift)
+- [-] "Loading terminal…" while the fallback view loads (NativeTerminalPane.tsx:520) — dropped: obsolete, there is one terminal and no fallback view
+- [-] Falls back to xterm on matching open errors (NativeTerminalPane.tsx:213) — dropped: obsolete, there is one terminal and no fallback view
 API: nativeTerminal.available/open/update/close/action(acquire|takeover|release)/search/searchStep/inputText/subscribeState/subscribeError/subscribeFocus/subscribeShortcut, saveTerminalClipboardImage
 Non-obvious:
 - Auto-reconnect: 3 tries at 600 ms × n, then banner (NativeTerminalPane.tsx:115-144)
@@ -328,18 +331,18 @@ Non-obvious:
 Sources: TerminalPane.tsx, terminal-*.ts
 Reached from: workspace/WorkspacePane.tsx:448 (ended or legacy sessions), NativeTerminalPane.tsx:520, workspace/DockTerminal.tsx:56 (always)
 Actions:
-- [ ] Copy, paste, find, select all, clear and line-editing keys: see section 3 (TerminalPane.tsx:94-125, 599-651)
-- [ ] Context menu Copy / Paste (TerminalPane.tsx:1198-1202, main/index.ts:1195-1201)
-- [ ] Find bar; "No matches" toast; matches marked in the scrollbar (TerminalPane.tsx:1114-1129, 1177-1197)
-- [ ] Status strip buttons: Resume, Reload screen / Reconnect, Request control, Take over, Release control (TerminalPane.tsx:1176)
-- [ ] ⌘-click opens a link even in app-mouse mode (terminal-mouse.ts:227-272)
-- [ ] Mouse mode "Select text" / "App mouse"; in app-mouse mode hold ⌥ to select (workspace/TerminalMouseToggle.tsx:5-20)
+- [ ] Copy, paste, find, select all, clear and line-editing keys: see section 3 (TerminalPane.tsx:94-125, 599-651) — partly: no clear and no ⌘ line-editing keys (the old native view had none either)
+- [x] Context menu Copy / Paste (TerminalPane.tsx:1198-1202, main/index.ts:1195-1201) — built (TerminalView.swift)
+- [ ] Find bar; "No matches" toast; matches marked in the scrollbar (TerminalPane.tsx:1114-1129, 1177-1197) — partly: matches are not marked in the scrollbar
+- [ ] Status strip buttons: Resume, Reload screen / Reconnect, Request control, Take over, Release control (TerminalPane.tsx:1176) — partly: no Request or Release control
+- [x] ⌘-click opens a link even in app-mouse mode (terminal-mouse.ts:227-272) — built (TerminalView.swift)
+- [ ] Mouse mode "Select text" / "App mouse"; in app-mouse mode hold ⌥ to select (workspace/TerminalMouseToggle.tsx:5-20) — remaining
 States:
-- [ ] "Session ended · Read only", "Observing · Read only", "Live terminal", "Syncing", "Stream disconnected" (TerminalPane.tsx:1176)
-- [ ] History gap or epoch change needs an explicit "Reload screen" (TerminalPane.tsx:1143-1159)
-- [ ] Toast "Earlier terminal history was truncated…" (TerminalPane.tsx:982-985)
-- [ ] Blocked-input toasts: ended / observing / not ready (TerminalPane.tsx:573-578)
-- [ ] Hidden until the first frame is drawn (TerminalPane.tsx:1198)
+- [x] "Session ended · Read only", "Observing · Read only", "Live terminal", "Syncing", "Stream disconnected" (TerminalPane.tsx:1176) — built (PaneHost.swift)
+- [x] History gap or epoch change needs an explicit "Reload screen" (TerminalPane.tsx:1143-1159) — built (TerminalStream.swift)
+- [ ] Toast "Earlier terminal history was truncated…" (TerminalPane.tsx:982-985) — remaining
+- [x] Blocked-input toasts: ended / observing / not ready (TerminalPane.tsx:573-578) — built (TerminalView.swift)
+- [x] Hidden until the first frame is drawn (TerminalPane.tsx:1198) — built (TerminalView.swift)
 API: openTerminalStream, getSessionView, cancelSessionView, interact (term.input, term.resize), setSessionArchived, openTerminalContextMenu, writeClipboard, saveTerminalClipboardImage, openExternal
 Non-obvious:
 - Two transports: binary stream, else 20 s long poll with 900 ms error retry (TerminalPane.tsx:898-1097). Ended sessions use a static read (TerminalPane.tsx:786-794), so native still needs a read-only viewer for ended and legacy sessions
@@ -356,15 +359,15 @@ Non-obvious:
 Sources: workspace/ContextDock.tsx, workspace/ContextTabs.tsx, workspace/dock-state.ts, components/TabStrip.tsx
 Reached from: workspace/WorkspacePane.tsx:502
 Actions:
-- [ ] Tabs: Files, Search, Task, Git, Browser, Swarm, Execution, Terminal, Trajectory; open file tabs share the strip (workspace/ContextTabs.tsx:11-20)
-- [ ] Click, middle-click or X to close, drag to reorder (workspace/ContextTabs.tsx:19-25)
-- [ ] "+" Open tool tab; Expand / Restore dock width (not in sheet mode); Hide tools (workspace/ContextTabs.tsx:29-31)
-- [ ] Execution: "Open workspace" reveals the folder (workspace/ContextDock.tsx:61-68, 86)
-- [ ] Retry on load errors; "Open task" when all tabs are closed (workspace/ContextDock.tsx:79, 88)
+- [x] Tabs: Files, Search, Task, Git, Browser, Swarm, Execution, Terminal, Trajectory; open file tabs share the strip (workspace/ContextTabs.tsx:11-20) — built (ToolsPanel.swift)
+- [ ] Click, middle-click or X to close, drag to reorder (workspace/ContextTabs.tsx:19-25) — partly: tool tabs cannot be reordered, only file tabs
+- [x] "+" Open tool tab; Expand / Restore dock width (not in sheet mode); Hide tools (workspace/ContextTabs.tsx:29-31) — built (ToolsPanel.swift)
+- [x] Execution: "Open workspace" reveals the folder (workspace/ContextDock.tsx:61-68, 86) — built (DetailsView.swift)
+- [ ] Retry on load errors; "Open task" when all tabs are closed (workspace/ContextDock.tsx:79, 88) — partly: failed loads in Details are silent, no Retry
 States:
-- [ ] "Add a workspace to browse its files." without a root (workspace/ContextDock.tsx:71-73)
-- [ ] "Loading task…", "No linked task" (workspace/ContextDock.tsx:83-85)
-- [ ] "Tool tabs are closed. Tasks and terminals keep running." (workspace/ContextDock.tsx:88)
+- [x] "Add a workspace to browse its files." without a root (workspace/ContextDock.tsx:71-73) — built (ToolsPanel.swift)
+- [x] "Loading task…", "No linked task" (workspace/ContextDock.tsx:83-85) — built (DetailsView.swift)
+- [x] "Tool tabs are closed. Tasks and terminals keep running." (workspace/ContextDock.tsx:88) — built (ToolsPanel.swift)
 API: getUsage, getOrchestrationTask, revealPath
 Non-obvious:
 - Closing a tab only hides it (workspace/ContextTabs.tsx:25); closing the active one selects its left neighbour (workspace/dock-state.ts:64-68)
@@ -378,9 +381,9 @@ Non-obvious:
 Sources: workspace/DockTerminal.tsx, workspace/shell-session.ts
 Reached from: ContextDock Terminal tab
 Actions:
-- [ ] Mouse toggle; "Recreate terminal" on error or when the shell ended (workspace/DockTerminal.tsx:54)
+- [ ] Mouse toggle; "Recreate terminal" on error or when the shell ended (workspace/DockTerminal.tsx:54) — partly: no mouse switch
 States:
-- [ ] "Connecting workspace terminal…"; "Terminal session no longer exists" (workspace/DockTerminal.tsx:49-56)
+- [x] "Connecting workspace terminal…"; "Terminal session no longer exists" (workspace/DockTerminal.tsx:49-56) — built (ShellView.swift)
 API: listSessions, createSession({agent: shell, kind: pty, approvalPolicy: standard}) (workspace/shell-session.ts:32-50)
 Non-obvious:
 - One shell per root, reused across sessions and restarts; concurrent opens share one request; 32 remembered (workspace/shell-session.ts:4-50)
@@ -394,39 +397,39 @@ Sources: ChatPane.tsx, chat-events.ts, chat/*, timeline-controller.ts, use-paged
 Reached from: any structured session tab, bot threads, swarm member inspector. Rendering rules are in section 4.
 
 Actions: timeline
-- [ ] Page through history: "Older records", "Newer records", "Jump to latest", spinner, "Reload" after an error (ChatPane.tsx:1741-1747)
-- [ ] Window controls inside the loaded page: "View N earlier events", "Showing a-b with N newer events", "View newer events", "Jump to latest", floating scroll button (ChatPane.tsx:1076-1126)
-- [ ] Conversation rail: one marker per turn, click or Up/Down/Home/End jumps (chat/ConversationRail.tsx:30; ChatPane.tsx:1017-1034)
-- [ ] Turn process: "In progress" / "View process" pill with step count, "Show earlier activity" +120 (chat/ConversationTurn.tsx:105-113)
-- [ ] "Result files" buttons open project files (chat/ConversationTurn.tsx:63-70)
-- [ ] "Turn changes": per-file diffs, 400 lines, then +1,000 or the rest, "Open file" (chat/ConversationTurn.tsx:20-59, 71-85)
-- [ ] Copy a code block (chat/MarkdownContent.tsx:65-75). There is no "copy message" action in this view
-- [ ] Links: project files open in project tools, everything else externally (chat/MarkdownContent.tsx:227-232)
-- [ ] Tool card: "View output" when there is more (ChatPane.tsx:112-123)
-- [ ] "Read full content" on any truncated record except tools (ChatPane.tsx:912)
-- [ ] Subagent card: "View execution details", or "Open child session" for a dispatched session (ChatPane.tsx:897-900)
-- [ ] Permission card: Reject, Allow for session, Allow once (ChatPane.tsx:125-143)
-- [ ] Question card: per question single or multiple choice, optional "Other answer" (masked if secret); Cancel questions, Submit answers (ChatPane.tsx:83-110)
+- [x] Page through history: "Older records", "Newer records", "Jump to latest", spinner, "Reload" after an error (ChatPane.tsx:1741-1747) — built (ChatView.swift)
+- [x] Window controls inside the loaded page: "View N earlier events", "Showing a-b with N newer events", "View newer events", "Jump to latest", floating scroll button (ChatPane.tsx:1076-1126) — built (ChatView.swift)
+- [ ] Conversation rail: one marker per turn, click or Up/Down/Home/End jumps (chat/ConversationRail.tsx:30; ChatPane.tsx:1017-1034) — partly: mouse only; shows only the last turns that fit
+- [x] Turn process: "In progress" / "View process" pill with step count, "Show earlier activity" +120 (chat/ConversationTurn.tsx:105-113) — built (ChatTurn.swift)
+- [ ] "Result files" buttons open project files (chat/ConversationTurn.tsx:63-70) — partly: only changed files are listed, not other result files
+- [x] "Turn changes": per-file diffs, 400 lines, then +1,000 or the rest, "Open file" (chat/ConversationTurn.tsx:20-59, 71-85) — built (ChatTurn.swift)
+- [x] Copy a code block (chat/MarkdownContent.tsx:65-75). There is no "copy message" action in this view — built (ChatText.swift)
+- [x] Links: project files open in project tools, everything else externally (chat/MarkdownContent.tsx:227-232) — built (ChatText.swift)
+- [x] Tool card: "View output" when there is more (ChatPane.tsx:112-123) — built (ChatTurn.swift)
+- [x] "Read full content" on any truncated record except tools (ChatPane.tsx:912) — built (ChatView.swift)
+- [x] Subagent card: "View execution details", or "Open child session" for a dispatched session (ChatPane.tsx:897-900) — built (ChatTurn.swift)
+- [x] Permission card: Reject, Allow for session, Allow once (ChatPane.tsx:125-143) — built (ChatTurn.swift)
+- [x] Question card: per question single or multiple choice, optional "Other answer" (masked if secret); Cancel questions, Submit answers (ChatPane.tsx:83-110) — built (ChatTurn.swift)
 
 Actions: composer
-- [ ] Enter sends, Shift+Enter newline, nothing while an IME is composing (ChatPane.tsx:1696-1710; chat-events.ts:96-111)
-- [ ] Attach images by button or paste; remove a pending image (ChatPane.tsx:1540-1583, 1690-1695, 1879)
-- [ ] `$` skill suggestions: Up/Down, Enter, Esc, hover, click (ChatPane.tsx:1439-1463, 1584)
-- [ ] Queue / Steer while the session is busy (ChatPane.tsx:1323, 1507, 1881)
-- [ ] Queued messages: "Guide now" and remove (ChatPane.tsx:1600-1618, 1879)
-- [ ] Model switcher (see Model switching)
-- [ ] "Options" panel: agent mode from the engine's list, approval policy Strict / Tiered / Auto, "Cross-model child" (ChatPane.tsx:1881)
-- [ ] "Archived · Resume chat": the composer stays visible but disabled (ChatPane.tsx:1486, 1881)
-- [ ] Bot threads replace the timeline with the views described under Bots; Feishu threads have no composer, only error banners (ChatPane.tsx:1816-1877)
+- [x] Enter sends, Shift+Enter newline, nothing while an IME is composing (ChatPane.tsx:1696-1710; chat-events.ts:96-111) — built (Composer.swift)
+- [x] Attach images by button or paste; remove a pending image (ChatPane.tsx:1540-1583, 1690-1695, 1879) — built (Composer.swift)
+- [x] `$` skill suggestions: Up/Down, Enter, Esc, hover, click (ChatPane.tsx:1439-1463, 1584) — built (Composer.swift)
+- [x] Queue / Steer while the session is busy (ChatPane.tsx:1323, 1507, 1881) — built (Composer.swift)
+- [x] Queued messages: "Guide now" and remove (ChatPane.tsx:1600-1618, 1879) — built (Composer.swift)
+- [x] Model switcher (see Model switching) — built (ChatView.swift)
+- [x] "Options" panel: agent mode from the engine's list, approval policy Strict / Tiered / Auto, "Cross-model child" (ChatPane.tsx:1881) — built (ChatView.swift)
+- [x] "Archived · Resume chat": the composer stays visible but disabled (ChatPane.tsx:1486, 1881) — built (ChatView.swift)
+- [x] Bot threads replace the timeline with the views described under Bots; Feishu threads have no composer, only error banners (ChatPane.tsx:1816-1877) — built (BotView.swift)
 
 States
-- [ ] Empty: generic "Start collaborating with X", bot identity, or main-bot text with up to 6 project chips that prefill a dispatch instruction (ChatPane.tsx:1037-1075, 1348-1357)
-- [ ] "Session connection interrupted" and "Session action failed" banners (ChatPane.tsx:1874-1879)
-- [ ] "Processing image i/n…", sending, "The message was accepted, but the agent failed: …" (ChatPane.tsx:1514-1516, 1880)
-- [ ] Attachment errors: count, type, name length, size, total (ChatPane.tsx:1548-1557)
-- [ ] Turn footer: "Turn complete", "Turn failed", "Turn stopped", or "… without a final answer" (chat/ConversationTurn.tsx:115-117)
-- [ ] Permission "Resolved", question "Answered" (ChatPane.tsx:109, 142)
-- [ ] Toasts for the newest agent error and for waiting approval/input (ChatPane.tsx:1358-1366)
+- [-] Empty: generic "Start collaborating with X", bot identity, or main-bot text with up to 6 project chips that prefill a dispatch instruction (ChatPane.tsx:1037-1075, 1348-1357) — dropped: no hero for an empty Bot chat; an empty chat shows one line instead
+- [x] "Session connection interrupted" and "Session action failed" banners (ChatPane.tsx:1874-1879) — built (ChatView.swift)
+- [ ] "Processing image i/n…", sending, "The message was accepted, but the agent failed: …" (ChatPane.tsx:1514-1516, 1880) — partly: no progress text while pictures are processed or sent
+- [x] Attachment errors: count, type, name length, size, total (ChatPane.tsx:1548-1557) — built (Composer.swift)
+- [ ] Turn footer: "Turn complete", "Turn failed", "Turn stopped", or "… without a final answer" (chat/ConversationTurn.tsx:115-117) — partly: no "without a final answer"
+- [x] Permission "Resolved", question "Answered" (ChatPane.tsx:109, 142) — built (ChatTurn.swift)
+- [ ] Toasts for the newest agent error and for waiting approval/input (ChatPane.tsx:1358-1366) — partly: waiting sessions only; agent errors do not notify
 
 API: readTimeline, readTimelineChanges, lookupTimeline, cancelSessionPage; interact with chat.send, permission.respond, question.respond, approval.policy.set, chat.queue.remove, chat.queue.guide; getSubagentEvents, getAgentModes, setAgentMode, getSkillSuggestions, setSessionArchived, writeClipboard, openExternal; legacy only: getSessionView, cancelSessionView, getToolOutput.
 
@@ -453,17 +456,17 @@ Sources: ChatPane.tsx:149-443, workspace/LaunchModelFields.tsx, model-sources/So
 Reached from: "Cross-model child" in the composer options (ChatPane.tsx:1881); "Dispatch workspace session" in the main-bot bar (ChatPane.tsx:1730). Hidden for non-structured sessions (ChatPane.tsx:220)
 
 Actions
-- [ ] "Target workspace": projects, worktrees and the current folder (ChatPane.tsx:173-180, 274-293)
-- [ ] "Subscription login" / "API model source" (ChatPane.tsx:294-318)
-- [ ] "Child agent runtime": Codex, Claude Code, OpenCode, Pi, Antigravity; DeepSeek only with a subscription (ChatPane.tsx:324-344)
-- [ ] "Subscription account", with "Local OpenCode CLI" for OpenCode (ChatPane.tsx:346-372)
-- [ ] Source and route, or model and effort (ChatPane.tsx:374-401)
-- [ ] "Child task", max 65,536 chars (ChatPane.tsx:403-413)
-- [ ] "Cancel", "Dispatch & open", "Dispatch child" (ChatPane.tsx:427-439)
+- [x] "Target workspace": projects, worktrees and the current folder (ChatPane.tsx:173-180, 274-293) — built (NewSession.swift)
+- [x] "Subscription login" / "API model source" (ChatPane.tsx:294-318) — built (Runtime.swift)
+- [x] "Child agent runtime": Codex, Claude Code, OpenCode, Pi, Antigravity; DeepSeek only with a subscription (ChatPane.tsx:324-344) — built (NewSession.swift)
+- [x] "Subscription account", with "Local OpenCode CLI" for OpenCode (ChatPane.tsx:346-372) — built (Runtime.swift)
+- [x] Source and route, or model and effort (ChatPane.tsx:374-401) — built (Runtime.swift)
+- [x] "Child task", max 65,536 chars (ChatPane.tsx:403-413) — built (NewSession.swift)
+- [x] "Cancel", "Dispatch & open", "Dispatch child" (ChatPane.tsx:427-439) — built (NewSession.swift)
 
 States
-- [ ] Summary line "Target: folder · model · YOLO auto-approval" (ChatPane.tsx:415-425)
-- [ ] Launch disabled without a task, or without a valid route or account (ChatPane.tsx:214-218); busy blocks closing (ChatPane.tsx:262)
+- [x] Summary line "Target: folder · model · YOLO auto-approval" (ChatPane.tsx:415-425) — built (NewSession.swift)
+- [x] Launch disabled without a task, or without a valid route or account (ChatPane.tsx:214-218); busy blocks closing (ChatPane.tsx:262) — built (NewSession.swift)
 
 API: createCrossModelChild; getLaunchModels and model sources through the shared fields
 
@@ -479,14 +482,14 @@ Sources: ChatPane.tsx:445-775
 Reached from: the bar above an old-style "Prospero Bot" session outside Bots mode (ChatPane.tsx:1713-1740)
 
 Actions
-- [ ] "Master Session Workspace" (ChatPane.tsx:640-659)
-- [ ] "Configuration Source": account or external model source (ChatPane.tsx:660-676)
-- [ ] "Harness", "Subscription / Account" (ChatPane.tsx:677-727)
-- [ ] Source and route, or model, custom model ID and effort (ChatPane.tsx:728-761)
-- [ ] "Cancel", "Apply to Master Session" (ChatPane.tsx:763-771)
+- [-] "Master Session Workspace" (ChatPane.tsx:640-659) — dropped: no main-Bot "Model & Harness" dialog
+- [-] "Configuration Source": account or external model source (ChatPane.tsx:660-676) — dropped: no main-Bot "Model & Harness" dialog
+- [-] "Harness", "Subscription / Account" (ChatPane.tsx:677-727) — dropped: no main-Bot "Model & Harness" dialog
+- [-] Source and route, or model, custom model ID and effort (ChatPane.tsx:728-761) — dropped: no main-Bot "Model & Harness" dialog
+- [-] "Cancel", "Apply to Master Session" (ChatPane.tsx:763-771) — dropped: no main-Bot "Model & Harness" dialog
 
 States
-- [ ] Busy blocks closing (ChatPane.tsx:628); Apply disabled until a workspace and a valid model or account exist (ChatPane.tsx:526-530)
+- [-] Busy blocks closing (ChatPane.tsx:628); Apply disabled until a workspace and a valid model or account exist (ChatPane.tsx:526-530) — dropped: no main-Bot "Model & Harness" dialog
 
 API: setAgentModel, createSession, renameSession, modelSourceAction `bind`
 
@@ -499,9 +502,9 @@ Non-obvious
 
 Sources: TimelineBodyDialog.tsx, ChatPane.tsx:1619-1656, 1883
 
-- [ ] Paged viewer for tool output and full text: page number, "Copy page", "Refresh", "Previous page", "Next page", "Close" (TimelineBodyDialog.tsx:40-53)
-- [ ] States: loading, "Content may have changed or is temporarily unavailable." + Reload, "Copy failed" (TimelineBodyDialog.tsx:42-44)
-- [ ] Simple viewer for subagent details, and tool output on the legacy path: Copy, Close, "Output truncated" at 200,000 characters (ChatPane.tsx:1883)
+- [x] Paged viewer for tool output and full text: page number, "Copy page", "Refresh", "Previous page", "Next page", "Close" (TimelineBodyDialog.tsx:40-53) — built (ChatTurn.swift)
+- [x] States: loading, "Content may have changed or is temporarily unavailable." + Reload, "Copy failed" (TimelineBodyDialog.tsx:42-44) — built (ChatTurn.swift)
+- [x] Simple viewer for subagent details, and tool output on the legacy path: Copy, Close, "Output truncated" at 200,000 characters (ChatPane.tsx:1883) — built (ChatTurn.swift)
 
 API: readTimelineText, getSubagentEvents, getToolOutput (legacy), writeClipboard
 Non-obvious: pages carry a generation, so the text cannot change between pages (TimelineBodyDialog.tsx:22, 48-50). Copy covers the current page only. Subagent details are a raw list of event kinds and text, not a rendered timeline (ChatPane.tsx:1645-1649).
@@ -510,13 +513,13 @@ Non-obvious: pages carry a generation, so the text cannot change between pages (
 Sources: workspace/ModelSwitcher.tsx, workspace/ApiModelSourceSwitcher.tsx, workspace/AgyModelPicker.tsx, workspace/model-catalog.ts
 Reached from: ChatPane.tsx:1881; workspace/SessionToolbar.tsx:47 (pty)
 Actions:
-- [ ] Dialog "Model and reasoning effort": search, refresh, pick (list capped at 200), effort incl. "Use model default", Cancel, "Apply to next turn" (workspace/ModelSwitcher.tsx:53, 127-144)
-- [ ] Agy: cascading menu Model › effort, plus Orchestrator › planner › effort; applies at once (workspace/AgyModelPicker.tsx:280-474, workspace/ModelSwitcher.tsx:99-125)
-- [ ] API profile: dialog "Switch model source / model": source selector, "Execution engine", effort; "Apply to next turn" or "Switch & restart terminal" (workspace/ApiModelSourceSwitcher.tsx:204-274)
+- [ ] Dialog "Model and reasoning effort": search, refresh, pick (list capped at 200), effort incl. "Use model default", Cancel, "Apply to next turn" (workspace/ModelSwitcher.tsx:53, 127-144) — partly: a menu without search or refresh; "use model default" is missing for models with efforts
+- [ ] Agy: cascading menu Model › effort, plus Orchestrator › planner › effort; applies at once (workspace/AgyModelPicker.tsx:280-474, workspace/ModelSwitcher.tsx:99-125) — partly: orchestrator planners are in one flat model list
+- [ ] API profile: dialog "Switch model source / model": source selector, "Execution engine", effort; "Apply to next turn" or "Switch & restart terminal" (workspace/ApiModelSourceSwitcher.tsx:204-274) — partly: the execution engine cannot be chosen
 States:
-- [ ] Disabled when starting/failed/cancelled/exited/stopped (workspace/ModelSwitcher.tsx:54)
-- [ ] Loading, no matches, error, saving; dialog cannot close while saving (workspace/ModelSwitcher.tsx:132-138)
-- [ ] API: a busy structured turn blocks switching; a pty may switch but its terminal restarts (workspace/ApiModelSourceSwitcher.tsx:95, 243-246)
+- [ ] Disabled when starting/failed/cancelled/exited/stopped (workspace/ModelSwitcher.tsx:54) — partly: only disabled for archived sessions
+- [x] Loading, no matches, error, saving; dialog cannot close while saving (workspace/ModelSwitcher.tsx:132-138) — built (ChatView.swift)
+- [ ] API: a busy structured turn blocks switching; a pty may switch but its terminal restarts (workspace/ApiModelSourceSwitcher.tsx:95, 243-246) — partly: not blocked beforehand; the daemon refuses with an error
 API: getAgentModels, setAgentModel, switchAgentModelSource
 Non-obvious:
 - Engines by protocol: anthropic → claude, pi; openai_responses → codex, pi; chat_completions → pi, agy, plus opencode when not pty (workspace/ApiModelSourceSwitcher.tsx:23-27)
@@ -527,10 +530,10 @@ Non-obvious:
 Sources: workspace/LaunchModelFields.tsx
 Reached from: App.tsx:2912, ChatPane.tsx:386 and 740, bots/BotEditorDialog.tsx:737, swarm/AddWorkerDialog.tsx:478, swarm/SwarmRoster.tsx:442, swarm/NewSwarmDialog.tsx:499
 Actions:
-- [ ] Model; Reasoning effort incl. "Use model default"; "Refresh model list" / "Retry loading models" (workspace/LaunchModelFields.tsx:252-352)
-- [ ] "Advanced: Custom model ID (optional override)" with Clear (workspace/LaunchModelFields.tsx:360-396)
+- [ ] Model; Reasoning effort incl. "Use model default"; "Refresh model list" / "Retry loading models" (workspace/LaunchModelFields.tsx:252-352) — partly: no refresh or retry; a failed load is silent
+- [x] "Advanced: Custom model ID (optional override)" with Clear (workspace/LaunchModelFields.tsx:360-396) — built (Runtime.swift)
 States:
-- [ ] Loading; "No models available"; "This model has no selectable effort levels." (workspace/LaunchModelFields.tsx:267-268, 346)
+- [ ] Loading; "No models available"; "This model has no selectable effort levels." (workspace/LaunchModelFields.tsx:267-268, 346) — partly: a failed list says so and can be read again; no text while loading or for no effort levels
 API: getLaunchModels (codex, claude, agy, deepseek, pi only, workspace/LaunchModelFields.tsx:15)
 Non-obvious:
 - Stale selection falls back in a fixed order (workspace/LaunchModelFields.tsx:18-49)
@@ -541,13 +544,13 @@ Non-obvious:
 Sources: project-tools/FileExplorer.tsx, project-tools/ProjectToolsPane.tsx, project-tools/ProjectToolsHost.tsx
 Reached from: ContextDock Files tab
 Actions:
-- [ ] Header: "Open files (N)", Quick Open, New file, New folder, Refresh project (project-tools/ProjectToolsPane.tsx:119)
-- [ ] Filter field, Esc clears; ↑ ↓ Home End, ←/→ collapse/expand (project-tools/FileExplorer.tsx:43, 59-68)
-- [ ] Row context menu: see section 3 (project-tools/FileExplorer.tsx:46-51)
-- [ ] Create/rename dialog, name max 255 (project-tools/ProjectToolsPane.tsx:129)
-- [ ] "Move to trash" confirmation (project-tools/ProjectToolsPane.tsx:129)
+- [x] Header: "Open files (N)", Quick Open, New file, New folder, Refresh project (project-tools/ProjectToolsPane.tsx:119) — built (ToolsPanel.swift)
+- [x] Filter field, Esc clears; ↑ ↓ Home End, ←/→ collapse/expand (project-tools/FileExplorer.tsx:43, 59-68) — built (ToolsPanel.swift)
+- [x] Row context menu: see section 3 (project-tools/FileExplorer.tsx:46-51) — built (ToolsPanel.swift)
+- [x] Create/rename dialog, name max 255 (project-tools/ProjectToolsPane.tsx:129) — built (ToolsPanel.swift)
+- [x] "Move to trash" confirmation (project-tools/ProjectToolsPane.tsx:129) — built (ToolsPanel.swift)
 States:
-- [ ] Loading, Retry, "Empty folder", "Showing the first 2,000 entries" (project-tools/FileExplorer.tsx:26-31)
+- [x] Loading, Retry, "Empty folder", "Showing the first 2,000 entries" (project-tools/FileExplorer.tsx:26-31) — built (ToolsPanel.swift)
 API: listProjectFiles, mutateProjectFile (create-file, create-directory, rename, trash, plus save from the editor), writeClipboard
 Non-obvious:
 - Filter matches loaded entries only; folders always stay visible (project-tools/FileExplorer.tsx:40-41)
@@ -560,16 +563,16 @@ Non-obvious:
 Sources: project-tools/FilePreview.tsx, project-tools/MonacoCodeEditor.tsx, project-tools/MonacoDiffView.tsx, project-tools/monaco-setup.ts, project-tools/ProjectFileTabs.tsx
 Reached from: file click, search result, Git row, Quick Open, chat file links (chat/MarkdownContent.tsx:229, chat/ConversationTurn.tsx:69)
 Actions:
-- [ ] File tabs: click, middle-click or X to close, reorder; dirty dot; "Staged"/"Diff" tag (project-tools/ProjectFileTabs.tsx:14-18)
-- [ ] Save (button, ⌘S), "Reload file" (disabled while dirty), "Copy contents" (project-tools/FilePreview.tsx:233-244, 319-343)
-- [ ] Markdown Editor/Preview toggle; Side-by-side diff; Minimap; Word wrap (project-tools/FilePreview.tsx:262-309)
-- [ ] "Back to files/results/changes"; "Toggle file tree" (project-tools/ProjectToolsPane.tsx:125-126)
-- [ ] Disk-change banner: "Reload" / "Keep mine" (project-tools/FilePreview.tsx:349-363)
-- [ ] "Unsaved changes" dialog on closing, renaming or trashing a dirty file: Cancel / "Discard and continue" (project-tools/ProjectToolsPane.tsx:79-87, 130)
+- [x] File tabs: click, middle-click or X to close, reorder; dirty dot; "Staged"/"Diff" tag (project-tools/ProjectFileTabs.tsx:14-18) — built (ToolsPanel.swift)
+- [x] Save (button, ⌘S), "Reload file" (disabled while dirty), "Copy contents" (project-tools/FilePreview.tsx:233-244, 319-343) — built (FileView.swift)
+- [ ] Markdown Editor/Preview toggle; Side-by-side diff; Minimap; Word wrap (project-tools/FilePreview.tsx:262-309) — partly: no minimap
+- [x] "Back to files/results/changes"; "Toggle file tree" (project-tools/ProjectToolsPane.tsx:125-126) — built (FileView.swift)
+- [x] Disk-change banner: "Reload" / "Keep mine" (project-tools/FilePreview.tsx:349-363) — built (FileView.swift)
+- [x] "Unsaved changes" dialog on closing, renaming or trashing a dirty file: Cancel / "Discard and continue" (project-tools/ProjectToolsPane.tsx:79-87, 130) — built (FileView.swift)
 States:
-- [ ] Opening, loading editor/diff, image, "Unable to decode this image", "Binary file" (project-tools/FilePreview.tsx:379-430)
-- [ ] Over 1 MB: read-only, first 1 MB only (project-tools/FilePreview.tsx:370-374)
-- [ ] Footer: Saved / Copied / Unsaved changes, Ln/Col, size, UTF-8 (project-tools/FilePreview.tsx:452-463)
+- [x] Opening, loading editor/diff, image, "Unable to decode this image", "Binary file" (project-tools/FilePreview.tsx:379-430) — built (FileView.swift)
+- [x] Over 1 MB: read-only, first 1 MB only (project-tools/FilePreview.tsx:370-374) — built (FileView.swift)
+- [x] Footer: Saved / Copied / Unsaved changes, Ln/Col, size, UTF-8 (project-tools/FilePreview.tsx:452-463) — built (FileView.swift)
 API: readProjectFile, mutateProjectFile (save), getProjectDiff, getProjectDiffContents, platform
 Non-obvious:
 - Saving sends the version that was read, so an external change makes the save fail instead of overwriting (project-tools/FilePreview.tsx:211)
@@ -583,10 +586,10 @@ Non-obvious:
 Sources: project-tools/SearchPanel.tsx
 Reached from: Search tab, ⌘⇧F
 Actions:
-- [ ] Query and path filter; Match case; Whole word (project-tools/SearchPanel.tsx:39-41)
-- [ ] Click a result to open it at its line; results grouped by file
+- [x] Query and path filter; Match case; Whole word (project-tools/SearchPanel.tsx:39-41) — built (ToolsPanel.swift)
+- [x] Click a result to open it at its line; results grouped by file — built (ToolsPanel.swift)
 States:
-- [ ] Searching, "N results · N files", error + Retry, "No matches", "Search limit reached. Refine your query or path filter.", skipped count (project-tools/SearchPanel.tsx:43-49)
+- [ ] Searching, "N results · N files", error + Retry, "No matches", "Search limit reached. Refine your query or path filter.", skipped count (project-tools/SearchPanel.tsx:43-49) — partly: no Retry button; Enter searches again
 API: searchProject, cancelProjectSearch
 Non-obvious:
 - 300 ms debounce; a new query cancels the running one (project-tools/SearchPanel.tsx:26-35)
@@ -596,11 +599,11 @@ Non-obvious:
 Sources: project-tools/GitPanel.tsx
 Reached from: Git tab
 Actions:
-- [ ] Stage / unstage a file; "Stage all" / "Unstage all" (project-tools/GitPanel.tsx:40-41)
-- [ ] Open a file's staged or working-tree diff (project-tools/GitPanel.tsx:41)
-- [ ] Commit message (max 4000) + "Commit staged changes": needs a message and staged files (project-tools/GitPanel.tsx:49)
+- [x] Stage / unstage a file; "Stage all" / "Unstage all" (project-tools/GitPanel.tsx:40-41) — built (ToolsPanel.swift)
+- [x] Open a file's staged or working-tree diff (project-tools/GitPanel.tsx:41) — built (ToolsPanel.swift)
+- [x] Commit message (max 4000) + "Commit staged changes": needs a message and staged files (project-tools/GitPanel.tsx:49) — built (ToolsPanel.swift)
 States:
-- [ ] Loading, error + Retry, "Commit created", "No staged files", "Working tree clean", "No commits yet", "No Git repository" (project-tools/GitPanel.tsx:42-52)
+- [x] Loading, error + Retry, "Commit created", "No staged files", "Working tree clean", "No commits yet", "No Git repository" (project-tools/GitPanel.tsx:42-52) — built (ToolsPanel.swift)
 API: getProjectGitStatus, getProjectGitHistory, mutateProjectGit (stage, unstage, commit)
 Non-obvious:
 - No push, pull, branch switch or discard exists. History rows are not clickable (project-tools/GitPanel.tsx:50)
@@ -610,9 +613,9 @@ Non-obvious:
 Sources: project-tools/QuickOpenDialog.tsx
 Reached from: ⌘P, or the header button
 Actions:
-- [ ] Type, ↑ ↓, Enter, click (project-tools/QuickOpenDialog.tsx:92-125)
+- [x] Type, ↑ ↓, Enter, click (project-tools/QuickOpenDialog.tsx:92-125) — built (Palette.swift)
 States:
-- [ ] "Indexing project files…", error, "No matching files" (project-tools/QuickOpenDialog.tsx:106-117)
+- [x] "Indexing project files…", error, "No matching files" (project-tools/QuickOpenDialog.tsx:106-117) — built (Palette.swift)
 API: listProjectAllFiles
 Non-obvious:
 - File list reloads on every open; all words must match; rank is name prefix, name, path; 80 shown (project-tools/QuickOpenDialog.tsx:52-66)
@@ -623,12 +626,12 @@ Sources: main/project-tools.ts, main/fs-ops.ts, main/git-ops.ts, main/rust-runti
 Reached from: every project tool
 Actions: none
 States:
-- [ ] Only added projects or session folders: "Add this project first" (main/project-tools.ts:43-49)
-- [ ] Refused paths: .git, absolute, "..", ":" (main/project-tools.ts:30-35); symlinks cannot be changed (main/project-tools.ts:122)
-- [ ] Rename onto an existing name fails (main/project-tools.ts:134)
-- [ ] Directory 2,000 entries (main/fs-ops.ts:33); Quick Open 5,000 files (main/project-tools.ts:80); edit/save 1 MB (main/project-tools.ts:138-143)
-- [ ] Search: 12 s, 10,000 files, 500 matches, files over 1 MB skipped (main/project-tools.ts:166-191)
-- [ ] Git: root must be the repository root (main/project-tools.ts:221); 30 commits (main/project-tools.ts:233); 500 paths per operation, so "Stage all" fails above that (main/project-tools.ts:306); 30 s and 2 MB output (main/git-ops.ts:19, 83-84)
+- [x] Only added projects or session folders: "Add this project first" (main/project-tools.ts:43-49) — built (Project.swift)
+- [x] Refused paths: .git, absolute, "..", ":" (main/project-tools.ts:30-35); symlinks cannot be changed (main/project-tools.ts:122) — built (Project.swift)
+- [x] Rename onto an existing name fails (main/project-tools.ts:134) — built (Project.swift)
+- [x] Directory 2,000 entries (main/fs-ops.ts:33); Quick Open 5,000 files (main/project-tools.ts:80); edit/save 1 MB (main/project-tools.ts:138-143) — built (Project.swift)
+- [x] Search: 12 s, 10,000 files, 500 matches, files over 1 MB skipped (main/project-tools.ts:166-191) — built (Project.swift)
+- [x] Git: root must be the repository root (main/project-tools.ts:221); 30 commits (main/project-tools.ts:233); 500 paths per operation, so "Stage all" fails above that (main/project-tools.ts:306); 30 s and 2 MB output (main/git-ops.ts:19, 83-84) — built (Project.swift)
 API: none
 Non-obvious:
 - Daemon, but only when a session exists for the root: list, read, save, create, rename, search, git status, history, diff, stage, unstage, commit (main/project-tools.ts:50-139, 164, 227-241, 304-311; main/rust-runtime.ts:1139-1198). Search limits are the same there (apps/daemon-rs/src/project.rs:720-760)
@@ -643,13 +646,13 @@ Actions:
 - [x] Tabs: click, middle-click or X to close, New tab; no reorder (browser/BuiltInBrowserPane.tsx:188-239)
 - [x] Back, Forward, Reload/Stop; address + Enter (browser/BuiltInBrowserPane.tsx:248-297)
 - [x] "Dev": lets agents run scripts on localhost without asking (browser/BuiltInBrowserPane.tsx:300-313)
-- [ ] Console/Network drawer with error badge, Clear, Close: replaced by Web Inspector; agents still read both (browser/BuiltInBrowserPane.tsx:314-324, 494-568)
+- [-] Console/Network drawer with error badge, Clear, Close: replaced by Web Inspector; agents still read both (browser/BuiltInBrowserPane.tsx:314-324, 494-568) — dropped: replaced by Web Inspector, as the item says
 - [x] DevTools "DT"; "Open in system browser" (browser/BuiltInBrowserPane.tsx:325-348)
-- [ ] Quick links localhost:3000 / 5173 / 8080 (browser/BuiltInBrowserPane.tsx:30-34, 475-484)
+- [ ] Quick links localhost:3000 / 5173 / 8080 (browser/BuiltInBrowserPane.tsx:30-34, 475-484) — remaining
 - [x] Approval banner: "Allow once", "Trust host" (hidden for eval), "Deny" (browser/BuiltInBrowserPane.tsx:361-409)
-- [ ] Takeover banner: reason, optional note, "Done, continue" (browser/BuiltInBrowserPane.tsx:411-439)
+- [ ] Takeover banner: reason, optional note, "Done, continue" (browser/BuiltInBrowserPane.tsx:411-439) — partly: no optional note to the agent
 States:
-- [ ] Empty; "Agent controlling browser: action"; error with "Close tab" or dismiss (browser/BuiltInBrowserPane.tsx:352-355, 441-486)
+- [ ] Empty; "Agent controlling browser: action"; error with "Close tab" or dismiss (browser/BuiltInBrowserPane.tsx:352-355, 441-486) — partly: the badge does not name the action; an error has no "Close tab"
 - [x] Unanswered approval is denied after 60 s; takeover fails after 5 min (main/browser-manager.ts:34-35, 730-737, 1092-1099)
 API: browser.getState/setBounds/newTab/selectTab/closeTab/navigate/back/forward/reload/stop/setDevMode/toggleDevTools/getConsole/getNetwork/clearTelemetry/resolveApproval(allow_once|allow_host|deny)/resolveHumanTakeover/subscribeState/subscribeReveal, openExternal
 Non-obvious:
@@ -668,20 +671,20 @@ Non-obvious:
 Sources: accounts/AccountsPane.tsx, accounts/use-account-actions.ts, accounts/account-request-state.ts, accounts/accounts.css, account-profile-form.ts, account-usage-cache.ts
 Reached from: view "providers" (App.tsx:4298-4299); also New Session dialog's configure-accounts action, which stashes the session draft first (App.tsx:4387-4391)
 Actions:
-- [ ] Two-way switch "Subscriptions (N)" / "API model sources" (accounts/AccountsPane.tsx:49-56); always opens on Subscriptions (accounts/AccountsPane.tsx:22)
-- [ ] Filter pills: "All subscriptions (N)", "Codex (N)", "Claude (N)", "Antigravity (N)" (accounts/AccountsPane.tsx:65-77)
-- [ ] Toggle "Legacy API profiles (N)", only if any exist; off by default; adds legacy API profile cards to the grid (accounts/AccountsPane.tsx:78-82,30)
-- [ ] "Refresh" / "Updating": forces list + usage reload; disabled while loading/busy (accounts/AccountsPane.tsx:85-87)
-- [ ] "Add subscription": scrolls to the create form and focuses its first enabled input (accounts/AccountsPane.tsx:88-90)
-- [ ] Legacy banner "Detected N legacy API profile(s). Third-party APIs are now managed under API model sources." + "Go to API model sources" (accounts/AccountsPane.tsx:93-98)
-- [ ] Inline refresh error "Retry" (accounts/AccountsPane.tsx:58)
-- [ ] Section headings "Official CLI subscription sign-ins" + count, "Add subscription sign-in" (accounts/AccountsPane.tsx:101,113)
+- [x] Two-way switch "Subscriptions (N)" / "API model sources" (accounts/AccountsPane.tsx:49-56); always opens on Subscriptions (accounts/AccountsPane.tsx:22) — built (Page.swift, Accounts.swift)
+- [x] Filter pills: "All subscriptions (N)", "Codex (N)", "Claude (N)", "Antigravity (N)" (accounts/AccountsPane.tsx:65-77) — built (Accounts.swift)
+- [x] Toggle "Legacy API profiles (N)", only if any exist; off by default; adds legacy API profile cards to the grid (accounts/AccountsPane.tsx:78-82,30) — built (Sources.swift)
+- [x] "Refresh" / "Updating": forces list + usage reload; disabled while loading/busy (accounts/AccountsPane.tsx:85-87) — built (Accounts.swift)
+- [x] "Add subscription": scrolls to the create form and focuses its first enabled input (accounts/AccountsPane.tsx:88-90) — built (Accounts.swift)
+- [x] Legacy banner "Detected N legacy API profile(s). Third-party APIs are now managed under API model sources." + "Go to API model sources" (accounts/AccountsPane.tsx:93-98) — built (Accounts.swift)
+- [x] Inline refresh error "Retry" (accounts/AccountsPane.tsx:58) — built (Accounts.swift)
+- [x] Section headings "Official CLI subscription sign-ins" + count, "Add subscription sign-in" (accounts/AccountsPane.tsx:101,113) — built (Accounts.swift)
 States:
-- [ ] Empty: "No subscription accounts match. Create an isolated CLI subscription on the right or switch to API model sources." (accounts/AccountsPane.tsx:110)
-- [ ] Daemon offline: refresh error "Start the local service to manage accounts."; all mutating buttons disabled (accounts/use-account-actions.ts:27-31,66-69; accounts/AccountsPane.tsx:38)
-- [ ] Success notice auto-clears after 4 s (accounts/use-account-actions.ts:59-63)
-- [ ] List failure "Unable to read the account list. Retry." (accounts/use-account-actions.ts:45)
-- [ ] Buttons disabled globally while any action is busy, list is loading, or a dialog is open (accounts/AccountsPane.tsx:38)
+- [x] Empty: "No subscription accounts match. Create an isolated CLI subscription on the right or switch to API model sources." (accounts/AccountsPane.tsx:110) — built (Accounts.swift)
+- [ ] Daemon offline: refresh error "Start the local service to manage accounts."; all mutating buttons disabled (accounts/use-account-actions.ts:27-31,66-69; accounts/AccountsPane.tsx:38) — partly: only Add is disabled; the row buttons answer with an error
+- [x] Success notice auto-clears after 4 s (accounts/use-account-actions.ts:59-63) — built (Accounts.swift)
+- [x] List failure "Unable to read the account list. Retry." (accounts/use-account-actions.ts:45) — built (Accounts.swift)
+- [x] Buttons disabled globally while any action is busy, list is loading, or a dialog is open (accounts/AccountsPane.tsx:38) — built (Accounts.swift)
 API: accountAction{type:"agent.accounts.list"}, getUsage (via cache), listSessions{ids:[id],limit:1}; accounts themselves come from snapshot.accounts (main stores the response, main/index.ts:1842)
 Non-obvious:
 - Accounts carrying `modelSource` are hidden here entirely; "legacy" = has apiProfile or apiProfileError (accounts/AccountsPane.tsx:27-29)
@@ -696,22 +699,22 @@ Non-obvious:
 Sources: accounts/AccountCard.tsx, accounts/ApiValidationDetails.tsx, accounts/UsageMeters.tsx
 Reached from: accounts/AccountsPane.tsx:105
 Actions:
-- [ ] "Test connection" (API account + validation capability; disabled if profile error or signed_out) (accounts/AccountCard.tsx:42)
-- [ ] "Validate Agent" (engine validation capability; same disabling) (accounts/AccountCard.tsx:43)
-- [ ] "Set default" (when not default) (accounts/AccountCard.tsx:44)
-- [ ] "Edit" (managed only) (accounts/AccountCard.tsx:45)
-- [ ] "Advanced" (managed, or ids native-claude / native-codex; needs config capability; not model-source accounts) (accounts/AccountCard.tsx:46)
-- [ ] "Sign in" / "Sign out" (managed, non-API). NO confirmation for sign out (accounts/AccountCard.tsx:47)
-- [ ] "Delete" (managed; disabled while activeSessions > 0). Native confirm in main, Chinese only: 删除 Agent 账号, cancel is default (accounts/AccountCard.tsx:48; main/index.ts:1835-1839)
+- [x] "Test connection" (API account + validation capability; disabled if profile error or signed_out) (accounts/AccountCard.tsx:42) — built (Sources.swift)
+- [x] "Validate Agent" (engine validation capability; same disabling) (accounts/AccountCard.tsx:43) — built (Sources.swift)
+- [x] "Set default" (when not default) (accounts/AccountCard.tsx:44) — built (Accounts.swift)
+- [x] "Edit" (managed only) (accounts/AccountCard.tsx:45) — built (Accounts.swift)
+- [x] "Advanced" (managed, or ids native-claude / native-codex; needs config capability; not model-source accounts) (accounts/AccountCard.tsx:46) — built (Accounts.swift)
+- [x] "Sign in" / "Sign out" (managed, non-API). NO confirmation for sign out (accounts/AccountCard.tsx:47) — built (Accounts.swift)
+- [x] "Delete" (managed; disabled while activeSessions > 0). Native confirm in main, Chinese only: 删除 Agent 账号, cancel is default (accounts/AccountCard.tsx:48; main/index.ts:1835-1839) — built (Accounts.swift)
 States:
-- [ ] Header: engine logo, name, protocol label or "agent · status", "N sessions", "Default" pill (accounts/AccountCard.tsx:31-33)
-- [ ] Per-card inline error by key prefix id: (accounts/AccountsPane.tsx:106; accounts/AccountCard.tsx:50); spinner on the pending test button only (accounts/AccountCard.tsx:28,42-43)
-- [ ] Model-source line "source · route · vN · Historical binding" (accounts/AccountCard.tsx:36) — unreachable today because the pane filters modelSource accounts out (accounts/AccountsPane.tsx:27)
-- [ ] API status texts: "Profile needs repair", "API key missing", "Runtime unavailable", "API checks passed", "API checks failed", "Configured · unverified" (account-profile-form.ts:62-70)
-- [ ] Validation block: "API protocol", "Runtime", "Streaming", "Tool calls" each "Passed"/"Failed"/"Not tested" + detail + timestamp (accounts/ApiValidationDetails.tsx:13-21)
-- [ ] Engine block: "Agent execution passed"/"Agent execution failed"/"Agent execution unverified"; "Runtime", "Configuration", "Streaming", "Tool execution"; engine + CLI version + time + detail (accounts/ApiValidationDetails.tsx:23-30; account-profile-form.ts:37-42)
-- [ ] "Model capability support": per declared capability "Applied to local configuration" / "Saved, but not applied by this engine" / "Enforcement not reported" (accounts/ApiValidationDetails.tsx:31-34); labels "Context window","Maximum output","Tool calls","Image input","Reasoning" (account-profile-form.ts:54-60)
-- [ ] Cost warnings: "Both checks send small real requests and may use credits. …" or "Testing sends small requests to the configured service and may use credits. …" (accounts/ApiValidationDetails.tsx:35-37)
+- [ ] Header: engine logo, name, protocol label or "agent · status", "N sessions", "Default" pill (accounts/AccountCard.tsx:31-33) — partly: no agent icon on the row
+- [ ] Per-card inline error by key prefix id: (accounts/AccountsPane.tsx:106; accounts/AccountCard.tsx:50); spinner on the pending test button only (accounts/AccountCard.tsx:28,42-43) — partly: errors appear at the top of the page, not at the row
+- [-] Model-source line "source · route · vN · Historical binding" (accounts/AccountCard.tsx:36) — unreachable today because the pane filters modelSource accounts out (accounts/AccountsPane.tsx:27) — dropped: unreachable in the old app too, as the item says
+- [ ] API status texts: "Profile needs repair", "API key missing", "Runtime unavailable", "API checks passed", "API checks failed", "Configured · unverified" (account-profile-form.ts:62-70) — partly: "unverified" and "needs repair" are not stated
+- [ ] Validation block: "API protocol", "Runtime", "Streaming", "Tool calls" each "Passed"/"Failed"/"Not tested" + detail + timestamp (accounts/ApiValidationDetails.tsx:13-21) — partly: only passed or failed, the detail in a tooltip; no separate checks or time
+- [ ] Engine block: "Agent execution passed"/"Agent execution failed"/"Agent execution unverified"; "Runtime", "Configuration", "Streaming", "Tool execution"; engine + CLI version + time + detail (accounts/ApiValidationDetails.tsx:23-30; account-profile-form.ts:37-42) — partly: only passed or failed, the detail in a tooltip; no separate checks, engine version or time
+- [-] "Model capability support": per declared capability "Applied to local configuration" / "Saved, but not applied by this engine" / "Enforcement not reported" (accounts/ApiValidationDetails.tsx:31-34); labels "Context window","Maximum output","Tool calls","Image input","Reasoning" (account-profile-form.ts:54-60) — dropped: capability application is not shown, by decision
+- [x] Cost warnings: "Both checks send small real requests and may use credits. …" or "Testing sends small requests to the configured service and may use credits. …" (accounts/ApiValidationDetails.tsx:35-37) — built (Sources.swift)
 API: accountAction types agent.account.default, agent.account.login (cols 120, rows 40), agent.account.logout, agent.account.delete, agent.account.api.test (scope "engine" optional) (accounts/use-account-actions.ts:9,98-102)
 Non-obvious:
 - Login returns a sessionId: a provisional shell session "<name> · 登录" is opened at once, then replaced by the real record from listSessions (accounts/use-account-actions.ts:87-94; account-profile-form.ts:207-227). Title suffix is Chinese in both languages.
@@ -722,14 +725,14 @@ Non-obvious:
 ### Usage / quota surfaces (getUsage) — small
 Sources: accounts/UsageMeters.tsx, account-usage-cache.ts, App.tsx (DaemonAgentsCard), workspace/ContextDock.tsx
 Reached from: three places plus a prefetch:
-- [ ] 1. Account cards (accounts/AccountCard.tsx:39): "Lifetime tokens", "Credits" ("Unlimited"), latest daily bucket (accounts/UsageMeters.tsx:8-9); per window: label, "N% available", bar, "<time> reset" (accounts/UsageMeters.tsx:9-13); "Spend limit used / limit" meter (accounts/UsageMeters.tsx:13)
-- [ ] 2. Hover card on the sidebar footer "Daemon" item: "Online agents", "N active sessions", per-agent session count, first window (or spend) "% available", progress bar (App.tsx:686-759,2204-2232). Delay 180 ms, close 160 ms (App.tsx:2206-2207)
-- [ ] 3. Context dock "Execution" tab, Tokens row = input + output tokens of the session via getUsage(session.id) (workspace/ContextDock.tsx:46-51,86)
-- [ ] Prefetch when daemon is running and the set of account id:status changes (App.tsx:3489-3491,3605-3607)
+- [ ] 1. Account cards (accounts/AccountCard.tsx:39): "Lifetime tokens", "Credits" ("Unlimited"), latest daily bucket (accounts/UsageMeters.tsx:8-9); per window: label, "N% available", bar, "<time> reset" (accounts/UsageMeters.tsx:9-13); "Spend limit used / limit" meter (accounts/UsageMeters.tsx:13) — partly: no latest-day tokens
+- [-] 2. Hover card on the sidebar footer "Daemon" item: "Online agents", "N active sessions", per-agent session count, first window (or spend) "% available", progress bar (App.tsx:686-759,2204-2232). Delay 180 ms, close 160 ms (App.tsx:2206-2207) — dropped: no usage card on hover
+- [x] 3. Context dock "Execution" tab, Tokens row = input + output tokens of the session via getUsage(session.id) (workspace/ContextDock.tsx:46-51,86) — built (DetailsView.swift)
+- [ ] Prefetch when daemon is running and the set of account id:status changes (App.tsx:3489-3491,3605-3607) — partly: read when Accounts opens, not ahead
 States:
-- [ ] "Usage appears after the account signs in"; "Usage is unavailable for this account" or server reason; "The account is connected, but no plan rate-limit windows were returned." (accounts/UsageMeters.tsx:6-7,13)
-- [ ] agy: "Uses local Antigravity subscription quota"; API accounts: "API usage is managed by the provider" (accounts/AccountCard.tsx:39)
-- [ ] Hover card: "Daemon is offline", "Loading usage…", "Usage unavailable", "No agents are online.", "Start the daemon to see agents and usage here." (App.tsx:703-705,729-733,749-755)
+- [ ] "Usage appears after the account signs in"; "Usage is unavailable for this account" or server reason; "The account is connected, but no plan rate-limit windows were returned." (accounts/UsageMeters.tsx:6-7,13) — partly: the reason is only in a tooltip; a failed first load shows nothing
+- [ ] agy: "Uses local Antigravity subscription quota"; API accounts: "API usage is managed by the provider" (accounts/AccountCard.tsx:39) — partly: both show nothing specific, only "not available" or no usage line
+- [-] Hover card: "Daemon is offline", "Loading usage…", "Usage unavailable", "No agents are online.", "Start the daemon to see agents and usage here." (App.tsx:703-705,729-733,749-755) — dropped: no usage card on hover
 API: getUsage() (global), getUsage(sessionId)
 Non-obvious:
 - Windows report utilization; UI shows REMAINING = max(0, round(100 - utilization)) (accounts/UsageMeters.tsx:11)
@@ -743,12 +746,12 @@ Non-obvious:
 Sources: accounts/AccountCreateForm.tsx, accounts/account-request-state.ts
 Reached from: accounts/AccountsPane.tsx:114
 Actions:
-- [ ] "CLI agent" select: Codex (ChatGPT Plus / Pro / Team), Claude (Claude Pro / Max / Team). No Antigravity option (accounts/AccountCreateForm.tsx:43)
-- [ ] "Display name", required, max 80, placeholder "Work account" (accounts/AccountCreateForm.tsx:44)
-- [ ] Submit (button or Enter) "Create and sign in" / "Working…" (accounts/AccountCreateForm.tsx:41,48-50)
+- [x] "CLI agent" select: Codex (ChatGPT Plus / Pro / Team), Claude (Claude Pro / Max / Team). No Antigravity option (accounts/AccountCreateForm.tsx:43) — built (Accounts.swift)
+- [x] "Display name", required, max 80, placeholder "Work account" (accounts/AccountCreateForm.tsx:44) — built (Accounts.swift)
+- [x] Submit (button or Enter) "Create and sign in" / "Working…" (accounts/AccountCreateForm.tsx:41,48-50) — built (Accounts.swift)
 States:
-- [ ] Help "Create an isolated account and open the official CLI sign-in terminal." (accounts/AccountCreateForm.tsx:45); error block receives focus (accounts/AccountCreateForm.tsx:30,47)
-- [ ] Partial success: "The account was created, but sign-in did not start. Retry sign-in from this account."; "The account was created but was missing from the result. Refresh the list to sign in."; "Isolated CLI account created"; "Account created. Continue signing in from its card." (accounts/use-account-actions.ts:117-122); failure "Unable to create the account. Retry." (accounts/use-account-actions.ts:123)
+- [x] Help "Create an isolated account and open the official CLI sign-in terminal." (accounts/AccountCreateForm.tsx:45); error block receives focus (accounts/AccountCreateForm.tsx:30,47) — built (Accounts.swift)
+- [x] Partial success: "The account was created, but sign-in did not start. Retry sign-in from this account."; "The account was created but was missing from the result. Refresh the list to sign in."; "Isolated CLI account created"; "Account created. Continue signing in from its card." (accounts/use-account-actions.ts:117-122); failure "Unable to create the account. Retry." (accounts/use-account-actions.ts:123) — built (Accounts.swift)
 API: accountAction agent.account.create then agent.account.login (accounts/account-request-state.ts:86,92)
 Non-obvious:
 - Two-step flow; new account identified by accountId, else last name+agent match not in the pre-existing id set (accounts/account-request-state.ts:81-100; account-profile-form.ts:147-159)
@@ -758,14 +761,14 @@ Non-obvious:
 Sources: accounts/AccountEditDialog.tsx, accounts/account-form-actions.ts, account-profile-form.ts
 Reached from: "Edit" on a managed card (accounts/AccountsPane.tsx:121)
 Actions:
-- [ ] "Display name" max 80, autofocus (accounts/AccountEditDialog.tsx:90)
-- [ ] API profiles only: "API protocol" select (needs protocols capability; disabled if locked or only one protocol for the agent) with engine hint (accounts/AccountEditDialog.tsx:92-96)
-- [ ] "Base URL" max 2000; "API Key" password, max 8192, placeholder "Leave empty to keep the current credential" or "Re-enter when changing the connection" (accounts/AccountEditDialog.tsx:97-98)
-- [ ] Model catalog picker; model capability fields (accounts/AccountEditDialog.tsx:99-101)
-- [ ] "Cancel", "Save"/"Saving…"; Save needs name, and URL+model when an unlocked API profile, and the key on old daemons if the connection changed (accounts/AccountEditDialog.tsx:107-110)
+- [ ] "Display name" max 80, autofocus (accounts/AccountEditDialog.tsx:90) — partly: the field is not focused, and Esc does not cancel
+- [ ] API profiles only: "API protocol" select (needs protocols capability; disabled if locked or only one protocol for the agent) with engine hint (accounts/AccountEditDialog.tsx:92-96) — partly: the protocol of an older profile cannot be changed
+- [x] "Base URL" max 2000; "API Key" password, max 8192, placeholder "Leave empty to keep the current credential" or "Re-enter when changing the connection" (accounts/AccountEditDialog.tsx:97-98) — built (Sources.swift)
+- [ ] Model catalog picker; model capability fields (accounts/AccountEditDialog.tsx:99-101) — partly: model is typed by hand; no list or capabilities for older profiles
+- [x] "Cancel", "Save"/"Saving…"; Save needs name, and URL+model when an unlocked API profile, and the key on old daemons if the connection changed (accounts/AccountEditDialog.tsx:107-110) — built (Sources.swift)
 States:
-- [ ] Descriptions by case: "Change the display name of this isolated CLI account." / "This is a pinned model-source binding. Only its account alias can be changed here." / "Only the display name can be changed while sessions are active." / "Leave API Key empty to retain the saved credential." / "The older daemon requires the API Key again when changing connection settings." (accounts/AccountEditDialog.tsx:81-85)
-- [ ] "The saved profile could not be read. Re-enter the service URL and model."; "End active sessions before changing the connection or model."; "Edit the connection or model in the source on this page. New sessions use the new version."; "Re-enter the API Key to save connection changes."; "The connection has changed. Save before fetching models, or enter a new API key to test this draft."; "Unable to update account" (accounts/AccountEditDialog.tsx:60,87,100,102,106)
+- [x] Descriptions by case: "Change the display name of this isolated CLI account." / "This is a pinned model-source binding. Only its account alias can be changed here." / "Only the display name can be changed while sessions are active." / "Leave API Key empty to retain the saved credential." / "The older daemon requires the API Key again when changing connection settings." (accounts/AccountEditDialog.tsx:81-85) — built (Sources.swift)
+- [x] "The saved profile could not be read. Re-enter the service URL and model."; "End active sessions before changing the connection or model."; "Edit the connection or model in the source on this page. New sessions use the new version."; "Re-enter the API Key to save connection changes."; "The connection has changed. Save before fetching models, or enter a new API key to test this draft."; "Unable to update account" (accounts/AccountEditDialog.tsx:60,87,100,102,106) — built (Sources.swift)
 API: accountAction agent.account.rename, agent.account.api.configure (accounts/account-form-actions.ts:41-58)
 Non-obvious:
 - Closes silently: unlike the other editors there is NO discard prompt (accounts/AccountEditDialog.tsx:71)
@@ -779,14 +782,14 @@ Non-obvious:
 Sources: accounts/ModelCatalogPicker.tsx, accounts/feature-errors.ts
 Reached from: accounts/AccountEditDialog.tsx:99 (only user)
 Actions:
-- [ ] Free-text "Model" max 300 (accounts/ModelCatalogPicker.tsx:73-75)
-- [ ] "Fetch models" / "Refresh" / "Loading" (accounts/ModelCatalogPicker.tsx:76-79); "Toggle model catalog" chevron (accounts/ModelCatalogPicker.tsx:80)
-- [ ] "Search models" / "Search name or model ID", max 200 (accounts/ModelCatalogPicker.tsx:89)
-- [ ] Listbox "Provider model catalog"; click picks, closes and refocuses the text field (accounts/ModelCatalogPicker.tsx:90-92); arrows/Home/End with wraparound, Esc closes only the list (accounts/ModelCatalogPicker.tsx:85-88,93-99)
-- [ ] "Show more" +100 (accounts/ModelCatalogPicker.tsx:105)
+- [x] Free-text "Model" max 300 (accounts/ModelCatalogPicker.tsx:73-75) — built (Sources.swift)
+- [x] "Fetch models" / "Refresh" / "Loading" (accounts/ModelCatalogPicker.tsx:76-79); "Toggle model catalog" chevron (accounts/ModelCatalogPicker.tsx:80) — built (Sources.swift)
+- [x] "Search models" / "Search name or model ID", max 200 (accounts/ModelCatalogPicker.tsx:89) — built (Sources.swift)
+- [ ] Listbox "Provider model catalog"; click picks, closes and refocuses the text field (accounts/ModelCatalogPicker.tsx:90-92); arrows/Home/End with wraparound, Esc closes only the list (accounts/ModelCatalogPicker.tsx:85-88,93-99) — partly: a list of checkboxes on its own page, without arrow keys
+- [x] "Show more" +100 (accounts/ModelCatalogPicker.tsx:105) — built (Sources.swift)
 States:
-- [ ] "This daemon cannot fetch model catalogs. Enter a model manually."; "Enter a service URL and API key to fetch the catalog."; "No models were returned. You can still enter a model ID."; "Unable to fetch the catalog. Retry or enter a model manually."; "No matches. You can enter a custom model ID."; "N models" (accounts/ModelCatalogPicker.tsx:64,66,82-83,103,105)
-- [ ] 15 mapped error codes + default with optional line/column: authentication, unsupported, network, timeout, invalid_format, empty_catalog, limit_exceeded, invalid_request, not_found, forbidden, conflict, syntax, invalid_config, storage, busy (accounts/feature-errors.ts:4-22)
+- [x] "This daemon cannot fetch model catalogs. Enter a model manually."; "Enter a service URL and API key to fetch the catalog."; "No models were returned. You can still enter a model ID."; "Unable to fetch the catalog. Retry or enter a model manually."; "No matches. You can enter a custom model ID."; "N models" (accounts/ModelCatalogPicker.tsx:64,66,82-83,103,105) — built (Sources.swift)
+- [ ] 15 mapped error codes + default with optional line/column: authentication, unsupported, network, timeout, invalid_format, empty_catalog, limit_exceeded, invalid_request, not_found, forbidden, conflict, syntax, invalid_config, storage, busy (accounts/feature-errors.ts:4-22) — partly: forbidden, invalid_request, syntax and invalid_config show the daemon's Chinese text in English too; no column
 API: getAccountModels({accountId}) or ({protocol, baseUrl, apiKey}) — exactly one form allowed (shared/account-features.ts:13-16)
 Non-obvious:
 - Any change of account/protocol/URL/key discards catalog and in-flight result (accounts/ModelCatalogPicker.tsx:31-44)
@@ -797,19 +800,19 @@ Non-obvious:
 Sources: accounts/AdvancedConfigEditor.tsx, accounts/account-request-state.ts
 Reached from: "Advanced" on a card (accounts/AccountsPane.tsx:122)
 Actions:
-- [ ] "Configuration document" select (label · FORMAT); disabled while busy or dirty (accounts/AdvancedConfigEditor.tsx:151-156)
-- [ ] "Default model" (only if editableKeys has default_model) (accounts/AdvancedConfigEditor.tsx:158-170)
-- [ ] "Default reasoning effort": "Use model default" + supportedEfforts; stale value shown disabled "No longer supported" (accounts/AdvancedConfigEditor.tsx:171-179)
-- [ ] "Independent Proxy URL", "NO_PROXY", "Custom Environment Variables (KEY=VALUE)" (only if editableKeys has proxy_url) (accounts/AdvancedConfigEditor.tsx:180-192)
-- [ ] Disclosure "Edit configuration source · FORMAT": raw text, max 16384, lists "Editable fields: …" and "Managed by Prospero" (accounts/AdvancedConfigEditor.tsx:193-197)
-- [ ] "Save configuration"/"Saving…"; "Close" (accounts/AdvancedConfigEditor.tsx:204)
-- [ ] Error row "Reload" or "Reload and discard draft" (accounts/AdvancedConfigEditor.tsx:202)
-- [ ] "Discard unsaved changes?" dialog: "Keep editing" / "Discard" or "Reload" (accounts/AdvancedConfigEditor.tsx:207)
+- [x] "Configuration document" select (label · FORMAT); disabled while busy or dirty (accounts/AdvancedConfigEditor.tsx:151-156) — built (Accounts.swift)
+- [x] "Default model" (only if editableKeys has default_model) (accounts/AdvancedConfigEditor.tsx:158-170) — built (Accounts.swift)
+- [x] "Default reasoning effort": "Use model default" + supportedEfforts; stale value shown disabled "No longer supported" (accounts/AdvancedConfigEditor.tsx:171-179) — built (Accounts.swift)
+- [x] "Independent Proxy URL", "NO_PROXY", "Custom Environment Variables (KEY=VALUE)" (only if editableKeys has proxy_url) (accounts/AdvancedConfigEditor.tsx:180-192) — built (Accounts.swift)
+- [x] Disclosure "Edit configuration source · FORMAT": raw text, max 16384, lists "Editable fields: …" and "Managed by Prospero" (accounts/AdvancedConfigEditor.tsx:193-197) — built (Accounts.swift)
+- [x] "Save configuration"/"Saving…"; "Close" (accounts/AdvancedConfigEditor.tsx:204) — built (Accounts.swift)
+- [ ] Error row "Reload" or "Reload and discard draft" (accounts/AdvancedConfigEditor.tsx:202) — partly: after a conflict one has to go back and open it again
+- [x] "Discard unsaved changes?" dialog: "Keep editing" / "Discard" or "Reload" (accounts/AdvancedConfigEditor.tsx:207) — built (Accounts.swift)
 States:
-- [ ] "Loading configuration…", "This account does not expose any configuration documents.", "This document is a read-only preview.", "Configuration saved for new sessions." (accounts/AdvancedConfigEditor.tsx:148,150,198,203)
-- [ ] "The saved effort is no longer supported by this model. …" blocks save; "No effort options are declared for this model or engine. …" (accounts/AdvancedConfigEditor.tsx:177-178)
-- [ ] "Saved settings apply only to new sessions; existing sessions keep their configuration. Active sessions: N." (accounts/AdvancedConfigEditor.tsx:200)
-- [ ] Discard texts "The draft will be replaced after the latest configuration loads successfully." / "The saved account configuration will stay unchanged." (accounts/AdvancedConfigEditor.tsx:207)
+- [x] "Loading configuration…", "This account does not expose any configuration documents.", "This document is a read-only preview.", "Configuration saved for new sessions." (accounts/AdvancedConfigEditor.tsx:148,150,198,203) — built (Accounts.swift)
+- [ ] "The saved effort is no longer supported by this model. …" blocks save; "No effort options are declared for this model or engine. …" (accounts/AdvancedConfigEditor.tsx:177-178) — partly: nothing blocks it beforehand; the daemon refuses on save
+- [x] "Saved settings apply only to new sessions; existing sessions keep their configuration. Active sessions: N." (accounts/AdvancedConfigEditor.tsx:200) — built (Accounts.swift)
+- [x] Discard texts "The draft will be replaced after the latest configuration loads successfully." / "The saved account configuration will stay unchanged." (accounts/AdvancedConfigEditor.tsx:207) — built (Accounts.swift)
 API: getAccountConfig(accountId), setAccountConfig({accountId, documentId, revision, content?, defaultModel?, defaultEffort?, proxyUrl?, noProxy?, env?})
 Non-obvious:
 - Only changed fields are sent; empty = null = clear (accounts/AdvancedConfigEditor.tsx:117-125)
@@ -824,21 +827,21 @@ Non-obvious:
 Sources: model-sources/ModelSourcesPane.tsx, model-sources/use-model-sources.ts, model-sources/source-requests.ts, model-sources/source-state.ts, model-sources/model-sources.css
 Reached from: accounts/AccountsPane.tsx:60-61
 Actions:
-- [ ] Header "Refresh"; "Organize profiles" (only if unmigrated API profiles exist); "Add model source" (model-sources/ModelSourcesPane.tsx:134)
-- [ ] Source list search "Filter model sources"/"Search sources" over name + base URLs, max 200; rows show "N models · N keys", "Disabled" (model-sources/ModelSourcesPane.tsx:140)
-- [ ] "Edit connection"; "Disable new sessions"/"Enable"; "Delete model source" => confirm "Delete model source?" (model-sources/ModelSourcesPane.tsx:141)
-- [ ] "Shared credentials": "Add credential" (max 32); "Edit / rotate"; remove (disabled while a route uses it) => confirm "Remove this credential?" (model-sources/ModelSourcesPane.tsx:143-144)
-- [ ] "Models & agents": "Add model manually" (needs a credential; max 500 routes) (model-sources/ModelSourcesPane.tsx:145)
-- [ ] "Filter configured models"/"Search model name or ID" over name + model (model-sources/ModelSourcesPane.tsx:132,146)
-- [ ] Per route: "Default" label or "Set default"; "New session" (needs source+route enabled and tools not false); "Edit"; "Disable"/"Enable"; remove => confirm "Remove model route?" (model-sources/ModelSourcesPane.tsx:147)
-- [ ] "Show more models" +50 (model-sources/ModelSourcesPane.tsx:149)
-- [ ] Disclosure "Session account bindings (N)": name, vN, "Current version"/"Historical version"; "Restore independent profiles" => confirm "Restore independent profiles?" (model-sources/ModelSourcesPane.tsx:151)
-- [ ] Generic confirm dialog "Cancel"/"Confirm", stays open with error on failure (model-sources/ModelSourcesPane.tsx:158)
-- [ ] Error banner "Refresh and retry" (model-sources/ModelSourcesPane.tsx:136)
+- [ ] Header "Refresh"; "Organize profiles" (only if unmigrated API profiles exist); "Add model source" (model-sources/ModelSourcesPane.tsx:134) — partly: no Refresh button; read again when the page or app comes to the front
+- [ ] Source list search "Filter model sources"/"Search sources" over name + base URLs, max 200; rows show "N models · N keys", "Disabled" (model-sources/ModelSourcesPane.tsx:140) — partly: no search over sources
+- [x] "Edit connection"; "Disable new sessions"/"Enable"; "Delete model source" => confirm "Delete model source?" (model-sources/ModelSourcesPane.tsx:141) — built (Sources.swift)
+- [x] "Shared credentials": "Add credential" (max 32); "Edit / rotate"; remove (disabled while a route uses it) => confirm "Remove this credential?" (model-sources/ModelSourcesPane.tsx:143-144) — built (Sources.swift)
+- [x] "Models & agents": "Add model manually" (needs a credential; max 500 routes) (model-sources/ModelSourcesPane.tsx:145) — built (Sources.swift)
+- [x] "Filter configured models"/"Search model name or ID" over name + model (model-sources/ModelSourcesPane.tsx:132,146) — built (Sources.swift)
+- [x] Per route: "Default" label or "Set default"; "New session" (needs source+route enabled and tools not false); "Edit"; "Disable"/"Enable"; remove => confirm "Remove model route?" (model-sources/ModelSourcesPane.tsx:147) — built (Sources.swift)
+- [x] "Show more models" +50 (model-sources/ModelSourcesPane.tsx:149) — built (Sources.swift)
+- [ ] Disclosure "Session account bindings (N)": name, vN, "Current version"/"Historical version"; "Restore independent profiles" => confirm "Restore independent profiles?" (model-sources/ModelSourcesPane.tsx:151) — partly: bindings and their versions are not listed; undoing a migration is built
+- [x] Generic confirm dialog "Cancel"/"Confirm", stays open with error on failure (model-sources/ModelSourcesPane.tsx:158) — built (Sources.swift)
+- [ ] Error banner "Refresh and retry" (model-sources/ModelSourcesPane.tsx:136) — partly: the error has no Retry
 States:
-- [ ] Unsupported/offline: "Start or update the local daemon to manage shared sources. CLI accounts and legacy profiles are retained." (model-sources/ModelSourcesPane.tsx:135)
-- [ ] "Loading model sources…"; empty "Configure a service address once, then add or enable multiple models. …"; "No matching models. Add one manually or enable one from the catalog."; "Saved. Existing sessions keep their original connection version." (model-sources/ModelSourcesPane.tsx:120,138-139,148)
-- [ ] Phases disabled/loading_initial/ready/revalidating/stale_error/failed: cached sources stay usable on error (model-sources/use-model-sources.ts:14-57)
+- [x] Unsupported/offline: "Start or update the local daemon to manage shared sources. CLI accounts and legacy profiles are retained." (model-sources/ModelSourcesPane.tsx:135) — built (Sources.swift)
+- [ ] "Loading model sources…"; empty "Configure a service address once, then add or enable multiple models. …"; "No matching models. Add one manually or enable one from the catalog."; "Saved. Existing sessions keep their original connection version." (model-sources/ModelSourcesPane.tsx:120,138-139,148) — partly: nothing is shown while loading
+- [x] Phases disabled/loading_initial/ready/revalidating/stale_error/failed: cached sources stay usable on error (model-sources/use-model-sources.ts:14-57) — built (Sources.swift)
 API: modelSourceAction kinds list, models, create, update, delete, credential.set, credential.remove, routes.set, route.remove, migration.preview, migration.apply, migration.rollback; bind is used at session creation (App.tsx:2645); subscribeModelSources
 Non-obvious:
 - Every mutation carries the source `revision` (optimistic concurrency); stale revision fails server-side
@@ -853,12 +856,12 @@ Non-obvious:
 Sources: model-sources/ModelSourcesPane.tsx (SourceCatalog)
 Reached from: model-sources/ModelSourcesPane.tsx:150 (disclosure "Read the provider model catalog", collapsed)
 Actions:
-- [ ] "Catalog protocol", "Catalog credential" selects ("Add a credential first" when none) (model-sources/ModelSourcesPane.tsx:60-61)
-- [ ] "Fetch models"; "Sync and enable all models" (forces upstream refresh, then enables all) (model-sources/ModelSourcesPane.tsx:62-63,50-57)
-- [ ] "Filter catalog"/"Filter model ID or name"; checkbox per model (already enabled = checked+disabled, "Enabled"); "Show more models" +100; "Enable selected models (N)" (model-sources/ModelSourcesPane.tsx:67-73)
+- [x] "Catalog protocol", "Catalog credential" selects ("Add a credential first" when none) (model-sources/ModelSourcesPane.tsx:60-61) — built (Sources.swift)
+- [x] "Fetch models"; "Sync and enable all models" (forces upstream refresh, then enables all) (model-sources/ModelSourcesPane.tsx:62-63,50-57) — built (Sources.swift)
+- [x] "Filter catalog"/"Filter model ID or name"; checkbox per model (already enabled = checked+disabled, "Enabled"); "Show more models" +100; "Enable selected models (N)" (model-sources/ModelSourcesPane.tsx:67-73) — built (Sources.swift)
 States:
-- [ ] >500 models: "The catalog exceeds 500 models. Filter and enable a smaller selection." (model-sources/ModelSourcesPane.tsx:53); selection capped at 500 (model-sources/ModelSourcesPane.tsx:70)
-- [ ] "Some models report only one token limit. Chat Completions requires both, …"; "No matching models. You can add one manually."; "Showing N of M" (model-sources/ModelSourcesPane.tsx:66,71-72)
+- [ ] >500 models: "The catalog exceeds 500 models. Filter and enable a smaller selection." (model-sources/ModelSourcesPane.tsx:53); selection capped at 500 (model-sources/ModelSourcesPane.tsx:70) — partly: "Choose All" stops at the limit without saying so
+- [ ] "Some models report only one token limit. Chat Completions requires both, …"; "No matching models. You can add one manually."; "Showing N of M" (model-sources/ModelSourcesPane.tsx:66,71-72) — partly: a dropped single token limit is not mentioned
 API: modelSourceAction models (refresh?), routes.set
 Non-obvious:
 - Existing routes are only re-enabled, never overwritten; new names truncated to 80 (model-sources/source-state.ts:93-99)
@@ -868,9 +871,9 @@ Non-obvious:
 Sources: model-sources/ModelSourcesPane.tsx (MigrationDialog)
 Reached from: "Organize profiles" after migration.preview (model-sources/ModelSourcesPane.tsx:118,157)
 Actions:
-- [ ] Per group (protocol + base URL): "N profiles · N distinct credentials", names; "Migration destination" = "Create a new source" or "Merge into X" (disabled if X has a different URL for that protocol); "Migrated source name" max 80; "Confirm migration of this group" (model-sources/ModelSourcesPane.tsx:84-89); "Close" (model-sources/ModelSourcesPane.tsx:93)
+- [x] Per group (protocol + base URL): "N profiles · N distinct credentials", names; "Migration destination" = "Create a new source" or "Merge into X" (disabled if X has a different URL for that protocol); "Migrated source name" max 80; "Confirm migration of this group" (model-sources/ModelSourcesPane.tsx:84-89); "Close" (model-sources/ModelSourcesPane.tsx:93) — built (Sources.swift)
 States:
-- [ ] "No valid profiles remain to migrate."; "Skipped N profiles with unavailable credentials or grouping limits."; error in dialog (model-sources/ModelSourcesPane.tsx:83,91-92)
+- [x] "No valid profiles remain to migrate."; "Skipped N profiles with unavailable credentials or grouping limits."; error in dialog (model-sources/ModelSourcesPane.tsx:83,91-92) — built (Sources.swift)
 API: modelSourceAction migration.preview / migration.apply{migrationId,name,target?}
 Non-obvious: migrated groups disappear one by one; dialog stays open (model-sources/ModelSourcesPane.tsx:121)
 
@@ -878,14 +881,14 @@ Non-obvious: migrated groups disappear one by one; dialog stays open (model-sour
 Sources: model-sources/SourceDialogs.tsx (EditorFrame, SourceConnectionDialog), model-sources/SourceOnboardingModels.tsx
 Reached from: model-sources/ModelSourcesPane.tsx:154
 Actions:
-- [ ] "Name" max 80; per endpoint "Protocol" (no duplicates; locked if a route uses it), "Base URL" max 2000, "Remove protocol endpoint", "Custom headers (optional)" one Header: Value per line max 65536; "Add protocol endpoint" (max 3) (model-sources/SourceDialogs.tsx:72-81)
-- [ ] Create only: "Credential name" (default "Default key"), "API Key" max 8192 (model-sources/SourceDialogs.tsx:83)
-- [ ] Onboarding: "Model discovery protocol" (if >1), "Connect and load models"/"Loading models…"/"Refresh models" (model-sources/SourceOnboardingModels.tsx:67-68); "Search discovered models"/"Search model ID or name" (model-sources/SourceOnboardingModels.tsx:72); checkboxes with "Context"/"Output limit"/"Unknown" (model-sources/SourceOnboardingModels.tsx:73-78); "Manual model ID"/"Enter a model ID manually" + "Add model", Enter adds (model-sources/SourceOnboardingModels.tsx:81)
-- [ ] "Selected models and parameters" select (first = "Default"), "Make default model", "Deselect", "Display name", capability fields, "Default reasoning effort" (model-sources/SourceOnboardingModels.tsx:82-90)
-- [ ] "Cancel"/"Save"; dirty close => "Discard unsaved changes?" "Keep editing"/"Discard changes"; error row "Close and reload" (model-sources/SourceDialogs.tsx:42-45)
+- [x] "Name" max 80; per endpoint "Protocol" (no duplicates; locked if a route uses it), "Base URL" max 2000, "Remove protocol endpoint", "Custom headers (optional)" one Header: Value per line max 65536; "Add protocol endpoint" (max 3) (model-sources/SourceDialogs.tsx:72-81) — built (Sources.swift)
+- [ ] Create only: "Credential name" (default "Default key"), "API Key" max 8192 (model-sources/SourceDialogs.tsx:83) — partly: the key name is not asked for ("Default"), only changeable later
+- [ ] Onboarding: "Model discovery protocol" (if >1), "Connect and load models"/"Loading models…"/"Refresh models" (model-sources/SourceOnboardingModels.tsx:67-68); "Search discovered models"/"Search model ID or name" (model-sources/SourceOnboardingModels.tsx:72); checkboxes with "Context"/"Output limit"/"Unknown" (model-sources/SourceOnboardingModels.tsx:73-78); "Manual model ID"/"Enter a model ID manually" + "Add model", Enter adds (model-sources/SourceOnboardingModels.tsx:81) — partly: no manual model ID while adding a source; the output limit is not shown
+- [-] "Selected models and parameters" select (first = "Default"), "Make default model", "Deselect", "Display name", capability fields, "Default reasoning effort" (model-sources/SourceOnboardingModels.tsx:82-90) — dropped: chosen models are not edited one by one
+- [x] "Cancel"/"Save"; dirty close => "Discard unsaved changes?" "Keep editing"/"Discard changes"; error row "Close and reload" (model-sources/SourceDialogs.tsx:42-45) — built (Sources.swift)
 States:
-- [ ] "Selected N / 100"; "Loaded N models; showing the first 100. Search to narrow the results."; "No matches. You can add a model manually."; "Unable to load models. Retry or add a model manually."; "The catalog reported only one token limit: …"; "No models selected. You can also save the connection and add models later." (model-sources/SourceOnboardingModels.tsx:51,65,78-79,87,91)
-- [ ] Header errors: Use Header: Value on each line / Duplicate header names / Invalid or reserved headers (model-sources/source-state.ts:9-19)
+- [ ] "Selected N / 100"; "Loaded N models; showing the first 100. Search to narrow the results."; "No matches. You can add a model manually."; "Unable to load models. Retry or add a model manually."; "The catalog reported only one token limit: …"; "No models selected. You can also save the connection and add models later." (model-sources/SourceOnboardingModels.tsx:51,65,78-79,87,91) — partly: a dropped single token limit is not mentioned
+- [x] Header errors: Use Header: Value on each line / Duplicate header names / Invalid or reserved headers (model-sources/source-state.ts:9-19) — built (Sources.swift)
 API: modelSourceAction create{operationId,…,routes} / update{revision,…}; getAccountModels({protocol,baseUrl,apiKey,headers?})
 Non-obvious:
 - operationId is generated once per dialog, so a retried create is idempotent (model-sources/SourceDialogs.tsx:69)
@@ -897,18 +900,18 @@ Non-obvious:
 Sources: model-sources/SourceDialogs.tsx (SourceCredentialDialog)
 Reached from: model-sources/ModelSourcesPane.tsx:155 and "+ Add key" in the source selector (model-sources/SourceSelector.tsx:95)
 Actions:
-- [ ] "Add API key · <source>" / "Edit or rotate credential": "Credential name" max 80, "API Key" or "New API key (leave empty to retain)" max 8192 (model-sources/SourceDialogs.tsx:92-94)
+- [x] "Add API key · <source>" / "Edit or rotate credential": "Credential name" max 80, "API Key" or "New API key (leave empty to retain)" max 8192 (model-sources/SourceDialogs.tsx:92-94) — built (Sources.swift)
 States:
-- [ ] "Saved keys are never displayed. New sessions use the rotated key; existing sessions keep their original credential." (model-sources/SourceDialogs.tsx:95); same frame (discard/errors) as above
+- [ ] "Saved keys are never displayed. New sessions use the rotated key; existing sessions keep their original credential." (model-sources/SourceDialogs.tsx:95); same frame (discard/errors) as above — partly: Cancel drops what was typed without asking
 API: modelSourceAction credential.set
 
 ### Model route dialog — small
 Sources: model-sources/SourceDialogs.tsx (SourceRouteDialog)
 Reached from: model-sources/ModelSourcesPane.tsx:156
 Actions:
-- [ ] "Add model route"/"Edit model route": "Display name" 80, "Upstream model ID" 300, "Protocol / agent engine", "Default credential", capabilities, "Default reasoning effort" ("Default / no override", undeclared value shown "declare support first") (model-sources/SourceDialogs.tsx:109,116-122)
+- [x] "Add model route"/"Edit model route": "Display name" 80, "Upstream model ID" 300, "Protocol / agent engine", "Default credential", capabilities, "Default reasoning effort" ("Default / no override", undeclared value shown "declare support first") (model-sources/SourceDialogs.tsx:109,116-122) — built (Sources.swift)
 States:
-- [ ] "Declare this reasoning effort in model capabilities first." (model-sources/SourceDialogs.tsx:112)
+- [x] "Declare this reasoning effort in model capabilities first." (model-sources/SourceDialogs.tsx:112) — built (Sources.swift)
 API: modelSourceAction routes.set (single route)
 Non-obvious: effort is hidden and never sent for Chat Completions; changing protocol resets it (model-sources/SourceDialogs.tsx:114,118,122)
 
@@ -916,19 +919,19 @@ Non-obvious: effort is hidden and never sent for Chat Completions; changing prot
 Sources: ModelCapabilitiesFields.tsx, account-profile-form.ts
 Reached from: accounts/AccountEditDialog.tsx:101, model-sources/SourceOnboardingModels.tsx:88, model-sources/SourceDialogs.tsx:121
 Actions:
-- [ ] Disclosure "Model capabilities (optional)" (open by default): "Context window (tokens)", "Maximum output (tokens)"; "Tool calls", "Image input", "Reasoning" = "Unknown"/"Supported"/"Unsupported"; "Supported reasoning efforts" comma list max 160 (ModelCapabilitiesFields.tsx:17-38)
+- [x] Disclosure "Model capabilities (optional)" (open by default): "Context window (tokens)", "Maximum output (tokens)"; "Tool calls", "Image input", "Reasoning" = "Unknown"/"Supported"/"Unsupported"; "Supported reasoning efforts" comma list max 160 (ModelCapabilitiesFields.tsx:17-38) — built (Sources.swift)
 States:
-- [ ] "Chat Completions requires both token limits or neither."; "Agents require tool calls; this setting disables session launch."; "The current OpenCode engine does not apply reasoning effort settings." (ModelCapabilitiesFields.tsx:21,32,37)
+- [x] "Chat Completions requires both token limits or neither."; "Agents require tool calls; this setting disables session launch."; "The current OpenCode engine does not apply reasoning effort settings." (ModelCapabilitiesFields.tsx:21,32,37) — built (Sources.swift)
 Non-obvious (validation at save, bilingual errors): integers 1..100,000,000; both-or-neither for chat; output <= context; effort whitelist, anthropic narrower; non-reasoning model cannot declare efforts (account-profile-form.ts:92-124). Accepts Chinese comma and spaces as separators (account-profile-form.ts:114)
 
 ### Source selector (shared picker) — medium
 Sources: model-sources/SourceSelector.tsx, model-sources/source-state.ts
 Reached from: New Session (App.tsx:2869), chat child-dispatch and cross-model dialogs (ChatPane.tsx:375,729), Bot editor (bots/BotEditorDialog.tsx:724), Add worker (swarm/AddWorkerDialog.tsx:465), New swarm (swarm/NewSwarmDialog.tsx:486), in-session switcher (workspace/ApiModelSourceSwitcher.tsx:214)
 Actions:
-- [ ] "Model source" + "Refresh sources"; "Model"; "Credential (API key)" (shown if allowAddKey or >1 key; "Use model default · X", "(route default)"); "+ Add key" (only New Session passes allowAddKey; max 32); "Reasoning effort" ("Route default (x)" / "Use model default") (model-sources/SourceSelector.tsx:33-93)
-- [ ] "Use updated configuration" when the source revision moved (model-sources/SourceSelector.tsx:106)
+- [ ] "Model source" + "Refresh sources"; "Model"; "Credential (API key)" (shown if allowAddKey or >1 key; "Use model default · X", "(route default)"); "+ Add key" (only New Session passes allowAddKey; max 32); "Reasoning effort" ("Route default (x)" / "Use model default") (model-sources/SourceSelector.tsx:33-93) — partly: no "+ Add key", no refresh, the route's default effort is not named
+- [ ] "Use updated configuration" when the source revision moved (model-sources/SourceSelector.tsx:106) — partly: not told that the source changed; creating fails with a conflict until the form is opened again
 States:
-- [ ] "Loading…", "Choose source", "Choose enabled model", " (disabled)"; summary "Protocol: · Model: · Context: · Key: · effort"; "The source changed. Confirm before using its new configuration."; "Add a source and enable models on the Accounts & model sources page." (model-sources/SourceSelector.tsx:39-40,51,104,106-107)
+- [ ] "Loading…", "Choose source", "Choose enabled model", " (disabled)"; summary "Protocol: · Model: · Context: · Key: · effort"; "The source changed. Confirm before using its new configuration."; "Add a source and enable models on the Accounts & model sources page." (model-sources/SourceSelector.tsx:39-40,51,104,106-107) — partly: no summary of protocol, context and key
 API: none directly (parents pass sources); credential.set through the nested dialog
 Non-obvious:
 - Auto-selects when no value: remembered source/route, else source default route, else first; ignores disabled or tools=false routes (model-sources/SourceSelector.tsx:20-25; model-sources/source-state.ts:36-58)
@@ -963,21 +966,21 @@ Five vertical tabs: "General", "Appearance", "Terminal", "Runtime and network", 
 | Relay | "WSS URL" | url text, max 2000, applied by Enable | daemon value | daemon (CLI), not DesktopSettings | settings/SettingsPane.tsx:243-245; main/index.ts:1880 |
 
 Settings with NO row in this pane:
-- [ ] workspaceSort recent|name, default recent: set only in the sidebar workspace menu "Sort by" "Recent"/"Name" (App.tsx:2022-2043; main/state-store.ts:250). It also sorts remote workspaces (App.tsx:2173). Every other SETTING_KEYS entry (shared/desktop-settings.ts:3-15) has a row.
-- [ ] Sidebar width/open, focus mode, shell mode, dock layout etc. are localStorage preferences owned by other sections.
+- [x] workspaceSort recent|name, default recent: set only in the sidebar workspace menu "Sort by" "Recent"/"Name" (App.tsx:2022-2043; main/state-store.ts:250). It also sorts remote workspaces (App.tsx:2173). Every other SETTING_KEYS entry (shared/desktop-settings.ts:3-15) has a row. — built (Sidebar.swift)
+- [x] Sidebar width/open, focus mode, shell mode, dock layout etc. are localStorage preferences owned by other sections. — built (Preferences.swift)
 
 Actions (non-setting controls):
-- [ ] Runtime summary chips: "Selected", "Default", "Rust binary" "Found"/"Missing", daemon version + 12-char build id, "A daemon update is pending until active sessions finish", "Last rollback" (settings/SettingsPane.tsx:212-220)
-- [ ] Daemon: status dot, PID + 127.0.0.1:port, "Start"/"Starting…", "Restart", "Stop" (Stop only for a managed daemon; none asks for confirmation) (settings/SettingsPane.tsx:221-228)
-- [ ] "Refresh interfaces" (settings/SettingsPane.tsx:231)
-- [ ] Relay "Connection status" + "Refresh relay status"; "Relay service" "Enable"/"Disable" (no confirmation); "Rotate key" => native confirm in main, Chinese only (settings/SettingsPane.tsx:239-252; main/index.ts:1875-1878)
-- [ ] Per-row "Retry" after an error (settings/SettingRow.tsx:26)
-- [ ] Live previews: conversation text (two sample lines), terminal sample using the font/size drafts (settings/SettingsPane.tsx:185-188,198)
+- [ ] Runtime summary chips: "Selected", "Default", "Rust binary" "Found"/"Missing", daemon version + 12-char build id, "A daemon update is pending until active sessions finish", "Last rollback" (settings/SettingsPane.tsx:212-220) — partly: no lasting note of a pending service update, no last rollback
+- [ ] Daemon: status dot, PID + 127.0.0.1:port, "Start"/"Starting…", "Restart", "Stop" (Stop only for a managed daemon; none asks for confirmation) (settings/SettingsPane.tsx:221-228) — partly: no PID and port
+- [-] "Refresh interfaces" (settings/SettingsPane.tsx:231) — dropped: listening on a network card is not offered
+- [x] Relay "Connection status" + "Refresh relay status"; "Relay service" "Enable"/"Disable" (no confirmation); "Rotate key" => native confirm in main, Chinese only (settings/SettingsPane.tsx:239-252; main/index.ts:1875-1878) — built (Mobile.swift)
+- [ ] Per-row "Retry" after an error (settings/SettingRow.tsx:26) — partly: the error is shown, without a Retry button; the change is made again
+- [ ] Live previews: conversation text (two sample lines), terminal sample using the font/size drafts (settings/SettingsPane.tsx:185-188,198) — partly: no terminal sample; font changes show in open terminals
 States:
-- [ ] Row feedback "Working…" / "Saved" / error; saved text disappears after 2.5 s, errors persist (settings/SettingRow.tsx:23-27; settings/settings-state.ts:55-62)
-- [ ] Results: "Reset to system default", "Font family cannot be empty", "Font size must be an integer from 8 to 48", "Daemon started"/"Daemon restarted"/"Daemon stopped", "Status updated", "Relay enabled"/"Relay disabled"/"Relay key rotated", "Enter a valid wss:// relay URL without credentials or a fragment" (settings/SettingsPane.tsx:94,101,112,122,133-140)
-- [ ] Relay states "Disabled","Connected","Connecting","Connection error","Waiting to connect" (settings/SettingsPane.tsx:15-21)
-- [ ] Backend select disabled if forced by PROSPERO_BACKEND, with explanatory text (settings/SettingsPane.tsx:201-202)
+- [ ] Row feedback "Working…" / "Saved" / error; saved text disappears after 2.5 s, errors persist (settings/SettingRow.tsx:23-27; settings/settings-state.ts:55-62) — partly: no "Saved" mark on rows
+- [x] Results: "Reset to system default", "Font family cannot be empty", "Font size must be an integer from 8 to 48", "Daemon started"/"Daemon restarted"/"Daemon stopped", "Status updated", "Relay enabled"/"Relay disabled"/"Relay key rotated", "Enter a valid wss:// relay URL without credentials or a fragment" (settings/SettingsPane.tsx:94,101,112,122,133-140) — built (Settings.swift)
+- [x] Relay states "Disabled","Connected","Connecting","Connection error","Waiting to connect" (settings/SettingsPane.tsx:15-21) — built (Mobile.swift)
+- [-] Backend select disabled if forced by PROSPERO_BACKEND, with explanatory text (settings/SettingsPane.tsx:201-202) — dropped: backend selection
 API: updateSettings(patch), listNetworkInterfaces, startDaemon/restartDaemon/stopDaemon, relayAction status|enable{url?}|disable|rotate-key
 Non-obvious:
 - FINDING: "Listening interface" has no effect on the Rust backend. The UI value goes to desktop.json only; daemonBind is consumed only by the legacy runtime (main/daemon-runtime.ts:90-91) and a status printout (main/index.ts:1958). Electron spawns "serve --data-dir … --remote-ws" (main/rust-process.ts:185), and that command takes its remote listen address from `bind` in the daemon's own config (apps/daemon-rs/src/main.rs lines 1464-1471), which no desktop main code writes (grep). So the row's "Applies when the daemon next starts." is untrue: a user who restricts the interface still listens on whatever that config says (all interfaces when unset). Native must write the daemon config or drop the row.
@@ -996,12 +999,12 @@ Non-obvious:
 Sources: ManagementPanes.tsx (DevicesPane)
 Reached from: view "mobile" (App.tsx:4283-4284)
 Actions:
-- [ ] Device list: name, "Paired"/"Awaiting first connection", last seen or "Never connected", tags "Shell"/"Read only", "Orchestration", "Relay" (ManagementPanes.tsx:109-126)
-- [ ] Revoke (trash icon) => native confirm in main, Chinese only 撤销设备 (ManagementPanes.tsx:127-136; main/index.ts:1863-1864)
-- [ ] Pair form: "Device name" max 80 (default "My phone"), "Allow Shell / Agent sessions" (default on; turning off also clears orchestration), "Allow task creation and worker dispatch" (default on, needs shell), "Generate QR code"/"Generating" (ManagementPanes.tsx:186-221)
-- [ ] Result: QR image, "Copy pairing code"/"Copying", "Back" (returns focus to name) (ManagementPanes.tsx:152-183)
+- [x] Device list: name, "Paired"/"Awaiting first connection", last seen or "Never connected", tags "Shell"/"Read only", "Orchestration", "Relay" (ManagementPanes.tsx:109-126) — built (Mobile.swift)
+- [x] Revoke (trash icon) => native confirm in main, Chinese only 撤销设备 (ManagementPanes.tsx:127-136; main/index.ts:1863-1864) — built (Mobile.swift)
+- [x] Pair form: "Device name" max 80 (default "My phone"), "Allow Shell / Agent sessions" (default on; turning off also clears orchestration), "Allow task creation and worker dispatch" (default on, needs shell), "Generate QR code"/"Generating" (ManagementPanes.tsx:186-221) — built (Mobile.swift)
+- [x] Result: QR image, "Copy pairing code"/"Copying", "Back" (returns focus to name) (ManagementPanes.tsx:152-183) — built (Mobile.swift)
 States:
-- [ ] "No devices are paired yet."; "The pairing data contains access credentials. Do not share it."; "Pairing QR code generated"; "Pairing code copied"; "Revoked “X”"; "The QR code is unavailable. Copy the pairing code and enter it manually." with "QR code generation failed. You can still copy the pairing code: …"; "No valid pairing code was generated"; "Copy failed"; "Unable to revoke device" (ManagementPanes.tsx:40-47,64-65,82-83,142,164,167)
+- [x] "No devices are paired yet."; "The pairing data contains access credentials. Do not share it."; "Pairing QR code generated"; "Pairing code copied"; "Revoked “X”"; "The QR code is unavailable. Copy the pairing code and enter it manually." with "QR code generation failed. You can still copy the pairing code: …"; "No valid pairing code was generated"; "Copy failed"; "Unable to revoke device" (ManagementPanes.tsx:40-47,64-65,82-83,142,164,167) — built (Mobile.swift)
 API: pairDevice({name,allowShell,allowOrchestration}) => {output,uri}; revokeDevice(id,name); writeClipboard
 Non-obvious:
 - QR generated client-side, 280px, margin 1, fixed dark-on-white colours regardless of theme (ManagementPanes.tsx:38,42)
@@ -1012,11 +1015,11 @@ Non-obvious:
 Sources: ManagementPanes.tsx (LogsPane)
 Reached from: view "diagnostics" (App.tsx:4302-4303)
 Actions:
-- [ ] "Clear"/"Clearing"; disabled when empty; native confirm in main, Chinese only 清空诊断日志 (ManagementPanes.tsx:247-265; main/index.ts:1912-1917)
-- [ ] Select/copy text in the log view (plain preformatted text, ManagementPanes.tsx:268)
+- [x] "Clear"/"Clearing"; disabled when empty; native confirm in main, Chinese only 清空诊断日志 (ManagementPanes.tsx:247-265; main/index.ts:1912-1917) — built (Service.swift)
+- [x] Select/copy text in the log view (plain preformatted text, ManagementPanes.tsx:268) — built (Service.swift)
 States:
-- [ ] Runtime header "Rust backend" or "Local daemon"; check chips "Rust HTTP","Structured sessions","PTY terminal","Windows ConPTY","Session Host","Relay host" ok/missing (ManagementPanes.tsx:239-246,265-267)
-- [ ] "No logs yet. Runtime details will appear here after the daemon starts."; "Diagnostic logs cleared"; "Logs could not be cleared" (ManagementPanes.tsx:256-257,268)
+- [x] Runtime header "Rust backend" or "Local daemon"; check chips "Rust HTTP","Structured sessions","PTY terminal","Windows ConPTY","Session Host","Relay host" ok/missing (ManagementPanes.tsx:239-246,265-267) — built (Service.swift)
+- [x] "No logs yet. Runtime details will appear here after the daemon starts."; "Diagnostic logs cleared"; "Logs could not be cleared" (ManagementPanes.tsx:256-257,268) — built (Service.swift)
 API: clearLogs; logs text arrives in snapshot.logs
 Non-obvious:
 - Keeps last 500 lines / 500,000 chars, flushed every 120 ms to desktop.log, secrets redacted by regex before storing (main/state-store.ts:36-37,1203-1221)
@@ -1027,11 +1030,11 @@ Non-obvious:
 Sources: SkillsPane.tsx
 Reached from: view "skills" (App.tsx:4300-4301)
 Actions:
-- [ ] "Choose workspace" select (aliases respected) (SkillsPane.tsx:154-157,16-20); "Search skills" max 500, over name+description+path+scope (SkillsPane.tsx:127-131,158-161); "Refresh" (SkillsPane.tsx:146-149)
-- [ ] Row "Show SKILL.md"/"Revealing…" reveals in Finder (SkillsPane.tsx:186-189)
-- [ ] "Show N more", 60 per page (SkillsPane.tsx:14,193); "Add workspace"/"Opening…" when there are no projects (SkillsPane.tsx:202)
+- [x] "Choose workspace" select (aliases respected) (SkillsPane.tsx:154-157,16-20); "Search skills" max 500, over name+description+path+scope (SkillsPane.tsx:127-131,158-161); "Refresh" (SkillsPane.tsx:146-149) — built (Skills.swift)
+- [x] Row "Show SKILL.md"/"Revealing…" reveals in Finder (SkillsPane.tsx:186-189) — built (Skills.swift)
+- [x] "Show N more", 60 per page (SkillsPane.tsx:14,193); "Add workspace"/"Opening…" when there are no projects (SkillsPane.tsx:202) — built (Skills.swift)
 States:
-- [ ] "Local runtime is offline"/"Start the daemon to scan skills."; "Unable to load skills"; "Unable to complete action"; "Action complete" + "Revealed X in the file manager"; "Scanning skill directories…"; "No skills found"/"No matching skills"; "This skill has no description."; count badge "N skills" (SkillsPane.tsx:88,162,165-172,184,199-200)
+- [x] "Local runtime is offline"/"Start the daemon to scan skills."; "Unable to load skills"; "Unable to complete action"; "Action complete" + "Revealed X in the file manager"; "Scanning skill directories…"; "No skills found"/"No matching skills"; "This skill has no description."; count badge "N skills" (SkillsPane.tsx:88,162,165-172,184,199-200) — built (Skills.swift)
 API: listSkills(cwd), revealSkill(path,cwd), chooseProject
 Non-obvious:
 - Generation tokens drop stale lists on workspace switch; reload when daemon starts (SkillsPane.tsx:45-74,115-125)
@@ -1043,13 +1046,13 @@ Non-obvious:
 Sources: RemoteHostsPane.tsx, main/remote-host-store.ts, main/remote-shell-manager.ts, main/remote-shell-client.ts
 Reached from: view "remote" (App.tsx:4281-4282); "Pair a remote computer" in the workspace picker (App.tsx:4384)
 Actions:
-- [ ] Disclosure "Add remote computer" (open when no hosts): masked "Remote computer pairing code" max 65536, "Import computer", Enter submits (RemoteHostsPane.tsx:84-91)
-- [ ] Host card: name, addresses, "Relay available"/"Relay connection"; "Connect Shell" or "Sessions"; remove icon with NO confirmation, and it also deletes that host's remote workspaces (RemoteHostsPane.tsx:93-97; main/index.ts:1014-1020)
-- [ ] Toolbar: status, "New Shell directory (optional)" max 4096, "+ Shell", "Refresh sessions", "Disconnect" (RemoteHostsPane.tsx:99-105)
-- [ ] Session tabs, terminal, "Ctrl+C", "End current Shell" (no confirmation) (RemoteHostsPane.tsx:106-108)
+- [x] Disclosure "Add remote computer" (open when no hosts): masked "Remote computer pairing code" max 65536, "Import computer", Enter submits (RemoteHostsPane.tsx:84-91) — built (Computers.swift)
+- [x] Host card: name, addresses, "Relay available"/"Relay connection"; "Connect Shell" or "Sessions"; remove icon with NO confirmation, and it also deletes that host's remote workspaces (RemoteHostsPane.tsx:93-97; main/index.ts:1014-1020) — built (Computers.swift)
+- [x] Toolbar: status, "New Shell directory (optional)" max 4096, "+ Shell", "Refresh sessions", "Disconnect" (RemoteHostsPane.tsx:99-105) — built (Computers.swift)
+- [x] Session tabs, terminal, "Ctrl+C", "End current Shell" (no confirmation) (RemoteHostsPane.tsx:106-108) — built (Sidebar.swift)
 States:
-- [ ] "Connecting…","Connected","Connected via relay","Direct connection","Disconnected","Reconnecting (n)" (RemoteHostsPane.tsx:30-34,62,68)
-- [ ] Inline error (RemoteHostsPane.tsx:92)
+- [x] "Connecting…","Connected","Connected via relay","Direct connection","Disconnected","Reconnecting (n)" (RemoteHostsPane.tsx:30-34,62,68) — built (Computers.swift)
+- [x] Inline error (RemoteHostsPane.tsx:92) — built (Computers.swift)
 API: listRemoteHosts, importRemoteHost, removeRemoteHost, connectRemoteHost, disconnectRemoteHost, listRemoteShells, createRemoteShell, killRemoteShell, subscribeRemoteShell
 Non-obvious:
 - Connecting auto-selects the first shell or creates one (RemoteHostsPane.tsx:69-70); re-clicking a connected host only refreshes the list
@@ -1063,12 +1066,12 @@ Non-obvious:
 Sources: remote-workspaces/AddWorkspaceDialog.tsx (WorkspacePicker), remote-workspaces/workspace-location.ts, remote-workspaces/workspace-picker.css
 Reached from: New Session dialog workspace tab (App.tsx:2988-2992). The AddWorkspaceDialog wrapper has no importer (see section 7)
 Actions:
-- [ ] Radio "This computer (default)" / "Remote computer", arrow keys/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-112)
-- [ ] Local: "Choose local folder" => native folder panel (remote-workspaces/AddWorkspaceDialog.tsx:134,87-89; main/index.ts:1073-1078)
-- [ ] Remote: "Paired computer" select + "Refresh remote computers"; "Pair a remote computer" when none (remote-workspaces/AddWorkspaceDialog.tsx:114-120)
-- [ ] Browse: "Up","Home","Computer" (if supportsRoots); "Filter folders" max 200; click folder to descend; "Add current remote folder"; "Cancel" (remote-workspaces/AddWorkspaceDialog.tsx:122-126,134)
+- [ ] Radio "This computer (default)" / "Remote computer", arrow keys/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-112) — partly: New Session offers local folders only; remote ones are added under Computers
+- [x] Local: "Choose local folder" => native folder panel (remote-workspaces/AddWorkspaceDialog.tsx:134,87-89; main/index.ts:1073-1078) — built (NewSession.swift)
+- [x] Remote: "Paired computer" select + "Refresh remote computers"; "Pair a remote computer" when none (remote-workspaces/AddWorkspaceDialog.tsx:114-120) — built (Computers.swift)
+- [ ] Browse: "Up","Home","Computer" (if supportsRoots); "Filter folders" max 200; click folder to descend; "Add current remote folder"; "Cancel" (remote-workspaces/AddWorkspaceDialog.tsx:122-126,134) — partly: no Home button, only Up
 States:
-- [ ] "Use a local folder and this computer’s agent environment."; "Loading…"; "No paired computers"; "Reading remote folders…"; "No matching subfolders. You can select the current folder."; "Showing 200 of N folders; type a name to filter."; "Remote files are not mounted or copied locally. …"; error + "Retry" (remote-workspaces/AddWorkspaceDialog.tsx:113,116,123-133)
+- [x] "Use a local folder and this computer’s agent environment."; "Loading…"; "No paired computers"; "Reading remote folders…"; "No matching subfolders. You can select the current folder."; "Showing 200 of N folders; type a name to filter."; "Remote files are not mounted or copied locally. …"; error + "Retry" (remote-workspaces/AddWorkspaceDialog.tsx:113,116,123-133) — built (Computers.swift)
 API: listRemoteHosts, listRemoteDirectories({hostId,path,root}), addRemoteWorkspace, chooseProject
 Non-obvious:
 - Directories only, first 200 rendered (remote-workspaces/AddWorkspaceDialog.tsx:102,126); stale listings dropped by generation and by echoed host/path/root (remote-workspaces/AddWorkspaceDialog.tsx:57-73)
@@ -1078,10 +1081,10 @@ Non-obvious:
 Sources: remote-workspaces/RemoteWorkspaceList.tsx, remote-workspaces/use-remote-workspaces.ts
 Reached from: sidebar list below local projects (App.tsx:2173)
 Actions:
-- [ ] Click opens; context menu (see section 3); "Show more remote workspaces" +40 (remote-workspaces/RemoteWorkspaceList.tsx:44-56)
-- [ ] "Rename remote workspace" dialog, max 80, Enter saves (IME-guarded); "Remove remote workspace" dialog, "Remove shortcut" (remote-workspaces/RemoteWorkspaceList.tsx:57-63)
+- [x] Click opens; context menu (see section 3); "Show more remote workspaces" +40 (remote-workspaces/RemoteWorkspaceList.tsx:44-56) — built (Sidebar.swift)
+- [ ] "Rename remote workspace" dialog, max 80, Enter saves (IME-guarded); "Remove remote workspace" dialog, "Remove shortcut" (remote-workspaces/RemoteWorkspaceList.tsx:57-63) — partly: "Remove from List" does not ask first
 States:
-- [ ] "Only remove the shortcut from this computer. Remote files and sessions are not affected." (remote-workspaces/RemoteWorkspaceList.tsx:58); load error + "Retry remote workspaces" (App.tsx:2174)
+- [ ] "Only remove the shortcut from this computer. Remote files and sessions are not affected." (remote-workspaces/RemoteWorkspaceList.tsx:58); load error + "Retry remote workspaces" (App.tsx:2174) — partly: no note that remote files and sessions stay
 API: listRemoteWorkspaces, renameRemoteWorkspace, forgetRemoteWorkspace, subscribeRemoteWorkspaces
 Non-obvious:
 - Uses the sidebar search query over name/host/path and workspaceSort; recent = lastOpenedAt ?? createdAt (remote-workspaces/RemoteWorkspaceList.tsx:30)
@@ -1092,11 +1095,11 @@ Non-obvious:
 Sources: remote-workspaces/RemoteWorkspacePane.tsx, remote-workspaces/remote-workspace-state.ts, remote-workspaces/remote-workspaces.css
 Reached from: view workspaces with an active remote workspace (App.tsx:4297); restored on launch from localStorage (App.tsx:3277-3301)
 Actions:
-- [ ] Shell tabs (arrows/Home/End select), "New remote Shell", "Refresh remote sessions", "Enter focus mode"/"Exit focus mode" (remote-workspaces/RemoteWorkspacePane.tsx:116-135)
-- [ ] Status bar "Reconnect"/"Connecting…"; empty state "Open Shell" (remote-workspaces/RemoteWorkspacePane.tsx:136-143)
+- [x] Shell tabs (arrows/Home/End select), "New remote Shell", "Refresh remote sessions", "Enter focus mode"/"Exit focus mode" (remote-workspaces/RemoteWorkspacePane.tsx:116-135) — built (Sidebar.swift)
+- [x] Status bar "Reconnect"/"Connecting…"; empty state "Open Shell" (remote-workspaces/RemoteWorkspacePane.tsx:136-143) — built (PaneHost.swift)
 States:
-- [ ] "Connecting to the remote computer…","Relay connection","Direct connection","Reconnecting…","Disconnected; remote processes are retained","Remote connection failed. Retry.","The remote workspace changed. Open it again.","Update the desktop client to open remote workspaces.","Opening remote workspace…","No Shell is open in this workspace" (remote-workspaces/RemoteWorkspacePane.tsx:56,82-90,138,143)
-- [ ] App-level "Restoring remote workspace…" + "Retry" while the list is not ready (App.tsx:4297)
+- [x] "Connecting to the remote computer…","Relay connection","Direct connection","Reconnecting…","Disconnected; remote processes are retained","Remote connection failed. Retry.","The remote workspace changed. Open it again.","Update the desktop client to open remote workspaces.","Opening remote workspace…","No Shell is open in this workspace" (remote-workspaces/RemoteWorkspacePane.tsx:56,82-90,138,143) — built (PaneHost.swift)
+- [x] App-level "Restoring remote workspace…" + "Retry" while the list is not ready (App.tsx:4297) — built (PaneHost.swift)
 API: openRemoteWorkspace(id,{newSession}), listRemoteWorkspaceShells(id), subscribeRemoteShell
 Non-obvious:
 - Opening a workspace automatically attaches the remembered shell, else the newest, else creates one (remote-workspaces/RemoteWorkspacePane.tsx:46-71; main/remote-workspaces.ts:162-172)
@@ -1109,12 +1112,12 @@ Non-obvious:
 Sources: remote-workspaces/RemoteTerminal.tsx, remote-workspaces/remote-terminal-state.ts, terminal-clipboard.ts
 Reached from: RemoteHostsPane.tsx:107, remote-workspaces/RemoteWorkspacePane.tsx:142
 Actions:
-- [ ] Type, IME text and binary input (remote-workspaces/RemoteTerminal.tsx:129-137); copy/paste/select-all keys (section 3); paste file => shell-escaped paths (terminal-clipboard.ts:36-44)
-- [ ] Click links (OSC 8 and detected URLs) => openExternal, with javascript/data/vbscript blocked (remote-workspaces/RemoteTerminal.tsx:21-27,58,64; shared/external-url.ts:3-19)
-- [ ] Right click: selects word, native Copy/Paste menu (remote-workspaces/RemoteTerminal.tsx:57,192-196); Option-drag forces selection
-- [ ] "Retry" on error (remote-workspaces/RemoteTerminal.tsx:190)
+- [x] Type, IME text and binary input (remote-workspaces/RemoteTerminal.tsx:129-137); copy/paste/select-all keys (section 3); paste file => shell-escaped paths (terminal-clipboard.ts:36-44) — built (TerminalView.swift)
+- [x] Click links (OSC 8 and detected URLs) => openExternal, with javascript/data/vbscript blocked (remote-workspaces/RemoteTerminal.tsx:21-27,58,64; shared/external-url.ts:3-19) — built (Ghostty.swift)
+- [ ] Right click: selects word, native Copy/Paste menu (remote-workspaces/RemoteTerminal.tsx:57,192-196); Option-drag forces selection — partly: right click does not select the word; no Option-drag handling found
+- [x] "Retry" on error (remote-workspaces/RemoteTerminal.tsx:190) — built (PaneHost.swift)
 States:
-- [ ] "Restoring remote terminal…"; "Terminal restoration timed out. Retry the connection." after 12 s; "The remote terminal is not ready; connect before pasting"; "This remote terminal accepts text; upload the image to the remote host and paste its remote path"; "Upload the image to the remote host, then paste its remote path" (remote-workspaces/RemoteTerminal.tsx:91-94,139-142,189)
+- [x] "Restoring remote terminal…"; "Terminal restoration timed out. Retry the connection." after 12 s; "The remote terminal is not ready; connect before pasting"; "This remote terminal accepts text; upload the image to the remote host and paste its remote path"; "Upload the image to the remote host, then paste its remote path" (remote-workspaces/RemoteTerminal.tsx:91-94,139-142,189) — built (PaneHost.swift)
 API: attachRemoteShell, detachRemoteShell, sendRemoteShellInput, resizeRemoteShell, subscribeRemoteShell, openTerminalContextMenu, writeClipboard, openExternal
 Non-obvious:
 - This is xterm.js, NOT Ghostty: scrollback 3000, 120x36 initial, bar cursor, blink off with reduced motion (remote-workspaces/RemoteTerminal.tsx:53-59). Native needs a Ghostty surface fed from a remote byte stream
@@ -1130,19 +1133,19 @@ Non-obvious:
 Sources: bots/BotRoster.tsx, bots/bot-helpers.ts, bots/bots.css; host App.tsx:1744-1772
 Reached from: App.tsx:1764 when shell mode is "bots" (switch "Workspaces" / "Bots", App.tsx:1709-1742)
 Actions:
-- [ ] Search field "Search bots": matches name, model, agent, description, case-insensitive (bots/BotRoster.tsx:26, :33)
-- [ ] Escape in search clears it (bots/BotRoster.tsx:34)
-- [ ] Click a bot row: select it (bots/BotRoster.tsx:61). Resolves to its last chosen thread this run, else primary, else first (App.tsx:3848-3856)
-- [ ] "+" "New Sub-Bot" on the Team group header (bots/BotRoster.tsx:45)
-- [ ] "Create first Sub-Bot" row when there are no sub-bots (bots/BotRoster.tsx:90-94)
-- [ ] Row "..." menu: "New chat", "Configure Bot" (bots/BotRoster.tsx:83-84)
-- [ ] Host: "+" in the sidebar header is "New thread" in bots mode (App.tsx:1669-1698)
-- [ ] Host: "Daemon offline · Reconnect" row starts the daemon; disabled and "Connecting…" while starting (App.tsx:1746-1763)
+- [x] Search field "Search bots": matches name, model, agent, description, case-insensitive (bots/BotRoster.tsx:26, :33) — built (Sidebar.swift)
+- [x] Escape in search clears it (bots/BotRoster.tsx:34) — built (Sidebar.swift)
+- [x] Click a bot row: select it (bots/BotRoster.tsx:61). Resolves to its last chosen thread this run, else primary, else first (App.tsx:3848-3856) — built (Sidebar.swift)
+- [x] "+" "New Sub-Bot" on the Team group header (bots/BotRoster.tsx:45) — built (Sidebar.swift)
+- [x] "Create first Sub-Bot" row when there are no sub-bots (bots/BotRoster.tsx:90-94) — built (Sidebar.swift)
+- [x] Row "..." menu: "New chat", "Configure Bot" (bots/BotRoster.tsx:83-84) — built (Sidebar.swift)
+- [-] Host: "+" in the sidebar header is "New thread" in bots mode (App.tsx:1669-1698) — dropped: the mode switch became a section of the sidebar
+- [x] Host: "Daemon offline · Reconnect" row starts the daemon; disabled and "Connecting…" while starting (App.tsx:1746-1763) — built (Sidebar.swift)
 States:
-- [ ] Search without a match: "No bots found"; empty groups are hidden while searching (bots/BotRoster.tsx:37, :40)
-- [ ] Row: avatar, name, Feishu state dot if Feishu enabled, then unread pill OR relative time of the newest thread (bots/BotRoster.tsx:63-71)
-- [ ] Second line: "Main chat", else chat name / reminder title / thread title / description / agent (bots/BotRoster.tsx:55-56)
-- [ ] Tooltip "name · agent · model" (bots/BotRoster.tsx:60)
+- [ ] Search without a match: "No bots found"; empty groups are hidden while searching (bots/BotRoster.tsx:37, :40) — partly: sidebar search covers sessions only
+- [ ] Row: avatar, name, Feishu state dot if Feishu enabled, then unread pill OR relative time of the newest thread (bots/BotRoster.tsx:63-71) — partly: no Feishu state dot, no time
+- [ ] Second line: "Main chat", else chat name / reminder title / thread title / description / agent (bots/BotRoster.tsx:55-56) — remaining
+- [x] Tooltip "name · agent · model" (bots/BotRoster.tsx:60) — built (Sidebar.swift)
 API: none directly. Host: startDaemon; botAction `thread.create` (App.tsx:3880)
 Non-obvious (would be lost in a rewrite):
 - Two fixed groups in order: "Personal" (master), "Team" (sub). No sorting inside a group; daemon order is kept (bots/BotRoster.tsx:38-39)
@@ -1155,24 +1158,24 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotsModePane.tsx, bots/use-bots.ts, bots/bots.css
 Reached from: App.tsx:4287 (lazy) when view is "workspaces" and shell mode is "bots"
 Actions:
-- [ ] Header "New chat" icon: only on the chat tab with the side panel closed; disabled + spinner while creating (bots/BotsModePane.tsx:359-364)
-- [ ] Header "Settings": opens the bot editor at Identity & Persona (bots/BotsModePane.tsx:365; App.tsx:4432)
-- [ ] Header "Chats and tasks sidebar" toggle, chat tab only (bots/BotsModePane.tsx:368-375)
-- [ ] "Chat" back button on Tasks / Memory / Skills tabs (bots/BotsModePane.tsx:429-433)
-- [ ] Side panel "Routines" heading opens Tasks; each of up to 3 routine rows opens Tasks focused on that task (bots/BotsModePane.tsx:390-401)
-- [ ] Side panel footer "Memory" (with count) and "Skills" open those tabs (bots/BotsModePane.tsx:380-385)
-- [ ] Proactive banner: "View reminder" if its thread exists and is not the active one, otherwise "View Tasks"; plus "Got it" (ack) (bots/BotsModePane.tsx:484-498)
-- [ ] "Remembered:" banner: "View" opens Memory, "Undo" deletes the item, no confirmation (bots/BotsModePane.tsx:511-522)
-- [ ] Hero composer: 3-line text field, "Start chat" (needs non-blank text), Enter sends, Shift+Enter newline (bots/BotsModePane.tsx:572-602)
-- [ ] Hero: 3 starter prompt cards that send immediately; separate sets for master/sub and zh/en (bots/BotsModePane.tsx:40-62, :607-619)
-- [ ] No-bot screen: "Create Sub-Bot" (bots/BotsModePane.tsx:258)
+- [x] Header "New chat" icon: only on the chat tab with the side panel closed; disabled + spinner while creating (bots/BotsModePane.tsx:359-364) — built (BotView.swift)
+- [x] Header "Settings": opens the bot editor at Identity & Persona (bots/BotsModePane.tsx:365; App.tsx:4432) — built (BotView.swift)
+- [ ] Header "Chats and tasks sidebar" toggle, chat tab only (bots/BotsModePane.tsx:368-375) — partly: the side list cannot be hidden in a wide window
+- [x] "Chat" back button on Tasks / Memory / Skills tabs (bots/BotsModePane.tsx:429-433) — built (BotView.swift)
+- [ ] Side panel "Routines" heading opens Tasks; each of up to 3 routine rows opens Tasks focused on that task (bots/BotsModePane.tsx:390-401) — partly: no next tasks beside the chat, only the Tasks tab
+- [ ] Side panel footer "Memory" (with count) and "Skills" open those tabs (bots/BotsModePane.tsx:380-385) — partly: no memory count
+- [x] Proactive banner: "View reminder" if its thread exists and is not the active one, otherwise "View Tasks"; plus "Got it" (ack) (bots/BotsModePane.tsx:484-498) — built (BotView.swift)
+- [x] "Remembered:" banner: "View" opens Memory, "Undo" deletes the item, no confirmation (bots/BotsModePane.tsx:511-522) — built (BotView.swift)
+- [-] Hero composer: 3-line text field, "Start chat" (needs non-blank text), Enter sends, Shift+Enter newline (bots/BotsModePane.tsx:572-602) — dropped: no hero for an empty chat
+- [-] Hero: 3 starter prompt cards that send immediately; separate sets for master/sub and zh/en (bots/BotsModePane.tsx:40-62, :607-619) — dropped: no hero for an empty chat
+- [x] No-bot screen: "Create Sub-Bot" (bots/BotsModePane.tsx:258) — built (Sidebar.swift)
 States:
-- [ ] No bot: "Welcome to Prospero Bot Mode" / "Connecting to local daemon…" (bots/BotsModePane.tsx:242-264)
-- [ ] Daemon offline or without "bots.v1": on first load the same "Connecting…" screen, with no hint to update the daemon; after a good load the old bots stay on screen (App.tsx:3722-3725; bots/use-bots.ts:33-34, :65)
-- [ ] Hero when the bot has no active thread; description fallback "Always-on personal agent…"; inline error (bots/BotsModePane.tsx:549-568)
-- [ ] Proactive banner when unreadProactiveCount > 0 and a latest notice exists (bots/BotsModePane.tsx:474)
-- [ ] "Remembered:" banner only if the newest memory event is "added", not reverted and at most 10 min old (bots/BotsModePane.tsx:235-240)
-- [ ] Lazy-load fallback: spinner + "Loading…" (App.tsx:4277)
+- [ ] No bot: "Welcome to Prospero Bot Mode" / "Connecting to local daemon…" (bots/BotsModePane.tsx:242-264) — partly: no welcome or connecting screen; the Bots section is just missing
+- [ ] Daemon offline or without "bots.v1": on first load the same "Connecting…" screen, with no hint to update the daemon; after a good load the old bots stay on screen (App.tsx:3722-3725; bots/use-bots.ts:33-34, :65) — partly: nothing says that Bots could not be loaded; the section is missing
+- [-] Hero when the bot has no active thread; description fallback "Always-on personal agent…"; inline error (bots/BotsModePane.tsx:549-568) — dropped: no hero for an empty chat
+- [x] Proactive banner when unreadProactiveCount > 0 and a latest notice exists (bots/BotsModePane.tsx:474) — built (BotView.swift)
+- [x] "Remembered:" banner only if the newest memory event is "added", not reverted and at most 10 min old (bots/BotsModePane.tsx:235-240) — built (BotView.swift)
+- [-] Lazy-load fallback: spinner + "Loading…" (App.tsx:4277) — dropped: obsolete, nothing is loaded lazily
 API: botAction `thread.ensure_primary`, `thread.mark_read`, `thread.create`, `thread.dispatch`, `notices.ack`, `memory.item.delete` (bots/BotsModePane.tsx:139, :162, :283, :276, :306, :321); listSessions({ids, limit:1}) (:185); botWork `submit` (:289). Catalog hook: botAction `list`, subscribeBots (bots/use-bots.ts:79, :103)
 Non-obvious (would be lost in a rewrite):
 - Four tabs: chat, tasks, memory, capabilities. Changing bot resets to chat (bots/BotsModePane.tsx:117-119). On the chat tab the header is drawn inside ChatPane's toolbar, not here (:427, :539-540)
@@ -1198,17 +1201,17 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotConversationList.tsx, bots/bot-helpers.ts, bots/bots.css
 Reached from: bots/BotsModePane.tsx:406; for the master bot with work reminders it sits inside ReminderSidebar's "Chats" tab (bots/BotsModePane.tsx:464-469)
 Actions:
-- [ ] Select a thread (bots/BotConversationList.tsx:275)
-- [ ] "Search chats" toggles a search field and resets the query (bots/BotConversationList.tsx:163-167)
-- [ ] Search field autofocuses; Escape clears and closes; "Clear search" X (bots/BotConversationList.tsx:187-205)
-- [ ] "New chat"; disabled + spinner while creating (bots/BotConversationList.tsx:168-181)
-- [ ] Channel filters "All", "App", "Groups", "DMs" with counts; shown if Feishu is enabled or any Feishu thread exists (bots/BotConversationList.tsx:130, :209-234)
-- [ ] "Delete conversation" (not on the primary thread), confirm "Archive this side chat?"; the action is `thread.archive` (bots/BotConversationList.tsx:322-344; App.tsx:3898)
+- [x] Select a thread (bots/BotConversationList.tsx:275) — built (BotView.swift)
+- [ ] "Search chats" toggles a search field and resets the query (bots/BotConversationList.tsx:163-167) — partly: the field shows from 9 chats on only
+- [ ] Search field autofocuses; Escape clears and closes; "Clear search" X (bots/BotConversationList.tsx:187-205) — partly: no Escape or clear button
+- [x] "New chat"; disabled + spinner while creating (bots/BotConversationList.tsx:168-181) — built (BotView.swift)
+- [ ] Channel filters "All", "App", "Groups", "DMs" with counts; shown if Feishu is enabled or any Feishu thread exists (bots/BotConversationList.tsx:130, :209-234) — partly: no counts; shown only once a Feishu chat exists
+- [x] "Delete conversation" (not on the primary thread), confirm "Archive this side chat?"; the action is `thread.archive` (bots/BotConversationList.tsx:322-344; App.tsx:3898) — built (BotView.swift)
 States:
-- [ ] No threads: "Initializing primary thread; create Side Chats anytime…"; no match: "No conversations match your filter." (bots/BotConversationList.tsx:237-245)
-- [ ] Row: channel icon (pin primary, bell reminder, group, person, bubble), green running dot, title, unread pill, time (bots/BotConversationList.tsx:52-66, :277-291)
-- [ ] Feishu rows only: channel tag, last speaker, admin shield, message count (bots/BotConversationList.tsx:293-316)
-- [ ] Preview line; "Preparing reminder…" while a reminder thread still shows its raw task prompt (bots/BotConversationList.tsx:255-258)
+- [x] No threads: "Initializing primary thread; create Side Chats anytime…"; no match: "No conversations match your filter." (bots/BotConversationList.tsx:237-245) — built (BotView.swift)
+- [x] Row: channel icon (pin primary, bell reminder, group, person, bubble), green running dot, title, unread pill, time (bots/BotConversationList.tsx:52-66, :277-291) — built (BotView.swift)
+- [ ] Feishu rows only: channel tag, last speaker, admin shield, message count (bots/BotConversationList.tsx:293-316) — partly: no channel tag, admin mark or message count
+- [x] Preview line; "Preparing reminder…" while a reminder thread still shows its raw task prompt (bots/BotConversationList.tsx:255-258) — built (BotView.swift)
 API: none directly
 Non-obvious (would be lost in a rewrite):
 - Primary first, then newest updated (bots/BotConversationList.tsx:135-138)
@@ -1223,25 +1226,25 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/ReminderSidebar.tsx, bots/reminder-items.ts, bots/reminder-sidebar.css, page-request.ts
 Reached from: bots/BotsModePane.tsx:464-468, only for the master bot when a task name matches `工作提醒 · <12 hex>`; it then wraps the conversation list
 Actions:
-- [ ] Tabs "To do" (with count of my items) / "Chats"; opens on "To do" (bots/ReminderSidebar.tsx:138, :228-238)
-- [ ] "Search to-dos" with "Clear" (bots/ReminderSidebar.tsx:243-262)
-- [ ] Round checkbox: "Complete" / "Restore"; disabled while a job for the item is active (bots/ReminderSidebar.tsx:324-338)
-- [ ] Collapse/expand groups "My actions", "Waiting", "Unassigned", "Completed" (bots/ReminderSidebar.tsx:154-159, :297-313)
-- [ ] "Add to list" on unassigned items; "Unassign" moves them back (bots/ReminderSidebar.tsx:347-353)
-- [ ] "Source" opens the Feishu link in the browser; turns into "Retry" on failure (bots/ReminderSidebar.tsx:367-377)
-- [ ] "Delegate", or "Try again" after an unfinished job, opens the inline form; only in "My actions" with destinations loaded and no error (bots/ReminderSidebar.tsx:321, :354-366)
-- [ ] Job status link: a done job opens the result dialog, any other state opens the thread (bots/ReminderSidebar.tsx:101-112, :381-402)
-- [ ] "Stop" on an active job, no confirmation (bots/ReminderSidebar.tsx:403-411)
-- [ ] "Revise" on a done job (bots/ReminderSidebar.tsx:412-416)
-- [ ] Result dialog "Result": "Open chat", "Accept result" (ticks the item; hidden if already done, disabled if a newer job exists) (bots/ReminderSidebar.tsx:187-227)
-- [ ] "Some reminders failed. Retry" and "Retry loading progress" (bots/ReminderSidebar.tsx:264-273)
+- [x] Tabs "To do" (with count of my items) / "Chats"; opens on "To do" (bots/ReminderSidebar.tsx:138, :228-238) — built (BotTodos.swift)
+- [x] "Search to-dos" with "Clear" (bots/ReminderSidebar.tsx:243-262) — built (BotTodos.swift)
+- [x] Round checkbox: "Complete" / "Restore"; disabled while a job for the item is active (bots/ReminderSidebar.tsx:324-338) — built (BotTodos.swift)
+- [x] Collapse/expand groups "My actions", "Waiting", "Unassigned", "Completed" (bots/ReminderSidebar.tsx:154-159, :297-313) — built (BotTodos.swift)
+- [x] "Add to list" on unassigned items; "Unassign" moves them back (bots/ReminderSidebar.tsx:347-353) — built (BotTodos.swift)
+- [x] "Source" opens the Feishu link in the browser; turns into "Retry" on failure (bots/ReminderSidebar.tsx:367-377) — built (BotTodos.swift)
+- [x] "Delegate", or "Try again" after an unfinished job, opens the inline form; only in "My actions" with destinations loaded and no error (bots/ReminderSidebar.tsx:321, :354-366) — built (BotTodos.swift)
+- [x] Job status link: a done job opens the result dialog, any other state opens the thread (bots/ReminderSidebar.tsx:101-112, :381-402) — built (BotTodos.swift)
+- [x] "Stop" on an active job, no confirmation (bots/ReminderSidebar.tsx:403-411) — built (BotTodos.swift)
+- [x] "Revise" on a done job (bots/ReminderSidebar.tsx:412-416) — built (BotTodos.swift)
+- [x] Result dialog "Result": "Open chat", "Accept result" (ticks the item; hidden if already done, disabled if a newer job exists) (bots/ReminderSidebar.tsx:187-227) — built (BotTodos.swift)
+- [x] "Some reminders failed. Retry" and "Retry loading progress" (bots/ReminderSidebar.tsx:264-273) — built (BotTodos.swift)
 States:
-- [ ] "Loading reminders…", "No work reminders yet", "No matching items" (bots/ReminderSidebar.tsx:280-290)
-- [ ] "Changes could not be saved" when localStorage fails (bots/ReminderSidebar.tsx:274-278)
-- [ ] Item: text, "<M/D> received" with full-date tooltip, tag "Reply" or "Mentioned" (bots/ReminderSidebar.tsx:340-346)
-- [ ] Job labels: "Result", "Review result", "Input needed", "Failed", "Stopped", "Paused", "Queued", "In progress" (bots/ReminderSidebar.tsx:386-400)
-- [ ] Item error "Check the chat and workspace before retrying." (bots/ReminderSidebar.tsx:428-435)
-- [ ] Footer "From reminders · Checked locally" (bots/ReminderSidebar.tsx:446)
+- [x] "Loading reminders…", "No work reminders yet", "No matching items" (bots/ReminderSidebar.tsx:280-290) — built (BotTodos.swift)
+- [-] "Changes could not be saved" when localStorage fails (bots/ReminderSidebar.tsx:274-278) — dropped: obsolete, no localStorage
+- [ ] Item: text, "<M/D> received" with full-date tooltip, tag "Reply" or "Mentioned" (bots/ReminderSidebar.tsx:340-346) — partly: no full-date tooltip
+- [x] Job labels: "Result", "Review result", "Input needed", "Failed", "Stopped", "Paused", "Queued", "In progress" (bots/ReminderSidebar.tsx:386-400) — built (BotTodos.swift)
+- [x] Item error "Check the chat and workspace before retrying." (bots/ReminderSidebar.tsx:428-435) — built (BotTodos.swift)
+- [ ] Footer "From reminders · Checked locally" (bots/ReminderSidebar.tsx:446) — remaining
 API: readTimeline (limit 12), readTimelineText, cancelSessionPage (bots/reminder-items.ts:80, :89; page-request.ts:10); openExternal (bots/ReminderSidebar.tsx:180); botWork `reminders`, `list`, `delegate`, `cancel` (bots/ReminderDispatch.tsx:15; bots/ReminderSidebar.tsx:105, :126, :407); onBotWorkChanged (bots/ReminderDispatch.tsx:27)
 Non-obvious (would be lost in a rewrite):
 - To-dos are not daemon data: they are parsed out of the first user message of each matching reminder thread. Port the parser exactly, including its Chinese headings and anti-injection rules (bots/reminder-items.ts:5-9, :26-63)
@@ -1260,15 +1263,15 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/ReminderDispatch.tsx, shared/reminder-dispatch.ts, main/reminder-dispatch.ts
 Reached from: bots/ReminderSidebar.tsx:420, inline under a to-do item
 Actions:
-- [ ] "Project and workspace" picker, with "Suggested · " on the recommended entry and "Temporary session" for the empty one (bots/ReminderDispatch.tsx:106-124)
-- [ ] Mode: "Analyze", "Draft", "Code" (bots/ReminderDispatch.tsx:127-139)
-- [ ] Instructions, max 2000 chars; text kept per mode (bots/ReminderDispatch.tsx:140-148)
-- [ ] "Confirm and run": needs a destination and text, and a folder for Code (bots/ReminderDispatch.tsx:77, :156)
-- [ ] "Close" X (bots/ReminderDispatch.tsx:102)
+- [x] "Project and workspace" picker, with "Suggested · " on the recommended entry and "Temporary session" for the empty one (bots/ReminderDispatch.tsx:106-124) — built (BotTodos.swift)
+- [x] Mode: "Analyze", "Draft", "Code" (bots/ReminderDispatch.tsx:127-139) — built (BotTodos.swift)
+- [x] Instructions, max 2000 chars; text kept per mode (bots/ReminderDispatch.tsx:140-148) — built (BotTodos.swift)
+- [x] "Confirm and run": needs a destination and text, and a folder for Code (bots/ReminderDispatch.tsx:77, :156) — built (BotTodos.swift)
+- [x] "Close" X (bots/ReminderDispatch.tsx:102) — built (BotTodos.swift)
 States:
-- [ ] Hint: "Read-only. Results stay in chat." / "Local edits and tests. No commits or pushes." / "Select a local folder for code changes." (bots/ReminderDispatch.tsx:149-155)
-- [ ] Shows "Basic Memory · <project>" and full path or "Isolated folder" (bots/ReminderDispatch.tsx:125-126)
-- [ ] Closes only on success; on success also jumps to the reminder's thread (bots/ReminderDispatch.tsx:97; bots/ReminderSidebar.tsx:128)
+- [x] Hint: "Read-only. Results stay in chat." / "Local edits and tests. No commits or pushes." / "Select a local folder for code changes." (bots/ReminderDispatch.tsx:149-155) — built (BotTodos.swift)
+- [ ] Shows "Basic Memory · <project>" and full path or "Isolated folder" (bots/ReminderDispatch.tsx:125-126) — partly: full path shown for Code only
+- [x] Closes only on success; on success also jumps to the reminder's thread (bots/ReminderDispatch.tsx:97; bots/ReminderSidebar.tsx:128) — built (BotTodos.swift)
 API: botWork `delegate` (via the sidebar's send)
 Non-obvious (would be lost in a rewrite):
 - Suggestion = longest matching project name or hint, only if unique; otherwise the user must choose (shared/reminder-dispatch.ts:14-27)
@@ -1281,18 +1284,18 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/ParallelWork.tsx, shared/bot-work.ts, main/bot-work.ts; host ChatPane.tsx:1333-1345, :1500-1509
 Reached from: ChatPane.tsx:1333, on when the bot is master and the thread's channel is "desktop" (bots/BotsModePane.tsx:534)
 Actions:
-- [ ] Send from the composer: text (+ images) is routed locally first (bots/ParallelWork.tsx:90-136)
-- [ ] Greeting/small talk: goes to the real session as a normal message (shared/bot-work.ts:62; bots/ParallelWork.tsx:93)
-- [ ] "What's running" type question or `/status`: local answer listing pending items (shared/bot-work.ts:56-61; bots/ParallelWork.tsx:116-124)
-- [ ] Typed pause / resume / cancel / retry, optionally "#n", "第n个" or a topic word: controls that job, local acknowledgement (shared/bot-work.ts:64-110; bots/ParallelWork.tsx:125-133)
-- [ ] Unclear reference: "Which one do you mean? You can tell me the topic." (bots/ParallelWork.tsx:114)
-- [ ] Follow-up phrasing: new job linked to an earlier one (`after`) (shared/bot-work.ts:111)
-- [ ] Anything else, or any message with attachments: new job (bots/ParallelWork.tsx:92, :94-96)
-- [ ] Job waiting for approval or an answer: permission/question cards appear inline in that turn (bots/BotQaListView.tsx:598; ChatPane.tsx:1239-1249)
+- [x] Send from the composer: text (+ images) is routed locally first (bots/ParallelWork.tsx:90-136) — built (Bots.swift)
+- [x] Greeting/small talk: goes to the real session as a normal message (shared/bot-work.ts:62; bots/ParallelWork.tsx:93) — built (Bots.swift)
+- [x] "What's running" type question or `/status`: local answer listing pending items (shared/bot-work.ts:56-61; bots/ParallelWork.tsx:116-124) — built (Bots.swift)
+- [x] Typed pause / resume / cancel / retry, optionally "#n", "第n个" or a topic word: controls that job, local acknowledgement (shared/bot-work.ts:64-110; bots/ParallelWork.tsx:125-133) — built (Bots.swift)
+- [x] Unclear reference: "Which one do you mean? You can tell me the topic." (bots/ParallelWork.tsx:114) — built (Bots.swift)
+- [x] Follow-up phrasing: new job linked to an earlier one (`after`) (shared/bot-work.ts:111) — built (Bots.swift)
+- [x] Anything else, or any message with attachments: new job (bots/ParallelWork.tsx:92, :94-96) — built (Bots.swift)
+- [x] Job waiting for approval or an answer: permission/question cards appear inline in that turn (bots/BotQaListView.tsx:598; ChatPane.tsx:1239-1249) — built (ChatTurn.swift)
 States:
-- [ ] Job states: queued, starting, running, waiting, pausing, cancelling, paused, cancelled, failed, done (shared/bot-work.ts:4-14)
-- [ ] "Unable to load the latest messages." above the composer (bots/ParallelWork.tsx:74; ChatPane.tsx:1879)
-- [ ] Any main-process error becomes one generic Chinese message (main/index.ts:1645-1647)
+- [x] Job states: queued, starting, running, waiting, pausing, cancelling, paused, cancelled, failed, done (shared/bot-work.ts:4-14) — built (Bots.swift)
+- [ ] "Unable to load the latest messages." above the composer (bots/ParallelWork.tsx:74; ChatPane.tsx:1879) — partly: failure to read parallel work is silent; only the conversation itself says "Reconnecting"
+- [-] Any main-process error becomes one generic Chinese message (main/index.ts:1645-1647) — dropped: obsolete, the real error is shown
 API: botWork `list`, `submit`, `pause`, `resume`, `cancel`, `retry`; onBotWorkChanged (bots/ParallelWork.tsx:73, :78, :95, :126)
 Non-obvious (would be lost in a rewrite):
 - The router's phrases are Chinese (plus hi/hello/thanks and /status). English control phrases become new jobs
@@ -1314,24 +1317,24 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotQaListView.tsx, bots/bots.css; toolbar in ChatPane.tsx:1748-1814
 Reached from: ChatPane.tsx:1816-1842 in bot mode, unless the view mode is "Timeline" (then the normal timeline)
 Actions:
-- [ ] View picker "Messages" (default), "Q&A table", "Timeline" (ChatPane.tsx:1804-1810)
-- [ ] "Find in chat": replaces the title with a search field; Escape or X closes and clears; hidden in Timeline and in empty chats (ChatPane.tsx:1750-1768, :1798-1803)
-- [ ] "Copy" copies all answers of a turn, "Copied" for 1.5s (bots/BotQaListView.tsx:429-444, :710-722)
-- [ ] "Process" / "Hide" opens the reasoning and tool drawer; "Collapse" inside. Q&A table only, because Messages drops activity (bots/BotQaListView.tsx:333, :694-709, :729-738)
-- [ ] "Show earlier activity": 120 more each time (bots/BotQaListView.tsx:379, :740-749)
-- [ ] "Read full question" / "Read full answer" for truncated text (bots/BotQaListView.tsx:580-591, :609-620)
-- [ ] "Show instructions" / "Hide instructions" on reminder turns, Q&A table only (bots/BotQaListView.tsx:528-538)
-- [ ] "View N earlier turns", "View newer turns", "Jump to latest", floating scroll button (bots/BotQaListView.tsx:882-896, :944-967, :971)
-- [ ] "Clear search" on the no-match screen (bots/BotQaListView.tsx:876)
-- [ ] Unresolved permission and question cards inline (bots/BotQaListView.tsx:312-317, :642-649)
+- [-] View picker "Messages" (default), "Q&A table", "Timeline" (ChatPane.tsx:1804-1810) — dropped: the Q&A table is part of Messages
+- [ ] "Find in chat": replaces the title with a search field; Escape or X closes and clears; hidden in Timeline and in empty chats (ChatPane.tsx:1750-1768, :1798-1803) — partly: finds in loaded messages only
+- [ ] "Copy" copies all answers of a turn, "Copied" for 1.5s (bots/BotQaListView.tsx:429-444, :710-722) — partly: copies the final answer only, no "Copied" mark
+- [x] "Process" / "Hide" opens the reasoning and tool drawer; "Collapse" inside. Q&A table only, because Messages drops activity (bots/BotQaListView.tsx:333, :694-709, :729-738) — built (ChatTurn.swift)
+- [-] "Show earlier activity": 120 more each time (bots/BotQaListView.tsx:379, :740-749) — dropped: the Q&A table is part of Messages
+- [x] "Read full question" / "Read full answer" for truncated text (bots/BotQaListView.tsx:580-591, :609-620) — built (ChatText.swift)
+- [ ] "Show instructions" / "Hide instructions" on reminder turns, Q&A table only (bots/BotQaListView.tsx:528-538) — partly: instructions are cut at 600 characters and cannot be opened
+- [x] "View N earlier turns", "View newer turns", "Jump to latest", floating scroll button (bots/BotQaListView.tsx:882-896, :944-967, :971) — built (ChatView.swift)
+- [-] "Clear search" on the no-match screen (bots/BotQaListView.tsx:876) — dropped: the Q&A table is part of Messages
+- [x] Unresolved permission and question cards inline (bots/BotQaListView.tsx:312-317, :642-649) — built (ChatTurn.swift)
 States:
-- [ ] Empty chat: avatar, name, description or "Send a message to start the conversation." (bots/BotQaListView.tsx:845-863)
-- [ ] "No matching Q&A turns" (bots/BotQaListView.tsx:865-880)
-- [ ] Working: Messages shows "Working…"; the table shows "Running tool: X", "Reasoning…", "Coordinating subtask…", "Drafting answer…" (bots/BotQaListView.tsx:143-159, :462)
-- [ ] No answer: "Couldn’t finish this request. Please try again.", "This turn stopped without a text answer.", "This turn completed without a text answer.", "Paused for now.", "Stopped." (bots/BotQaListView.tsx:630-639)
-- [ ] Status pill "Running", "Failed", "Stopped", "Done" (Done only in the table) (bots/BotQaListView.tsx:657-677)
-- [ ] "(Empty message)", "(Continued turn)", "Follow-up", "Scheduled reminder" (bots/BotQaListView.tsx:526, :543, :562)
-- [ ] Feishu threads have no composer, only error banners (ChatPane.tsx:1871-1877)
+- [-] Empty chat: avatar, name, description or "Send a message to start the conversation." (bots/BotQaListView.tsx:845-863) — dropped: no hero for an empty chat
+- [x] "No matching Q&A turns" (bots/BotQaListView.tsx:865-880) — built (FindBar.swift)
+- [ ] Working: Messages shows "Working…"; the table shows "Running tool: X", "Reasoning…", "Coordinating subtask…", "Drafting answer…" (bots/BotQaListView.tsx:143-159, :462) — partly: nothing shows between sending and the first step; reasoning, drafting are not named
+- [ ] No answer: "Couldn’t finish this request. Please try again.", "This turn stopped without a text answer.", "This turn completed without a text answer.", "Paused for now.", "Stopped." (bots/BotQaListView.tsx:630-639) — partly: only "Turn complete/stopped/failed"; not said that there is no answer
+- [x] Status pill "Running", "Failed", "Stopped", "Done" (Done only in the table) (bots/BotQaListView.tsx:657-677) — built (ChatTurn.swift)
+- [ ] "(Empty message)", "(Continued turn)", "Follow-up", "Scheduled reminder" (bots/BotQaListView.tsx:526, :543, :562) — partly: only "Scheduled" is marked; an empty message shows an empty bubble
+- [x] Feishu threads have no composer, only error banners (ChatPane.tsx:1871-1877) — built (BotView.swift)
 API: writeClipboard (bots/BotQaListView.tsx:432)
 Non-obvious (would be lost in a rewrite):
 - Assistant text is withheld until the turn completes: no streaming in these two views. "Commentary" answers are always hidden (bots/BotQaListView.tsx:318-322)
@@ -1348,26 +1351,26 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotEditorDialog.tsx, bots/FeishuAccessControlPanel.tsx, workspace/LaunchModelFields, model-sources/SourceSelector
 Reached from: App.tsx:4422-4447; opened from the roster, header Settings, Skills tab, Memory/Access dialog, "Create Sub-Bot"
 Actions:
-- [ ] Sections "Identity & Persona", "Agent & Model", "Feishu IM (Optional)" (state dot), "Access & Admins" (admin count) (bots/BotEditorDialog.tsx:431-452)
-- [ ] Templates "Researcher", "Advisor", "Feishu Assistant", create mode only; overwrite avatar, name, description, prompt, collaboration (bots/BotEditorDialog.tsx:72-116, :517-543)
-- [ ] Avatar (max 8 chars) and 8 emoji presets (bots/BotEditorDialog.tsx:70, :550-587)
-- [ ] Name (required), short description, system prompt (bots/BotEditorDialog.tsx:563-616)
-- [ ] Switch "Multi-Bot Collaboration" (bots/BotEditorDialog.tsx:630)
-- [ ] Provider "Subscription" / "Model Source" (bots/BotEditorDialog.tsx:651-665)
-- [ ] Agent: Codex, Claude Code, Antigravity (AGY), DeepSeek Harness, Pi, OpenCode; DeepSeek not with Model Source (bots/BotEditorDialog.tsx:61-68, :686)
-- [ ] Account, model, custom model, effort; or source, route, effort with refresh (bots/BotEditorDialog.tsx:694-759)
-- [ ] Feishu: enable switch, domain (Feishu/Lark), group trigger ("Reply only on @mention" / "Respond to all group messages"), App ID, App Secret, streaming card switch (bots/BotEditorDialog.tsx:776-855)
-- [ ] "Test connection": needs an App ID (bots/BotEditorDialog.tsx:860-869)
-- [ ] Expandable "3-Step Feishu Open Platform Setup" (bots/BotEditorDialog.tsx:882-891)
-- [ ] Access policy and admins, applied on save (bots/BotEditorDialog.tsx:895-909)
-- [ ] "Delete Bot", then "Confirm delete" / "Cancel"; sub-bots only (bots/BotEditorDialog.tsx:926-942)
-- [ ] "Cancel", "Save changes" / "Create Bot" (bots/BotEditorDialog.tsx:945-951)
+- [x] Sections "Identity & Persona", "Agent & Model", "Feishu IM (Optional)" (state dot), "Access & Admins" (admin count) (bots/BotEditorDialog.tsx:431-452) — built (BotSettings.swift)
+- [x] Templates "Researcher", "Advisor", "Feishu Assistant", create mode only; overwrite avatar, name, description, prompt, collaboration (bots/BotEditorDialog.tsx:72-116, :517-543) — built (BotSettings.swift)
+- [ ] Avatar (max 8 chars) and 8 emoji presets (bots/BotEditorDialog.tsx:70, :550-587) — partly: the eight signs only, none of one's own
+- [x] Name (required), short description, system prompt (bots/BotEditorDialog.tsx:563-616) — built (BotSettings.swift)
+- [x] Switch "Multi-Bot Collaboration" (bots/BotEditorDialog.tsx:630) — built (BotSettings.swift)
+- [x] Provider "Subscription" / "Model Source" (bots/BotEditorDialog.tsx:651-665) — built (BotSettings.swift)
+- [x] Agent: Codex, Claude Code, Antigravity (AGY), DeepSeek Harness, Pi, OpenCode; DeepSeek not with Model Source (bots/BotEditorDialog.tsx:61-68, :686) — built (BotSettings.swift)
+- [x] Account, model, custom model, effort; or source, route, effort with refresh (bots/BotEditorDialog.tsx:694-759) — built (BotSettings.swift)
+- [x] Feishu: enable switch, domain (Feishu/Lark), group trigger ("Reply only on @mention" / "Respond to all group messages"), App ID, App Secret, streaming card switch (bots/BotEditorDialog.tsx:776-855) — built (BotSettings.swift)
+- [x] "Test connection": needs an App ID (bots/BotEditorDialog.tsx:860-869) — built (BotSettings.swift)
+- [x] Expandable "3-Step Feishu Open Platform Setup" (bots/BotEditorDialog.tsx:882-891) — built (BotSettings.swift)
+- [x] Access policy and admins, applied on save (bots/BotEditorDialog.tsx:895-909) — built (BotSettings.swift)
+- [x] "Delete Bot", then "Confirm delete" / "Cancel"; sub-bots only (bots/BotEditorDialog.tsx:926-942) — built (BotSettings.swift)
+- [x] "Cancel", "Save changes" / "Create Bot" (bots/BotEditorDialog.tsx:945-951) — built (BotSettings.swift)
 States:
-- [ ] Titles "Configure Master Bot" + "Master" badge, "Edit Bot · name", "Create Sub-Bot" (bots/BotEditorDialog.tsx:465-475)
-- [ ] "Connection verified" / "Connection check failed" + message (bots/BotEditorDialog.tsx:872-880)
-- [ ] "Action failed" bar; fields disabled while saving (bots/BotEditorDialog.tsx:913-921)
-- [ ] Account fallback "Local DeepSeek CLI" / "Local default" (bots/BotEditorDialog.tsx:705-710)
-- [ ] Secret placeholder "Saved secret (leave blank to keep)" (bots/BotEditorDialog.tsx:838-842)
+- [x] Titles "Configure Master Bot" + "Master" badge, "Edit Bot · name", "Create Sub-Bot" (bots/BotEditorDialog.tsx:465-475) — built (BotSettings.swift)
+- [x] "Connection verified" / "Connection check failed" + message (bots/BotEditorDialog.tsx:872-880) — built (BotSettings.swift)
+- [x] "Action failed" bar; fields disabled while saving (bots/BotEditorDialog.tsx:913-921) — built (BotSettings.swift)
+- [x] Account fallback "Local DeepSeek CLI" / "Local default" (bots/BotEditorDialog.tsx:705-710) — built (BotSettings.swift)
+- [x] Secret placeholder "Saved secret (leave blank to keep)" (bots/BotEditorDialog.tsx:838-842) — built (BotSettings.swift)
 API: botAction `create`, `update`, `delete`, `feishu.test` (bots/BotEditorDialog.tsx:402-403, :421, :322); model source action `bind` (:350); model lookups via useLaunchModels / useModelSources (outside this area)
 Non-obvious (would be lost in a rewrite):
 - Fields load once per open + bot + section, so background refreshes do not overwrite typing (bots/BotEditorDialog.tsx:196-203)
@@ -1384,21 +1387,21 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotInspectorSheet.tsx, bots/FeishuAccessControlPanel.tsx
 Reached from: bots/BotsModePane.tsx:627-638; via "Markdown View" on the Memory tab and "Access ACL" on the Skills tab
 Actions:
-- [ ] Tabs "Memory" (entry count) and "Feishu & Access" (admin count) (bots/BotInspectorSheet.tsx:574-603)
-- [ ] "Edit Bot" (persona) and "Edit Credentials" (Feishu) close this and open the editor (bots/BotInspectorSheet.tsx:604, :1030; bots/BotsModePane.tsx:634-637)
-- [ ] Search entries, "Refresh", "New" (bots/BotInspectorSheet.tsx:628-651)
-- [ ] Scope filters "All", "Global", "Group", "Personal", "Member" with counts (bots/BotInspectorSheet.tsx:654-678)
-- [ ] Select an entry; asks "Discard changes?" when switching with unsaved edits (bots/BotInspectorSheet.tsx:322-332)
-- [ ] Edit display name (not for global) and Markdown text; "Save" (bots/BotInspectorSheet.tsx:869-881, :928-939, :956-966)
-- [ ] "Delete", or "Reset" for global, then "Confirm delete" / "Confirm reset" (bots/BotInspectorSheet.tsx:890-927)
-- [ ] New entry: scope Group / Personal / Member, label, chat ID with "Pick group..." list, group name, user Open ID, user name, "Create & edit" (bots/BotInspectorSheet.tsx:720-861)
-- [ ] "Reconnect" Feishu, if enabled (bots/BotInspectorSheet.tsx:1019-1029)
-- [ ] Access policy and admins, saved immediately (bots/BotInspectorSheet.tsx:1044-1050)
+- [x] Tabs "Memory" (entry count) and "Feishu & Access" (admin count) (bots/BotInspectorSheet.tsx:574-603) — built (BotMemory.swift)
+- [x] "Edit Bot" (persona) and "Edit Credentials" (Feishu) close this and open the editor (bots/BotInspectorSheet.tsx:604, :1030; bots/BotsModePane.tsx:634-637) — built (BotMemory.swift)
+- [ ] Search entries, "Refresh", "New" (bots/BotInspectorSheet.tsx:628-651) — partly: no search in memory files
+- [ ] Scope filters "All", "Global", "Group", "Personal", "Member" with counts (bots/BotInspectorSheet.tsx:654-678) — partly: no scope filter
+- [x] Select an entry; asks "Discard changes?" when switching with unsaved edits (bots/BotInspectorSheet.tsx:322-332) — built (BotMemory.swift)
+- [ ] Edit display name (not for global) and Markdown text; "Save" (bots/BotInspectorSheet.tsx:869-881, :928-939, :956-966) — partly: the name of an existing file cannot be changed
+- [x] "Delete", or "Reset" for global, then "Confirm delete" / "Confirm reset" (bots/BotInspectorSheet.tsx:890-927) — built (BotMemory.swift)
+- [x] New entry: scope Group / Personal / Member, label, chat ID with "Pick group..." list, group name, user Open ID, user name, "Create & edit" (bots/BotInspectorSheet.tsx:720-861) — built (BotMemory.swift)
+- [x] "Reconnect" Feishu, if enabled (bots/BotInspectorSheet.tsx:1019-1029) — built (BotSettings.swift)
+- [x] Access policy and admins, saved immediately (bots/BotInspectorSheet.tsx:1044-1050) — built (BotSettings.swift)
 States:
-- [ ] List and entry spinners; "No memory entries match this filter."; "Empty" preview (bots/BotInspectorSheet.tsx:680-690, :709, :951)
-- [ ] "Saved and active for upcoming turns." (bots/BotInspectorSheet.tsx:969-973)
-- [ ] "Error" banner; missing-ID messages (bots/BotInspectorSheet.tsx:405-412, :611-618)
-- [ ] Feishu card: state, bot name, App ID, trigger, last error, or the "currently disabled" hint (bots/BotInspectorSheet.tsx:982-1016)
+- [x] List and entry spinners; "No memory entries match this filter."; "Empty" preview (bots/BotInspectorSheet.tsx:680-690, :709, :951) — built (BotMemory.swift)
+- [x] "Saved and active for upcoming turns." (bots/BotInspectorSheet.tsx:969-973) — built (BotMemory.swift)
+- [x] "Error" banner; missing-ID messages (bots/BotInspectorSheet.tsx:405-412, :611-618) — built (BotMemory.swift)
+- [x] Feishu card: state, bot name, App ID, trigger, last error, or the "currently disabled" hint (bots/BotInspectorSheet.tsx:982-1016) — built (BotSettings.swift)
 API: botAction `memory.list`, `memory.entry.read`, `memory.entry.write`, `memory.entry.delete`, `feishu.reconnect`, `feishu.access.update` (bots/BotInspectorSheet.tsx:206, :174, :341, :376, :463, :480); subscribeBots (:261)
 Non-obvious (would be lost in a rewrite):
 - Opens on the active thread's Feishu chat entry, else global (bots/BotInspectorSheet.tsx:248-256)
@@ -1415,14 +1418,14 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/FeishuAccessControlPanel.tsx
 Reached from: bots/BotEditorDialog.tsx:897 (saves with the form), bots/BotInspectorSheet.tsx:1044 (saves immediately)
 Actions:
-- [ ] Policy cards "Admins only", "Admin DM · Everyone in groups", "Everyone" (bots/FeishuAccessControlPanel.tsx:104-133, :150-177)
-- [ ] Add admin by Open ID + optional name; "Remove" (bots/FeishuAccessControlPanel.tsx:223-233, :251-284)
-- [ ] Recent visitors: "Make admin" / "Revoke" (bots/FeishuAccessControlPanel.tsx:343-364)
+- [x] Policy cards "Admins only", "Admin DM · Everyone in groups", "Everyone" (bots/FeishuAccessControlPanel.tsx:104-133, :150-177) — built (BotSettings.swift)
+- [x] Add admin by Open ID + optional name; "Remove" (bots/FeishuAccessControlPanel.tsx:223-233, :251-284) — built (BotSettings.swift)
+- [x] Recent visitors: "Make admin" / "Revoke" (bots/FeishuAccessControlPanel.tsx:343-364) — built (BotSettings.swift)
 States:
-- [ ] No admins: text differs by policy (incoming messages are paused unless "Everyone") (bots/FeishuAccessControlPanel.tsx:237-249)
-- [ ] Visitor badges "Admin" / "Blocked"; list hidden when empty (bots/FeishuAccessControlPanel.tsx:290, :323-331)
-- [ ] Fixed note "Non-admin tamper protection (always on)" (bots/FeishuAccessControlPanel.tsx:179-192)
-- [ ] Inline validation errors (bots/FeishuAccessControlPanel.tsx:286)
+- [x] No admins: text differs by policy (incoming messages are paused unless "Everyone") (bots/FeishuAccessControlPanel.tsx:237-249) — built (BotSettings.swift)
+- [x] Visitor badges "Admin" / "Blocked"; list hidden when empty (bots/FeishuAccessControlPanel.tsx:290, :323-331) — built (BotSettings.swift)
+- [x] Fixed note "Non-admin tamper protection (always on)" (bots/FeishuAccessControlPanel.tsx:179-192) — built (BotSettings.swift)
+- [x] Inline validation errors (bots/FeishuAccessControlPanel.tsx:286) — built (BotSettings.swift)
 API: none; parent saves
 Non-obvious (would be lost in a rewrite):
 - Max 50 admins; ID 1-120 chars of letters, digits, _ and - (bots/FeishuAccessControlPanel.tsx:27, :60, :82)
@@ -1433,18 +1436,18 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotTasksPanel.tsx, protocol/bots.ts
 Reached from: bots/BotsModePane.tsx:439
 Actions:
-- [ ] "New Task"; presets "Daily Morning Brief", "Hourly Heartbeat", "Remind me in 1h" prefill the dialog (bots/BotTasksPanel.tsx:57-85, :282, :292-303)
-- [ ] Per task: "Run now", "Pause" (enabled) or "Resume" (paused), "Edit", "Delete" with confirm "Delete this background task?" (bots/BotTasksPanel.tsx:249-254, :395-440)
-- [ ] Dialog: name, prompt, type (Recurring Cron / Heartbeat / One-time Reminder), delivery (Primary Thread / New Side Chat) (bots/BotTasksPanel.tsx:461-500)
-- [ ] One-time: "In 15m", "In 1h", "In 3h", "Tomorrow 09:00", or a date-time picker (bots/BotTasksPanel.tsx:502-530; protocol/bots.ts:84-93)
-- [ ] Recurring: "Daily 08:00", "Hourly", "Mon 09:00", or raw RRULE text (bots/BotTasksPanel.tsx:531-553; protocol/bots.ts:71-80)
-- [ ] Switch "Push Proactive App Alert"; optional Feishu chat ID with suggestions, if Feishu is enabled (bots/BotTasksPanel.tsx:555-586)
-- [ ] "Create Task" / "Save Changes": needs name and prompt (bots/BotTasksPanel.tsx:599)
+- [ ] "New Task"; presets "Daily Morning Brief", "Hourly Heartbeat", "Remind me in 1h" prefill the dialog (bots/BotTasksPanel.tsx:57-85, :282, :292-303) — partly: no hourly preset; presets only while there are no tasks
+- [x] Per task: "Run now", "Pause" (enabled) or "Resume" (paused), "Edit", "Delete" with confirm "Delete this background task?" (bots/BotTasksPanel.tsx:249-254, :395-440) — built (BotTasks.swift)
+- [x] Dialog: name, prompt, type (Recurring Cron / Heartbeat / One-time Reminder), delivery (Primary Thread / New Side Chat) (bots/BotTasksPanel.tsx:461-500) — built (BotTasks.swift)
+- [x] One-time: "In 15m", "In 1h", "In 3h", "Tomorrow 09:00", or a date-time picker (bots/BotTasksPanel.tsx:502-530; protocol/bots.ts:84-93) — built (BotTasks.swift)
+- [x] Recurring: "Daily 08:00", "Hourly", "Mon 09:00", or raw RRULE text (bots/BotTasksPanel.tsx:531-553; protocol/bots.ts:71-80) — built (BotTasks.swift)
+- [x] Switch "Push Proactive App Alert"; optional Feishu chat ID with suggestions, if Feishu is enabled (bots/BotTasksPanel.tsx:555-586) — built (BotTasks.swift)
+- [x] "Create Task" / "Save Changes": needs name and prompt (bots/BotTasksPanel.tsx:599) — built (BotTasks.swift)
 States:
-- [ ] "No background tasks yet" (bots/BotTasksPanel.tsx:312-324)
-- [ ] Badges: type and "Active" / "Paused" / "Done"; schedule, "Next: …", delivery, "Feishu push" (bots/BotTasksPanel.tsx:338-382)
-- [ ] "Last summary:" or "Last error:" (bots/BotTasksPanel.tsx:384-393)
-- [ ] Error banner on the page; separate one in the dialog (bots/BotTasksPanel.tsx:306, :589)
+- [x] "No background tasks yet" (bots/BotTasksPanel.tsx:312-324) — built (BotTasks.swift)
+- [x] Badges: type and "Active" / "Paused" / "Done"; schedule, "Next: …", delivery, "Feishu push" (bots/BotTasksPanel.tsx:338-382) — built (BotTasks.swift)
+- [x] "Last summary:" or "Last error:" (bots/BotTasksPanel.tsx:384-393) — built (BotTasks.swift)
+- [x] Error banner on the page; separate one in the dialog (bots/BotTasksPanel.tsx:306, :589) — built (BotTasks.swift)
 API: botAction `task.create`, `task.update`, `task.pause`, `task.resume`, `task.delete`, `task.run` (bots/BotTasksPanel.tsx:206, :222, :258)
 Non-obvious (would be lost in a rewrite):
 - A focused task gets keyboard focus, an outline, and scrolls into view (bots/BotTasksPanel.tsx:109-112; bots/bots.css:328)
@@ -1457,15 +1460,15 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotMemoryPanel.tsx
 Reached from: bots/BotsModePane.tsx:441
 Actions:
-- [ ] Add: category, text, "Pin" toggle, "Save"; Enter submits (bots/BotMemoryPanel.tsx:214-257)
-- [ ] Category filters with counts; search text, scope and category (bots/BotMemoryPanel.tsx:71-83, :261-300)
-- [ ] Card: "Pin" / "Unpin", "Edit" (inline category + text), "Delete (undoable)" without confirmation (bots/BotMemoryPanel.tsx:347-410)
-- [ ] "Restore" for recently removed (bots/BotMemoryPanel.tsx:433-441)
-- [ ] "Markdown View", or "Scoped Markdown" in a Feishu thread, opens the dialog above (bots/BotMemoryPanel.tsx:205-210)
+- [ ] Add: category, text, "Pin" toggle, "Save"; Enter submits (bots/BotMemoryPanel.tsx:214-257) — partly: cannot pin while adding
+- [x] Category filters with counts; search text, scope and category (bots/BotMemoryPanel.tsx:71-83, :261-300) — built (BotMemory.swift)
+- [x] Card: "Pin" / "Unpin", "Edit" (inline category + text), "Delete (undoable)" without confirmation (bots/BotMemoryPanel.tsx:347-410) — built (BotMemory.swift)
+- [x] "Restore" for recently removed (bots/BotMemoryPanel.tsx:433-441) — built (BotMemory.swift)
+- [x] "Markdown View", or "Scoped Markdown" in a Feishu thread, opens the dialog above (bots/BotMemoryPanel.tsx:205-210) — built (BotMemory.swift)
 States:
-- [ ] "No memory cards yet" / "No matching memories" (bots/BotMemoryPanel.tsx:309-325)
-- [ ] Badges: category, "Auto" / "Manual", "Pinned" (bots/BotMemoryPanel.tsx:335-345)
-- [ ] Error banner; buttons disabled for the busy card (bots/BotMemoryPanel.tsx:303, :351)
+- [x] "No memory cards yet" / "No matching memories" (bots/BotMemoryPanel.tsx:309-325) — built (BotMemory.swift)
+- [x] Badges: category, "Auto" / "Manual", "Pinned" (bots/BotMemoryPanel.tsx:335-345) — built (BotMemory.swift)
+- [x] Error banner; buttons disabled for the busy card (bots/BotMemoryPanel.tsx:303, :351) — built (BotMemory.swift)
 API: botAction `memory.item.add` (scope global, source manual), `memory.item.update`, `memory.item.delete`, `memory.item.restore` (bots/BotMemoryPanel.tsx:92, :116, :138, :160, :178)
 Non-obvious (would be lost in a rewrite):
 - Categories: Profile, Preference, Habit, Project, Rule, Fact (protocol/bots.ts:13-24); new items default to Preference (bots/BotMemoryPanel.tsx:56)
@@ -1476,13 +1479,13 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotCapabilitiesPanel.tsx, bots/bot-helpers.ts
 Reached from: bots/BotsModePane.tsx:451
 Actions:
-- [ ] "Edit Persona & Model" (bots/BotCapabilitiesPanel.tsx:123)
-- [ ] Switches "Auto Active Memory", "Proactive Notifications", "Multi-Bot Team Dispatch", saved at once (bots/BotCapabilitiesPanel.tsx:149, :169, :189)
-- [ ] Feishu "Reconnect" and "Access ACL" when enabled (bots/BotCapabilitiesPanel.tsx:238-258)
-- [ ] "Configure Feishu" / "Connect Feishu (Optional)" (bots/BotCapabilitiesPanel.tsx:259)
+- [x] "Edit Persona & Model" (bots/BotCapabilitiesPanel.tsx:123) — built (BotSettings.swift)
+- [x] Switches "Auto Active Memory", "Proactive Notifications", "Multi-Bot Team Dispatch", saved at once (bots/BotCapabilitiesPanel.tsx:149, :169, :189) — built (BotSettings.swift)
+- [x] Feishu "Reconnect" and "Access ACL" when enabled (bots/BotCapabilitiesPanel.tsx:238-258) — built (BotSettings.swift)
+- [x] "Configure Feishu" / "Connect Feishu (Optional)" (bots/BotCapabilitiesPanel.tsx:259) — built (BotSettings.swift)
 States:
-- [ ] Feishu state and policy chips (bots/BotCapabilitiesPanel.tsx:217-226); states "Feishu connected", "Connecting", "Reconnecting", "Feishu error", "Feishu off" (bots/BotInspectorSheet.tsx:46-62)
-- [ ] All switches disabled while one saves; error banner (bots/BotCapabilitiesPanel.tsx:96, :151)
+- [x] Feishu state and policy chips (bots/BotCapabilitiesPanel.tsx:217-226); states "Feishu connected", "Connecting", "Reconnecting", "Feishu error", "Feishu off" (bots/BotInspectorSheet.tsx:46-62) — built (BotSettings.swift)
+- [x] All switches disabled while one saves; error banner (bots/BotCapabilitiesPanel.tsx:96, :151) — built (BotSettings.swift)
 API: botAction `update`, `feishu.reconnect` (bots/BotCapabilitiesPanel.tsx:53, :70)
 Non-obvious (would be lost in a rewrite):
 - There is no partial update: a switch resends the whole bot, with appSecret null meaning "keep" (bots/bot-helpers.ts:46-75)
@@ -1494,18 +1497,18 @@ Non-obvious (would be lost in a rewrite):
 Sources: App.tsx (relevant parts only), app-shell/WorkspaceTabs.tsx, workspace/ContextDock.tsx, swarm/swarm.css
 Reached from: App shell. `selectSwarm` (App.tsx:3794) switches to workspace mode + workspaces view and clears the remote workspace; `openNewSwarm(workspace?)` (App.tsx:3800) does the same, then opens the dialog.
 Actions:
-- [ ] Project row in sidebar: active swarms of that project listed as sub-rows above its sessions; click selects; count = working if >0 else waiting (App.tsx:1440, App.tsx:1542, App.tsx:1545)
-- [ ] Sidebar section "Swarms": active swarms whose workspace maps to no known project; collapsible, open by default; nested collapsible "Archived" (closed by default) (App.tsx:883, App.tsx:886, App.tsx:888, App.tsx:1908, App.tsx:1931)
-- [ ] If there are no unmapped active swarms the same section becomes "Archived Swarms" (App.tsx:1906). "Archived" list = every status other than `active`, so `completed` too (App.tsx:895)
-- [ ] Sidebar item click -> open swarm; tooltip = title · workspace, or title · status when archived (App.tsx:904, App.tsx:906)
-- [ ] Project context menu item "New Swarm", prefilled with the project (App.tsx:1510)
-- [ ] New Session dialog, "New Swarm" button beside the tabs: closes that dialog, passes the chosen local path (none if remote); hidden in bot mode (App.tsx:2689, App.tsx:2699)
-- [ ] Command palette "New Swarm (/swarm)" (App.tsx:3075, App.tsx:3079)
-- [ ] Workspace tab strip: one tab per active swarm plus the open one, scoped to the active workspace, falling back to all if none match (app-shell/WorkspaceTabs.tsx:172); click opens (app-shell/WorkspaceTabs.tsx:243); X "Close Swarm tab" (app-shell/WorkspaceTabs.tsx:260)
-- [ ] Dock tool tab "Swarm" (workspace/ContextTabs.tsx:11, workspace/ContextDock.tsx:76)
+- [x] Project row in sidebar: active swarms of that project listed as sub-rows above its sessions; click selects; count = working if >0 else waiting (App.tsx:1440, App.tsx:1542, App.tsx:1545) — built (Sidebar.swift)
+- [x] Sidebar section "Swarms": active swarms whose workspace maps to no known project; collapsible, open by default; nested collapsible "Archived" (closed by default) (App.tsx:883, App.tsx:886, App.tsx:888, App.tsx:1908, App.tsx:1931) — built (Sidebar.swift)
+- [x] If there are no unmapped active swarms the same section becomes "Archived Swarms" (App.tsx:1906). "Archived" list = every status other than `active`, so `completed` too (App.tsx:895) — built (Sidebar.swift)
+- [x] Sidebar item click -> open swarm; tooltip = title · workspace, or title · status when archived (App.tsx:904, App.tsx:906) — built (Sidebar.swift)
+- [x] Project context menu item "New Swarm", prefilled with the project (App.tsx:1510) — built (Sidebar.swift)
+- [ ] New Session dialog, "New Swarm" button beside the tabs: closes that dialog, passes the chosen local path (none if remote); hidden in bot mode (App.tsx:2689, App.tsx:2699) — partly: no New Swarm button in New Session
+- [x] Command palette "New Swarm (/swarm)" (App.tsx:3075, App.tsx:3079) — built (Palette.swift)
+- [ ] Workspace tab strip: one tab per active swarm plus the open one, scoped to the active workspace, falling back to all if none match (app-shell/WorkspaceTabs.tsx:172); click opens (app-shell/WorkspaceTabs.tsx:243); X "Close Swarm tab" (app-shell/WorkspaceTabs.tsx:260) — partly: tabs for opened swarms only; the others are in the sidebar
+- [-] Dock tool tab "Swarm" (workspace/ContextTabs.tsx:11, workspace/ContextDock.tsx:76) — dropped: the dock's pane is part of Details
 States:
-- [ ] Section hidden when it would be empty (App.tsx:896); tab strip gets no swarms when unsupported (App.tsx:4314)
-- [ ] Lazy-load fallback "Loading Swarm…" around the pane (App.tsx:4316)
+- [x] Section hidden when it would be empty (App.tsx:896); tab strip gets no swarms when unsupported (App.tsx:4314) — built (Sidebar.swift)
+- [x] Lazy-load fallback "Loading Swarm…" around the pane (App.tsx:4316) — built (SwarmView.swift)
 API: swarmAction{list}; onSwarmsChanged (via useSwarms, App.tsx:3786)
 Non-obvious (would be lost in a rewrite):
 - Selecting a swarm does not unmount the session pane: it is display:none and marked inactive (App.tsx:4337), so terminals/chats stay alive.
@@ -1520,9 +1523,9 @@ Sources: swarm/use-swarms.ts, shared/swarm.ts, main/index.ts
 Reached from: App.tsx:3786 (list), swarm/SwarmDockPane.tsx:56 (second, independent list), swarm/SwarmModePane.tsx:130 and swarm/SwarmDockPane.tsx:107 (detail)
 Actions: none (no UI)
 States:
-- [ ] List phases: disabled, loading_initial, ready, revalidating, stale_error (keeps cached rows), failed (swarm/use-swarms.ts:38)
-- [ ] Detail phases: idle + same set (swarm/use-swarms.ts:206)
-- [ ] App ignores the list error/phase; only the dock uses `loading_initial` (swarm/SwarmDockPane.tsx:155). No list error is shown anywhere in this area.
+- [x] List phases: disabled, loading_initial, ready, revalidating, stale_error (keeps cached rows), failed (swarm/use-swarms.ts:38) — built (Swarms.swift)
+- [x] Detail phases: idle + same set (swarm/use-swarms.ts:206) — built (Swarms.swift)
+- [x] App ignores the list error/phase; only the dock uses `loading_initial` (swarm/SwarmDockPane.tsx:155). No list error is shown anywhere in this area. — built (Swarms.swift)
 API: swarmAction{list} (swarm/use-swarms.ts:132), swarmAction{get, swarmId, sinceSeq?} (swarm/use-swarms.ts:354), onSwarmsChanged (swarm/use-swarms.ts:163, swarm/use-swarms.ts:410), readSwarmScreenshot(path, swarmId) (swarm/use-swarms.ts:31)
 Non-obvious (would be lost in a rewrite):
 - Poll: list 3000 ms, detail 2000 ms (swarm/use-swarms.ts:12, swarm/use-swarms.ts:13); plus refresh on window focus (swarm/use-swarms.ts:174, swarm/use-swarms.ts:423) and when the session signature changes (swarm/use-swarms.ts:439).
@@ -1540,22 +1543,22 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmModePane.tsx, swarm/swarm.css
 Reached from: App.tsx:4323, only when `activeSwarmId` resolves to a listed swarm
 Actions:
-- [ ] "Back to sessions" arrow -> deselects swarm (swarm/SwarmModePane.tsx:294)
-- [ ] Click title -> inline edit; Enter or blur commits, Escape cancels; empty or unchanged = no-op (swarm/SwarmModePane.tsx:306, swarm/SwarmModePane.tsx:312, swarm/SwarmModePane.tsx:313, swarm/SwarmModePane.tsx:235)
-- [ ] View tabs: "Blackboard" (blackboard swarms only), "Overview", "Board" with post count (swarm/SwarmModePane.tsx:359, swarm/SwarmModePane.tsx:372, swarm/SwarmModePane.tsx:383)
-- [ ] "Check Stall": non-blackboard + active only; posts to the board (`forcePost: true`) (swarm/SwarmModePane.tsx:402, swarm/SwarmModePane.tsx:193)
-- [ ] "+ Worker": non-blackboard; disabled when archived (swarm/SwarmModePane.tsx:415, swarm/SwarmModePane.tsx:420)
-- [ ] Toggle member inspector (swarm/SwarmModePane.tsx:426)
-- [ ] "Archive swarm": hidden once archived; NO confirmation (swarm/SwarmModePane.tsx:436)
-- [ ] "Delete swarm" -> confirm dialog (swarm/SwarmModePane.tsx:448)
-- [ ] Dismiss warning banner X (swarm/SwarmModePane.tsx:71)
+- [x] "Back to sessions" arrow -> deselects swarm (swarm/SwarmModePane.tsx:294) — built (SwarmView.swift)
+- [x] Click title -> inline edit; Enter or blur commits, Escape cancels; empty or unchanged = no-op (swarm/SwarmModePane.tsx:306, swarm/SwarmModePane.tsx:312, swarm/SwarmModePane.tsx:313, swarm/SwarmModePane.tsx:235) — built (SwarmView.swift)
+- [ ] View tabs: "Blackboard" (blackboard swarms only), "Overview", "Board" with post count (swarm/SwarmModePane.tsx:359, swarm/SwarmModePane.tsx:372, swarm/SwarmModePane.tsx:383) — partly: no post count on Board
+- [x] "Check Stall": non-blackboard + active only; posts to the board (`forcePost: true`) (swarm/SwarmModePane.tsx:402, swarm/SwarmModePane.tsx:193) — built (SwarmView.swift)
+- [x] "+ Worker": non-blackboard; disabled when archived (swarm/SwarmModePane.tsx:415, swarm/SwarmModePane.tsx:420) — built (SwarmView.swift)
+- [ ] Toggle member inspector (swarm/SwarmModePane.tsx:426) — partly: a member's conversation replaces the board instead of standing beside it
+- [x] "Archive swarm": hidden once archived; NO confirmation (swarm/SwarmModePane.tsx:436) — built (SwarmView.swift)
+- [x] "Delete swarm" -> confirm dialog (swarm/SwarmModePane.tsx:448) — built (SwarmView.swift)
+- [x] Dismiss warning banner X (swarm/SwarmModePane.tsx:71) — built (SwarmView.swift)
 States:
-- [ ] Loading "Loading swarm details…" (swarm/SwarmModePane.tsx:476); on initial failure the error alert and this spinner show together, no retry button (swarm/SwarmModePane.tsx:462)
-- [ ] "Action failed" alert: action error, else detail error; action error is not dismissible (swarm/SwarmModePane.tsx:462)
-- [ ] Warning banner, e.g. dirty worktree preserved on kill (swarm/SwarmModePane.tsx:469)
-- [ ] `actionBusy` disables stall/archive/delete (swarm/SwarmModePane.tsx:407, swarm/SwarmModePane.tsx:440, swarm/SwarmModePane.tsx:452)
-- [ ] Welcome hero with "New Swarm" (swarm/SwarmModePane.tsx:207): appears unreachable, App mounts the pane only with a validated id
-- [ ] Header pills: workspace basename (full path tooltip), working/member count (swarm/SwarmModePane.tsx:333, swarm/SwarmModePane.tsx:338)
+- [x] Loading "Loading swarm details…" (swarm/SwarmModePane.tsx:476); on initial failure the error alert and this spinner show together, no retry button (swarm/SwarmModePane.tsx:462) — built (SwarmView.swift)
+- [x] "Action failed" alert: action error, else detail error; action error is not dismissible (swarm/SwarmModePane.tsx:462) — built (SwarmView.swift)
+- [x] Warning banner, e.g. dirty worktree preserved on kill (swarm/SwarmModePane.tsx:469) — built (SwarmView.swift)
+- [x] `actionBusy` disables stall/archive/delete (swarm/SwarmModePane.tsx:407, swarm/SwarmModePane.tsx:440, swarm/SwarmModePane.tsx:452) — built (SwarmView.swift)
+- [-] Welcome hero with "New Swarm" (swarm/SwarmModePane.tsx:207): appears unreachable, App mounts the pane only with a validated id — dropped: unreachable in the old app
+- [ ] Header pills: workspace basename (full path tooltip), working/member count (swarm/SwarmModePane.tsx:333, swarm/SwarmModePane.tsx:338) — partly: folder not shown in the head
 API: swarmAction kinds check_stall (swarm/SwarmModePane.tsx:194), title (swarm/SwarmModePane.tsx:239), archive (swarm/SwarmModePane.tsx:255), delete (swarm/SwarmModePane.tsx:272), model (swarm/SwarmModePane.tsx:492), kill (swarm/SwarmModePane.tsx:500), post with author "user" (swarm/SwarmModePane.tsx:542), channel op create (swarm/SwarmModePane.tsx:555), add (swarm/SwarmModePane.tsx:590), blackboard_* (swarm/SwarmModePane.tsx:520)
 Non-obvious (would be lost in a rewrite):
 - Stall banner appears only when the report says NOT stalled; when stalled, the only feedback is the board post (swarm/SwarmModePane.tsx:183).
@@ -1572,10 +1575,10 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmModePane.tsx
 Reached from: workbench header trash button
 Actions:
-- [ ] "Cancel" / destructive "Delete" (swarm/SwarmModePane.tsx:614, swarm/SwarmModePane.tsx:621)
+- [x] "Cancel" / destructive "Delete" (swarm/SwarmModePane.tsx:614, swarm/SwarmModePane.tsx:621) — built (SwarmView.swift)
 States:
-- [ ] Busy: spinner, buttons disabled, cannot dismiss (swarm/SwarmModePane.tsx:599)
-- [ ] On failure the dialog stays open and the error shows in the page alert behind it (swarm/SwarmModePane.tsx:279)
+- [x] Busy: spinner, buttons disabled, cannot dismiss (swarm/SwarmModePane.tsx:599) — built (SwarmView.swift)
+- [x] On failure the dialog stays open and the error shows in the page alert behind it (swarm/SwarmModePane.tsx:279) — built (SwarmView.swift)
 API: swarmAction{delete}
 Non-obvious (would be lost in a rewrite):
 - Uses returned list, else removes locally, then deselects the swarm (swarm/SwarmModePane.tsx:275)
@@ -1584,13 +1587,13 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmRoster.tsx, swarm/swarm.css
 Reached from: swarm/SwarmModePane.tsx:484; compact in swarm/SwarmDockPane.tsx:385
 Actions:
-- [ ] "Add Worker" + in header, non-compact only (swarm/SwarmRoster.tsx:244)
-- [ ] Click member -> workbench opens inspector; dock opens the session (swarm/SwarmRoster.tsx:143, swarm/SwarmDockPane.tsx:196)
-- [ ] Model chip -> switch-model dialog; disabled when killed; coordinator allowed (swarm/SwarmRoster.tsx:180)
-- [ ] Kill (trash): workers only, not already killed (swarm/SwarmRoster.tsx:166)
+- [x] "Add Worker" + in header, non-compact only (swarm/SwarmRoster.tsx:244) — built (SwarmView.swift)
+- [x] Click member -> workbench opens inspector; dock opens the session (swarm/SwarmRoster.tsx:143, swarm/SwarmDockPane.tsx:196) — built (SwarmView.swift)
+- [x] Model chip -> switch-model dialog; disabled when killed; coordinator allowed (swarm/SwarmRoster.tsx:180) — built (SwarmView.swift)
+- [x] Kill (trash): workers only, not already killed (swarm/SwarmRoster.tsx:166) — built (SwarmView.swift)
 States:
-- [ ] "No workers yet" (swarm/SwarmRoster.tsx:294); killed = dimmed + struck through (swarm/swarm.css:431, swarm/swarm.css:528)
-- [ ] Row badges: state dot + tooltip, "Coord" tag, red count of permissions+questions (workers only), share/branch badge with path tooltip, "any" wake badge, "#seq" last post (swarm/SwarmRoster.tsx:149, swarm/SwarmRoster.tsx:156, swarm/SwarmRoster.tsx:159, swarm/SwarmRoster.tsx:195, swarm/SwarmRoster.tsx:212, swarm/SwarmRoster.tsx:225)
+- [ ] "No workers yet" (swarm/SwarmRoster.tsx:294); killed = dimmed + struck through (swarm/swarm.css:431, swarm/swarm.css:528) — partly: no "No workers yet" text
+- [ ] Row badges: state dot + tooltip, "Coord" tag, red count of permissions+questions (workers only), share/branch badge with path tooltip, "any" wake badge, "#seq" last post (swarm/SwarmRoster.tsx:149, swarm/SwarmRoster.tsx:156, swarm/SwarmRoster.tsx:159, swarm/SwarmRoster.tsx:195, swarm/SwarmRoster.tsx:212, swarm/SwarmRoster.tsx:225) — partly: no worktree badge, wake mode, last post number or request count
 API: via props (model, kill)
 Non-obvious (would be lost in a rewrite):
 - Order: coordinator, then groups by groupName (first-seen order), then ungrouped (swarm/SwarmRoster.tsx:108, swarm/SwarmRoster.tsx:282)
@@ -1603,12 +1606,12 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmRoster.tsx, workspace/LaunchModelFields.tsx (shared component)
 Reached from: roster model chip (swarm/SwarmRoster.tsx:302)
 Actions:
-- [ ] Model + effort pickers, custom model ID text (swarm/SwarmRoster.tsx:442)
-- [ ] Fallback when no catalog/loading/error: free-text model + effort Default/low/medium/high (swarm/SwarmRoster.tsx:462)
-- [ ] "Reason (optional, posted on board)" (swarm/SwarmRoster.tsx:495)
-- [ ] "Cancel" / "Switch model" (needs a model) (swarm/SwarmRoster.tsx:514, swarm/SwarmRoster.tsx:517)
+- [x] Model + effort pickers, custom model ID text (swarm/SwarmRoster.tsx:442) — built (Runtime.swift)
+- [x] Fallback when no catalog/loading/error: free-text model + effort Default/low/medium/high (swarm/SwarmRoster.tsx:462) — built (Runtime.swift)
+- [x] "Reason (optional, posted on board)" (swarm/SwarmRoster.tsx:495) — built (SwarmForms.swift)
+- [x] "Cancel" / "Switch model" (needs a model) (swarm/SwarmRoster.tsx:514, swarm/SwarmRoster.tsx:517) — built (SwarmForms.swift)
 States:
-- [ ] Busy locks dismissal; inline error keeps dialog open (swarm/SwarmRoster.tsx:425, swarm/SwarmRoster.tsx:506); catalog retry via LaunchModelFields (swarm/SwarmRoster.tsx:450)
+- [x] Busy locks dismissal; inline error keeps dialog open (swarm/SwarmRoster.tsx:425, swarm/SwarmRoster.tsx:506); catalog retry via LaunchModelFields (swarm/SwarmRoster.tsx:450) — built (Runtime.swift)
 API: getLaunchModels(agent, accountId) via useLaunchModels (workspace/LaunchModelFields.tsx:122); swarmAction{models, workspace} (swarm/SwarmRoster.tsx:379); swarmAction{model}
 Non-obvious (would be lost in a rewrite):
 - Launch catalog wins; swarm `models` catalog is the fallback; its errors are swallowed (swarm/SwarmRoster.tsx:403, swarm/SwarmRoster.tsx:397)
@@ -1619,10 +1622,10 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmRoster.tsx
 Reached from: roster trash (swarm/SwarmRoster.tsx:317)
 Actions:
-- [ ] For share/branch workers: warning with the worktree path + checkbox "Force cleanup worktree even if dirty", default off (swarm/SwarmRoster.tsx:573, swarm/SwarmRoster.tsx:593)
-- [ ] "Cancel" / "Kill worker" (swarm/SwarmRoster.tsx:617, swarm/SwarmRoster.tsx:620)
+- [x] For share/branch workers: warning with the worktree path + checkbox "Force cleanup worktree even if dirty", default off (swarm/SwarmRoster.tsx:573, swarm/SwarmRoster.tsx:593) — built (SwarmView.swift)
+- [x] "Cancel" / "Kill worker" (swarm/SwarmRoster.tsx:617, swarm/SwarmRoster.tsx:620) — built (SwarmView.swift)
 States:
-- [ ] Busy locks dismissal; inline error (swarm/SwarmRoster.tsx:557, swarm/SwarmRoster.tsx:609)
+- [x] Busy locks dismissal; inline error (swarm/SwarmRoster.tsx:557, swarm/SwarmRoster.tsx:609) — built (SwarmView.swift)
 API: swarmAction{kill, forceCleanupWorktree?}
 Non-obvious (would be lost in a rewrite):
 - Flag is sent only when checked (swarm/SwarmRoster.tsx:327); a warning in the result surfaces in the host's banner
@@ -1631,13 +1634,13 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmOverview.tsx, swarm/swarm.css
 Reached from: swarm/SwarmModePane.tsx:529; compact in swarm/SwarmDockPane.tsx:336
 Actions:
-- [ ] Bootstrapping note: "Board" and "Coordinator" buttons (swarm/SwarmOverview.tsx:183, swarm/SwarmOverview.tsx:186)
-- [ ] Member chip in a work group -> select member (swarm/SwarmOverview.tsx:222)
-- [ ] Screenshot card -> lightbox (swarm/SwarmOverview.tsx:280)
-- [ ] Lightbox "Previous"/"Next", wrap around, "n / total"; only if >1; buttons only, no arrow keys (swarm/SwarmOverview.tsx:331, swarm/SwarmOverview.tsx:340, swarm/SwarmOverview.tsx:355)
+- [x] Bootstrapping note: "Board" and "Coordinator" buttons (swarm/SwarmOverview.tsx:183, swarm/SwarmOverview.tsx:186) — built (SwarmView.swift)
+- [x] Member chip in a work group -> select member (swarm/SwarmOverview.tsx:222) — built (SwarmView.swift)
+- [x] Screenshot card -> lightbox (swarm/SwarmOverview.tsx:280) — built (SwarmView.swift)
+- [x] Lightbox "Previous"/"Next", wrap around, "n / total"; only if >1; buttons only, no arrow keys (swarm/SwarmOverview.tsx:331, swarm/SwarmOverview.tsx:340, swarm/SwarmOverview.tsx:355) — built (SwarmView.swift)
 States:
-- [ ] "Coordinator is bootstrapping the swarm" when no threads and no tasks (swarm/SwarmOverview.tsx:157)
-- [ ] Screenshot section hidden if none (swarm/SwarmOverview.tsx:268)
+- [x] "Coordinator is bootstrapping the swarm" when no threads and no tasks (swarm/SwarmOverview.tsx:157) — built (SwarmView.swift)
+- [x] Screenshot section hidden if none (swarm/SwarmOverview.tsx:268) — built (SwarmView.swift)
 API: readSwarmScreenshot
 Non-obvious (would be lost in a rewrite):
 - Goal title/line fall back to the swarm title/goal (swarm/SwarmOverview.tsx:169, swarm/SwarmOverview.tsx:172)
@@ -1651,18 +1654,18 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmBoard.tsx, swarm/swarm.css
 Reached from: swarm/SwarmModePane.tsx:535; compact in swarm/SwarmDockPane.tsx:344
 Actions:
-- [ ] Channel pills: "All" + each unarchived channel; bar shown only if more than one channel (swarm/SwarmBoard.tsx:426, swarm/SwarmBoard.tsx:441, swarm/SwarmBoard.tsx:453)
-- [ ] "+ Channel" in the bar and "Channel" in the composer footer -> create dialog (swarm/SwarmBoard.tsx:472, swarm/SwarmBoard.tsx:657)
-- [ ] Post author click -> select member, if the author is a member (swarm/SwarmBoard.tsx:507)
-- [ ] Inline chips: @member selects member, @#channel switches channel, @all inert (swarm/SwarmBoard.tsx:159)
-- [ ] Attachment thumbnail -> single-image lightbox, no prev/next (swarm/SwarmBoard.tsx:544, swarm/SwarmBoard.tsx:688)
-- [ ] Composer textarea; Cmd/Ctrl+Enter or "Post" sends; plain Enter = newline (swarm/SwarmBoard.tsx:384, swarm/SwarmBoard.tsx:666)
-- [ ] "Mention" button inserts "@", with a leading space if needed (swarm/SwarmBoard.tsx:637)
-- [ ] @ autocomplete: Up/Down wrap, Enter/Tab accept, Escape dismiss, mouse-down accept (swarm/SwarmBoard.tsx:356, swarm/SwarmBoard.tsx:578)
+- [x] Channel pills: "All" + each unarchived channel; bar shown only if more than one channel (swarm/SwarmBoard.tsx:426, swarm/SwarmBoard.tsx:441, swarm/SwarmBoard.tsx:453) — built (SwarmView.swift)
+- [x] "+ Channel" in the bar and "Channel" in the composer footer -> create dialog (swarm/SwarmBoard.tsx:472, swarm/SwarmBoard.tsx:657) — built (SwarmView.swift)
+- [ ] Post author click -> select member, if the author is a member (swarm/SwarmBoard.tsx:507) — remaining
+- [ ] Inline chips: @member selects member, @#channel switches channel, @all inert (swarm/SwarmBoard.tsx:159) — remaining
+- [x] Attachment thumbnail -> single-image lightbox, no prev/next (swarm/SwarmBoard.tsx:544, swarm/SwarmBoard.tsx:688) — built (SwarmView.swift)
+- [x] Composer textarea; Cmd/Ctrl+Enter or "Post" sends; plain Enter = newline (swarm/SwarmBoard.tsx:384, swarm/SwarmBoard.tsx:666) — built (SwarmView.swift)
+- [ ] "Mention" button inserts "@", with a leading space if needed (swarm/SwarmBoard.tsx:637) — partly: no Mention button; typing @ works
+- [x] @ autocomplete: Up/Down wrap, Enter/Tab accept, Escape dismiss, mouse-down accept (swarm/SwarmBoard.tsx:356, swarm/SwarmBoard.tsx:578) — built (SwarmPane.swift)
 States:
-- [ ] Empty "No posts in #x yet. Mention @member to wake an agent." (swarm/SwarmBoard.tsx:485)
-- [ ] Sending: textarea + button disabled, spinner (swarm/SwarmBoard.tsx:611, swarm/SwarmBoard.tsx:668); inline post error (swarm/SwarmBoard.tsx:625)
-- [ ] Composer is not disabled for archived/completed swarms (no status check in file)
+- [ ] Empty "No posts in #x yet. Mention @member to wake an agent." (swarm/SwarmBoard.tsx:485) — remaining
+- [x] Sending: textarea + button disabled, spinner (swarm/SwarmBoard.tsx:611, swarm/SwarmBoard.tsx:668); inline post error (swarm/SwarmBoard.tsx:625) — built (SwarmView.swift)
+- [x] Composer is not disabled for archived/completed swarms (no status check in file) — built (SwarmView.swift)
 API: via props (post, channel create); readSwarmScreenshot
 Non-obvious (would be lost in a rewrite):
 - Feed jumps to the bottom whenever visible post count or channel changes, even if the user scrolled up (swarm/SwarmBoard.tsx:279)
@@ -1680,9 +1683,9 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmBoard.tsx
 Reached from: board (swarm/SwarmBoard.tsx:678)
 Actions:
-- [ ] Name (live "#normalised" preview), Topic (optional), "Cancel", "Create" (swarm/SwarmBoard.tsx:777, swarm/SwarmBoard.tsx:784, swarm/SwarmBoard.tsx:794, swarm/SwarmBoard.tsx:812)
+- [x] Name (live "#normalised" preview), Topic (optional), "Cancel", "Create" (swarm/SwarmBoard.tsx:777, swarm/SwarmBoard.tsx:784, swarm/SwarmBoard.tsx:794, swarm/SwarmBoard.tsx:812) — built (SwarmForms.swift)
 States:
-- [ ] Busy locks dismissal; inline error (swarm/SwarmBoard.tsx:761, swarm/SwarmBoard.tsx:802)
+- [x] Busy locks dismissal; inline error (swarm/SwarmBoard.tsx:761, swarm/SwarmBoard.tsx:802) — built (SwarmForms.swift)
 API: swarmAction{channel, op: create}
 Non-obvious (would be lost in a rewrite):
 - Normalise: lowercase, strip leading #, others -> "-", trim "-" (swarm/SwarmBoard.tsx:735)
@@ -1692,20 +1695,20 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmBlackboard.tsx, swarm/swarm.css
 Reached from: swarm/SwarmModePane.tsx:511; compact in swarm/SwarmDockPane.tsx:319
 Actions:
-- [ ] View switch "Graph" / "List"; default graph, list when compact (swarm/SwarmBlackboard.tsx:263, swarm/SwarmBlackboard.tsx:348, swarm/SwarmBlackboard.tsx:358)
-- [ ] "Pause" / "Resume" (swarm/SwarmBlackboard.tsx:372)
-- [ ] "Reason": disabled while a reason run is active (swarm/SwarmBlackboard.tsx:397)
-- [ ] "Complete" toggles an inline form: summary, "Cancel", "Mark Complete"; cites all facts (swarm/SwarmBlackboard.tsx:413, swarm/SwarmBlackboard.tsx:441, swarm/SwarmBlackboard.tsx:469)
-- [ ] Click node/card -> side inspector; X closes (swarm/SwarmBlackboard.tsx:545, swarm/SwarmBlackboard.tsx:570, swarm/SwarmBlackboard.tsx:606, swarm/SwarmBlackboard.tsx:639, swarm/SwarmBlackboard.tsx:684)
-- [ ] Intent: "Open Session" if it has one (swarm/SwarmBlackboard.tsx:708)
-- [ ] Intent open/running: conclusion text + "Conclude"; "Steer to Conclude" (running with session); "Abandon", no confirmation (swarm/SwarmBlackboard.tsx:734, swarm/SwarmBlackboard.tsx:758, swarm/SwarmBlackboard.tsx:776)
-- [ ] Fact: text + "Create Intent" branching from it (swarm/SwarmBlackboard.tsx:811)
-- [ ] Hint bar: Enter or "Send" (swarm/SwarmBlackboard.tsx:842)
+- [ ] View switch "Graph" / "List"; default graph, list when compact (swarm/SwarmBlackboard.tsx:263, swarm/SwarmBlackboard.tsx:348, swarm/SwarmBlackboard.tsx:358) — partly: graph only, no list
+- [x] "Pause" / "Resume" (swarm/SwarmBlackboard.tsx:372) — built (SwarmView.swift)
+- [x] "Reason": disabled while a reason run is active (swarm/SwarmBlackboard.tsx:397) — built (SwarmView.swift)
+- [ ] "Complete" toggles an inline form: summary, "Cancel", "Mark Complete"; cites all facts (swarm/SwarmBlackboard.tsx:413, swarm/SwarmBlackboard.tsx:441, swarm/SwarmBlackboard.tsx:469) — partly: finishes from one chosen fact, no summary of one's own
+- [x] Click node/card -> side inspector; X closes (swarm/SwarmBlackboard.tsx:545, swarm/SwarmBlackboard.tsx:570, swarm/SwarmBlackboard.tsx:606, swarm/SwarmBlackboard.tsx:639, swarm/SwarmBlackboard.tsx:684) — built (SwarmView.swift)
+- [x] Intent: "Open Session" if it has one (swarm/SwarmBlackboard.tsx:708) — built (SwarmView.swift)
+- [x] Intent open/running: conclusion text + "Conclude"; "Steer to Conclude" (running with session); "Abandon", no confirmation (swarm/SwarmBlackboard.tsx:734, swarm/SwarmBlackboard.tsx:758, swarm/SwarmBlackboard.tsx:776) — built (SwarmView.swift)
+- [x] Fact: text + "Create Intent" branching from it (swarm/SwarmBlackboard.tsx:811) — built (SwarmView.swift)
+- [x] Hint bar: Enter or "Send" (swarm/SwarmBlackboard.tsx:842) — built (SwarmView.swift)
 States:
-- [ ] "Blackboard graph is not initialized yet." (swarm/SwarmBlackboard.tsx:274)
-- [ ] Status badge: Completed / Paused / Reasoning / Active (swarm/SwarmBlackboard.tsx:325); counts of facts, open/run/done intents, hints (swarm/SwarmBlackboard.tsx:334)
-- [ ] Archived or completed hides controls, branch form, hint bar (swarm/SwarmBlackboard.tsx:370, swarm/SwarmBlackboard.tsx:799, swarm/SwarmBlackboard.tsx:841). Intent actions are hidden only when archived, so they remain on completed swarms (swarm/SwarmBlackboard.tsx:720)
-- [ ] One busy key disables all actions; no spinner (swarm/SwarmBlackboard.tsx:270)
+- [x] "Blackboard graph is not initialized yet." (swarm/SwarmBlackboard.tsx:274) — built (SwarmView.swift)
+- [ ] Status badge: Completed / Paused / Reasoning / Active (swarm/SwarmBlackboard.tsx:325); counts of facts, open/run/done intents, hints (swarm/SwarmBlackboard.tsx:334) — partly: counts facts only
+- [x] Archived or completed hides controls, branch form, hint bar (swarm/SwarmBlackboard.tsx:370, swarm/SwarmBlackboard.tsx:799, swarm/SwarmBlackboard.tsx:841). Intent actions are hidden only when archived, so they remain on completed swarms (swarm/SwarmBlackboard.tsx:720) — built (SwarmView.swift)
+- [x] One busy key disables all actions; no spinner (swarm/SwarmBlackboard.tsx:270) — built (SwarmView.swift)
 API: swarmAction kinds blackboard_control op pause/resume/trigger_reason (swarm/SwarmBlackboard.tsx:379, swarm/SwarmBlackboard.tsx:404), blackboard_complete (swarm/SwarmBlackboard.tsx:467), blackboard_conclude, also with forcePrompt (swarm/SwarmBlackboard.tsx:743, swarm/SwarmBlackboard.tsx:765), blackboard_abandon (swarm/SwarmBlackboard.tsx:784), blackboard_intent (swarm/SwarmBlackboard.tsx:820), blackboard_hint (swarm/SwarmBlackboard.tsx:305)
 Non-obvious (would be lost in a rewrite):
 - Layout: columns by relaxed depth fact->intent->fact, passes capped so cycles terminate; columns vertically centred; node 196x68, gaps 56/20, padding 20, min canvas 420x220 (swarm/SwarmBlackboard.tsx:89, swarm/SwarmBlackboard.tsx:110, swarm/SwarmBlackboard.tsx:145, swarm/SwarmBlackboard.tsx:237)
@@ -1723,11 +1726,11 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmMemberInspector.tsx
 Reached from: swarm/SwarmModePane.tsx:570
 Actions:
-- [ ] "Open full session in workspace" -> opens a session tab and leaves the swarm (swarm/SwarmMemberInspector.tsx:124, App.tsx:4331)
-- [ ] "Close inspector" (swarm/SwarmMemberInspector.tsx:135)
-- [ ] Full ChatPane for the member's session (swarm/SwarmMemberInspector.tsx:148)
+- [x] "Open full session in workspace" -> opens a session tab and leaves the swarm (swarm/SwarmMemberInspector.tsx:124, App.tsx:4331) — built (SwarmView.swift)
+- [x] "Close inspector" (swarm/SwarmMemberInspector.tsx:135) — built (SwarmView.swift)
+- [x] Full ChatPane for the member's session (swarm/SwarmMemberInspector.tsx:148) — built (SwarmView.swift)
 States:
-- [ ] Header: dot, logo, @name, raw state, model, workspace basename (swarm/SwarmMemberInspector.tsx:99). State badge is untranslated.
+- [ ] Header: dot, logo, @name, raw state, model, workspace basename (swarm/SwarmMemberInspector.tsx:99). State badge is untranslated. — partly: only name and state in the head
 API: listSessions({ids:[sessionId], limit:1}) if the session is not in the snapshot (swarm/SwarmMemberInspector.tsx:47)
 Non-obvious (would be lost in a rewrite):
 - Session resolution: live snapshot -> fetched page -> synthetic structured session built from the member (working=running, killed=died, else idle) (swarm/SwarmMemberInspector.tsx:60)
@@ -1738,19 +1741,19 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/AddWorkerDialog.tsx; shared: model-sources/SourceSelector.tsx, workspace/LaunchModelFields.tsx
 Reached from: swarm/SwarmModePane.tsx:582, swarm/SwarmDockPane.tsx:414
 Actions:
-- [ ] "Roster Name", live "Normalized as @x" (swarm/AddWorkerDialog.tsx:260, swarm/AddWorkerDialog.tsx:267)
-- [ ] "Workspace Mode": inherit / share / branch, default inherit (swarm/AddWorkerDialog.tsx:278)
-- [ ] "Brief" required (swarm/AddWorkerDialog.tsx:299)
-- [ ] "Fork from member (optional)": non-killed members, default "Fresh session" (swarm/AddWorkerDialog.tsx:317)
-- [ ] "Sharding": single / copies n (2–16, clamped) / tasks one per line (swarm/AddWorkerDialog.tsx:340, swarm/AddWorkerDialog.tsx:172, swarm/AddWorkerDialog.tsx:370)
-- [ ] "Subscribe Channels" toggle pills, main preselected (swarm/AddWorkerDialog.tsx:386)
-- [ ] "Use Model Source" switch: SourceSelector vs account + model + effort + custom model (swarm/AddWorkerDialog.tsx:414, swarm/AddWorkerDialog.tsx:464)
-- [ ] Agent: Codex, Claude Code, Antigravity (AGY), DeepSeek Harness, Pi, OpenCode (swarm/AddWorkerDialog.tsx:43); "Account" shown if any exist (swarm/AddWorkerDialog.tsx:445)
-- [ ] "Cancel" / "Add Worker" (swarm/AddWorkerDialog.tsx:507, swarm/AddWorkerDialog.tsx:510)
+- [x] "Roster Name", live "Normalized as @x" (swarm/AddWorkerDialog.tsx:260, swarm/AddWorkerDialog.tsx:267) — built (SwarmForms.swift)
+- [ ] "Workspace Mode": inherit / share / branch, default inherit (swarm/AddWorkerDialog.tsx:278) — partly: "share" is missing
+- [x] "Brief" required (swarm/AddWorkerDialog.tsx:299) — built (SwarmForms.swift)
+- [x] "Fork from member (optional)": non-killed members, default "Fresh session" (swarm/AddWorkerDialog.tsx:317) — built (SwarmForms.swift)
+- [ ] "Sharding": single / copies n (2–16, clamped) / tasks one per line (swarm/AddWorkerDialog.tsx:340, swarm/AddWorkerDialog.tsx:172, swarm/AddWorkerDialog.tsx:370) — partly: at most 8 copies instead of 16; separate task lists dropped by decision
+- [ ] "Subscribe Channels" toggle pills, main preselected (swarm/AddWorkerDialog.tsx:386) — partly: one extra channel only
+- [x] "Use Model Source" switch: SourceSelector vs account + model + effort + custom model (swarm/AddWorkerDialog.tsx:414, swarm/AddWorkerDialog.tsx:464) — built (Runtime.swift)
+- [x] Agent: Codex, Claude Code, Antigravity (AGY), DeepSeek Harness, Pi, OpenCode (swarm/AddWorkerDialog.tsx:43); "Account" shown if any exist (swarm/AddWorkerDialog.tsx:445) — built (SwarmForms.swift)
+- [x] "Cancel" / "Add Worker" (swarm/AddWorkerDialog.tsx:507, swarm/AddWorkerDialog.tsx:510) — built (SwarmForms.swift)
 States:
-- [ ] Submit needs a valid name, a brief, tasks if sharding by tasks, a route if using a source (swarm/AddWorkerDialog.tsx:175)
-- [ ] Invalid names disable submit without explanation: empty, "all", or starting with "coordinator" (swarm/AddWorkerDialog.tsx:161)
-- [ ] Busy locks dismissal; inline error (swarm/AddWorkerDialog.tsx:241, swarm/AddWorkerDialog.tsx:499)
+- [x] Submit needs a valid name, a brief, tasks if sharding by tasks, a route if using a source (swarm/AddWorkerDialog.tsx:175) — built (SwarmForms.swift)
+- [x] Invalid names disable submit without explanation: empty, "all", or starting with "coordinator" (swarm/AddWorkerDialog.tsx:161) — built (SwarmForms.swift)
+- [x] Busy locks dismissal; inline error (swarm/AddWorkerDialog.tsx:241, swarm/AddWorkerDialog.tsx:499) — built (SwarmForms.swift)
 API: swarmAction{add}; getLaunchModels via useLaunchModels (swarm/AddWorkerDialog.tsx:147); useModelSources only while open with sources on (swarm/AddWorkerDialog.tsx:124)
 Non-obvious (would be lost in a rewrite):
 - Name: lowercase, others -> "-", must start alphanumeric, max 24 (swarm/AddWorkerDialog.tsx:56)
@@ -1765,16 +1768,16 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/NewSwarmDialog.tsx (same shared components)
 Reached from: App.tsx:4450
 Actions:
-- [ ] Mode cards "Collaborative (Swarm)" / "Blackboard (Cairn)" (swarm/NewSwarmDialog.tsx:243, swarm/NewSwarmDialog.tsx:265)
-- [ ] "Goal" required (swarm/NewSwarmDialog.tsx:292); "Title (optional)" (swarm/NewSwarmDialog.tsx:344)
-- [ ] "Workspace" list + "Custom workspace path…" text field; no folder picker (swarm/NewSwarmDialog.tsx:355, swarm/NewSwarmDialog.tsx:373)
-- [ ] Runtime box ("Coordinator Runtime" / "Reason Runtime"): model source switch, agent, account, model/effort (swarm/NewSwarmDialog.tsx:391, swarm/NewSwarmDialog.tsx:447)
-- [ ] Collaborative: "Auto Stall Monitor" (default on), initial coordinator prompt (swarm/NewSwarmDialog.tsx:534, swarm/NewSwarmDialog.tsx:552)
-- [ ] Blackboard: Origin, one initial Hint, "Bootstrap" (default on), "Max Concurrency" 1–6 (default 3), Explore agent ("Same as Reason"), Explore model (swarm/NewSwarmDialog.tsx:305, swarm/NewSwarmDialog.tsx:569, swarm/NewSwarmDialog.tsx:583, swarm/NewSwarmDialog.tsx:600, swarm/NewSwarmDialog.tsx:620)
-- [ ] "Cancel" / "Launch Swarm" (swarm/NewSwarmDialog.tsx:640, swarm/NewSwarmDialog.tsx:643)
+- [x] Mode cards "Collaborative (Swarm)" / "Blackboard (Cairn)" (swarm/NewSwarmDialog.tsx:243, swarm/NewSwarmDialog.tsx:265) — built (SwarmForms.swift)
+- [x] "Goal" required (swarm/NewSwarmDialog.tsx:292); "Title (optional)" (swarm/NewSwarmDialog.tsx:344) — built (SwarmForms.swift)
+- [x] "Workspace" list + "Custom workspace path…" text field; no folder picker (swarm/NewSwarmDialog.tsx:355, swarm/NewSwarmDialog.tsx:373) — built (SwarmForms.swift)
+- [x] Runtime box ("Coordinator Runtime" / "Reason Runtime"): model source switch, agent, account, model/effort (swarm/NewSwarmDialog.tsx:391, swarm/NewSwarmDialog.tsx:447) — built (SwarmForms.swift)
+- [ ] Collaborative: "Auto Stall Monitor" (default on), initial coordinator prompt (swarm/NewSwarmDialog.tsx:534, swarm/NewSwarmDialog.tsx:552) — partly: no first prompt for the coordinator
+- [x] Blackboard: Origin, one initial Hint, "Bootstrap" (default on), "Max Concurrency" 1–6 (default 3), Explore agent ("Same as Reason"), Explore model (swarm/NewSwarmDialog.tsx:305, swarm/NewSwarmDialog.tsx:569, swarm/NewSwarmDialog.tsx:583, swarm/NewSwarmDialog.tsx:600, swarm/NewSwarmDialog.tsx:620) — built (SwarmForms.swift)
+- [x] "Cancel" / "Launch Swarm" (swarm/NewSwarmDialog.tsx:640, swarm/NewSwarmDialog.tsx:643) — built (SwarmForms.swift)
 States:
-- [ ] Submit needs goal, workspace, and a route if using a source (swarm/NewSwarmDialog.tsx:162)
-- [ ] Busy locks dismissal; inline error (swarm/NewSwarmDialog.tsx:224, swarm/NewSwarmDialog.tsx:632)
+- [x] Submit needs goal, workspace, and a route if using a source (swarm/NewSwarmDialog.tsx:162) — built (SwarmForms.swift)
+- [x] Busy locks dismissal; inline error (swarm/NewSwarmDialog.tsx:224, swarm/NewSwarmDialog.tsx:632) — built (SwarmForms.swift)
 API: swarmAction{create} (App.tsx:4458); getLaunchModels; modelSourceAction via useModelSources (swarm/NewSwarmDialog.tsx:112)
 Non-obvious (would be lost in a rewrite):
 - BUG, port once: Origin and Hint render twice in blackboard mode with duplicate ids, bound to the same state (swarm/NewSwarmDialog.tsx:305, swarm/NewSwarmDialog.tsx:408)
@@ -1787,15 +1790,15 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmDockPane.tsx, swarm/swarm.css
 Reached from: workspace/ContextDock.tsx:76 (lazy; stays mounted once visited; interval polling stops while hidden, focus/signature refresh continues)
 Actions:
-- [ ] Tabs "Graph" (blackboard only), "Overview", "Board" + count, "Roster" + count (swarm/SwarmDockPane.tsx:206)
-- [ ] Swarm select, shown if >1 swarm; includes archived (swarm/SwarmDockPane.tsx:256)
-- [ ] "Add Worker" +: hidden for blackboard; disabled when archived or detail not loaded (swarm/SwarmDockPane.tsx:271)
-- [ ] "Open Swarm in workspace" (swarm/SwarmDockPane.tsx:283)
-- [ ] Empty state "New Swarm", prefilled with this workspace (swarm/SwarmDockPane.tsx:180)
-- [ ] Dismiss warning (swarm/SwarmDockPane.tsx:304)
+- [-] Tabs "Graph" (blackboard only), "Overview", "Board" + count, "Roster" + count (swarm/SwarmDockPane.tsx:206) — dropped: the dock's pane is part of Details
+- [-] Swarm select, shown if >1 swarm; includes archived (swarm/SwarmDockPane.tsx:256) — dropped: the dock's pane is part of Details
+- [-] "Add Worker" +: hidden for blackboard; disabled when archived or detail not loaded (swarm/SwarmDockPane.tsx:271) — dropped: the dock's pane is part of Details
+- [-] "Open Swarm in workspace" (swarm/SwarmDockPane.tsx:283) — dropped: the dock's pane is part of Details
+- [-] Empty state "New Swarm", prefilled with this workspace (swarm/SwarmDockPane.tsx:180) — dropped: the dock's pane is part of Details
+- [-] Dismiss warning (swarm/SwarmDockPane.tsx:304) — dropped: the dock's pane is part of Details
 States:
-- [ ] "Swarm unavailable" when unsupported (swarm/SwarmDockPane.tsx:138); "Loading Swarms…" (swarm/SwarmDockPane.tsx:155); "No active Swarm" with CLI hint (swarm/SwarmDockPane.tsx:166); detail loading (swarm/SwarmDockPane.tsx:311); error alert (swarm/SwarmDockPane.tsx:297)
-- [ ] A failed list load falls through to "No active Swarm" with no error shown (swarm/SwarmDockPane.tsx:166)
+- [-] "Swarm unavailable" when unsupported (swarm/SwarmDockPane.tsx:138); "Loading Swarms…" (swarm/SwarmDockPane.tsx:155); "No active Swarm" with CLI hint (swarm/SwarmDockPane.tsx:166); detail loading (swarm/SwarmDockPane.tsx:311); error alert (swarm/SwarmDockPane.tsx:297) — dropped: the dock's pane is part of Details
+- [-] A failed list load falls through to "No active Swarm" with no error shown (swarm/SwarmDockPane.tsx:166) — dropped: the dock's pane is part of Details
 API: swarmAction kinds list, get, post (swarm/SwarmDockPane.tsx:354), channel (swarm/SwarmDockPane.tsx:370), model (swarm/SwarmDockPane.tsx:394), kill (swarm/SwarmDockPane.tsx:402), add (swarm/SwarmDockPane.tsx:422), blackboard_* (swarm/SwarmDockPane.tsx:326)
 Non-obvious (would be lost in a rewrite):
 - Default swarm: coordinated by this session -> active in same workspace -> any in same workspace -> any active -> first (swarm/SwarmDockPane.tsx:60). Path compare ignores case, slash direction, trailing slash (swarm/SwarmDockPane.tsx:28)
@@ -1809,18 +1812,18 @@ Non-obvious (would be lost in a rewrite):
 Sources: OrchestrationPane.tsx, orchestration-utils.ts, orchestration-launch.ts, styles.css
 Reached from: nobody
 Actions:
-- [ ] Header: "Project", "Worker" agent (codex/claude/agy/deepseek/opencode/pi), "Account" (hidden for deepseek), "Templates", "New goal" (OrchestrationPane.tsx:512, OrchestrationPane.tsx:201)
-- [ ] Run list: select a run; collapse/expand (OrchestrationPane.tsx:515, OrchestrationPane.tsx:518)
-- [ ] Run: "Save template" (has tasks), "Add task" (active, automation not running), "Mark complete" (active; disabled if any execution pending), "Abandon" (confirm), "Delete record" (non-active; NO confirm) (OrchestrationPane.tsx:519, OrchestrationPane.tsx:520, OrchestrationPane.tsx:524, OrchestrationPane.tsx:525, OrchestrationPane.tsx:526)
-- [ ] "Run DAG automatically": permanently disabled when capability `orchestration.dag` is present; otherwise start / "Pause automation" (OrchestrationPane.tsx:521, OrchestrationPane.tsx:200)
-- [ ] Views "Board" / "DAG" / "Timeline" (OrchestrationPane.tsx:528)
-- [ ] Task card: Details, Start (ready), Retry (failed, not pending), Open session, Stop (dispatched), Mark done / Mark failed (OrchestrationPane.tsx:477, OrchestrationPane.tsx:478, OrchestrationPane.tsx:479, OrchestrationPane.tsx:480, OrchestrationPane.tsx:481, OrchestrationPane.tsx:482)
-- [ ] Gates: option buttons or free-text decision (max 20000) (OrchestrationPane.tsx:489, OrchestrationPane.tsx:50)
-- [ ] Worktrees: "Run agent", "Inspect", "Safe cleanup" (only after inspection says safe_to_clean/equivalent), View all / Show more (OrchestrationPane.tsx:550)
-- [ ] Timeline: click a task title -> details; "Show more" (OrchestrationPane.tsx:546)
+- [-] Header: "Project", "Worker" agent (codex/claude/agy/deepseek/opencode/pi), "Account" (hidden for deepseek), "Templates", "New goal" (OrchestrationPane.tsx:512, OrchestrationPane.tsx:201) — dropped: dead orchestration screens
+- [-] Run list: select a run; collapse/expand (OrchestrationPane.tsx:515, OrchestrationPane.tsx:518) — dropped: dead orchestration screens
+- [-] Run: "Save template" (has tasks), "Add task" (active, automation not running), "Mark complete" (active; disabled if any execution pending), "Abandon" (confirm), "Delete record" (non-active; NO confirm) (OrchestrationPane.tsx:519, OrchestrationPane.tsx:520, OrchestrationPane.tsx:524, OrchestrationPane.tsx:525, OrchestrationPane.tsx:526) — dropped: dead orchestration screens
+- [-] "Run DAG automatically": permanently disabled when capability `orchestration.dag` is present; otherwise start / "Pause automation" (OrchestrationPane.tsx:521, OrchestrationPane.tsx:200) — dropped: dead orchestration screens
+- [-] Views "Board" / "DAG" / "Timeline" (OrchestrationPane.tsx:528) — dropped: dead orchestration screens
+- [-] Task card: Details, Start (ready), Retry (failed, not pending), Open session, Stop (dispatched), Mark done / Mark failed (OrchestrationPane.tsx:477, OrchestrationPane.tsx:478, OrchestrationPane.tsx:479, OrchestrationPane.tsx:480, OrchestrationPane.tsx:481, OrchestrationPane.tsx:482) — dropped: dead orchestration screens
+- [-] Gates: option buttons or free-text decision (max 20000) (OrchestrationPane.tsx:489, OrchestrationPane.tsx:50) — dropped: dead orchestration screens
+- [-] Worktrees: "Run agent", "Inspect", "Safe cleanup" (only after inspection says safe_to_clean/equivalent), View all / Show more (OrchestrationPane.tsx:550) — dropped: dead orchestration screens
+- [-] Timeline: click a task title -> details; "Show more" (OrchestrationPane.tsx:546) — dropped: dead orchestration screens
 States:
-- [ ] Empty: no runs (OrchestrationPane.tsx:515), no DAG nodes (OrchestrationPane.tsx:543), no events (OrchestrationPane.tsx:546), no run selected (OrchestrationPane.tsx:551), empty column (OrchestrationPane.tsx:539)
-- [ ] "Orchestration action failed" alert (OrchestrationPane.tsx:513); unknown-execution notice (orchestration-utils.ts:129)
+- [-] Empty: no runs (OrchestrationPane.tsx:515), no DAG nodes (OrchestrationPane.tsx:543), no events (OrchestrationPane.tsx:546), no run selected (OrchestrationPane.tsx:551), empty column (OrchestrationPane.tsx:539) — dropped: dead orchestration screens
+- [-] "Orchestration action failed" alert (OrchestrationPane.tsx:513); unknown-execution notice (orchestration-utils.ts:129) — dropped: dead orchestration screens
 API: orchestrationAction(method, params) with graph.create, task.create, task.retry, worker.start, worker.stop, automation.start, automation.pause, run.complete, run.abandon, run.delete, worktree.inspect, worktree.cleanup (OrchestrationPane.tsx:251); getOrchestrationTask (OrchestrationPane.tsx:264); getOrchestrationRunTasks (OrchestrationPane.tsx:363); saveWorkflowTemplate (OrchestrationPane.tsx:365); deleteWorkflowTemplate (OrchestrationPane.tsx:411); resolveGate (OrchestrationPane.tsx:336); settleOrchestrationDispatch (OrchestrationPane.tsx:460)
 Non-obvious (would be lost in a rewrite):
 - Of those 7 preload methods only getOrchestrationTask has another renderer caller (workspace/ContextDock.tsx:57). So gates, templates, and manual delivery have no renderer UI today.
@@ -1836,17 +1839,17 @@ Non-obvious (would be lost in a rewrite):
 Sources: OrchestrationPane.tsx
 Reached from: Orchestration pane only
 Actions:
-- [ ] Task details: spec, result, Start/Retry/Open session/Mark done/Mark failed/Close (OrchestrationPane.tsx:553)
-- [ ] Workflow templates library: "Use template", "Delete", "Close"; previews 4 nodes (OrchestrationPane.tsx:574)
-- [ ] Delete template confirm; cancel returns to the library (OrchestrationPane.tsx:592)
-- [ ] Save template: name max 120, description max 500 (OrchestrationPane.tsx:601)
-- [ ] Run from template: objective max 20000 (OrchestrationPane.tsx:610)
-- [ ] Abandon run confirm (OrchestrationPane.tsx:619)
-- [ ] Manual delivery done/failed: summary required (OrchestrationPane.tsx:628)
-- [ ] Create goal graph: objective, one task per line (max 200 tasks, 2000 chars each, chained sequentially), up to 5 skills (OrchestrationPane.tsx:638, OrchestrationPane.tsx:299, OrchestrationPane.tsx:230)
-- [ ] Add task: title 2000, spec 20000, skills, searchable dependency checkboxes (OrchestrationPane.tsx:651)
+- [-] Task details: spec, result, Start/Retry/Open session/Mark done/Mark failed/Close (OrchestrationPane.tsx:553) — dropped: dead orchestration screens
+- [-] Workflow templates library: "Use template", "Delete", "Close"; previews 4 nodes (OrchestrationPane.tsx:574) — dropped: dead orchestration screens
+- [-] Delete template confirm; cancel returns to the library (OrchestrationPane.tsx:592) — dropped: dead orchestration screens
+- [-] Save template: name max 120, description max 500 (OrchestrationPane.tsx:601) — dropped: dead orchestration screens
+- [-] Run from template: objective max 20000 (OrchestrationPane.tsx:610) — dropped: dead orchestration screens
+- [-] Abandon run confirm (OrchestrationPane.tsx:619) — dropped: dead orchestration screens
+- [-] Manual delivery done/failed: summary required (OrchestrationPane.tsx:628) — dropped: dead orchestration screens
+- [-] Create goal graph: objective, one task per line (max 200 tasks, 2000 chars each, chained sequentially), up to 5 skills (OrchestrationPane.tsx:638, OrchestrationPane.tsx:299, OrchestrationPane.tsx:230) — dropped: dead orchestration screens
+- [-] Add task: title 2000, spec 20000, skills, searchable dependency checkboxes (OrchestrationPane.tsx:651) — dropped: dead orchestration screens
 States:
-- [ ] Each has an inline error alert; most lock dismissal while busy (OrchestrationPane.tsx:601); full-task loading spinner (OrchestrationPane.tsx:560)
+- [-] Each has an inline error alert; most lock dismissal while busy (OrchestrationPane.tsx:601); full-task loading spinner (OrchestrationPane.tsx:560) — dropped: dead orchestration screens
 API: as in the pane
 Non-obvious (would be lost in a rewrite):
 - Live task updates are merged over the fetched full spec/result so truncated previews never overwrite them (OrchestrationPane.tsx:432)
@@ -1855,15 +1858,15 @@ Non-obvious (would be lost in a rewrite):
 Sources: RunGraph.tsx, run-graph-projection.ts, styles.css
 Reached from: OrchestrationPane.tsx:543 only
 Actions:
-- [ ] Drag to pan; scroll pans; Ctrl/Cmd+scroll or pinch zooms at the cursor; double-click background fits (RunGraph.tsx:586, RunGraph.tsx:565, RunGraph.tsx:904)
-- [ ] Keys + / = , - , 0, F (RunGraph.tsx:609)
-- [ ] Node click selects and opens details; a parallel group expands (RunGraph.tsx:937)
-- [ ] Minimap click/drag recentres (RunGraph.tsx:859)
-- [ ] "Current revision" / "Full history", "Collapse parallel groups", "Lineage", "Focus two dependency levels" / "Show full graph" (RunGraph.tsx:995, RunGraph.tsx:996, RunGraph.tsx:999, RunGraph.tsx:1000, RunGraph.tsx:1001)
-- [ ] Zoom out, % (reset), zoom in, fit (RunGraph.tsx:1004, RunGraph.tsx:1006, RunGraph.tsx:1008, RunGraph.tsx:1010)
-- [ ] Overview navigator: previous/next, "View task", "Zoom in to interact" (RunGraph.tsx:955)
+- [-] Drag to pan; scroll pans; Ctrl/Cmd+scroll or pinch zooms at the cursor; double-click background fits (RunGraph.tsx:586, RunGraph.tsx:565, RunGraph.tsx:904) — dropped: dead orchestration screens
+- [-] Keys + / = , - , 0, F (RunGraph.tsx:609) — dropped: dead orchestration screens
+- [-] Node click selects and opens details; a parallel group expands (RunGraph.tsx:937) — dropped: dead orchestration screens
+- [-] Minimap click/drag recentres (RunGraph.tsx:859) — dropped: dead orchestration screens
+- [-] "Current revision" / "Full history", "Collapse parallel groups", "Lineage", "Focus two dependency levels" / "Show full graph" (RunGraph.tsx:995, RunGraph.tsx:996, RunGraph.tsx:999, RunGraph.tsx:1000, RunGraph.tsx:1001) — dropped: dead orchestration screens
+- [-] Zoom out, % (reset), zoom in, fit (RunGraph.tsx:1004, RunGraph.tsx:1006, RunGraph.tsx:1008, RunGraph.tsx:1010) — dropped: dead orchestration screens
+- [-] Overview navigator: previous/next, "View task", "Zoom in to interact" (RunGraph.tsx:955) — dropped: dead orchestration screens
 States:
-- [ ] "No nodes in the current revision" (RunGraph.tsx:908); hidden-history count (RunGraph.tsx:989); 8 node states (RunGraph.tsx:344)
+- [-] "No nodes in the current revision" (RunGraph.tsx:908); hidden-history count (RunGraph.tsx:989); 8 node states (RunGraph.tsx:344) — dropped: dead orchestration screens
 API: none
 Non-obvious (would be lost in a rewrite):
 - Overview mode (dots) when >240 nodes and zoom <0.14 (RunGraph.tsx:626); offscreen nodes culled (RunGraph.tsx:652)
@@ -1977,22 +1980,22 @@ Menus:
 ### Accounts, settings, remote
 
 Keyboard:
-- [ ] Settings tabs: Up/Down/Left/Right wrap, Home, End (settings/SettingsNav.tsx:21-27; settings/settings-state.ts:13-20)
-- [ ] Interface font: Enter saves (settings/SettingsPane.tsx:176); terminal font and size: Enter blurs and saves, IME-safe (settings/SettingsPane.tsx:193,196)
-- [ ] Model catalog: Esc closes list; Up/Down/Home/End move (accounts/ModelCatalogPicker.tsx:85-88,93-99)
-- [ ] Onboarding: Enter in search is swallowed; Enter in manual ID adds the model (model-sources/SourceOnboardingModels.tsx:72,81)
-- [ ] Workspace location: Left/Right/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-110)
-- [ ] Remote shell tabs: Left/Right/Home/End (remote-workspaces/RemoteWorkspacePane.tsx:120-126)
-- [ ] Remote workspace rename: Enter, IME-safe (remote-workspaces/RemoteWorkspaceList.tsx:59)
-- [ ] Remote terminal: Cmd+C copies the selection (Ctrl+C still goes to the shell), Cmd+V and Shift+Insert paste, Cmd+A selects all (remote-workspaces/RemoteTerminal.tsx:143-152; terminal-clipboard.ts:3-12)
-- [ ] Forms submit on Enter: create account, edit account, source editors, pairing import (accounts/AccountCreateForm.tsx:41; accounts/AccountEditDialog.tsx:88; model-sources/SourceDialogs.tsx:40; RemoteHostsPane.tsx:86)
-- [ ] Cmd+, opens Settings (main/application-menu.ts:26)
+- [ ] Settings tabs: Up/Down/Left/Right wrap, Home, End (settings/SettingsNav.tsx:21-27; settings/settings-state.ts:13-20) — remaining
+- [x] Interface font: Enter saves (settings/SettingsPane.tsx:176); terminal font and size: Enter blurs and saves, IME-safe (settings/SettingsPane.tsx:193,196) — built (Settings.swift)
+- [ ] Model catalog: Esc closes list; Up/Down/Home/End move (accounts/ModelCatalogPicker.tsx:85-88,93-99) — partly: the default model of an account is a plain text field, without the catalog list
+- [ ] Onboarding: Enter in search is swallowed; Enter in manual ID adds the model (model-sources/SourceOnboardingModels.tsx:72,81) — partly: manual ID works; Return in the list's search is not swallowed
+- [ ] Workspace location: Left/Right/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-110) — partly: New Session has no choice between local and remote
+- [x] Remote shell tabs: Left/Right/Home/End (remote-workspaces/RemoteWorkspacePane.tsx:120-126) — built (MainMenu.swift)
+- [x] Remote workspace rename: Enter, IME-safe (remote-workspaces/RemoteWorkspaceList.tsx:59) — built (AppModel.swift)
+- [ ] Remote terminal: Cmd+C copies the selection (Ctrl+C still goes to the shell), Cmd+V and Shift+Insert paste, Cmd+A selects all (remote-workspaces/RemoteTerminal.tsx:143-152; terminal-clipboard.ts:3-12) — partly: no Shift+Insert
+- [x] Forms submit on Enter: create account, edit account, source editors, pairing import (accounts/AccountCreateForm.tsx:41; accounts/AccountEditDialog.tsx:88; model-sources/SourceDialogs.tsx:40; RemoteHostsPane.tsx:86) — built (Providers.swift, Computers.swift)
+- [x] Cmd+, opens Settings (main/application-menu.ts:26) — built (MainMenu.swift)
 
 Menus:
-- [ ] Remote workspace context menu: "Open remote workspace", "New remote Shell", "Rename", "Remove from list" (remote-workspaces/RemoteWorkspaceList.tsx:49-54)
-- [ ] Remote terminal context menu (native): Copy (enabled with a selection), Paste (enabled when input is allowed) (main/index.ts:1195-1201)
-- [ ] Sidebar workspace menu, sort part: "Sort by" > "Recent", "Name" (App.tsx:2022-2044); its other entries belong to the sidebar section
-- [ ] Menu bar (tray) menu, Chinese only: 打开 Prospero, 启动 daemon, 重启 daemon (if managed or running), 退出 (main/index.ts:600-612)
+- [x] Remote workspace context menu: "Open remote workspace", "New remote Shell", "Rename", "Remove from list" (remote-workspaces/RemoteWorkspaceList.tsx:49-54) — built (Sidebar.swift)
+- [ ] Remote terminal context menu (native): Copy (enabled with a selection), Paste (enabled when input is allowed) (main/index.ts:1195-1201) — partly: Copy and Paste always look enabled
+- [x] Sidebar workspace menu, sort part: "Sort by" > "Recent", "Name" (App.tsx:2022-2044); its other entries belong to the sidebar section — built (Sidebar.swift)
+- [x] Menu bar (tray) menu, Chinese only: 打开 Prospero, 启动 daemon, 重启 daemon (if managed or running), 退出 (main/index.ts:600-612) — built (Attention.swift)
 
 ### Bots
 
@@ -2042,15 +2045,15 @@ Windowing
 - Not virtualized: at most 120 turns are mounted (chat-events.ts:33), and off-screen ones are skipped with `content-visibility` (components/ui/message-scroller.tsx:74; chat/ConversationTurn.tsx:15-18). Native needs cell reuse with variable heights and a stable position when older pages are added.
 
 Markdown (chat/MarkdownContent.tsx)
-- [ ] GitHub flavour: tables in a horizontal scroll area, task lists, strikethrough, autolinks, footnotes (lines 55, 240)
-- [ ] Math with KaTeX; `\(..\)` and `\[..\]` are converted, but not inside code (chat/markdown.ts:3-14)
-- [ ] `:emoji:` shortcodes (line 55)
-- [ ] Highlighting for the highlight.js common set plus dockerfile, toml and zig; never guessed when no language is given (lines 43-59)
-- [ ] Code block header with language and Copy; 36rem maximum height (lines 65-75; styles.css:1539-1541)
-- [ ] Images are links with an icon, never loaded (lines 233-239)
-- [ ] Raw HTML is dropped (line 248)
-- [ ] Links to files in the project open at their line; other links open externally; unsafe ones become plain text (lines 227-232)
-- [ ] Terminal control codes are removed first (line 265)
+- [ ] GitHub flavour: tables in a horizontal scroll area, task lists, strikethrough, autolinks, footnotes (lines 55, 240) — partly: no footnotes; wide tables wrap instead of scrolling
+- [ ] Math with KaTeX; `\(..\)` and `\[..\]` are converted, but not inside code (chat/markdown.ts:3-14) — remaining
+- [ ] `:emoji:` shortcodes (line 55) — remaining
+- [x] Highlighting for the highlight.js common set plus dockerfile, toml and zig; never guessed when no language is given (lines 43-59) — built (ChatText.swift)
+- [x] Code block header with language and Copy; 36rem maximum height (lines 65-75; styles.css:1539-1541) — built (ChatText.swift)
+- [x] Images are links with an icon, never loaded (lines 233-239) — built (ChatText.swift)
+- [ ] Raw HTML is dropped (line 248) — partly: inline and block tags are shown as text
+- [x] Links to files in the project open at their line; other links open externally; unsafe ones become plain text (lines 227-232) — built (ChatView.swift)
+- [x] Terminal control codes are removed first (line 265) — built (ChatText.swift)
 - Mermaid: no support anywhere (no match in apps/desktop/src).
 - Streaming: re-rendered at most every 65 ms (line 21, 77-134). From 400 characters the text is split at the last safe blank line, outside code and math, and only the tail is parsed again (lines 156-211). Footnotes and link definitions disable the split (line 158).
 

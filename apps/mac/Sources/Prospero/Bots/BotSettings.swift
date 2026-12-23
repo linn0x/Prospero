@@ -109,7 +109,7 @@ struct BotSettings: View {
   }
 }
 
-/// A sign for the Bot: any emoji, or two letters.
+/// A sign for the Bot.
 private struct SignField: View {
   @Binding var sign: String
   static let signs = ["⚡", "🤖", "🔍", "🛠️", "📊", "💬", "🧠", "🚀"]
@@ -208,7 +208,7 @@ enum BotForms {
     draft.agent = runtime.agent
     draft.effort = runtime.effort.isEmpty ? nil : runtime.effort
     if runtime.usesAPI, let chosen = runtime.chosen, let choice = runtime.choice {
-      guard let account = try await client.sources(.bind(chosen.source, route: choice.routeId, key: choice.credentialId, agent: runtime.agent)).accountId else { throw FeatureError(code: "", message: L("The model source could not be used.", "无法使用这个模型源。")) }
+      guard let account = try await runtime.app.providers.change(client, .bind(chosen.source, route: choice.routeId, key: choice.credentialId, agent: runtime.agent)).accountId else { throw FeatureError(code: "", message: L("The model source could not be used.", "无法使用这个模型源。")) }
       draft.accountId = account
       draft.model = chosen.route.model
       draft.effort = draft.effort ?? chosen.route.defaultEffort
@@ -227,8 +227,8 @@ private struct BotRuntimeFields: View {
   @Binding var custom: String
   var body: some View {
     FormField("Agent") { Choice(value: $runtime.agent, options: RuntimeChoice.converse.map { ($0, Session.agentNames[$0] ?? $0) }, name: "Agent") }
-    RuntimeFields(runtime: runtime)
-    if !runtime.usesAPI { FormField(L("Another model", "自定义模型"), note: L("Only if it is not in the list.", "列表里没有时填写。")) { Field(name: L("Another model", "自定义模型"), text: $custom, prompt: L("Model ID, optional", "模型 ID，可不填"), mono: true, limit: 160) } }
+    RuntimeFields(runtime: runtime).onAppear { runtime.offersTyping = false }
+    if !runtime.usesAPI { OtherModelField(id: $custom) }
   }
 }
 

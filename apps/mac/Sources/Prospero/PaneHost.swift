@@ -62,6 +62,30 @@ class Pane: NSView {
   private final class Shade: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
 }
 
+/// In place of a terminal on a computer that this app does not know, or not yet.
+final class MissingPane: Pane {
+  private let words = NSTextField(wrappingLabelWithString: "")
+  private let button: IconButton
+  init(_ id: String, _ text: String, open: @escaping () -> Void) {
+    button = IconButton("monitor", L("Computers", "远程电脑"), title: L("Computers", "远程电脑")) { open() }
+    super.init(id)
+    ready = true
+    layer?.backgroundColor = nil
+    words.stringValue = text
+    words.font = .ui(ofSize: 14)
+    words.textColor = Theme.muted
+    words.alignment = .center
+    [words, button].forEach { addSubview($0, positioned: .below, relativeTo: subviews.first) }
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  override func layout() {
+    super.layout()
+    let width = min(420, bounds.width - 32), height = words.sizeThatFits(NSSize(width: width, height: 200)).height, top = (bounds.height / 2 - height).rounded()
+    words.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
+    button.frame = NSRect(x: ((bounds.width - button.wantedWidth) / 2).rounded(), y: top + height + 12, width: button.wantedWidth, height: 28)
+  }
+}
+
 /// One session on screen: its terminal or conversation, plus a bar when it needs a decision.
 final class SessionPane: Pane {
   let runtime: String?
@@ -168,6 +192,10 @@ final class SessionPane: Pane {
         text = app.remotes.describe(host)
         title = L("Try Again", "重试")
         action = { Task { try? await app.remotes.connect(host) } }
+      } else if let host, reason == RemoteTerminal.silent {
+        text = L("The other computer is connected but did not send this terminal.", "远程电脑已连接，但没有发来这个终端的内容。")
+        title = L("Try Again", "重试")
+        action = { app.remotes.disconnect(host); Task { try? await app.remotes.connect(host) } }
       }
       becomeReady()
     }
@@ -230,6 +258,7 @@ final class PaneHost: NSView {
     for case (let id, let pane as SessionPane) in panes where store.loaded {
       if let session = store.sessions[id], session.nativeSession?.runtimeId != pane.runtime { drop(id) }
     }
+    for (id, pane) in panes where pane is MissingPane && RemoteSession.parse(id).flatMap({ model.app.remotes.host($0.host) }) != nil { drop(id) }
     for id in wanted where panes[id] == nil {
       let focus: () -> Void = { [weak self] in self?.model.focus(id) }
       let pane: Pane
@@ -238,7 +267,10 @@ final class PaneHost: NSView {
       else if let bot = model.app.bots.pane(id) { pane = BotPane(model.app.bots.room(bot.id), model: model, onFocus: focus) }
       else if let session = store.sessions[id] { pane = SessionPane(session, app: model.app, onFocus: focus) }
       else if let place = RemoteSession.parse(id), let link = model.app.remotes.link(place.host) { pane = SessionPane(remote: id, session: place.session, on: place.host, link, app: model.app, onFocus: focus) }
-      else { continue }
+      else if RemoteSession.parse(id) != nil {
+        let problem = model.app.remotes.problem
+        pane = MissingPane(id, problem.map { L("The list of paired computers could not be read: ", "无法读取已配对的电脑：") + $0 } ?? L("The computer of this terminal is not paired any more.", "这个终端所在的电脑已不在配对列表里。")) { [model] in model.show(.computers) }
+      } else { continue }
       pane.onReady = { [weak self] in self?.finishSwitch() }
       pane.isHidden = true
       panes[id] = pane

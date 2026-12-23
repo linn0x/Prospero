@@ -157,6 +157,12 @@ final class ChatTextView: NSTextView, NSTextViewDelegate {
 /// Turns Markdown blocks into text.
 @MainActor
 enum ChatRender {
+  private static let codes = try! NSRegularExpression(pattern: #"\x{1b}(?:\[[0-?]*[ -/]*[@-~]|\][^\x{07}\x{1b}]*(?:\x{07}|\x{1b}\\)|[@-Z\\^_c])"#)
+  /// Without the codes that color text in a terminal.
+  static func uncolored(_ text: String) -> String {
+    guard text.utf8.contains(0x1b) else { return text }
+    return codes.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+  }
   private static let special = CharacterSet(charactersIn: "*_`[<!~\\&")
   private static let address = try! NSRegularExpression(pattern: #"https?://[^\s<>()\[\]{}"'`，。；：！？、）】》]+"#)
 
@@ -170,7 +176,7 @@ enum ChatRender {
         var attributes = base
         attributes[.font] = Fonts.get(code ? (style.size * 0.9).rounded(.down) : style.size, bold: strong, italic: intent.contains(.emphasized), mono: code)
         if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-        if let link = run.link { attributes[.link] = link.absoluteString }
+        if let link = run.link ?? run.imageURL { attributes[.link] = link.absoluteString }
         let part = String(parsed.characters[run.range])
         guard code else { out.append(NSAttributedString(string: part, attributes: attributes)); continue }
         attributes[inlineCode] = true
@@ -413,7 +419,8 @@ final class CodeBox: Block {
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.button.label = L("Copy", "复制") }
   }
 
-  func show(_ code: String, language: String, title name: String? = nil) {
+  func show(_ raw: String, language: String, title name: String? = nil) {
+    let code = ChatRender.uncolored(raw)
     guard code != shown || language != self.language, let storage = text.textStorage else { return }
     title.stringValue = name ?? (language.isEmpty ? L("Code", "代码") : language)
     let more = language == self.language && !shown.isEmpty && code.utf8.starts(with: shown.utf8)
@@ -521,7 +528,8 @@ private final class Quote: Block {
 /// A message. Text added at its end changes only the last blocks.
 final class RichText: BlockList {
   private var markdown = Markdown(), shown: String?
-  func show(_ text: String) {
+  func show(_ raw: String) {
+    let text = ChatRender.uncolored(raw)
     guard text != shown else { return }
     shown = text
     markdown.update(text)

@@ -60,6 +60,7 @@ struct NewSessionForm: View {
     .onAppear {
       runtime.wanted = source
       runtime.agent = app.preferences.values.newSessionAgent
+      if let last = app.preferences.values.newSessionPolicy, last != "yolo", Self.policies.contains(where: { $0.0 == last }) { policy = last }
       if parent != nil, !RuntimeChoice.converse.contains(agent) { runtime.agent = "claude" }
       runtime.usesAPI = app.preferences.values.newSessionSource != nil && runtime.takesAPI
       if let source, let route = app.providers.sources?.first(where: { $0.id == source.sourceId })?.routes.first(where: { $0.id == source.routeId }) {
@@ -87,7 +88,7 @@ struct NewSessionForm: View {
         if let chosen = runtime.chosen, let choice = runtime.choice {
           (child.sourceId, child.routeId, child.credentialId, child.revision) = (choice.sourceId, choice.routeId, choice.credentialId, chosen.source.revision)
         } else {
-          (child.accountId, child.model) = (runtime.account.isEmpty ? nil : runtime.account, runtime.model.isEmpty ? nil : runtime.model)
+          (child.accountId, child.model) = (runtime.account.isEmpty ? nil : runtime.account, runtime.modelID)
         }
         child.effort = runtime.effort.isEmpty ? nil : runtime.effort
         let id = try await client.create(child, of: parent.id)
@@ -104,14 +105,17 @@ struct NewSessionForm: View {
     if let parent { return startChild(of: parent) }
     app.preferences.values.newSessionAgent = agent
     app.preferences.values.newSessionKinds[agent] = kind
+    // Never asking again is chosen each time.
+    if policy != "yolo" { app.preferences.values.newSessionPolicy = policy }
     Task {
       do {
         guard let client = app.store.client else { throw URLError(.cannotConnectToHost) }
-        var account = runtime.account.isEmpty ? nil : runtime.account, model = runtime.model.isEmpty ? nil : runtime.model, effort = runtime.effort.isEmpty ? nil : runtime.effort
+        var account = runtime.account.isEmpty ? nil : runtime.account, model = runtime.choosesModel ? runtime.modelID : nil, effort = runtime.effort.isEmpty ? nil : runtime.effort
         if runtime.usesAPI {
           guard let chosen = runtime.chosen, let choice = runtime.choice else { return creating = false }
           // The daemon keeps the connection this session starts with, whatever happens to the source.
-          account = try await client.sources(.bind(chosen.source, route: choice.routeId, key: choice.credentialId, agent: agent)).accountId
+          account = try await app.providers.change(client, .bind(chosen.source, route: choice.routeId, key: choice.credentialId, agent: agent)).accountId
+          Task { await app.providers.readAccounts() }
           model = nil
           effort = effort ?? (["opencode", "agy"].contains(agent) ? nil : chosen.route.defaultEffort)
         }

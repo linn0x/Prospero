@@ -37,6 +37,7 @@ public final class RemoteLink: @unchecked Sendable {
   let queue = DispatchQueue(label: "ai.prospero.remote", qos: .userInteractive)
   private let host: RemoteHost
   private let handlers: Handlers
+  var isOnline: Bool { state.isOnline }
   private var state = State.idle { didSet { if state != oldValue { handlers.state(state) } } }
   private var attempts: [Attempt] = []
   private var connection: NWConnection?
@@ -445,6 +446,11 @@ public final class RemoteTerminal: TerminalSource, @unchecked Sendable {
     var request: [String: Any] = ["type": "session.attach", "sid": session, "compact": true]
     if let cursor { request["lastSeq"] = cursor }
     link.send(request)
+    let asked = asked
+    link.queue.asyncAfter(deadline: .now() + 20) { [weak self] in
+      guard let self, !shown, !over, !closed, self.asked == asked, link.isOnline else { return }
+      refused(Self.silent)
+    }
     // After a break with nothing missed there is nothing to send, only the state.
     if cursor != nil { live() }
   }
@@ -465,6 +471,8 @@ public final class RemoteTerminal: TerminalSource, @unchecked Sendable {
     cursor = seq
     live()
   }
+  /// The other computer is connected but did not answer.
+  public static let silent = "no answer"
   func gone() { over = true; publish { $0.phase = .exited(nil) } }
   func refused(_ reason: String) { publish { $0.phase = .failed(reason) } }
   func disconnected() { if !over { publish { $0.phase = .reconnecting("") } } }

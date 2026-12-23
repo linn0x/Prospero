@@ -228,7 +228,10 @@ final class ChatView: NSView, LinkOpener {
           let item = ActionItem(model.label) { [weak self] in self?.change("models", ["model": model.id]) }
           item.state = model.id == found.currentModel ? .on : .off
           if !model.supportedEfforts.isEmpty {
+            // An item with a menu of its own cannot be clicked.
             let efforts = NSMenu()
+            efforts.addItem(ActionItem(L("Default effort", "默认强度")) { [weak self] in self?.change("models", ["model": model.id]) })
+            efforts.addItem(.separator())
             for effort in model.supportedEfforts {
               let choice = ActionItem(effort) { [weak self] in self?.change("models", ["model": model.id, "effort": effort]) }
               choice.state = model.id == found.currentModel && effort == found.currentEffort ? .on : .off

@@ -32,7 +32,7 @@ final class BotTodos {
     if failed != bad { failed = bad }
     if !loaded { loaded = true }
     let file = app.home.appendingPathComponent("desktop/reminder-projects.json"), projects = app.projects
-    let next = try? await Task.detached { try Destination.all(file: file, projects: projects) }.value
+    let next = try? await Task.detached { try (try? Destination.all(file: file, projects: projects)) ?? Destination.all(file: file.appendingPathExtension("none"), projects: projects) }.value
     let allowed = next?.filter { $0.workspace.isEmpty || bot.allowCrossWorkspace }
     if allowed != options { options = allowed }
   }

@@ -285,7 +285,7 @@ private struct ConnectionForm: View {
   @State private var key = ""
   @State private var found: [Offer]?
   @State private var chosen: Set<Offer.ID> = []
-  private let operation = UUID().uuidString
+  @State private var operation = UUID().uuidString
   private let before: [Draft]
   init(app: AppModel, source: ModelSource?, back: String, close: @escaping (String?) -> Void) {
     self.app = app; self.source = source; self.back = back; self.close = close
@@ -310,7 +310,7 @@ private struct ConnectionForm: View {
           .buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).padding(.top, -12).padding(.bottom, 24)
       }
       if source == nil { discovery }
-      Buttons(save: source == nil ? L("Add", "添加") : L("Save", "保存"), ready: ready, busy: work.busy == "save", cancel: leave, done: save)
+      Buttons(save: source == nil ? L("Add", "添加") : L("Save", "保存"), ready: ready, busy: work.busy == "save", byReturn: found == nil, cancel: leave, done: save)
     } actions: {}
     .onChange(of: drafts) { found = nil; chosen = [] }
     .onChange(of: key) { found = nil; chosen = [] }
@@ -467,10 +467,10 @@ private struct CatalogPage: View {
   var body: some View {
     SubPage(title: L("Choose Models", "选择模型"), back: source.name, close: close) {
       Outcome(work: work)
-      if source.credentials.count > 1 { Section { SettingRow(title: L("Key", "密钥")) { Choice(value: $key, options: source.credentials.map { ($0.id, $0.name) }, width: 240, name: L("Key for the list", "读取用的密钥")) } } }
+      if source.credentials.count > 1 { Section { SettingRow(title: L("Key", "密钥")) { Choice(value: $key, options: source.credentials.map { ($0.id, $0.name) }, width: 240, name: L("Key for the list", "读取用的密钥")).disabled(work.busy != nil) } } }
       if let found {
         Section { OfferList(offers: found, chosen: $chosen, taken: taken, limit: max(0, 500 - source.routes.count)) }
-        Buttons(save: L(chosen.count == 1 ? "Add 1 Model" : "Add \(chosen.count) Models", "添加 \(chosen.count) 个模型"), ready: !chosen.isEmpty, busy: work.busy != nil, cancel: close) {
+        Buttons(save: L(chosen.count == 1 ? "Add 1 Model" : "Add \(chosen.count) Models", "添加 \(chosen.count) 个模型"), ready: !chosen.isEmpty, busy: work.busy != nil, byReturn: false, cancel: close) {
           let key = key, routes = found.filter { chosen.contains($0.id) }.map { offer in
             // One that was turned off keeps what was set for it.
             if var old = source.routes.first(where: { $0.credentialId == key && $0.protocol == offer.kind && $0.model == offer.model.id }) { old.enabled = true; return old }

@@ -277,10 +277,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   private func files(_ info: NSDraggingInfo) -> [URL] {
     info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
   }
-  override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { status.acceptsInput && !files(info).isEmpty ? .copy : [] }
+  override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { status.acceptsInput && !isRemote && !files(info).isEmpty ? .copy : [] }
   override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
     let files = files(info)
-    guard status.acceptsInput, !files.isEmpty else { return false }
+    guard status.acceptsInput, !isRemote, !files.isEmpty else { return false }
     window?.makeFirstResponder(self)
     send(files.map(\.path.shellQuoted).joined(separator: " ") + " ")
     return true
@@ -298,7 +298,18 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   func completePaste(_ state: UnsafeMutableRawPointer?) -> Bool {
     guard let surface else { return false }
     let board = NSPasteboard.shared
-    let files = isRemote ? [] : board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    if isRemote, !files.isEmpty || board.string(forType: .string) == nil && board.availableType(from: [.png, .tiff]) != nil {
+      "".withCString { ghostty_surface_complete_clipboard_request(surface, $0, state, true) }
+      DispatchQueue.main.async { [weak self] in
+        guard let window = self?.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Only text can be pasted here", "这里只能粘贴文字")
+        alert.informativeText = L("This terminal runs on another computer, which cannot read files and pictures of this Mac.", "这个终端运行在另一台电脑上，读不到这台 Mac 里的文件和图片。")
+        alert.beginSheetModal(for: window, completionHandler: nil)
+      }
+      return true
+    }
     // Copied text that carries a picture of itself, as from a spreadsheet, is text.
     let text = files.isEmpty ? board.string(forType: .string) ?? savePicture(board)?.shellQuoted ?? "" : files.map(\.path.shellQuoted).joined(separator: " ")
     text.withCString { ghostty_surface_complete_clipboard_request(surface, $0, state, false) }

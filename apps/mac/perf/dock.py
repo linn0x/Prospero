@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The tools beside a session: files of a project that has no session yet, the
 terminal, details, and child sessions. Isolated, with a fake agent. dock.py [dark|light] [zh|en]"""
-import pathlib, subprocess, sys, time
+import json, pathlib, subprocess, sys, time
 from ui import App
 theme, language = (sys.argv[1:] + ["dark", "zh"][len(sys.argv) - 1:])[:2]
 fake = pathlib.Path(__file__).with_name("fake-claude.py")
@@ -28,4 +28,7 @@ with App(theme, language, files={"website/hello.txt": "hello from disk\n"}, env=
     a.press(T("Files", "文件")); a.press(T("Refresh project", "刷新项目")); a.offers("gone.txt"); a.press("!gone.txt|" + T("Move to Trash", "移入回收站")); time.sleep(.5); a.press(T("Move to Trash", "移入回收站"))
     a.until(lambda: (a.work / "trash/gone.txt").exists(), "the trash"); a.press(T("Hide tools", "隐藏工具")); time.sleep(.5); a.run("key", a.app.pid, 23, ""); a.run("key", a.app.pid, 36, "")
     a.until(lambda: out.read_text() == "5\n", "the terminal has the keyboard"); a.ok("the keyboard after the tools")
+    trees = lambda: [t for g in a.prefs()["windows"][0]["groups"].values() for t in g["tabs"]]
+    count = len(trees()); a.run("key", a.app.pid, 2, "c"); a.until(lambda: "split" in json.dumps(trees()), "a split"); a.choose(T("Session actions", "会话操作"), "%" + T("Move to Its Own Tab", "移到单独的标签页"))
+    a.until(lambda: len(trees()) == count + 1 and "split" not in json.dumps(trees()), "both halves are tabs"); a.ok("a split comes apart")
     print("all", len(a.done), "passed")

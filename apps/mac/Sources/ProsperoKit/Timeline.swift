@@ -335,7 +335,10 @@ public final class TimelineStore {
         records = items + records
         hasOlder = !items.isEmpty && items[0].position > 1
         publish()
-      } catch { report(L10n.unavailable) }
+      } catch {
+        // Asked again when the user is still at the top.
+        try? await Task.sleep(for: .seconds(1))
+      }
     }
   }
 

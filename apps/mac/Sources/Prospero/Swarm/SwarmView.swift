@@ -490,6 +490,7 @@ private struct SwarmGraphView: View {
     let ready = !text.allSatisfy(\.isWhitespace) && room.busy == nil
     return HStack(spacing: 8) {
       Field(name: name, text: $text, prompt: name, limit: 8000)
+        .onKeyPress(.return) { if ready { go(text.trimmingCharacters(in: .whitespacesAndNewlines)) }; return .handled }
       Button(action) { go(text.trimmingCharacters(in: .whitespacesAndNewlines)) }.buttonStyle(PillStyle()).disabled(!ready)
     }.frame(maxWidth: 640)
   }

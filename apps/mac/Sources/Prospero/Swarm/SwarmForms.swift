@@ -169,9 +169,10 @@ private struct ModelForm: View {
   }
   var body: some View {
     let working = room.detail?.members.first { $0.name == member.name }?.state == "working"
-    FormSheet(title: L("Change the Model of \(member.name)", "更换 \(member.name) 的模型"), action: L("Change", "更换"), icon: "check", busy: busy, ready: !runtime.model.isEmpty, cancel: close, go: { go(force: working) }) {
+    FormSheet(title: L("Change the Model of \(member.name)", "更换 \(member.name) 的模型"), action: L("Change", "更换"), icon: "check", busy: busy, ready: runtime.runtime.model != nil, cancel: close, go: { go(force: working) }) {
       AgentField(runtime: runtime)
       RuntimeFields(runtime: runtime)
+      if !runtime.choosesModel { OtherModelField(id: $runtime.typed) }
       FormField(L("Reason", "原因")) { Field(name: L("Reason", "原因"), text: $reason, prompt: L("Optional, shown on the board", "可不填，会写到留言板"), limit: 500) }
       if working { Notice(kind: .warning, text: L("It is working now. Changing the model interrupts it.", "它正在工作，更换模型会打断它。")) }
       FormError(text: error)

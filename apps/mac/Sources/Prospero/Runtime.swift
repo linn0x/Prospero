@@ -17,6 +17,15 @@ final class RuntimeChoice {
   var kind = "structured"
   var model = ""
   var effort = ""
+  /// The id of a model that the list does not have.
+  var typed = ""
+  var typing = false
+  var offersTyping = true
+  /// The model to ask for: typed, chosen, or the agent's own default.
+  var modelID: String? {
+    let own = typing || !choosesModel ? typed.trimmingCharacters(in: .whitespaces) : model
+    return own.isEmpty ? nil : own
+  }
   var catalog: Catalog?
   /// Paid by use through a model source, not by a subscription.
   var usesAPI = false
@@ -27,6 +36,8 @@ final class RuntimeChoice {
   /// What runs now, chosen again once the models are known.
   @ObservationIgnored var first: (model: String, effort: String)?
   @ObservationIgnored var prefersSubscription = false
+  /// Why there is no list of models.
+  private(set) var problem: String?
   /// The model that runs now, if the list does not have it.
   private(set) var unlisted: String?
   /// What cannot be chosen here.
@@ -59,11 +70,12 @@ final class RuntimeChoice {
     chooseAccount()
   }
   func readModels() async {
-    model = ""; catalog = nil
+    model = ""; catalog = nil; problem = nil; typing = false; typed = ""
     guard choosesModel, let client = app.store.client else { return }
-    let found: Catalog? = try? await client.get("/v1/launch/models", ["agent": agent, "accountId": account.isEmpty ? nil : account], timeout: 30)
+    var found: Catalog?, failure: String?
+    do { found = try await client.get("/v1/launch/models", ["agent": agent, "accountId": account.isEmpty ? nil : account], timeout: 30) } catch { failure = error.localizedDescription }
     if Task.isCancelled { return }
-    catalog = found
+    catalog = found; problem = failure
     if let now = first, !now.model.isEmpty {
       first = nil
       guard found?.models.contains(where: { $0.id == now.model }) == true else { unlisted = now.model; return }
@@ -76,7 +88,7 @@ final class RuntimeChoice {
   var runtime: SwarmRuntime {
     let effort = effort.isEmpty ? nil : effort
     if usesAPI, let chosen, let choice { return SwarmRuntime(agent: agent, effort: effort ?? chosen.route.defaultEffort, source: (choice.sourceId, choice.routeId, chosen.source.revision)) }
-    return SwarmRuntime(agent: agent, account: account.isEmpty ? nil : account, model: model.isEmpty ? nil : model, effort: effort)
+    return SwarmRuntime(agent: agent, account: account.isEmpty ? nil : account, model: modelID, effort: effort)
   }
 }
 
@@ -106,9 +118,17 @@ struct LongField: View {
   }
 }
 
+struct OtherModelField: View {
+  @Binding var id: String
+  var body: some View {
+    FormField(L("Another model", "自定义模型"), note: L("Only if it is not in the list.", "列表里没有时填写。")) { Field(name: L("Another model", "自定义模型"), text: $id, prompt: L("Model ID, optional", "模型 ID，可不填"), mono: true, limit: 160) }
+  }
+}
+
 /// Account or model source, model and effort for the chosen agent.
 struct RuntimeFields: View {
   @Bindable var runtime: RuntimeChoice
+  private static let other = "\u{1}"
 
   var body: some View {
     let name = Session.agentNames[runtime.agent] ?? runtime.agent
@@ -141,8 +161,15 @@ struct RuntimeFields: View {
     }
     if runtime.choosesModel {
       HStack(alignment: .top, spacing: 16) {
-        FormField(L("Model", "模型")) { Choice(value: $runtime.model, options: [("", L("Default", "默认"))] + (runtime.catalog?.models ?? []).map { ($0.id, $0.label) }, name: L("Model", "模型")) }
+        FormField(L("Model", "模型")) { Choice(value: Binding { runtime.typing ? Self.other : runtime.model } set: { runtime.typing = $0 == Self.other; runtime.model = $0 == Self.other ? "" : $0 }, options: [("", L("Default", "默认"))] + (runtime.catalog?.models ?? []).map { ($0.id, $0.label) } + (runtime.offersTyping ? [(Self.other, L("Other…", "其他…"))] : []), name: L("Model", "模型")) }
         effort
+      }
+      if runtime.typing { OtherModelField(id: $runtime.typed) }
+      if let problem = runtime.problem {
+        HStack(spacing: 10) {
+          Text(L("The models could not be read: ", "无法读取模型列表：") + problem).font(.ui(size: 13)).foregroundStyle(Color(Theme.yellow)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+          Button(L("Try Again", "重试")) { Task { await runtime.readModels() } }.buttonStyle(PillStyle(small: true))
+        }
       }
     }
   }

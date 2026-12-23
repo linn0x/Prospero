@@ -281,6 +281,7 @@ final class Toolbar: NSView {
     if model.layout.tab != nil {
     menu.addItem(ActionItem(L("Split Right", "向右分屏"), icon: "columns-2") { [model] in model.split(.right) })
     menu.addItem(ActionItem(L("Split Down", "向下分屏"), icon: "rows-2") { [model] in model.split(.down) })
+    if model.isSplit { menu.addItem(ActionItem(L("Move to Its Own Tab", "移到单独的标签页"), icon: "external-link") { [model] in model.detach() }) }
     menu.addItem(ActionItem(L("Find…", "查找…"), icon: "search") { [weak self] in self?.controller?.find(nil) })
     }
     menu.addItem(ActionItem(L("Built-in Browser", "内置浏览器"), icon: "globe") { [weak self] in self?.controller?.newBrowser(nil) })

@@ -87,6 +87,7 @@ while True:
         use(f"read{turn}", "Read", {"file_path": "src/login.ts"}); answer(f"read{turn}", "export function redirectAfterLogin() {}\n" * 3)
         use(f"test{turn}", "Bash", {"command": "npm test"}); answer(f"test{turn}", "12 passed\n")
         block("text", GUIDE); done()
+    elif "colors" in text: block("text", "\x1b[31mred words\x1b[0m\n\n![the plan](https://example.com/plan.png)"); done()
     elif "stream" in text: block("text", long(40), 60, 0.03); done()
     elif "twice" in text: block("text", "first half"); block("thinking", "pause"); block("text", "second half"); done()
     elif "flood" in text: block("text", (long(400))[:50000], 15, 0.005); done()

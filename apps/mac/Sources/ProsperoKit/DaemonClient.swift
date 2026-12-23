@@ -143,6 +143,9 @@ public struct DaemonClient: Sendable {
   public func create(_ terminal: NewTerminal) async throws -> Session { try await post("/v1/terminals", terminal, timeout: 180) }
   public func create(_ agent: NewAgentSession) async throws -> Session { try await post("/v1/agent-sessions", agent, timeout: 180) }
 
+  /// A new chat that starts with everything said so far.
+  public func fork(_ id: String) async throws -> Session { try await post("/v1/agent-sessions/\(id)/fork", [String: String](), timeout: 180) }
+
   public func input(_ id: String, _ bytes: Data) async throws {
     struct Done: Decodable {}
     let _: Done = try await post("/v1/terminals/\(id)/input", ["dataB64": bytes.base64EncodedString()])

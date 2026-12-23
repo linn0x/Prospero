@@ -97,7 +97,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   }
 
   private func expandAll(_ open: Bool) {
-    let keys = Set(app.places.map { "project/\($0)" })
+    let keys = Set((app.places + [Bot.place]).map { "project/\($0)" })
     if open { app.preferences.values.collapsed.subtract(keys) } else { app.preferences.values.collapsed.formUnion(keys) }
     for root in roots where !root.children.isEmpty { if open { outline.expandItem(root) } else { outline.collapseItem(root) } }
     outline.enumerateAvailableRowViews { row, _ in self.configure(row) }
@@ -125,6 +125,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     return node
   }
 
+  private var searchFailed = false
   private func rebuild() {
     let values = app.preferences.values, sessions = app.store.sessions
     let live = app.sorted(sessions.values.filter { !$0.isArchived })
@@ -133,8 +134,11 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       let local = app.sorted(sessions.values.filter { matches($0) })
       var seen = Set<String>()
       let hits = (local + found).filter { seen.insert($0.id).inserted }.prefix(120)
-      next = hits.map { node("find/\($0.id)", .session($0.id)) }
-      if next.isEmpty { next = [node("none", .note(L("No sessions found", "没有找到会话")))] }
+      next = app.bots.items.filter { $0.name.localizedCaseInsensitiveContains(query) }.map { node("find/\($0.id)", .bot($0.id)) }
+        + app.swarms.items.filter { $0.title.localizedCaseInsensitiveContains(query) }.map { node("find/\($0.id)", .swarm($0.id)) }
+        + hits.map { node("find/\($0.id)", .session($0.id)) }
+      if searchFailed { next.append(node("none", .note(L("Older sessions could not be searched", "未能搜索较早的会话")))) }
+      else if next.isEmpty { next = [node("none", .note(L("No sessions found", "没有找到会话")))] }
     } else {
       let waiting = live.filter(\.needsAttention)
       if !waiting.isEmpty {
@@ -151,6 +155,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       let byProject = Dictionary(grouping: live.filter { !app.isInner($0) }) { $0.workspace }
       let projects = app.places
       if !app.bots.items.isEmpty { next.append(node("project/" + Bot.place, .project(Bot.place), app.bots.items.map { node("project/\(Bot.place)/\($0.id)", .bot($0.id)) })) }
+      else if app.bots.problem != nil, app.store.link == .online { next.append(node("bots", .note(L("Bots could not be loaded", "无法加载 Bot")))) }
       next += projects.map { path in
         if let remote = app.remotes.workspace(path) {
           return node("project/\(path)", .project(path), app.remotes.terminals(in: remote).map { node("project/\(path)/\($0.id)", .session(RemoteSession.id($0.id, on: remote.host))) })
@@ -206,6 +211,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   func controlTextDidChange(_ notification: Notification) {
     query = String(search.stringValue.trimmingCharacters(in: .whitespaces).prefix(500))
     found = []
+    searchFailed = false
     rebuild()
     searching?.cancel()
     let text = query
@@ -215,7 +221,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       guard !Task.isCancelled else { return }
       async let active = try? client.sessions(archived: false, text: text, limit: 60)
       async let archived = try? client.sessions(archived: true, text: text, limit: 60)
-      let result = (await active?.items ?? []) + (await archived?.items ?? [])
+      let both = (await active, await archived), result = (both.0?.items ?? []) + (both.1?.items ?? [])
+      searchFailed = both.0 == nil || both.1 == nil
       guard !Task.isCancelled, text == query else { return }
       found = result
       result.forEach(app.store.adopt)
@@ -292,6 +299,19 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       })
       menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in self?.app.rename(session, in: self?.view.window) })
       menu.addItem(ActionItem(L("Open in New Window", "在新窗口打开"), icon: "app-window") { [app] in app.openWindow().model.open(id) })
+      if model.canPlace(id) {
+        menu.addItem(ActionItem(L("Open to the Right", "在右侧打开"), icon: "columns-2") { [model] in model.place(id, .right) })
+        menu.addItem(ActionItem(L("Open Below", "在下方打开"), icon: "rows-2") { [model] in model.place(id, .down) })
+      }
+      if ![.shell, .custom].contains(session.agent) {
+        menu.addItem(ActionItem(L("Branch Chat", "从此对话分支"), icon: "git-branch") { [app, model] in
+          app.perform(L("Could not branch the chat", "无法创建对话分支")) { client in
+            let new = try await client.fork(id)
+            app.store.adopt(new)
+            model.open(new.id)
+          }
+        })
+      }
       menu.addItem(.separator())
       menu.addItem(ActionItem(pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), icon: pinned ? "pin-off" : "pin") { [app] in app.togglePin(session: id) })
       if !(session.isArchived && session.agent == .custom) {
@@ -337,6 +357,13 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in self?.app.renameProject(path, in: self?.view.window) })
       menu.addItem(ActionItem(pinned ? L("Unpin Workspace", "取消置顶工作区") : L("Pin Workspace", "置顶工作区"), icon: pinned ? "pin-off" : "pin") { [app] in app.togglePin(project: path) })
       if let remote { menu.addItem(ActionItem(L("Remove from List", "从列表移除"), icon: "x") { [app] in app.remotes.forget(remote) }) }
+      // One that has sessions would come back by itself.
+      else if app.preferences.values.projects.contains(path), !app.store.workspaces.contains(where: { $0.workspace == path }) {
+        menu.addItem(ActionItem(L("Remove from List", "从列表移除"), icon: "x") { [app] in
+          app.windows.forEach { $0.model.leave(path) }
+          app.preferences.values.projects.removeAll { $0 == path }
+        })
+      }
     default: return nil
     }
     return menu

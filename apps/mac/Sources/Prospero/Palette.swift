@@ -187,7 +187,16 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     let model = controller.model, app = model.app
     loading = Task {
       if !query.isEmpty { try? await Task.sleep(for: .milliseconds(120)) }
-      guard !Task.isCancelled, let page = try? await app.store.client?.sessions(archived: true, text: query.isEmpty ? nil : query), !Task.isCancelled else { return }
+      guard !Task.isCancelled else { return }
+      let page: SessionPage
+      do {
+        guard let client = app.store.client else { throw URLError(.cannotConnectToHost) }
+        page = try await client.sessions(archived: true, text: query.isEmpty ? nil : query)
+      } catch {
+        if !Task.isCancelled { entries = []; showEntries(); count.stringValue = error.localizedDescription }
+        return
+      }
+      guard !Task.isCancelled else { return }
       let dates = RelativeDateTimeFormatter()
       entries = page.items.map { session in
         let when = dates.localizedString(for: Date(timeIntervalSince1970: Double(session.updatedAt) / 1000), relativeTo: Date())
