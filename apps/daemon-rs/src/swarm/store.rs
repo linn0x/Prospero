@@ -134,11 +134,13 @@ pub fn extract_screenshots(text: &str) -> Vec<SwarmPostScreenshot> {
             .or_else(|| line.strip_prefix("* "))
             .unwrap_or(line)
             .trim();
-        let rest = if line.len() >= 11 && line[..11].eq_ignore_ascii_case("screenshot:") {
-            &line[11..]
-        } else {
+        // Not by index alone: byte 11 may be inside a character.
+        let Some((head, rest)) = line.split_at_checked(11) else {
             continue;
         };
+        if !head.eq_ignore_ascii_case("screenshot:") {
+            continue;
+        }
         let (path_raw, caption_raw) = match rest.split_once('|') {
             Some((left, right)) => (left, right),
             None => (rest, ""),
@@ -543,6 +545,18 @@ impl Store {
         } else {
             (0, 0, 0, 0)
         };
+        let mut session_ids: Vec<String> = if mode == SwarmMode::Blackboard {
+            self.connection
+                .prepare(
+                    "SELECT session_id FROM swarm_intents WHERE swarm_id=?1 AND session_id IS NOT NULL \
+                     UNION SELECT session_id FROM swarm_reason_runs WHERE swarm_id=?1 AND session_id IS NOT NULL",
+                )?
+                .query_map([id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        } else {
+            Vec::new()
+        };
+        session_ids.extend(members.iter().map(|m| m.session_id.clone()));
         let latest_post_preview: Option<String> = self
             .connection
             .query_row(
@@ -578,6 +592,7 @@ impl Store {
             running_intent_count: running_intent_count.max(0) as usize,
             hint_count: hint_count.max(0) as usize,
             latest_post_preview,
+            session_ids,
             created_at: row.8,
             updated_at: row.9,
         })

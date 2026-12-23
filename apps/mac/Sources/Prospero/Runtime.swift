@@ -1,0 +1,200 @@
+import ProsperoKit
+import SwiftUI
+
+/// Which agent does the work, who pays for it, and with what model: chosen the
+/// same way for a session, a child session and the members of a swarm.
+@MainActor @Observable
+final class RuntimeChoice {
+  struct Catalog: Decodable {
+    struct Model: Decodable, Identifiable { var id, label: String; var supportedEfforts: [String]; var isDefault: Bool? }
+    var models: [Model]
+  }
+  static let converse = ["claude", "codex", "agy", "pi", "opencode", "deepseek"]
+
+  let app: AppModel
+  var agent = "claude"
+  /// "structured" is a conversation, "pty" the agent's own terminal interface.
+  var kind = "structured"
+  var model = ""
+  var effort = ""
+  var catalog: Catalog?
+  /// Paid by use through a model source, not by a subscription.
+  var usesAPI = false
+  var choice: SourceChoice?
+  var account = ""
+  /// The source asked for when the form was opened.
+  @ObservationIgnored var wanted: SourceChoice?
+  /// What cannot be chosen here.
+  let onlySubscriptions: Bool
+  let onlyDefaultKey: Bool
+
+  init(_ app: AppModel, onlySubscriptions: Bool = false, onlyDefaultKey: Bool = false) {
+    self.app = app; self.onlySubscriptions = onlySubscriptions; self.onlyDefaultKey = onlyDefaultKey
+  }
+
+  /// These accept a model and effort at launch.
+  var choosesModel: Bool { ["claude", "codex", "agy", "pi", "deepseek"].contains(agent) }
+  var accounts: [Account] { app.providers.subscriptions.filter { $0.runs == agent && $0.opens(kind) } }
+  var sources: [ModelSource] { (app.providers.sources ?? []).filter { !$0.routes(for: agent, kind).isEmpty } }
+  /// Offered as soon as there is a source, even one for other agents.
+  var takesAPI: Bool { !onlySubscriptions && app.providers.sources?.isEmpty == false && ["claude", "codex", "opencode", "pi", "agy"].contains(agent) }
+  var chosen: (source: ModelSource, route: ModelSource.Route)? { usesAPI ? choice?.find(in: app.providers.sources ?? [], for: agent, kind) : nil }
+  var efforts: [String] { usesAPI ? (["opencode", "agy"].contains(agent) ? [] : chosen?.route.efforts ?? []) : catalog?.models.first { $0.id == model }?.supportedEfforts ?? [] }
+  var isComplete: Bool { !usesAPI || chosen != nil }
+
+  func chooseAccount() { if !accounts.contains(where: { $0.id == account }) { account = (accounts.first { $0.isDefault } ?? accounts.first)?.id ?? "" } }
+  func chooseSource() {
+    choice = usesAPI ? .first(in: app.providers.sources ?? [], for: agent, kind, preferred: choice ?? wanted ?? app.preferences.values.newSessionSource) : nil
+  }
+  func read() async {
+    await app.providers.readSources()
+    if wanted == nil, app.preferences.values.newSessionSource != nil, takesAPI { usesAPI = true }
+    chooseSource()
+    await app.providers.readAccounts()
+    chooseAccount()
+  }
+  func readModels() async {
+    model = ""; catalog = nil
+    guard choosesModel, let client = app.store.client else { return }
+    let found: Catalog? = try? await client.get("/v1/launch/models", ["agent": agent, "accountId": account.isEmpty ? nil : account], timeout: 30)
+    if !Task.isCancelled { catalog = found }
+  }
+
+  var runtime: SwarmRuntime {
+    let effort = effort.isEmpty ? nil : effort
+    if usesAPI, let chosen, let choice { return SwarmRuntime(agent: agent, effort: effort ?? chosen.route.defaultEffort, source: (choice.sourceId, choice.routeId, chosen.source.revision)) }
+    return SwarmRuntime(agent: agent, account: account.isEmpty ? nil : account, model: model.isEmpty ? nil : model, effort: effort)
+  }
+}
+
+/// A control under its name, as large as the forms want it.
+struct FormField<Content: View>: View {
+  let title: String
+  var note: String?
+  @ViewBuilder let control: Content
+  init(_ title: String, note: String? = nil, @ViewBuilder _ control: () -> Content) { self.title = title; self.note = note; self.control = control() }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title).font(.ui(size: 14, weight: .medium))
+      control
+      if let note { Text(note).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+struct LongField: View {
+  let name: String
+  @Binding var text: String
+  var height: CGFloat = 96
+  var body: some View {
+    TextEditor(text: $text).font(.ui(size: 14)).scrollContentBackground(.hidden).padding(8).frame(height: height)
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.content))).overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(Theme.borderStrong)))
+      .accessibilityLabel(name)
+  }
+}
+
+/// Account or model source, model and effort for the chosen agent.
+struct RuntimeFields: View {
+  @Bindable var runtime: RuntimeChoice
+
+  var body: some View {
+    let name = Session.agentNames[runtime.agent] ?? runtime.agent
+    VStack(alignment: .leading, spacing: 20) {
+      if runtime.takesAPI || runtime.choosesModel || runtime.accounts.count > 1 {
+        VStack(alignment: .leading, spacing: 14) {
+          if runtime.takesAPI { Segments(value: $runtime.usesAPI, options: [(false, L("Subscription", "订阅账号")), (true, L("API", "API 模型源"))]) }
+          if runtime.usesAPI { api } else { subscription }
+        }
+        .padding(14).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.content).opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(Theme.border)))
+      }
+      if !runtime.usesAPI, !runtime.accounts.isEmpty, !runtime.accounts.contains(where: \.usable) {
+        Text(L("\(name) is not installed or not signed in on this Mac.", "这台 Mac 上没有安装或没有登录 \(name)。"))
+          .foregroundStyle(Color(Theme.yellow)).font(.ui(size: 13)).fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .onChange(of: runtime.kind) { runtime.chooseAccount(); runtime.chooseSource() }
+    .onChange(of: runtime.model) { runtime.effort = "" }
+    .onChange(of: runtime.choice) { runtime.effort = "" }
+    .onChange(of: runtime.usesAPI) { runtime.effort = ""; runtime.chooseSource() }
+    .onChange(of: runtime.agent) { if runtime.usesAPI, !runtime.takesAPI { runtime.usesAPI = false }; runtime.chooseAccount(); runtime.chooseSource() }
+    .task { await runtime.read() }
+    .task(id: runtime.agent + runtime.account) { await runtime.readModels() }
+  }
+
+  @ViewBuilder private var subscription: some View {
+    if runtime.accounts.count > 1 {
+      FormField(L("Account", "订阅账号")) { Choice(value: $runtime.account, options: runtime.accounts.map { let name = $0.isNative ? L("This Mac’s sign-in", "本机登录") : $0.name; return ($0.id, $0.usable ? name : name + L(" (not signed in)", "（未登录）")) }, name: L("Account", "订阅账号")) }
+    }
+    if runtime.choosesModel {
+      HStack(alignment: .top, spacing: 16) {
+        FormField(L("Model", "模型")) { Choice(value: $runtime.model, options: [("", L("Default", "默认"))] + (runtime.catalog?.models ?? []).map { ($0.id, $0.label) }, name: L("Model", "模型")) }
+        effort
+      }
+    }
+  }
+  private var effort: some View {
+    let efforts = runtime.efforts
+    return FormField(L("Effort", "推理强度")) {
+      Choice(value: $runtime.effort, options: [("", L("Default", "默认"))] + efforts.map { ($0, $0) }, name: L("Effort", "推理强度")).disabled(efforts.isEmpty).opacity(efforts.isEmpty ? 0.5 : 1)
+    }
+  }
+  @ViewBuilder private var api: some View {
+    let agent = runtime.agent, kind = runtime.kind, name = Session.agentNames[agent] ?? agent
+    if let choice = runtime.choice, let chosen = runtime.chosen {
+      HStack(alignment: .top, spacing: 16) {
+        FormField(L("Source", "模型源")) {
+          Choice(value: Binding { choice.sourceId } set: { id in if let source = runtime.sources.first(where: { $0.id == id }) { runtime.choice = .first(in: [source], for: agent, kind, preferred: nil) } }, options: runtime.sources.map { ($0.id, $0.name) }, name: L("Source", "模型源"))
+        }
+        FormField(L("Model", "模型")) {
+          Choice(value: Binding { choice.routeId } set: { runtime.choice = SourceChoice(sourceId: choice.sourceId, routeId: $0) }, options: chosen.source.routes(for: agent, kind).map { ($0.id ?? "", $0.name) }, name: L("API model", "API 模型"))
+        }
+      }
+      let keys = !runtime.onlyDefaultKey && chosen.source.credentials.count > 1
+      if keys || !runtime.efforts.isEmpty {
+        HStack(alignment: .top, spacing: 16) {
+          if keys {
+            FormField(L("Key", "密钥")) {
+              Choice(value: Binding { choice.credentialId ?? "" } set: { runtime.choice?.credentialId = $0.isEmpty ? nil : $0 }, options: [("", L("Default", "默认") + " · " + (chosen.source.credentials.first { $0.id == chosen.route.credentialId }?.name ?? ""))] + chosen.source.credentials.filter { $0.id != chosen.route.credentialId }.map { ($0.id, $0.name) }, name: L("Key", "密钥"))
+            }
+          }
+          if !runtime.efforts.isEmpty { effort }
+        }
+      }
+    } else {
+      Text(L("No model source has a model that \(name) can use here. Add one in Settings, under Model Sources.", "没有 \(name) 可用的 API 模型，请到“设置 › 模型源”添加。"))
+        .font(.ui(size: 13)).foregroundStyle(Color(Theme.yellow)).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+}
+
+/// A sheet with a title, its fields and the buttons below them.
+struct FormSheet<Content: View, Extra: View>: View {
+  let title, action: String
+  var icon = "plus"
+  let busy, ready: Bool
+  let cancel, go: () -> Void
+  @ViewBuilder let content: Content
+  @ViewBuilder let extra: Extra
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(title).font(.ui(size: 16, weight: .semibold)).padding(18)
+      VStack(alignment: .leading, spacing: 20) { content }.padding(.horizontal, 18).padding(.bottom, 20)
+      Rectangle().fill(Color(Theme.border)).frame(height: 1)
+      HStack(spacing: 8) {
+        extra
+        Spacer()
+        if busy { ProgressView().controlSize(.small) }
+        Button(L("Cancel", "取消"), action: cancel).keyboardShortcut(.cancelAction).buttonStyle(PillStyle())
+        Button(action: go) { HStack(spacing: 6) { Image(nsImage: Icon.image(icon, 15)); Text(action) } }.keyboardShortcut(.defaultAction).buttonStyle(PillStyle(prominent: true)).disabled(!ready)
+      }.padding(.horizontal, 16).padding(.vertical, 13)
+    }
+    .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent))
+    .frame(width: 600).background(Color(Theme.popover))
+    .disabled(busy)
+  }
+}
+struct FormError: View {
+  let text: String?
+  var body: some View { if let text { Text(text).foregroundStyle(Color(Theme.red)).font(.ui(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) } }
+}

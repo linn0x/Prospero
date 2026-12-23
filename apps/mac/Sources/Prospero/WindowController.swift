@@ -120,6 +120,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func newSession(_ sender: Any?) { if !repeating { newSession(in: nil) } }
   @objc func splitRight(_ sender: Any?) { if !repeating { model.split(.right) } }
   @objc func splitDown(_ sender: Any?) { if !repeating { model.split(.down) } }
+  @objc func newSwarm(_ sender: Any?) { if let folder = model.folder { SwarmForms.create(in: folder, self) } else { model.app.chooseProject(in: window) { SwarmForms.create(in: $0, self) } } }
   @objc func newBrowser(_ sender: Any?) {
     if repeating { return }
     model.newPage()
@@ -294,21 +295,23 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   }
 
   func open(_ session: String) { model.find(session) }
-  func newChild(of parent: Session) { showForm(NewSessionForm(app: model.app, project: parent.workspace, parent: parent, done: { _ in })) }
+  func newChild(of parent: Session) { showNew { NewSessionForm(app: $0, project: parent.workspace, parent: parent, done: $1) } }
   func newSession(in project: String?, source: SourceChoice? = nil) {
     if let project, RemoteWorkspace.isRemote(project) { return model.app.newTerminal(in: project) { [model] in model.open($0) } }
-    showForm(NewSessionForm(app: model.app, project: project ?? model.folder ?? "", source: source, done: { _ in }))
+    let project = project ?? model.folder ?? ""
+    showNew { NewSessionForm(app: $0, project: project, source: source, done: $1) }
   }
-  private func showForm(_ form: NewSessionForm) {
+  private func showNew(_ make: (AppModel, @escaping (Session?) -> Void) -> NewSessionForm) {
+    showSheet { [model] close in make(model.app) { session in close(); if let session { model.open(session.id) } } }
+  }
+  /// `make` gets what closes the sheet.
+  func showSheet(_ make: (@escaping () -> Void) -> some View) {
     guard let window, window.attachedSheet == nil else { return }
     let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-    var form = form
-    form.done = { [weak self, weak sheet] session in
+    sheet.contentViewController = NSHostingController(rootView: make { [weak self, weak sheet] in
       if let sheet { self?.window?.endSheet(sheet) }
-      if let session { self?.model.open(session.id) }
-      self?.focusTerminal()
-    }
-    sheet.contentViewController = NSHostingController(rootView: form)
+      DispatchQueue.main.async { self?.focusTerminal() }
+    })
     window.beginSheet(sheet)
   }
 }

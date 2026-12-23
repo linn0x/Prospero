@@ -4,7 +4,7 @@ import ProsperoKit
 /// Projects and their sessions.
 final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
   private final class Node: NSObject {
-    enum Kind: Equatable { case header(String), project(String), session(String), more(String, Int), note(String) }
+    enum Kind: Equatable { case header(String), project(String), session(String), swarm(String), more(String, Int), note(String) }
     let key: String
     var kind: Kind
     var children: [Node] = []
@@ -80,6 +80,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   private func showMore() {
     let menu = NSMenu()
     menu.addItem(.sectionHeader(title: L("Workspaces", "工作区")))
+    menu.addItem(ActionItem(L("New Swarm…", "新建 Swarm…"), icon: "users") { [weak self] in self?.controller?.newSwarm(nil) })
     menu.addItem(ActionItem(L("Archived Sessions", "已归档聊天"), icon: "archive") { [weak self] in self?.controller?.showArchived(nil) })
     menu.addItem(ActionItem(L("Add Workspace", "添加工作区"), icon: "folder-plus") { [weak self] in if let self { app.chooseProject(in: view.window) } })
     menu.addItem(ActionItem(L("Add Remote Folder", "添加远程文件夹"), icon: "monitor") { [model] in model.show(.computers) })
@@ -147,7 +148,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       }
       // The heading above the list is enough when nothing comes before the workspaces.
       if !next.isEmpty { next.append(node("h/projects", .header(L("Workspaces", "工作区")))) }
-      let byProject = Dictionary(grouping: live) { $0.workspace }
+      let byProject = Dictionary(grouping: live.filter { !app.swarms.owns($0) }) { $0.workspace }
       let projects = app.places
       next += projects.map { path in
         if let remote = app.remotes.workspace(path) {
@@ -157,6 +158,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         let important = all.prefix { $0.needsAttention || values.unreadSessions.contains($0.id) || $0.status == .running || values.pinnedSessions.contains($0.id) }.count
         let count = expandedLists.contains(path) ? all.count : min(all.count, max(important, Self.preview))
         var children = all.prefix(count).map { node("project/\(path)/\($0.id)", .session($0.id)) }
+        children = app.swarms.active(in: path).map { node("project/\(path)/\($0.id)", .swarm($0.id)) } + children
         if count < all.count { children.append(node("more/\(path)", .more(path, all.count - count))) }
         return node("project/\(path)", .project(path), children)
       }
@@ -188,7 +190,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     let current = model.page == nil ? model.current : nil
     var target = -1
     for row in 0..<outline.numberOfRows {
-      if case .session(let id) = (outline.item(atRow: row) as? Node)?.kind, id == current {
+      let shown: String? = switch (outline.item(atRow: row) as? Node)?.kind { case .session(let id): id; case .swarm(let id): SwarmSummary.pane(id); default: nil }
+      if let shown, shown == current {
         target = row
         // Prefer the row that is already selected, or the one in its project.
         if row == outline.selectedRow || (outline.item(atRow: row) as? Node)?.key.hasPrefix("project/") == true { break }
@@ -254,8 +257,9 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     guard row >= 0, let node = outline.item(atRow: row) as? Node else { return }
     switch node.kind {
     case .session(let id):
-      model.open(id)
+      model.visit(id)
       controller?.focusTerminal()
+    case .swarm(let id): model.open(SwarmSummary.pane(id))
     case .project(let path):
       if node.children.isEmpty, let remote = app.remotes.workspace(path) { model.open(remote) } else { toggle(node) }
     case .more(let path, _): expandedLists.insert(path); rebuild()
@@ -302,6 +306,17 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       let remote = app.remotes.workspace(path)
       if remote == nil { menu.addItem(ActionItem(L("New Session…", "新建会话"), icon: "message-square") { [weak self] in self?.controller?.newSession(in: path) }) }
       menu.addItem(ActionItem(L("New Terminal", "新建终端"), icon: "square-terminal") { [model] in model.app.newTerminal(in: path) { model.open($0) } })
+      if remote == nil {
+        menu.addItem(ActionItem(L("New Swarm…", "新建 Swarm…"), icon: "users") { [weak self] in if let controller = self?.controller { SwarmForms.create(in: path, controller) } })
+        let past = app.swarms.archived(in: path)
+        if !past.isEmpty {
+          let item = NSMenuItem(title: L("Archived Swarms", "已归档的 Swarm"), action: nil, keyEquivalent: ""), list = NSMenu()
+          item.image = Icon.image("archive", 15)
+          for swarm in past.prefix(30) { list.addItem(ActionItem(swarm.title) { [model] in model.open(swarm.pane) }) }
+          item.submenu = list
+          menu.addItem(item)
+        }
+      }
       if let remote {
         if app.remotes.state(remote.host) != .idle { menu.addItem(ActionItem(L("Disconnect", "断开连接"), icon: "unplug") { [app] in app.remotes.disconnect(remote.host) }) }
       } else {
@@ -325,13 +340,13 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   func outlineView(_ view: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
   func outlineView(_ view: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
     switch (item as? Node)?.kind {
-    case .session, .more: 30
+    case .session, .swarm, .more: 30
     default: 28
     }
   }
   func outlineView(_ view: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { SidebarRowView() }
   func outlineView(_ view: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-    if case .session = (item as? Node)?.kind { true } else { false }
+    switch (item as? Node)?.kind { case .session, .swarm: true; default: false }
   }
 
   func outlineView(_ view: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
@@ -348,6 +363,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
   private func fill(_ cell: SidebarRow, _ node: Node) {
     cell.selected = outline.isRowSelected(outline.row(forItem: node))
+    cell.open = switch node.kind { case .header, .note: nil; default: { [weak self, weak node] in if let self, let node { activate(outline.row(forItem: node)) } } }
     switch node.kind {
     case .header(let title): cell.show(title, style: .header)
     case .note(let title): cell.show(title, style: .note)
@@ -360,17 +376,22 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       cell.faded = !state.isOnline
       cell.actions = [("plus", L("New terminal in \(app.projectName(path))", "在 \(app.projectName(path)) 中新建终端"), false, { [model] in model.app.newTerminal(in: path) { model.open($0) } })]
     case .project(let path):
-      let active = app.store.workspaces.first { $0.workspace == path }?.summary.active ?? 0
+      let active = app.store.sessions.values.count { $0.workspace == path && !$0.isArchived && !app.swarms.owns($0) } + app.swarms.active(in: path).count
       cell.show(app.projectName(path), style: .project, icon: Icon.image(outline.isItemExpanded(node) ? "folder-open" : "folder", 16),
         detail: active > 0 ? String(active) : "", tip: path)
       cell.actions = [("plus", L("New session in \(app.projectName(path))", "在 \(app.projectName(path)) 中新建会话"), false, { [weak self] in self?.controller?.newSession(in: path) })]
+    case .swarm(let id):
+      guard let swarm = app.swarms[id] else { return }
+      cell.show(swarm.title, style: .nested, icon: Icon.image("users", 15), detail: "",
+        mark: app.store.sessions.values.contains { $0.needsAttention && app.swarms.of($0.id)?.id == id } ? .input : swarm.workingCount > 0 ? .working : .idle, tip: swarm.goal)
     case .session(let id) where RemoteSession.parse(id) != nil:
       cell.show(app.name(id) ?? "", style: .nested, icon: Icon.agent(app.remotes.session(id)?.agent.rawValue ?? "shell"), tip: app.remotes.session(id)?.cwd)
     case .session(let id):
       guard let session = app.store.sessions[id] else { return }
       let nested = node.key.hasPrefix("project/"), values = app.preferences.values
       let unread = values.unreadSessions.contains(id), pinned = values.pinnedSessions.contains(id)
-      cell.show(session.label, style: nested ? .nested : .session, icon: Icon.agent(session.agent.rawValue), detail: nested ? "" : app.projectName(session.workspace),
+      let member = app.swarms.member(session)
+      cell.show(member?.name ?? session.label, style: nested ? .nested : .session, icon: Icon.agent(session.agent.rawValue), detail: nested ? "" : member?.swarm.title ?? app.projectName(session.workspace),
         mark: Mark(session, unread: unread), unread: unread, tip: "\(session.title)\n\(session.workspace)")
       if !session.isArchived {
         cell.actions = [
@@ -553,7 +574,13 @@ final class SidebarRowView: NSTableRowView {
 final class SidebarRow: NSTableCellView {
   static let identifier = NSUserInterfaceItemIdentifier("row")
   enum Style { case header, project, session, nested, more, note }
+  /// What the mouse can do with the row, for those who do not use one.
+  override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+    guard let open else { return nil }
+    return [NSAccessibilityCustomAction(name: L("Open", "打开")) { open(); return true }] + actions.map { item in NSAccessibilityCustomAction(name: item.label) { item.action(); return true } }
+  }
   private let title = NSTextField(labelWithString: "")
+  var open: (() -> Void)?
   private let detail = NSTextField(labelWithString: "")
   private let dot = StatusDot()
   private var buttons: [IconButton] = []

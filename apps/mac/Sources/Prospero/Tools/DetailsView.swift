@@ -47,6 +47,9 @@ struct DetailsView: View {
     let app = model.app
     Section(title: L("Session", "会话")) {
       line(L("Status", "状态"), session.isArchived ? L("Archived", "已归档") : Self.word(session.status.rawValue))
+      if let swarm = app.swarms.of(session.id) {
+        SettingRow(title: "Swarm", about: swarm.title) { Button(L("Open", "打开")) { model.open(swarm.pane) }.buttonStyle(PillStyle(small: true)) }
+      }
       line("Agent", Session.agentNames[session.agent.rawValue] ?? session.agent.rawValue)
       line(L("Type", "类型"), session.kind == .pty ? L("Terminal", "终端") : L("Conversation", "对话"))
       if session.agent != .shell {

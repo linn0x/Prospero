@@ -521,6 +521,9 @@ pub struct SwarmSummary {
     pub hint_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_post_preview: Option<String>,
+    /// Sessions the swarm runs, so that clients can tell them from the user's own.
+    #[serde(default)]
+    pub session_ids: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

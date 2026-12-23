@@ -38,6 +38,7 @@ final class AppModel {
     // Before any session starts: agents learn of the browser from its file.
     browser.start(folder: home.appendingPathComponent("daemon"))
     store.start()
+    swarms.start()
     attention = Attention(self)
     Task { [weak self] in
       // A daemon that is only restarting comes back by itself.
@@ -109,6 +110,7 @@ final class AppModel {
   }
   @ObservationIgnored private(set) lazy var providers = Providers(self)
   @ObservationIgnored private(set) lazy var remotes = Remotes(self)
+  @ObservationIgnored private(set) lazy var swarms = Swarms(self)
   var daemonProblem: String? { if case .failed(let reason) = daemonState { reason } else { nil } }
 
   // MARK: Project tools
@@ -174,13 +176,13 @@ final class AppModel {
     preferences.values.windows = layouts
   }
 
-  func name(_ id: String) -> String? { store.sessions[id]?.label ?? browser.pages[id]?.name ?? remotes.name(id) }
+  func name(_ id: String) -> String? { store.sessions[id]?.label ?? browser.pages[id]?.name ?? swarms.pane(id)?.title ?? remotes.name(id) }
 
   /// A session in the front window, or any window that shows it.
   func reveal(_ id: String) {
     let controller = windows.first { $0.model.layout.tab?.tree.contains(id) == true } ?? front ?? openWindow()
     controller.window?.makeKeyAndOrderFront(nil)
-    controller.model.open(id)
+    controller.model.visit(id)
   }
 
   // MARK: Tabs shared with the phone
@@ -193,7 +195,8 @@ final class AppModel {
         let group = window.model.layout.groups[workspace]
         // On the first read, a restored tab missing from the daemon was closed since.
         // The terminal of the tools gets a tab only when the user opens it in one.
-        let open = entry.openSessionIds.filter { $0 != preferences.values.shells[workspace] || window.model.layout.sessions.contains($0) }
+        // Neither do the members of a swarm.
+        let open = entry.openSessionIds.filter { id in window.model.layout.sessions.contains(id) || id != preferences.values.shells[workspace] && store.sessions[id].map(swarms.owns) != true }
         let before = known[workspace]?.open ?? group?.sessions.filter { store.sessions[$0]?.isArchived != true } ?? []
         let elsewhere = windows.contains { $0 !== window && entry.openSessionIds.allSatisfy($0.model.layout.sessions.contains) }
         window.model.layout.merge(workspace: workspace, open: open, known: before, adding: index == 0 && !elsewhere)
@@ -237,7 +240,7 @@ final class AppModel {
     var unread = preferences.values.unreadSessions
     for (id, session) in sessions {
       let before = statuses.updateValue(session.status, forKey: id)
-      guard before == .running, session.status == .idle || session.status == .completed, !isVisible(id) else { continue }
+      guard before == .running, session.status == .idle || session.status == .completed, !isVisible(id), !swarms.owns(session) else { continue }
       unread.insert(id)
     }
     if unread != preferences.values.unreadSessions { preferences.values.unreadSessions = unread }
@@ -402,7 +405,7 @@ final class AppModel {
     }
   }
 
-  private func ask(_ title: String, value: String, limit: Int, in window: NSWindow?, _ done: @escaping (String) -> Void) {
+  func ask(_ title: String, value: String, limit: Int, in window: NSWindow?, _ done: @escaping (String) -> Void) {
     guard let window = window ?? front?.window else { return }
     let alert = NSAlert()
     alert.messageText = title
@@ -453,7 +456,9 @@ final class AppModel {
     var seen = Set<String>()
     let others = remote ? remotes.workspaces : []
     for workspace in others { recent[workspace.id] = remotes.terminals(in: workspace).first?.createdAt }
-    let all = (preferences.values.projects + store.workspaces.map(\.workspace) + others.map(\.id)).filter { seen.insert($0.lowercased()).inserted }
+    // The worktrees of swarm members are not projects.
+    let own = Set(store.sessions.values.lazy.filter { !self.swarms.owns($0) }.map(\.workspace)), swarming = Set(store.sessions.values.lazy.filter(swarms.owns).map(\.workspace)).subtracting(own).subtracting(swarms.items.map(\.workspace))
+    let all = (preferences.values.projects + (store.workspaces.map(\.workspace) + swarms.items.filter(\.isActive).map(\.workspace)).filter { !swarming.contains($0) } + others.map(\.id)).filter { seen.insert($0.lowercased()).inserted }
     let pinned = preferences.values.pinnedProjects, byName = preferences.values.sortByName
     return all.sorted { a, b in
       if pinned.contains(a) != pinned.contains(b) { return pinned.contains(a) }
@@ -556,12 +561,12 @@ final class WindowModel {
   func workspace(of id: String) -> String? { layout.groups.first { $0.value.sessions.contains(id) }?.key }
 
   @ObservationIgnored private var visits = Visits()
-  private func exists(_ id: String) -> Bool { app.store.sessions[id] != nil || app.browser.pages[id] != nil || RemoteSession.parse(id) != nil && workspace(of: id) != nil }
+  private func exists(_ id: String) -> Bool { app.store.sessions[id] != nil || app.browser.pages[id] != nil || app.swarms.pane(id) != nil || RemoteSession.parse(id) != nil && workspace(of: id) != nil }
   func canGo(_ step: Int) -> Bool { visits.peek(step, where: exists) != nil }
   func go(_ step: Int) {
     if let current { visits.visit(current) }
     guard let id = visits.go(step, where: exists) else { return }
-    if let workspace = app.store.sessions[id]?.workspace ?? workspace(of: id) { change { $0.open(id, in: workspace) } }
+    if let workspace = home(of: id) { change { $0.open(id, in: workspace) } }
   }
 
   private func change(_ edit: (inout WindowLayout) -> Void) {
@@ -583,6 +588,20 @@ final class WindowModel {
     touched.forEach(app.publishTabs)
   }
 
+  /// The tabs that something belongs to: those that have it, or its folder. A
+  /// member of a swarm may work in a folder that is no project.
+  private func home(of id: String) -> String? {
+    if let session = app.store.sessions[id] { return app.swarms.of(id)?.workspace ?? session.workspace }
+    return app.swarms.pane(id)?.workspace ?? app.remotes.workspace(of: id) ?? workspace(of: id)
+  }
+
+  /// A member of a swarm is shown there, unless it has a tab.
+  func visit(_ id: String) {
+    guard !layout.sessions.contains(id), let session = app.store.sessions[id], let (name, swarm) = app.swarms.member(session) else { return open(id) }
+    app.swarms.room(swarm.id).person = .init(name: name, session: id)
+    open(swarm.pane)
+  }
+
   /// Also a session that is not among the loaded ones, such as an archived one.
   func find(_ id: String) {
     if app.store.sessions[id] != nil { return open(id) }
@@ -592,7 +611,7 @@ final class WindowModel {
     }
   }
   func open(_ id: String) {
-    guard let workspace = app.store.sessions[id]?.workspace ?? app.remotes.workspace(of: id) ?? workspace(of: id) else { return }
+    guard let workspace = home(of: id) else { return }
     change { $0.open(id, in: workspace) }
   }
   /// A folder on another computer: its open tabs, its newest terminal, or a new one.

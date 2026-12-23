@@ -16,7 +16,7 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
       return result == .success
     }
   }
-  if wanted.hasPrefix("!"), role == kAXButtonRole || role == kAXStaticTextRole {
+  if wanted.hasPrefix("!"), role == kAXButtonRole || role == kAXStaticTextRole || role == kAXCellRole {
     let pick = wanted.dropFirst().split(separator: "|").map(String.init)
     let label = [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute].compactMap { get(e, $0) as? String }
     if label.contains(where: { $0.hasPrefix(pick[0]) }) {
@@ -44,7 +44,7 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   if wanted.hasPrefix("~"), role == kAXTextAreaRole || role == kAXTextFieldRole, [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: { get(e, $0) as? String == String(wanted.dropFirst()) }) { return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
   if role == kAXStaticTextRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
   // "%item" is an item of an open menu and nothing else.
-  if role == kAXMenuItemRole, let title = get(e, kAXTitleAttribute) as? String, title == wanted || "%" + title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
+  if role == kAXMenuItemRole, get(e, kAXEnabledAttribute) as? Bool != false, let title = get(e, kAXTitleAttribute) as? String, title == wanted || "%" + title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
   return depth < 24 && (get(e, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { walk($0, depth + 1) }
 }
 exit(walk(app) || ["-", "="].contains(wanted) ? 0 : 1)

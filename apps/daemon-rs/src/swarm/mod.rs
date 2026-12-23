@@ -39,6 +39,8 @@ mod tests {
         assert_eq!(shots[0].caption, "Dark mode swarm board");
         assert_eq!(shots[1].path, "/tmp/ui-light.png");
         assert_eq!(shots[1].caption, "Light mode overview");
+        // Lines whose eleventh byte is inside a character.
+        assert!(extract_screenshots("请保留旧地址，谢谢\n- 登录页已经完成").is_empty());
 
         assert_eq!(
             detect_post_kind("@coordinator [done] Finished implementing routes"),

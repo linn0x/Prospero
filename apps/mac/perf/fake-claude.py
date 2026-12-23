@@ -66,14 +66,23 @@ while True:
     frame = json.loads(line)
     if frame.get("type") == "control_request":
         if frame["request"].get("subtype") == "initialize":
-            emit({"type": "control_response", "response": {"subtype": "success", "request_id": frame["request_id"], "response": {"models": []}}}); sys.exit(0)
+            emit({"type": "control_response", "response": {"subtype": "success", "request_id": frame["request_id"], "response": {"models": [{"value": "opus", "displayName": "Opus", "supportedEffortLevels": ["low", "high"]}]}}}); sys.exit(0)
         emit({"type": "control_response", "response": {"subtype": "success", "request_id": frame["request_id"], "response": {}}}); continue
     if frame.get("type") != "user": continue
     content = frame["message"]["content"]
     turn += 1
     text = content if isinstance(content, str) else " ".join(p.get("text", "") for p in content)
     pictures = 0 if isinstance(content, str) else sum(p.get("type") == "image" for p in content)
-    if "guide" in text:
+    if "ASKME" in text:
+        q = {"questions": [{"header": "方案", "question": "用哪种方案？", "multiSelect": False, "options": [{"label": "方案 A", "description": "更快"}, {"label": "方案 B", "description": "更稳"}]}]}
+        use(f"ask{turn}", "AskUserQuestion", q); ask(f"asked{turn}", "AskUserQuestion", q); answer(f"ask{turn}", "answered"); block("text", "thanks"); done()
+    # The steps of a blackboard, and the members of a swarm.
+    elif "Reason step of a Blackboard" in text:
+        facts = [w.strip(" ,") for w in text.split("## Valid Fact IDs")[1].split("```")[1].split()]
+        block("text", json.dumps({"accepted": True, "data": {"intents": [{"from": [facts[-1]], "description": f"look further than {facts[-1]}"}, {"from": [facts[0]], "description": f"another way {len(facts)}"}]} if len(facts) < 5 else {}})); done()
+    elif "Explore worker task" in text or "Bootstrap phase" in text: time.sleep(.5); block("text", json.dumps({"accepted": True, "data": {"fact": {"description": f"found something in {turn}"}}})); done()
+    elif "Prospero Swarm" in text or "[swarm:" in text: block("text", "on it"); done()
+    elif "guide" in text:
         block("thinking", "先看看跳转发生在哪里，再确认会话写入的顺序。")
         use(f"read{turn}", "Read", {"file_path": "src/login.ts"}); answer(f"read{turn}", "export function redirectAfterLogin() {}\n" * 3)
         use(f"test{turn}", "Bash", {"command": "npm test"}); answer(f"test{turn}", "12 passed\n")
