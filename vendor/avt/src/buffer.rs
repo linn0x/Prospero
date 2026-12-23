@@ -85,6 +85,10 @@ impl Buffer {
         self[row].print(col, ch, pen)
     }
 
+    pub fn print_ascii(&mut self, (col, row): VisualPosition, run: &[u8], pen: Pen) -> bool {
+        self[row].print_ascii(col, run, pen)
+    }
+
     pub fn wrap(&mut self, row: usize) {
         self[row].wrapped = true;
     }
@@ -345,6 +349,12 @@ impl Buffer {
             self.trim_scrollback()
         } else {
             None
+        }
+    }
+
+    pub fn trim(&mut self) {
+        if self.trim_needed {
+            drop(self.gc());
         }
     }
 

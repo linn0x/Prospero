@@ -358,6 +358,10 @@ impl Terminal {
         }
     }
 
+    pub fn trim(&mut self) {
+        self.buffer.trim();
+    }
+
     pub fn changes(&mut self) -> Vec<usize> {
         let changes = self.dirty_lines.to_vec();
         self.dirty_lines.clear();
@@ -830,6 +834,30 @@ impl Terminal {
                 self.alternate_buffer().view().collect::<Vec<_>>(),
                 other.alternate_buffer().view().collect::<Vec<_>>()
             );
+        }
+    }
+
+    pub fn print_ascii(&mut self, mut run: &[u8]) {
+        while let Some(&first) = run.first() {
+            let count = run.len().min(self.cols.saturating_sub(self.cursor.col));
+            if count > 0
+                && !self.insert_mode
+                && self.charsets[self.active_charset] == Charset::Ascii
+                && self.buffer.print_ascii(
+                    (self.cursor.col, self.cursor.row),
+                    &run[..count],
+                    self.pen,
+                )
+            {
+                self.cursor.col += count;
+                self.last_character = run[count - 1].into();
+                self.last_printed = true;
+                self.dirty_lines.add(self.cursor.row);
+                run = &run[count..];
+            } else {
+                self.print(first.into());
+                run = &run[1..];
+            }
         }
     }
 

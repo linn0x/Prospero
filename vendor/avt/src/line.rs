@@ -66,6 +66,21 @@ impl Line {
         }
     }
 
+    /// Leaves the line untouched and returns false if a wide cell is in the way.
+    pub(crate) fn print_ascii(&mut self, col: usize, run: &[u8], pen: Pen) -> bool {
+        let cells = &mut self.cells[col..col + run.len()];
+        if cells
+            .iter()
+            .any(|cell| cell.occupancy() != Occupancy::Single)
+        {
+            return false;
+        }
+        for (cell, &byte) in cells.iter_mut().zip(run) {
+            cell.set(byte.into(), Occupancy::Single, pen);
+        }
+        true
+    }
+
     pub(crate) fn print(&mut self, col: usize, ch: char, pen: Pen) -> Option<usize> {
         let cell_occupancy = self.cells[col].occupancy();
         let char_width = self.char_display_width(ch);

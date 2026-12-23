@@ -213,17 +213,13 @@ impl Screen {
             let remaining = &bytes[offset..];
             match std::str::from_utf8(remaining) {
                 Ok(text) => {
-                    for ch in text.chars() {
-                        self.character(ch);
-                    }
+                    self.text(text);
                     break;
                 }
                 Err(error) => {
                     let prefix = std::str::from_utf8(&remaining[..error.valid_up_to()])
                         .expect("valid UTF-8 prefix");
-                    for ch in prefix.chars() {
-                        self.character(ch);
-                    }
+                    self.text(prefix);
                     if let Some(length) = error.error_len() {
                         self.character('\u{fffd}');
                         offset += error.valid_up_to() + length;
@@ -236,8 +232,36 @@ impl Screen {
             }
         }
         if let Some(terminal) = &mut self.terminal {
-            terminal.feed_str("");
+            terminal.trim();
         }
+    }
+
+    fn text(&mut self, mut text: &str) {
+        while let Some(ch) = text.chars().next() {
+            if self.escape == Escape::Ground && self.link.is_none() {
+                let run = text
+                    .bytes()
+                    .take_while(|byte| (0x20..0x7f).contains(byte))
+                    .count();
+                if run > 0 {
+                    self.print_ascii(&text.as_bytes()[..run]);
+                    text = &text[run..];
+                    continue;
+                }
+            }
+            self.character(ch);
+            text = &text[ch.len_utf8()..];
+        }
+    }
+
+    fn print_ascii(&mut self, run: &[u8]) {
+        if let Some(terminal) = &mut self.terminal {
+            if self.join_width == 0 {
+                terminal.begin_print();
+            }
+            terminal.feed_ascii(run);
+        }
+        self.join_width = 1;
     }
 
     fn character(&mut self, ch: char) {
@@ -297,7 +321,7 @@ impl Screen {
             };
         }
         if self.escape == Escape::Ground {
-            let sequence = std::mem::take(&mut self.pending);
+            let mut sequence = std::mem::take(&mut self.pending);
             let overflowed = std::mem::replace(&mut self.pending_overflow, false);
             let osc_clean_overflow = std::mem::replace(&mut self.osc_clean_overflow, false);
             self.prev_was_esc = false;
@@ -317,8 +341,10 @@ impl Screen {
                 self.feed(ch);
             }
             if let Some(terminal) = &mut self.terminal {
-                terminal.feed_str("");
+                terminal.trim();
             }
+            sequence.clear();
+            self.pending = sequence;
         }
     }
 
@@ -326,7 +352,7 @@ impl Screen {
         if let Some(terminal) = &mut self.terminal {
             terminal.feed(ch);
             if matches!(ch, '\n' | '\x0b' | '\x0c') {
-                terminal.feed_str("");
+                terminal.trim();
             }
         }
     }
@@ -459,6 +485,14 @@ impl Screen {
     }
 
     fn input_modes(&mut self, sequence: &str) {
+        // Colors and cursor movement: plain numeric CSI never changes a mode.
+        if let Some([params @ .., _]) = sequence.as_bytes().strip_prefix(b"\x1b[")
+            && params
+                .iter()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b';' | b':'))
+        {
+            return;
+        }
         if sequence == "\x1b[!p" {
             self.link = None;
             self.modify_other_keys = None;
@@ -504,12 +538,10 @@ impl Screen {
                 self.compatible = false;
             }
         }
-        let last = sequence.rsplit('\x1b').next().unwrap_or(sequence);
-        if last.starts_with('[') && last.ends_with(" q") {
-            self.cursor_style = format!("\x1b{last}");
+        let sequence = &sequence[sequence.rfind('\x1b').unwrap_or(0)..];
+        if sequence.starts_with("\x1b[") && sequence.ends_with(" q") {
+            self.cursor_style = sequence.to_owned();
         }
-        let terminal_sequence = format!("\x1b{last}");
-        let sequence = terminal_sequence.as_str();
         if sequence == "\x1b=" {
             self.keypad = true;
         }

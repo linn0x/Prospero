@@ -34,6 +34,23 @@ impl Vt {
         }
     }
 
+    /// Drops excess scrollback without collecting the `Changes` of `feed_str`.
+    pub fn trim(&mut self) {
+        self.terminal.trim();
+    }
+
+    /// Equivalent to feeding each byte of a printable ASCII run.
+    pub fn feed_ascii(&mut self, run: &[u8]) {
+        debug_assert!(run.iter().all(|byte| (0x20..0x7f).contains(byte)));
+        if self.parser.state == parser::State::Ground {
+            self.terminal.print_ascii(run);
+        } else {
+            for &byte in run {
+                self.feed(byte.into());
+            }
+        }
+    }
+
     pub fn size(&self) -> (usize, usize) {
         self.terminal.size()
     }

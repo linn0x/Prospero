@@ -23,11 +23,57 @@ enum ReaderEvent {
     Closed,
 }
 
+/// Merges queued PTY reads into one event. macOS returns about 1 KiB per read,
+/// so unmerged bursts exhaust event-count retention after only a few MiB.
+struct OutputQueue {
+    receiver: std::sync::mpsc::Receiver<ReaderEvent>,
+    held: Option<ReaderEvent>,
+}
+
+impl OutputQueue {
+    fn try_next(&mut self) -> Option<ReaderEvent> {
+        let first = self.held.take().or_else(|| self.receiver.try_recv().ok())?;
+        Some(self.merge(first))
+    }
+
+    fn next_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> std::result::Result<ReaderEvent, std::sync::mpsc::RecvTimeoutError> {
+        let first = match self.held.take() {
+            Some(event) => event,
+            None => self.receiver.recv_timeout(timeout)?,
+        };
+        Ok(self.merge(first))
+    }
+
+    fn merge(&mut self, first: ReaderEvent) -> ReaderEvent {
+        let ReaderEvent::Output(mut bytes) = first else {
+            return first;
+        };
+        while let Ok(event) = self.receiver.try_recv() {
+            match event {
+                ReaderEvent::Output(more) if bytes.len() + more.len() <= PTY_READ_BYTES => {
+                    bytes.extend_from_slice(&more);
+                }
+                // The consumer is already awake and handles controls next.
+                ReaderEvent::Wake => {}
+                event => {
+                    self.held = Some(event);
+                    break;
+                }
+            }
+        }
+        ReaderEvent::Output(bytes)
+    }
+}
+
 struct PendingWrite {
     bytes: Vec<u8>,
     offset: usize,
     reply: Option<oneshot::Sender<Result<()>>>,
 }
+const PTY_READ_BYTES: usize = 16 * 1024;
 const PENDING_WRITE_BYTES: usize = 1024 * 1024;
 const RESPONSE_RESERVE_BYTES: usize = 128 * 1024;
 #[cfg(unix)]
@@ -208,6 +254,10 @@ pub(crate) fn spawn_at(
     let (sender, mut receiver) = mpsc::channel::<Control>(32);
     // At most 1 MiB of reader chunks can await terminal parsing.
     let (output_sender, output_receiver) = std::sync::mpsc::sync_channel::<ReaderEvent>(64);
+    let mut output_queue = OutputQueue {
+        receiver: output_receiver,
+        held: None,
+    };
     let wake = Wake(output_sender.clone());
     let output = Arc::new(Mutex::new(Output::new_at(size, base_seq)?));
     let stop = Arc::new(AtomicBool::new(false));
@@ -231,7 +281,7 @@ pub(crate) fn spawn_at(
     std::thread::Builder::new()
         .name("prospero-pty-reader".into())
         .spawn(move || {
-            let mut buffer = [0; 16384];
+            let mut buffer = [0; PTY_READ_BYTES];
             while !reader_stop.load(Ordering::Acquire) {
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
@@ -316,7 +366,10 @@ pub(crate) fn spawn_at(
                 let mut read_any = false;
                 drain_pending_input(writer.as_mut(), &stop, &mut pending_input);
                 if pending_bytes(&pending_input) <= PENDING_WRITE_BYTES - RESPONSE_RESERVE_BYTES {
-                    for event in output_receiver.try_iter().take(4) {
+                    for _ in 0..4 {
+                        let Some(event) = output_queue.try_next() else {
+                            break;
+                        };
                         match event {
                             ReaderEvent::Wake => {
                                 read_any = true;
@@ -370,7 +423,7 @@ pub(crate) fn spawn_at(
                 if !read_any
                     && pending_bytes(&pending_input) <= PENDING_WRITE_BYTES - RESPONSE_RESERVE_BYTES
                 {
-                    match output_receiver.recv_timeout(Duration::from_millis(20)) {
+                    match output_queue.next_timeout(Duration::from_millis(20)) {
                         Ok(ReaderEvent::Wake) => {}
                         Ok(ReaderEvent::Output(bytes)) => {
                             accept_output(&output, &changed, &mut pending_input, &bytes);
@@ -397,7 +450,7 @@ pub(crate) fn spawn_at(
             // Release every master handle before reaping. On macOS a process
             // can remain in tty teardown while a master reader is still open.
             stop.store(true, Ordering::Release);
-            drop(output_receiver);
+            drop(output_queue);
             drop(writer);
             drop(pair.master);
             let status = child.wait().ok();
@@ -688,6 +741,41 @@ mod tests {
                 super::STREAM_VIEWER_SLOTS as usize,
             )),
         }))
+    }
+
+    #[test]
+    fn queued_reads_merge_in_order_without_exceeding_one_read_or_losing_close() {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(64);
+        let mut queue = OutputQueue {
+            receiver,
+            held: None,
+        };
+        let mut expected = Vec::new();
+        for value in 0..40_u8 {
+            let chunk = vec![value; 1000];
+            expected.extend_from_slice(&chunk);
+            sender.send(ReaderEvent::Output(chunk)).unwrap();
+            if value == 5 {
+                sender.send(ReaderEvent::Wake).unwrap();
+            }
+        }
+        sender.send(ReaderEvent::Closed).unwrap();
+        let mut merged = Vec::new();
+        let mut events = 0;
+        loop {
+            match queue.try_next().expect("close must be delivered") {
+                ReaderEvent::Output(bytes) => {
+                    assert!(bytes.len() <= PTY_READ_BYTES);
+                    merged.extend(bytes);
+                    events += 1;
+                }
+                ReaderEvent::Closed => break,
+                ReaderEvent::Wake => {}
+            }
+        }
+        assert_eq!(merged, expected);
+        assert_eq!(events, 3);
+        assert!(queue.try_next().is_none());
     }
 
     #[tokio::test]
