@@ -4,7 +4,8 @@ import Network
 public struct DaemonEndpoint: Codable, Equatable, Sendable {
   public var baseUrl: String
   public var token: String
-  public init(baseUrl: String, token: String) { self.baseUrl = baseUrl; self.token = token }
+  public var pid: Int32?
+  public init(baseUrl: String, token: String, pid: Int32? = nil) { self.baseUrl = baseUrl; self.token = token; self.pid = pid }
 }
 
 public struct TerminalStatus: Equatable, Sendable {

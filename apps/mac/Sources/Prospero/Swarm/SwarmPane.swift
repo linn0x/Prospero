@@ -31,6 +31,8 @@ class PagePane: Pane {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override func layout() { super.layout(); host.frame = bounds }
+  /// Below the head, whose right end the window's buttons may cover.
+  override var findTop: CGFloat { 48 }
   override func close() { reader?.cancel(); super.close() }
 
   /// Not the terminal of the tab before, which would go on taking what is typed.

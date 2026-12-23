@@ -28,7 +28,7 @@ extension DaemonEndpoint {
       let url = URL(string: file.baseUrl), url.scheme == "http", url.host == "127.0.0.1" || url.host == "localhost",
       file.token.count == 64, file.token.allSatisfy(\.isHexDigit)
     else { return nil }
-    return DaemonEndpoint(baseUrl: file.baseUrl, token: file.token)
+    return DaemonEndpoint(baseUrl: file.baseUrl, token: file.token, pid: file.pid)
   }
 }
 

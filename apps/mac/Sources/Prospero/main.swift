@@ -7,12 +7,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let environment = ProcessInfo.processInfo.environment
-    // Until migration exists this build must not touch the installed app's data.
-    guard let home = environment["PROSPERO_RUST_HOME"], !home.isEmpty else {
+    // Only the packaged app uses the user's own data; other builds must name a folder.
+    let packaged = Bundle.main.bundleIdentifier == "ai.prospero.desktop"
+    let own = packaged ? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Prospero Rust").path : nil
+    guard let home = environment["PROSPERO_RUST_HOME"].flatMap({ $0.isEmpty ? nil : $0 }) ?? own else {
       let alert = NSAlert()
       alert.messageText = "PROSPERO_RUST_HOME is not set"
       alert.informativeText = "The development build needs its own data folder. See apps/mac/README.md."
       alert.runModal()
+      return NSApp.terminate(nil)
+    }
+    // Two copies, of whatever version, would both run the Bots' work.
+    if packaged, let other = NSRunningApplication.runningApplications(withBundleIdentifier: "ai.prospero.desktop").first(where: { $0 != .current && !$0.isTerminated }) {
+      other.activate()
       return NSApp.terminate(nil)
     }
     app = AppModel(home: URL(fileURLWithPath: home))

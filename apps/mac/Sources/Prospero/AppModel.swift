@@ -52,6 +52,7 @@ final class AppModel {
     }
     Task { [weak self] in
       while self?.store.link != .online { try? await Task.sleep(for: .seconds(1)); if self == nil { return } }
+      self?.offerUpdate()
       await self?.providers.readSources()
       // Menus tell sessions on an API from those on a subscription.
       if self?.providers.sources?.isEmpty == false { await self?.providers.readAccounts() }
@@ -85,6 +86,16 @@ final class AppModel {
   func stopDaemon() { Task { await daemon.halt() } }
   func daemonLog() -> String { daemon.log }
   func clearDaemonLog() throws { try daemon.clearLog() }
+  /// The app was replaced while the service of the one before went on.
+  private func offerUpdate() {
+    guard daemon.isOutdated, let window = (front ?? windows.first)?.window, window.attachedSheet == nil else { return }
+    let alert = NSAlert()
+    alert.messageText = L("The background service is from another version", "后台服务是另一个版本")
+    alert.informativeText = L("Some features need the service that comes with this version. Terminals keep running while it restarts; a conversation that is answering right now is interrupted.", "部分功能需要此版本自带的服务。重启时终端会继续运行，正在回答的对话会被打断。")
+    alert.addButton(withTitle: L("Restart Service", "重启服务"))
+    alert.addButton(withTitle: L("Later", "稍后")).keyEquivalent = "\u{1b}"
+    alert.beginSheetModal(for: window) { [weak self] in if $0 == .alertFirstButtonReturn { self?.restartDaemon() } }
+  }
   func restartDaemon() { Task { await daemon.restart(); if store.link != .online { store.stop(); store.start() } } }
 
   var daemonStatus: String {
@@ -510,7 +521,7 @@ final class WindowModel {
   /// The head of a Bot or swarm that is alone stands beside the window's
   /// buttons, in place of its title. This much room is theirs.
   var headRoom: CGFloat = 0
-  var hasHead: Bool { !focusMode && !rail && page == nil && layout.group.tabs.count == 1 && current.map { app.swarms.pane($0) != nil || app.bots.pane($0) != nil } == true }
+  var hasHead: Bool { !focusMode && !rail && page == nil && layout.group.tabs.count == 1 && layout.tab?.tree.sessions.count == 1 && current.map { app.swarms.pane($0) != nil || app.bots.pane($0) != nil } == true }
   var focusMode = false
   /// The window is too narrow for the whole sidebar.
   var narrow = false { didSet { widened = false } }

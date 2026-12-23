@@ -166,7 +166,7 @@ public final class DaemonProcess {
     process.arguments = ["serve", "--data-dir", folder.path, "--remote-ws"]
     var environment = ProcessInfo.processInfo.environment
     let path = await Self.loginPath(environment)
-    environment["PATH"] = Self.join([binary.deletingLastPathComponent().path, path ?? "", environment["PATH"] ?? "", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"])
+    environment["PATH"] = Self.join([binary.deletingLastPathComponent().path, path ?? "", environment["PATH"] ?? "", Self.usual, "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"])
     process.environment = environment
     process.standardInput = FileHandle.nullDevice
     FileManager.default.createFile(atPath: logFile.path, contents: nil, attributes: [.posixPermissions: 0o600])
@@ -206,6 +206,23 @@ public final class DaemonProcess {
     guard let plist = NSDictionary(contentsOf: Self.agentFile), let arguments = plist["ProgramArguments"] as? [String] else { return false }
     let ours = Set([folder.path, folder.resolvingSymlinksInPath().path])
     return arguments.contains { ours.contains($0) || ours.contains(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path) }
+  }
+
+  /// The daemon that answers is not the file that came with this app: another
+  /// copy, or one that was started before the app was replaced.
+  public var isOutdated: Bool {
+    guard let binary, !owned, let pid = locate()?.pid else { return false }
+    var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN)), info = proc_bsdinfo()
+    guard proc_pidpath(pid, &path, UInt32(path.count)) > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return false }
+    let running = URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self))
+    guard running.resolvingSymlinksInPath() == binary.resolvingSymlinksInPath() else { return true }
+    let added = try? URL(fileURLWithPath: binary.path).resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+    return max(added?.creationDate ?? .distantPast, added?.contentModificationDate ?? .distantPast).timeIntervalSince1970 > Double(info.pbi_start_tvsec) + 1
+  }
+
+  /// Where agents are installed by tools that only interactive shells know.
+  private static var usual: String {
+    [".local/bin", ".local/share/mise/shims", ".mise/shims", ".volta/bin", ".bun/bin", ".cargo/bin"].map { NSHomeDirectory() + "/" + $0 }.joined(separator: ":")
   }
 
   /// Apps opened from the Dock do not get the user's PATH, where the agents are.

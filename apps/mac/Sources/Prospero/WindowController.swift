@@ -457,8 +457,6 @@ final class ContentView: NSView {
     host.update()
     tabs.update()
     tools.update()
-    let room = head ? tools.wantedWidth + 2 : 0
-    if model.headRoom != room { model.headRoom = room }
     host.isHidden = blank || page
     empty.isHidden = !blank || page
     if page, pageView == nil {
@@ -509,6 +507,9 @@ final class ContentView: NSView {
     tools.frame = NSRect(x: bounds.width - 8 - wide, y: 4, width: wide, height: 32)
     tabs.frame = NSRect(x: 8, y: 4, width: max(0, bounds.width - 16 - wide - 6), height: 32)
     let over: CGFloat = model.hasHead ? 0 : inner.top
+    // What the buttons at the right take from a head that is in the row of the title.
+    let room = model.hasHead ? max(0, wide + 2 - aside) : 0
+    if model.headRoom != room { DispatchQueue.main.async { [model] in if model.headRoom != room { model.headRoom = room } } }
     host.frame = NSRect(x: inner.left, y: over, width: max(0, edge - inner.left), height: max(0, bounds.height - over - inner.bottom))
     pageView?.frame = NSRect(x: 8, y: top, width: max(0, edge - 8), height: max(0, bounds.height - top - 8))
     // Over the panes, not beside them, so terminals keep their size; at the
