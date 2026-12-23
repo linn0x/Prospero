@@ -36,10 +36,12 @@ final class Composer: NSView {
     override func updateLayer() {
       super.updateLayer()
       let dark = effectiveAppearance.isDark
-      layer?.shadowColor = dark ? NSColor.black.cgColor : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 1).cgColor
-      layer?.shadowOpacity = dark ? 0.36 : 0.09
-      layer?.shadowRadius = dark ? 18 : 14
-      layer?.shadowOffset = CGSize(width: 0, height: dark ? 14 : 10)
+      // AppKit owns the layer's shadow and resets it from this property.
+      let cast = NSShadow()
+      cast.shadowColor = dark ? NSColor.black.withAlphaComponent(0.36) : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.09)
+      cast.shadowBlurRadius = dark ? 18 : 14
+      cast.shadowOffset = NSSize(width: 0, height: dark ? 14 : 10)
+      shadow = cast
       layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
     override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); needsDisplay = true }
