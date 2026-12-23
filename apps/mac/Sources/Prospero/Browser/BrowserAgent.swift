@@ -114,8 +114,11 @@ extension Browser {
   }
 
   private func run(_ action: String, _ params: Parameters, _ session: String?) async throws -> [String: Any] {
+    let began = Date()
     func loaded(_ page: BrowserPage) async throws -> [String: Any] {
-      await page.settle()
+      // The command gives up after 75 seconds, time spent on approval included.
+      await page.settle(min(30, max(3, 70 - Date().timeIntervalSince(began))))
+      if Task.isCancelled { throw BrowserError("浏览器操作已取消") }
       guard pages[page.id] != nil else { throw BrowserError("标签页在导航完成前已关闭") }
       if let error = page.lastError { return ["ok": false, "error": "页面加载失败: \(error)", "loadError": error, "tab": info(page), "state": state] }
       return ["ok": true, "tab": info(page), "state": state]
@@ -149,12 +152,16 @@ extension Browser {
     let page = try find(params.text("tabId")), web = page.web
     active = page.id
     if action == "select_tab" { return ["ok": true, "state": state] }
-    // Counted from here, so nothing the page does in return takes the keyboard.
-    web.beginAgent()
-    defer { web.endAgent() }
     page.wake()
+    // Counted while the agent acts, so nothing the page does in return takes
+    // the keyboard. While it only waits, for the user or the page, the page is
+    // the user's: they may have to sign in.
+    var acting = false
+    func act() { if !acting { acting = true; web.beginAgent() } }
+    defer { if acting { web.endAgent() } }
+    if ["back", "forward", "reload", "scroll"].contains(action) { act() }
     func call(_ function: String, _ arguments: [String: Any]) async throws -> Any? { try await page.call(function, arguments) }
-    func ask(_ name: String, _ detail: String) async throws { try await approve(name, page.url, detail, session: session, page: page) }
+    func ask(_ name: String, _ detail: String) async throws { try await approve(name, on: page, detail, session: session); act() }
 
     switch action {
     case "back", "forward", "reload":
@@ -258,6 +265,9 @@ extension BrowserPage {
   func call(_ function: String, _ arguments: [String: Any]) async throws -> Any? {
     do { return try await web.callAsyncJavaScript(function, arguments: arguments, in: nil, contentWorld: Self.world) } catch { throw Self.message(error) }
   }
+
+  /// The address of the document that is there now.
+  func document() async throws -> URL? { (try await call("return location.href", [:]) as? String).flatMap { URL(string: $0) } }
 
   /// The page answers in order, so it has handled earlier events after this.
   func flush() async { _ = try? await call("return new Promise(done => setTimeout(done, 20))", [:]) }

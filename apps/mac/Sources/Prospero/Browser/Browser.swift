@@ -140,9 +140,17 @@ final class Browser {
     } onCancel: { Task { @MainActor in self.answer(id, .cancelled) } }
   }
 
-  /// Returns when the action is allowed, or throws. `page` must still be on the
-  /// approved site afterwards: it can move while the user decides.
-  func approve(_ action: String, _ url: URL?, _ detail: String, session: String?, page: BrowserPage? = nil) async throws {
+  /// As below, for the document in `page` that the action would reach. The
+  /// page's own address is no guide: during a load it is already the next one.
+  /// The document must still be of that site afterwards.
+  func approve(_ action: String, on page: BrowserPage, _ detail: String, session: String?) async throws {
+    let url = try await page.document()
+    try await approve(action, url, detail, session: session)
+    if BrowserRules.site(try await page.document()) != BrowserRules.site(url) { throw BrowserError("网页已跳转到其他站点，操作未执行") }
+  }
+
+  /// Returns when the action is allowed, or throws.
+  func approve(_ action: String, _ url: URL?, _ detail: String, session: String?) async throws {
     guard BrowserRules.needsApproval(action, url, developer: developer, trusted: trusted) else { return }
     guard approval == nil else { throw BrowserError("当前已有待确认的浏览器授权请求，请先在桌面端处理") }
     let request = Approval(action: action, url: url, detail: detail, session: session)
@@ -154,7 +162,6 @@ final class Browser {
     case .deny: throw BrowserError("用户拒绝了 Agent 在 \(site) 执行 \(action)")
     case .timeout: throw BrowserError("用户未在 60 秒内允许 Agent 在 \(site) 执行 \(action)")
     }
-    if let page, BrowserRules.site(page.url) != site { throw BrowserError("网页已跳转到其他站点，操作未执行") }
   }
 
   func handOff(_ page: BrowserPage, _ reason: String) async throws {

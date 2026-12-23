@@ -126,10 +126,12 @@ final class BrowserPage: NSObject {
   }
 
   /// Returns when loading has finished or failed, or after `seconds`.
-  func settle(_ seconds: Double = 45) async {
-    guard web.isLoading else { return }
+  func settle(_ seconds: Double = 30) async {
+    guard web.isLoading, !Task.isCancelled else { return }
     let limit = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { settled() } }
-    await withCheckedContinuation { waiting.append($0) }
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { waiting.append($0) }
+    } onCancel: { Task { @MainActor in self.settled() } }
     limit.cancel()
   }
   private func settled() {

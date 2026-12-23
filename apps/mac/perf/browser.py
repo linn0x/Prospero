@@ -24,6 +24,7 @@ PAGE = """<!doctype html><title>Demo</title><link rel=stylesheet href=/missing.c
 console.log('hello',{a:1});console.error('bad thing');fetch('/missing-api');fetch('/api');setTimeout(()=>{throw new Error('boom')},0)</script>"""
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/hang": time.sleep(12); return
         pages = {"/": PAGE, "/second": "<title>Second</title><h1>Second</h1><button id=b onclick=\"document.title='pressed'\">Ok</button>", "/api": "{}",
             "/frame": "<button onclick=\"parent.out.textContent='frame '+event.isTrusted\">In frame</button>", "/strict": "<title>Strict</title><h1>Strict</h1>"}
         body = pages.get(self.path.split("?")[0]); self.send_response(200 if body is not None else 404); self.send_header("content-type", "text/html")
@@ -49,6 +50,7 @@ def until(test, what, seconds=10):
         time.sleep(.03)
     raise SystemExit(f"FAIL {what}")
 session = None
+digits = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "0": 29, ".": 47}
 def start(*args): return subprocess.Popen([cli, "browser", *args], env=dict(os.environ, PROSPERO_HOME=str(data), **({"PROSPERO_SESSION_ID": session} if session else {})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 def finish(p, ok=True):
     text = p.communicate(timeout=80)[0]
@@ -155,8 +157,26 @@ try:
     assert b("tabs")["state"]["tabs"][-1]["visible"] is False; b("click", "--tab", pop, "--selector", "#b"); until(lambda: any(t["title"] == "pressed" for t in b("tabs")["state"]["tabs"]), "click in a hidden page")
     assert '"Ok"' in b("snapshot", "--tab", pop)["snapshot"]; b("screenshot", "--tab", pop, "--output", str(work / "b.png")); assert drawn(work / "b.png"), "blank screenshot of a hidden page"; ok("hidden page: click, snapshot, screenshot")
 
+    # During a handoff the page is the user's: click it, type, get dialogs.
+    b("open", local, "--tab", page); b("type", "--tab", page, "--selector", "#q", "--text", "", "--clear"); time.sleep(.6)
     p = start("handoff", "--reason", "Please sign in", "--tab", page); until(lambda: b("tabs")["state"].get("humanTakeover"), "handoff"); shot("browser-4")
-    until(lambda: press("Done, Continue") or press("已完成，继续"), "continue"); assert finish(p)["resumed"]; ok("handoff")
+    key(124, "co"); time.sleep(.3); key(digits["7"]); key(digits["8"])
+    until(lambda: press("Done, Continue") or press("已完成，继续"), "continue"); assert finish(p)["resumed"]
+    assert 'value="78"' in b("snapshot")["snapshot"], "typing during a handoff"
+    # The same while an agent waits, for a yes or for the page.
+    time.sleep(.6); key(123, "co"); time.sleep(.3); p = start("eval", "1"); until(lambda: b("tabs")["state"].get("pendingApproval"), "approval"); key(124, "co"); time.sleep(.3); key(digits["9"])
+    until(lambda: press("Deny") or press("拒绝"), "deny"); finish(p, False); assert 'value="789"' in b("snapshot")["snapshot"], "typing during an approval"
+    time.sleep(.6); key(123, "co"); time.sleep(.3); p = start("wait", "--ms", "1500"); time.sleep(.4); key(124, "co"); time.sleep(.3); key(digits["6"]); finish(p)
+    assert 'value="7896"' in b("snapshot")["snapshot"], "typing during a wait"; time.sleep(.6); key(123, "co"); ok("handoff, approval and wait leave the page to the user")
+
+    # A page that never answers: approval must look at the document that is
+    # still there, and a client that gives up must not hold up the next one.
+    other = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Site); threading.Thread(target=other.serve_forever, daemon=True).start(); lan = f"http://{address}:{other.server_address[1]}"
+    p = start("open", lan); until(lambda: press("Allow Once") or press("允许一次"), "allow"); finish(p)
+    p = start("open", local + "/hang"); time.sleep(.8); p.kill(); p.wait(); began = time.time()
+    p = start("click", "--selector", "#b"); until(lambda: b("tabs")["state"].get("pendingApproval") or p.poll() is not None, "answer", 20); waited = time.time() - began
+    assert p.poll() is None, "clicked the old site without asking"; assert b("tabs")["state"]["pendingApproval"]["host"] == lan[7:]; assert waited < 3, f"queue held for {waited:.1f} s"
+    until(lambda: press("Deny") or press("拒绝"), "deny"); finish(p, False); b("open", local); ok("approval names the document on screen; a cancelled load frees the queue")
 
     # MCP, as Claude and Codex use it.
     mcp = subprocess.Popen([cli, "mcp", "browser"], env=dict(os.environ, PROSPERO_HOME=str(data), PROSPERO_SESSION_ID=session), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -168,7 +188,6 @@ try:
     # The user's side: a page of their own, typing an address, closing it.
     before = call("/v1/sessions/summary")["active"]; key(11, "cs"); until(lambda: any(t[0].startswith("browser:") and t[0] not in (page, pop) for t in tabs()), "new page"); time.sleep(.4)
     # Digits only: letters would go to the input method of whoever runs this.
-    digits = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "0": 29, ".": 47}
     for c in "127.0.0.1": key(digits[c])
     key(41, "s")
     for c in str(port): key(digits[c])
