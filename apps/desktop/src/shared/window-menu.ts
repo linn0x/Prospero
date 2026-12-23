@@ -1,5 +1,6 @@
 export type WindowMenuName = "file" | "edit" | "view" | "help";
 export type WindowMenuAction = "new-session" | "settings" | "toggle-sidebar" | "command";
+export type AppMenuAction = WindowMenuAction | "quick-open" | "project-search" | "browser" | "toggle-focus" | "close-tab" | "next-tab" | "previous-tab" | "back" | "forward" | `tab-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 export interface WindowMenuRequest { menu: WindowMenuName; x: number; y: number; language: "zh" | "en" }
 export function windowMenuRequest(value: unknown): WindowMenuRequest {
   if (!value || typeof value !== "object") throw new Error("无效的窗口菜单");

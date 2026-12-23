@@ -36,6 +36,7 @@ export type NativeGhosttyAddon = {
   onOpenUrl?(handler: (id: number, url: string) => void): void;
   inputText?(id: number, text: string): void;
   readText?(id: number, viewport?: boolean): string;
+  inspect?(id: number): { isFirstResponder: boolean };
 };
 
 type NativeSession = {
@@ -412,7 +413,8 @@ export class NativeGhosttyManager extends NativeSurfaceHost {
       if (frame.kind === TerminalStreamKind.Resize) {
         if (this.readSnapshot) {
           session.reconcilingResize = true;
-          const snapshot = await this.readSnapshot(session.sessionId);
+          // A failed checkpoint read must not end a healthy stream.
+          const snapshot = await this.readSnapshot(session.sessionId).catch(() => null);
           if (session.closing || session.streamGeneration !== generation) return;
           if (snapshot && snapshot.seq >= frame.sequence) {
             this.setAuthoritativeGrid(session, snapshot.size.cols, snapshot.size.rows);
@@ -489,7 +491,8 @@ export class NativeGhosttyManager extends NativeSurfaceHost {
       onHistoryGap: message => {
         if (session.closing || session.streamGeneration !== generation) return;
         streamFailure = message;
-        if (resuming) {
+        // A live viewer can also fall behind; resynchronize the same surface.
+        if (resuming || session.committedCursor !== undefined) {
           delete session.committedCursor;
           delete session.renderedThrough;
           delete session.epoch;

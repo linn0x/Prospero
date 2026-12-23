@@ -2,6 +2,7 @@ import { BotWorkQueue } from "./bot-work";
 import type { WorkCommand } from "../shared/bot-work";
 import { windowMenuRequest } from "../shared/window-menu";
 import { popupWindowMenu } from "./window-menu";
+import { installApplicationMenu } from "./application-menu";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -9,7 +10,7 @@ import { networkInterfaces } from "node:os";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, Tray } from "electron";
-import type { MenuItemConstructorOptions, Rectangle } from "electron";
+import type { Rectangle } from "electron";
 import type { DesktopSettings, JsonObject, SessionCreateInput, SessionPage, SessionPageRequest, WorkflowTemplate } from "../shared/types";
 import { normalizeExternalUrl } from "../shared/external-url";
 import { desktopSettingsPatch } from "../shared/desktop-settings";
@@ -619,48 +620,6 @@ async function refreshAccounts(): Promise<void> {
   } catch { /* daemon 还没准备好或账号服务不可用,下次打开对话框时会再拉一次 */ }
 }
 
-function installApplicationMenu(): void {
-  if (process.platform !== "darwin") { Menu.setApplicationMenu(null); return; }
-  const template: MenuItemConstructorOptions[] = [
-    {
-      label: app.name,
-      submenu: [
-        { role: "about" },
-        { type: "separator" },
-        { role: "services" },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" },
-      ],
-    },
-    {
-      role: "editMenu",
-      submenu: [
-        { role: "undo" }, { role: "redo" }, { type: "separator" },
-        { role: "cut" },
-        { role: "copy", registerAccelerator: false },
-        { role: "paste" },
-        { role: "pasteAndMatchStyle" },
-        { role: "delete" },
-        { role: "selectAll", registerAccelerator: false },
-      ],
-    },
-    {
-      role: "viewMenu",
-      submenu: [
-        ...(app.isPackaged ? [] : [{ role: "reload" as const }, { role: "toggleDevTools" as const }, { type: "separator" as const }]),
-        { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" },
-        { type: "separator" }, { role: "togglefullscreen" },
-      ],
-    },
-    { role: "windowMenu" },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
-
 async function runDesktopSelfCheck(window: BrowserWindow): Promise<void> {
   const smoke = SMOKE_TEST;
   const screenshotArg = process.argv.find((argument) => argument.startsWith("--screenshot="));
@@ -1037,6 +996,9 @@ function installIpc(): void {
     const request = windowMenuRequest(raw);
     const zoom = event.sender.getZoomFactor();
     return popupWindowMenu(window, { ...request, x: Math.round(request.x * zoom), y: Math.round(request.y * zoom) });
+  });
+  ipcMain.on("menu:language", (event, language: unknown) => {
+    if (event.sender === mainWindow?.webContents && (language === "zh" || language === "en")) installApplicationMenu(language, action => { sendToMainWindow("menu:action", action); });
   });
   ipcMain.handle("appearance:get", () => windowAppearance(process.platform, nativeTheme));
   ipcMain.handle("snapshot:get", () => store.snapshot());
@@ -2010,7 +1972,7 @@ void app.whenReady().then(async () => {
     return;
   }
   app.setAppUserModelId("ai.prospero.desktop");
-  installApplicationMenu();
+  installApplicationMenu("zh", action => { sendToMainWindow("menu:action", action); });
   installIpc();
   if (!SMOKE_TEST) {
     await browserBridge.start().catch((error: unknown) => {

@@ -35,6 +35,9 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
   const [searchText, setSearchText] = useState("");
   const [occluded, setOccluded] = useState(false);
   const occludedRef = useRef(false);
+  const nativeFocused = useRef(false);
+  const focusedOver = useRef<Element | null>(null);
+  const restoreFocus = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const [retry, setRetry] = useState(0);
   const activeRef = useRef(active);
@@ -283,6 +286,9 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
         occludedRef.current = false;
         setOccluded(false);
       }
+      // A covered window hides its page too; coming back must not cost the
+      // terminal its focus. Deselecting the tab does.
+      restoreFocus.current = activeRef.current && (restoreFocus.current || nativeFocused.current);
       pendingFocus.current = undefined;
       const hiddenBounds = { x: 0, y: 0, width: 0, height: 0, visible: false, focus: false };
       const hiddenKey = '{"x":0,"y":0,"width":0,"height":0,"visible":false,"focus":false}';
@@ -312,7 +318,17 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
     }
     if (occludedRef.current !== isOccluded) {
       occludedRef.current = isOccluded;
+      if (isOccluded) restoreFocus.current ||= nativeFocused.current;
       setOccluded(isOccluded);
+    }
+    // AppKit drops the hidden surface's focus, and an overlay can only hand
+    // focus back to a DOM element. Return it to the terminal it came from
+    // unless the user has since moved on to another text field.
+    if (restoreFocus.current && hasArea && !isOccluded) {
+      restoreFocus.current = false;
+      const element = document.activeElement;
+      const editing = element !== focusedOver.current && element?.closest("input,textarea,select,[contenteditable]:not([contenteditable='false'])");
+      if (focusedRef.current && !editing) pendingFocus.current ??= true;
     }
     const visible = hasArea && !isOccluded;
     const preserveGrid = visible && (sidebarTransitioning.current || resizingWindow.current);
@@ -439,7 +455,10 @@ export function NativeTerminalPane({ session, fontFamily, fontSize, active = tru
   useEffect(() => {
     if (mode !== "native" || nativeIdValue === undefined) return;
     return window.prospero.nativeTerminal.subscribeFocus(event => {
-      if (event.id !== nativeIdValue || !activeRef.current || nativeId.current !== event.id) return;
+      if (event.id !== nativeIdValue) return;
+      nativeFocused.current = event.focused;
+      if (event.focused) focusedOver.current = document.activeElement;
+      if (!activeRef.current || nativeId.current !== event.id) return;
       if (event.focused) {
         pendingFocus.current = undefined;
         lastBounds.current = undefined;

@@ -570,6 +570,22 @@ describe("NativeGhosttyManager optimizations & URL handling", () => {
       expect(addon.destroy).not.toHaveBeenCalled();
       expect(statesBySurface.get(runningId)?.at(-1)).toMatchObject({ connected: true, syncing: false });
 
+      // 1b. A first attachment that falls behind live output resynchronizes in place too.
+      const liveId = await manager.open(fakeWindow as never, 9, "sess-live-gap", 13);
+      await flushIo();
+      const liveSocketCount = sockets.length;
+      const gap = encodeTerminalFrame({
+        kind: TerminalStreamKind.Error,
+        sequence: 0,
+        payload: new TextEncoder().encode(JSON.stringify({ code: "history_gap", message: "fell behind", recoverable: false })),
+      });
+      sockets.at(-1)!.emit("message", Buffer.from(gap));
+      await flushIo();
+      expect(sockets).toHaveLength(liveSocketCount + 1);
+      expect(addon.destroy).not.toHaveBeenCalled();
+      expect(errors).toEqual([]);
+      expect(statesBySurface.get(liveId)?.at(-1)).toMatchObject({ connected: true, syncing: false });
+
       // 2. Open an already-exited PTY session where Ready + Exit + State + close(1005) arrive in the same tick.
       socketMode = "exited";
       const exitedId = await manager.open(fakeWindow as never, 9, "sess-exited", 13);

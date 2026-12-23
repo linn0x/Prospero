@@ -7,6 +7,8 @@ import { BotRoster } from "./bots/BotRoster";
 import { taskLabel } from "./bots/bot-helpers";
 import { notify } from "./notifications/notifications";
 import { useNavigationHistory } from "./app-shell/use-navigation-history";
+import { workspaceTabIds, workspaceTabTarget } from "./app-shell/workspace-tab-ids";
+import type { AppMenuAction } from "../../shared/window-menu";
 import { ProjectToolsProvider } from "./project-tools/ProjectToolsHost";
 import {
   Fragment,
@@ -3263,7 +3265,7 @@ function CommandDialog({
 }
 
 export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   useEffect(() => {
     if (snapshot.daemon.lastError) notify({ kind: "error", title: t("本地服务异常", "Local service error"), message: snapshot.daemon.lastError });
   }, [snapshot.daemon.lastError, t]);
@@ -3394,6 +3396,10 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
       },
     };
   }, [hydratedSessions, snapshot]);
+  // Lets the callbacks below stay stable: a new identity on every snapshot
+  // would defeat the memoized tab rail and the retained terminal panes.
+  const sessionSnapshotRef = useRef(sessionSnapshot);
+  sessionSnapshotRef.current = sessionSnapshot;
   const validOpenIds = useMemo(
     () => validOpenSessionIds(openIds, sessionSnapshot.daemon.sessions),
     [openIds, sessionSnapshot.daemon.sessions],
@@ -3430,7 +3436,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
   }, [botSessionId, snapshot.daemon.workspaceTabs]);
   const persistWorkspaceTabs = useCallback((workspace: string | undefined, allOpenIds: readonly string[], currentActiveId: string | undefined): void => {
     if (!workspace || !window.prospero.setWorkspaceTabs || !snapshotRef.current.daemon.running) return;
-    const sessionsById = new Map(sessionSnapshot.daemon.sessions.map((item) => [item.id, item]));
+    const sessionsById = new Map(sessionSnapshotRef.current.daemon.sessions.map((item) => [item.id, item]));
     const workspaceOpenIds = allOpenIds.filter((id) => {
       const candidate = sessionsById.get(id);
       return candidate && (projectForSession(snapshotRef.current.projects, candidate) ?? candidate.cwd) === workspace;
@@ -3443,7 +3449,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
       openSessionIds: workspaceOpenIds,
       ...(activeInWorkspace ? { activeSessionId: activeInWorkspace } : {}),
     }).catch(() => undefined);
-  }, [sessionSnapshot.daemon.sessions]);
+  }, []);
   useEffect(() => {
     if (snapshot.daemon.sessions.length === 0) return;
     const trackedIds = new Set([...(activeId ? [activeId] : []), ...(botSessionId ? [botSessionId] : []), ...openIds]);
@@ -3634,7 +3640,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
         upsertHydratedSession(current, session, HYDRATED_SESSION_CACHE_LIMIT),
       );
     }
-    const targetSession = session ?? sessionSnapshot.daemon.sessions.find((item) => item.id === id);
+    const targetSession = session ?? sessionSnapshotRef.current.daemon.sessions.find((item) => item.id === id);
     const workspace = targetSession ? (projectForSession(snapshotRef.current.projects, targetSession) ?? targetSession.cwd) : undefined;
     if (options.openTab !== false) {
       setShellMode("workspace");
@@ -3648,13 +3654,14 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     setView("workspaces");
     if (snapshotRef.current.unreadSessionIds.includes(id))
       void window.prospero.setSessionUnread(id, false);
-  }, [persistWorkspaceTabs, sessionSnapshot.daemon.sessions]);
+  }, [persistWorkspaceTabs]);
   const selectView = useCallback((next: View): void => {
     if (next !== "workspaces") setActiveRemoteId(undefined);
     void remote.refresh();
     setView(next);
   }, [remote.refresh]);
-  const closeSession = (id: string): void => {
+  const closeSessionRef = useRef<(id: string) => void>(() => undefined);
+  closeSessionRef.current = (id: string): void => {
     const closingSession = sessionSnapshot.daemon.sessions.find((item) => item.id === id);
     const workspace = closingSession ? (projectForSession(snapshotRef.current.projects, closingSession) ?? closingSession.cwd) : undefined;
     const index = validOpenIds.indexOf(id);
@@ -3675,6 +3682,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     }
     persistWorkspaceTabs(workspace, next, nextActive);
   };
+  const closeSession = useCallback((id: string): void => closeSessionRef.current(id), []);
   const forgetMissingSession = useCallback((id: string): void => {
     setHydratedSessions((current) => current.filter((session) => session.id !== id));
     setOpenIds((current) => current.filter((item) => item !== id));
@@ -3762,10 +3770,10 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     if (!project && view === "workspaces" && activeRemote) { setRemoteSessionRequest(request => request + 1); return; }
     setNewSessionBotMode(false);
     setInitialSessionDraft(undefined);
-    setNewSessionProject(sessionLaunchProject(sessionSnapshot, project, activeRemoteId ? undefined : activeId));
+    setNewSessionProject(sessionLaunchProject(sessionSnapshotRef.current, project, activeRemoteId ? undefined : activeId));
     setNewSessionSource(undefined);
     setCreateTab("session"); setNewSessionOpen(true);
-  }, [activeId, activeRemote, activeRemoteId, sessionSnapshot, view]);
+  }, [activeId, activeRemote, activeRemoteId, view]);
   const configureBotSession = useCallback((): void => {
     setNewSessionBotMode(true);
     setInitialSessionDraft(undefined);
@@ -3908,7 +3916,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     if (botCreatingRef.current) return;
     const cwd =
       snapshotRef.current.projects[0] ||
-      sessionSnapshot.daemon.sessions[0]?.cwd;
+      sessionSnapshotRef.current.daemon.sessions[0]?.cwd;
     if (!cwd) {
       setSessionActionError(
         t("请先添加一个项目工作区再创建会话", "Add a project workspace before starting a session"),
@@ -3948,7 +3956,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
         setBotCreating(false);
       }
     })();
-  }, [botSession, openSession, sessionSnapshot.daemon.sessions, t]);
+  }, [botSession, botsSupported, openSession, selectBot, t]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (matchesDesktopShortcut(event, "k", window.prospero.platform)) {
@@ -4134,16 +4142,57 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
     if (destination.activeId) { setActiveId(destination.activeId); }
   });
   useEffect(() => {
+    // On macOS Option+Arrow moves the caret by word; Command+[ and ] navigate.
+    if (window.prospero.platform === "darwin") return;
     const navigate = (event: KeyboardEvent): void => { if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return; if (event.key === "ArrowLeft" && navigation.canBack) { event.preventDefault(); navigation.back(); } if (event.key === "ArrowRight" && navigation.canForward) { event.preventDefault(); navigation.forward(); } };
     window.addEventListener("keydown", navigate);
     return () => window.removeEventListener("keydown", navigate);
   }, [navigation]);
   const exitFocus = useCallback(() => setFocus(false), []);
+  const closeSwarmTab = useCallback((id: string): void => setSelectedSwarmId(current => current === id ? undefined : current), []);
   const retryRemote = useCallback(() => { void remote.refresh(); }, [remote.refresh]);
   const workspaceFocus = focus && view === "workspaces";
   const localWorkspaceVisible = shellMode === "workspace" && view === "workspaces" && !activeRemote && !(activeRemoteId && !remote.ready);
   const [localWorkspaceVisited, setLocalWorkspaceVisited] = useState(false);
   if (localWorkspaceVisible && !localWorkspaceVisited) setLocalWorkspaceVisited(true);
+  const menuAction = useRef<(action: AppMenuAction) => void>(() => undefined);
+  menuAction.current = action => {
+    if (document.querySelector("[role='dialog']")) return;
+    // The sidebar and the workspace dock already own these shortcuts.
+    const forward = (key: string, shiftKey = false): void => { window.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: true, shiftKey, cancelable: true })); };
+    if (action === "command") setLauncher("command");
+    else if (action === "settings") selectView("settings");
+    else if (action === "quick-open") forward("p");
+    else if (action === "toggle-sidebar") forward("b");
+    else if (action === "project-search") forward("f", true);
+    else if (action === "browser") forward("b", true);
+    else if (action === "toggle-focus") { if (view === "workspaces") toggleWorkspaceFocus(); }
+    else if (action === "back") { if (navigation.canBack) navigation.back(); }
+    else if (action === "forward") { if (navigation.canForward) navigation.forward(); }
+    else if (action === "new-session") {
+      if (shellMode === "bots") createBotThread(); else openNewSession();
+    } else if (localWorkspaceVisible) {
+      if (action === "close-tab" && activeSwarmId) { closeSwarmTab(activeSwarmId); return; }
+      const sessions = new Map(sessionSnapshot.daemon.sessions.map(session => [session.id, session]));
+      const active = activeId ? sessions.get(activeId) : undefined;
+      const ids = workspaceTabIds(sessionSnapshot.projects, sessions, validOpenIds, botSession?.id, active && active.id !== botSession?.id ? projectForSession(sessionSnapshot.projects, active) ?? active.cwd : undefined);
+      if (action === "close-tab") { if (activeId && ids.includes(activeId)) closeSession(activeId); return; }
+      const target = workspaceTabTarget(action, ids, activeSwarmId ? undefined : activeId);
+      if (target && (target !== activeId || activeSwarmId)) activateWorkspaceTab(target);
+    }
+  };
+  useEffect(() => window.prospero.subscribeMenuAction?.(action => menuAction.current(action)), []);
+  useEffect(() => window.prospero.setMenuLanguage?.(language), [language]);
+  useEffect(() => {
+    if (window.prospero.platform !== "darwin") return;
+    // Unhandled repeats would fall through to the menu and run the command
+    // again; the native terminal view filters the same keys.
+    const ignoreRepeat = (event: KeyboardEvent): void => {
+      if (event.repeat && event.metaKey && ["KeyN", "KeyW", "KeyK", "KeyB", "KeyP", "KeyF", "Comma"].includes(event.code)) event.preventDefault();
+    };
+    window.addEventListener("keydown", ignoreRepeat, true);
+    return () => window.removeEventListener("keydown", ignoreRepeat, true);
+  }, []);
   const [topbarActionsContainer] = useState<HTMLDivElement | null>(() => {
     if (typeof document === "undefined") return null;
     const element = document.createElement("div");
@@ -4262,7 +4311,7 @@ export function App({ snapshot }: { snapshot: DesktopSnapshot }) {
               <span>{t("正在加载工作区…", "Loading workspace…")}</span>
             </div>
           ) : null}><div className="local-workspace-container" inert={!localWorkspaceVisible} aria-hidden={!localWorkspaceVisible} style={{ position: "absolute", inset: 0, visibility: localWorkspaceVisible ? "visible" : "hidden" }}>
-              {!workspaceFocus && (validOpenIds.length > 0 || Boolean(botSession) || localWorkspaceVisible) && <WorkspaceTabs snapshot={sessionSnapshot} openIds={openIds} activeId={activeId} botSession={botSession} botBusy={botCreating} actionsContainer={topbarActionsContainer} swarms={swarmsSupported ? swarmsState.swarms : undefined} activeSwarmId={activeSwarmId} onSelectBot={openBotSession} onSelectSwarm={selectSwarm} onCloseSwarm={(id) => { if (activeSwarmId === id) setSelectedSwarmId(undefined); }} onActivate={activateWorkspaceTab} onClose={closeSession} onTogglePin={togglePin} onReorder={reorderWorkspaceTabs} onNewSession={openNewSession} />}
+              {!workspaceFocus && (validOpenIds.length > 0 || Boolean(botSession) || localWorkspaceVisible) && <WorkspaceTabs snapshot={sessionSnapshot} openIds={openIds} activeId={activeId} botSession={botSession} botBusy={botCreating} actionsContainer={topbarActionsContainer} swarms={swarmsSupported ? swarmsState.swarms : undefined} activeSwarmId={activeSwarmId} onSelectBot={openBotSession} onSelectSwarm={selectSwarm} onCloseSwarm={closeSwarmTab} onActivate={activateWorkspaceTab} onClose={closeSession} onTogglePin={togglePin} onReorder={reorderWorkspaceTabs} onNewSession={openNewSession} />}
               {activeSwarmId && (
                 <div id="workspace-swarm-panel" role="tabpanel" className="workspace-swarm-host">
                   <Suspense fallback={

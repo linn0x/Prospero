@@ -469,7 +469,7 @@ static NSString *pasteboardFilePaths(NSPasteboard *pasteboard) {
     else if (flags == NSEventModifierFlagCommand) shortcut = "terminal-search";
   }
   if (shortcut) {
-    if (shortcutCallback.function) {
+    if (shortcutCallback.function && !e.isARepeat) {
       napi_value args[2], result;
       napi_handle_scope handleScope;
       if (napi_open_handle_scope(shortcutCallback.env, &handleScope) == napi_ok) {
@@ -482,6 +482,9 @@ static NSString *pasteboardFilePaths(NSPasteboard *pasteboard) {
     }
     return YES;
   }
+  // Holding a one-shot app command must not close every tab or flip the
+  // sidebar back and forth. Tab cycling and zoom may still repeat.
+  if (e.isARepeat && (flags & NSEventModifierFlagCommand) && key.length == 1 && [@"nwkbpf," containsString:key]) return YES;
   // App shortcuts remain with Electron's menu/renderer, never the child PTY.
   return NO;
 }

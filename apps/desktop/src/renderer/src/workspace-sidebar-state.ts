@@ -186,7 +186,7 @@ export function nextSidebarSessionLimit(
 }
 
 export function projectForSession(
-  projects: string[],
+  projects: readonly string[],
   session: SessionInfo,
 ): string | undefined {
   const cwd = session.cwd.toLocaleLowerCase();

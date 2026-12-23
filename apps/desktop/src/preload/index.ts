@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopApi, DesktopSettings, DesktopSnapshotPatch, JsonObject, NativeTerminalShortcut, NativeTerminalState, SessionCreateInput, SessionPageRequest } from "../shared/types";
+import type { AppMenuAction } from "../shared/window-menu";
 import type { WindowAppearance } from "../shared/window-appearance";
 
 // Apply appearance to the shared DOM without granting the renderer another
@@ -126,6 +127,12 @@ const api: DesktopApi = {
   platform: process.platform,
   listNetworkInterfaces: () => ipcRenderer.invoke("network:interfaces"),
   openWindowMenu: (request) => ipcRenderer.invoke("window:menu", request),
+  setMenuLanguage: language => ipcRenderer.send("menu:language", language),
+  subscribeMenuAction: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, value: AppMenuAction): void => listener(value);
+    ipcRenderer.on("menu:action", wrapped);
+    return () => ipcRenderer.removeListener("menu:action", wrapped);
+  },
   openExternal: (url: string) => ipcRenderer.invoke("external:open", url),
   readClipboard: () => ipcRenderer.invoke("clipboard:read"),
   saveTerminalClipboardImage: sessionId => ipcRenderer.invoke("terminal:clipboard-image", sessionId),

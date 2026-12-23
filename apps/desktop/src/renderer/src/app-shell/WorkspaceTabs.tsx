@@ -1,13 +1,14 @@
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { sessionTabLabels } from "../workspace/session-tab-labels";
 import { projectForSession } from "../workspace-sidebar-state";
+import { workspaceTabIds } from "./workspace-tab-ids";
 import "./workspace-tabs.css";
 import { Bot, Boxes, Pin, Plus, X } from "lucide-react";
 import { TabStrip } from "../components/TabStrip";
 import type { DesktopSnapshot, SessionInfo, SwarmSummary } from "../../../shared/types";
 import { useLocale } from "../locale";
 import { cn } from "../lib/utils";
-import { isProsperoBotSession, sessionLabel, sessionStatusLabel, SessionAgentIcon, StatusMark } from "../workspace/session-presentation";
+import { sessionLabel, sessionStatusLabel, SessionAgentIcon, StatusMark } from "../workspace/session-presentation";
 import { Spinner } from "../components/ui/spinner";
 
 type WorkspaceTabsProps = {
@@ -157,10 +158,6 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({ snapshot, openIds, ac
     () => new Map(snapshot.daemon.sessions.map((session) => [session.id, session])),
     [snapshot.daemon.sessions],
   );
-  const allIds = openIds.filter((id) => {
-    const candidate = sessions.get(id);
-    return Boolean(candidate && id !== botSession?.id && !isProsperoBotSession(candidate));
-  });
   const activeSession = activeId ? sessions.get(activeId) : undefined;
   const activeSwarm = activeSwarmId ? swarms?.find((item) => item.id === activeSwarmId) : undefined;
   const isBotActive = Boolean(!activeSwarmId && botSession && activeId === botSession.id);
@@ -171,13 +168,7 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({ snapshot, openIds, ac
     : activeSession && !isBotActive
       ? (projectForSession(snapshot.projects, activeSession) ?? activeSession.cwd)
       : undefined;
-  const workspaceScopedIds = activeWorkspace
-    ? allIds.filter((id) => {
-        const candidate = sessions.get(id);
-        return candidate && (projectForSession(snapshot.projects, candidate) ?? candidate.cwd) === activeWorkspace;
-      })
-    : allIds;
-  const ids = workspaceScopedIds.length > 0 ? workspaceScopedIds : allIds;
+  const ids = workspaceTabIds(snapshot.projects, sessions, openIds, botSession?.id, activeWorkspace);
   const visibleSwarms = useMemo(() => {
     const list = (swarms ?? []).filter((item) => item.status === "active" || item.id === activeSwarmId);
     if (!activeWorkspace) return list;
