@@ -43,7 +43,25 @@ import ProsperoKit
     ok("edit, save, undo, conflict")
     try! (Data("// two\n".utf8) + before).write(to: login); tools.refresh(); await until("follows the disk") { doc.text.hasPrefix("// two") }
     try! before.write(to: login); tools.refresh(); await until("and back") { !doc.text.hasPrefix("// two") }
+    code.text.undoManager?.undo(); if doc.text.data(using: .utf8) != before { print("FAIL undo after reading again"); exit(1) }
     ok("clean files follow the disk")
+    // Typing, and reading the file again, while it is being saved.
+    for turn in 0..<20 {
+      code.text.insertText("a", replacementRange: NSRange(location: 0, length: 0))
+      let sent = doc.text, read = Task { await doc.load() }
+      if turn % 2 == 0 { await Task.yield() }
+      let write = Task { await doc.save() }
+      while !doc.saving, doc.dirty { await Task.yield() }
+      code.text.insertText("b", replacementRange: NSRange(location: 0, length: 0))
+      _ = await write.value; await read.value
+      guard doc.text == "b" + sent, doc.dirty, !doc.changedOnDisk, try! String(contentsOf: login, encoding: .utf8) == sent else { print("FAIL typing while saving", turn, doc.dirty, doc.changedOnDisk, doc.text.prefix(30)); exit(1) }
+      let again = Task { await doc.load() }; let all = doc.text
+      guard await doc.save() else { print("FAIL second save", turn); exit(1) }
+      await again.value
+      guard doc.text == all, !doc.dirty, !doc.changedOnDisk else { print("FAIL an old reading replaced the text", turn); exit(1) }
+    }
+    try! before.write(to: login); tools.refresh(); await until("restored") { doc.text.data(using: .utf8) == before }
+    ok("typing and reading while saving")
     tools.open("crlf.txt"); await until("crlf") { tools.selected?.isText == true && all(CodeView.self).first?.text.string.hasPrefix("a") == true }
     let ends = all(CodeView.self)[0].text; ends.setSelectedRange(NSRange(location: 1, length: 0)); ends.insertNewline(nil)
     guard await tools.selected!.save(), try! Data(contentsOf: root.appendingPathComponent("crlf.txt")) == Data("a\r\n\r\nb\r\n".utf8) else { print("FAIL crlf"); exit(1) }

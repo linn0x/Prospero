@@ -122,6 +122,8 @@ final class FileDocument: Identifiable {
     do {
       guard data.count <= 1 << 20 else { throw DaemonError(status: 413, code: "large", message: L("Files over 1 MB cannot be saved here.", "超过 1 MB 的文件不能在这里保存。"), retryable: false) }
       try await tools.access().save(path, data, over: version)
+      // A reading that is under way may be older than this.
+      loads += 1
       saved = copy
       version = FileContent(data: data, size: data.count, truncated: false, binary: false).version
       size = data.count
@@ -130,7 +132,8 @@ final class FileDocument: Identifiable {
       compare()
       notice = L("Saved", "已保存")
       tools.refreshGit()
-      return true
+      // Typed meanwhile: not everything is saved.
+      return !dirty
     } catch let problem as DaemonError where problem.status == 409 {
       changedOnDisk = true
       error = nil
