@@ -27,6 +27,14 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
     hasShadow = true
     isReleasedWhenClosed = false
     let back = Surface(Theme.popover, line: Theme.borderStrong, radius: 12), box = Surface(Theme.field, line: Theme.borderStrong, radius: 8)
+    if Theme.glass {
+      // Glass of this window's own; the colour only keeps the text clear.
+      back.fill = Theme.popover.withAlphaComponent(0.55)
+      let glass = Glass(radius: 12, outside: true)
+      glass.frame = NSRect(x: 0, y: 0, width: 576, height: 480)
+      glass.autoresizingMask = [.width, .height]
+      back.addSubview(glass)
+    }
     contentView = back
     appearance = controller.window?.effectiveAppearance
     field.placeholderString = switch mode {

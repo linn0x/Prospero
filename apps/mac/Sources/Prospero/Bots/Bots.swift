@@ -85,6 +85,13 @@ final class Bots {
     take(BotWork(limit: next.limit, jobs: all.jobs, workers: Array(workers.union(next.workers))))
   }
 
+  /// As the daemon has it now: another device may just have changed it.
+  func fresh(_ id: String) async throws -> Bot {
+    guard let client = app.store.client else { throw DaemonError(status: 0, code: "offline", message: L("The background service is not running.", "后台服务没有运行。"), retryable: true) }
+    guard let bot = try await client.bots().first(where: { $0.id == id }) else { throw FeatureError(code: "", message: L("This Bot does not exist any more.", "这个 Bot 已不存在。")) }
+    return bot
+  }
+
   subscript(id: String) -> Bot? { items.first { $0.id == id } }
   func pane(_ pane: String) -> Bot? { Bot.parse(pane).flatMap { self[$0] } }
   func room(_ id: String) -> BotRoom { rooms[id] ?? { let new = BotRoom(id, app); rooms[id] = new; return new }() }
@@ -106,10 +113,16 @@ final class Bots {
   }
   /// Known before the lists are: the daemon names and places these sessions so.
   func owns(_ session: Session) -> Bool { let known = !items.isEmpty; return session.title.hasPrefix("[Bot] ") || keeps(session.workspace) || workers.contains(session.id) || known && places[session.id] != nil }
-  @ObservationIgnored private lazy var folder = app.home.appendingPathComponent("daemon/bots").resolvingSymlinksInPath().path + "/"
-  func keeps(_ workspace: String) -> Bool { workspace.hasPrefix(folder) }
+  @ObservationIgnored private lazy var folders = {
+    // The daemon names folders by their real path; Foundation shortens some of those.
+    let real = realpath(app.home.path, nil), home = real.map { String(cString: $0) } ?? app.home.path
+    free(real)
+    return ["bots", "bot-work"].map { "\(home)/daemon/\($0)/" }
+  }()
+  func keeps(_ workspace: String) -> Bool { folders.contains(where: workspace.hasPrefix) }
   func words(_ session: Session) -> (name: String, group: String)? {
-    guard let place = of(session.id) else { return nil }
+    // A worker is seen before it is known whose it is.
+    guard let place = of(session.id) else { return owns(session) ? (items.first(where: \.isMaster)?.name ?? "Bot", L("Request", "任务")) : nil }
     return (place.bot.name, place.thread.map(BotWords.title) ?? L("Request", "任务"))
   }
 

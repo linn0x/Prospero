@@ -88,7 +88,7 @@ private struct MemoryNotes: View {
           Spacer(minLength: 0)
           HStack(spacing: 2) {
             PlainIcon(icon: item.pinned ? "pin-off" : "pin", name: (item.pinned ? L("Unpin ", "取消置顶 ") : L("Pin ", "置顶 ")) + item.content) { room.act("memory", "memory.item.update", ["itemId": .string(item.id), "pinned": .bool(!item.pinned)]) }
-            PlainIcon(icon: "pencil", name: L("Edit ", "编辑 ") + item.content) { room.memory.card = .init(id: item.id, category: item.category, content: item.content) }
+            PlainIcon(icon: "pencil", name: L("Edit ", "编辑 ") + item.content) { DispatchQueue.main.async { room.memory.card = .init(id: item.id, category: item.category, content: item.content) } }
             PlainIcon(icon: "trash-2", name: L("Remove ", "移除 ") + item.content) { room.act("memory", "memory.item.delete", ["itemId": .string(item.id)]) }
           }.disabled(room.busy != nil)
         }

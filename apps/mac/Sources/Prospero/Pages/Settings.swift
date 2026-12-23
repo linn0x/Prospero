@@ -167,8 +167,7 @@ struct PillStyle: ButtonStyle {
       configuration.label.font(.ui(size: small ? 12 : 13, weight: .medium)).lineLimit(1)
         .foregroundStyle(Color(prominent ? Theme.onAccent : Theme.text))
         .padding(.horizontal, small ? 10 : 14).frame(height: small ? 24 : 30)
-        .background(Capsule().fill(Color(prominent ? (hovering ? Theme.accentHover : Theme.accent) : (hovering ? Theme.strong : Theme.secondary))))
-        .overlay { if !prominent { Capsule().strokeBorder(Color(Theme.borderStrong)) } }
+        .liquid(Capsule(), tint: prominent ? (hovering ? Theme.accentHover : Theme.accent) : nil, fill: hovering ? Theme.strong : Theme.secondary, line: prominent ? nil : Theme.borderStrong)
         .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45).contentShape(Capsule()).onHover { hovering = $0 }
     }
   }
@@ -176,6 +175,7 @@ struct PillStyle: ButtonStyle {
 
 /// Two or three choices side by side.
 struct Segments<Value: Hashable>: View {
+  @Namespace private var space
   @Binding var value: Value
   let options: [(Value, String)]
   var body: some View {
@@ -184,12 +184,17 @@ struct Segments<Value: Hashable>: View {
         let on = option.0 == value
         Button { value = option.0 } label: {
           Text(option.1).font(.ui(size: 13, weight: on ? .medium : .regular)).foregroundStyle(Color(on ? Theme.text : Theme.muted)).frame(maxWidth: .infinity).frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(on ? Theme.strong : .clear))).contentShape(Rectangle())
+            .background { if on { thumb } }.contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
       }
     }
-    .padding(2).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.secondary)))
+    .padding(2).background(RoundedRectangle(cornerRadius: Theme.glass ? 15 : 8, style: .continuous).fill(Color(Theme.secondary)))
+    .animation(.smooth(duration: 0.18), value: value)
+  }
+  @ViewBuilder private var thumb: some View {
+    if Theme.glass { Color.clear.liquid(Capsule(), fill: Theme.strong, presses: false).matchedGeometryEffect(id: "thumb", in: space) }
+    else { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(Theme.strong)) }
   }
 }
 

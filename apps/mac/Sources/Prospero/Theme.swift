@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The colours and sizes of the interface, as they were in the Electron app.
 /// Every colour follows light and dark by itself; a change of tint rebuilds the windows.
@@ -12,12 +13,24 @@ enum Theme {
       sidebar = canvas.blended(withFraction: sidebar.alphaComponent, of: sidebar.withAlphaComponent(1)) ?? canvas
       glow = glow.map { $0.withAlphaComponent(0) }
     }
+    /// The desktop shines through, blurred. Text keeps enough behind it to be read.
+    mutating func thin() {
+      canvas = canvas.withAlphaComponent(isLight ? 0.66 : 0.68)
+      sidebar = .clear
+      muted = muted.blended(withFraction: 0.3, of: text) ?? muted
+      surface = surface.withAlphaComponent(isLight ? 0.68 : 0.60)
+      for path in [\Colors.secondary, \.strong, \.sunken] { self[keyPath: path] = text.withAlphaComponent(path == \.strong ? 0.11 : path == \.secondary ? 0.075 : 0.05) }
+      border = text.withAlphaComponent(isLight ? 0.11 : 0.10)
+      borderStrong = text.withAlphaComponent(isLight ? 0.19 : 0.20)
+    }
   }
   nonisolated(unsafe) private static var light = crystal.light
   nonisolated(unsafe) private static var dark = crystal.dark
   static func set(tint: String, glass: Bool, font: String) {
     (light, dark) = tint == "mist" ? mist : tint == "quartz" ? quartz : crystal
-    if !glass { light.flatten(); dark.flatten() }
+    // Who asked the system for solid surfaces gets them here too.
+    let system = NSWorkspace.shared, glass = glass && !system.accessibilityDisplayShouldReduceTransparency && !system.accessibilityDisplayShouldIncreaseContrast
+    if glass { light.thin(); dark.thin() } else { light.flatten(); dark.flatten() }
     self.glass = glass
     family = font.split(separator: ",").lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
       .first { NSFontManager.shared.availableMembers(ofFontFamily: $0)?.isEmpty == false }
@@ -66,7 +79,7 @@ enum Theme {
   /// Conversations.
   static var bubble: NSColor { color { $0.accent.withAlphaComponent($0.isLight ? 0.09 : 0.13) } }
   static var onBubble: NSColor { color { $0.text.blended(withFraction: $0.isLight ? 0.2 : 0.12, of: $0.accent) ?? $0.text } }
-  static var composer: NSColor { color { $0.isLight ? $0.surface : $0.surface.blended(withFraction: 0.62, of: $0.raised) ?? $0.surface } }
+  static var composer: NSColor { glass ? .clear : color { $0.isLight ? $0.surface : $0.surface.blended(withFraction: 0.62, of: $0.raised) ?? $0.surface } }
   static let block = color(hex(0x141820, 0.04), hex(0xeceef3, 0.04))
   static let codeKeyword = color(hex(0x8450b0), hex(0xd4a4fa))
   static let codeString = color(hex(0x297646), hex(0x98cf9e))
@@ -107,6 +120,14 @@ enum Theme {
     dark: Colors(canvas: hex(0x110e0d), sidebar: hex(0x201b19, 0.6), raised: hex(0x2b2422), popover: hex(0x2b2422), surface: hex(0x1b1716), sunken: hex(0x151110), secondary: hex(0x282220), strong: hex(0x332b28),
       border: hex(0x332b28), borderStrong: hex(0x473d39), text: hex(0xf1eae7), muted: hex(0xaba09b), accent: hex(0xefa898), accentHover: hex(0xf6bfb3), onAccent: hex(0x44160e), accentSoft: hex(0xefa898, 0.13),
       glow: [hex(0xd29480, 0.075), hex(0xbe9b87, 0.045)]))
+}
+
+extension View {
+  /// Liquid Glass where the system has it, else a plain fill.
+  @ViewBuilder func liquid(_ shape: some Shape, tint: NSColor? = nil, fill: NSColor, line: NSColor? = nil, presses: Bool = true) -> some View {
+    if #available(macOS 26, *), Theme.glass { glassEffect(.regular.tint(tint.map { Color(nsColor: $0) }).interactive(presses), in: shape) }
+    else { background(shape.fill(Color(tint ?? fill))).overlay { if let line { shape.stroke(Color(line)) } } }
+  }
 }
 
 extension NSFont {
@@ -163,22 +184,49 @@ class Surface: NSView {
   }
 }
 
+/// Real glass: it bends and blurs what is behind it. Before macOS 26 it only blurs.
+final class Glass: NSView {
+  private let effect: NSView
+  var radius: CGFloat { didSet { shape() } }
+  /// `outside` also shows what is behind the window.
+  init(radius: CGFloat, tint: NSColor? = nil, outside: Bool = false) {
+    self.radius = radius
+    if #available(macOS 26, *), !outside {
+      let glass = NSGlassEffectView()
+      glass.tintColor = tint
+      effect = glass
+    } else {
+      let blur = NSVisualEffectView()
+      blur.material = outside ? .popover : .hudWindow
+      blur.blendingMode = outside ? .behindWindow : .withinWindow
+      blur.state = .active
+      blur.wantsLayer = true
+      effect = blur
+    }
+    super.init(frame: .zero)
+    addSubview(effect)
+    shape()
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  private func shape() {
+    if #available(macOS 26, *), let glass = effect as? NSGlassEffectView { glass.cornerRadius = radius; return }
+    effect.layer?.cornerRadius = radius
+    effect.layer?.cornerCurve = .continuous
+    effect.layer?.masksToBounds = radius > 0
+  }
+  override func layout() { super.layout(); effect.frame = bounds }
+  /// A capsule behind small controls.
+  static func capsule(_ height: CGFloat) -> Glass? { Theme.glass ? Glass(radius: height / 2) : nil }
+  override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); effect.frame = bounds }
+  /// It is only a background.
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// The window's background: two very soft lights on a flat colour.
 final class Canvas: Surface {
   private let lights = [CAGradientLayer(), CAGradientLayer()]
   private static let places = [(CGPoint(x: 0.18, y: 0.08), CGPoint(x: 0.93, y: 0.73)), (CGPoint(x: 0.85, y: 0.9), CGPoint(x: 1.45, y: 1.5))]
 
-  /// What is seen at a point, for a view that must blend in there.
-  func color(at point: NSPoint) -> NSColor {
-    var color = Theme.canvas.usingColorSpace(.sRGB) ?? .black
-    for (index, place) in Self.places.enumerated() {
-      guard let light = Theme.glow(index).usingColorSpace(.sRGB), bounds.width > 0, bounds.height > 0 else { continue }
-      let x = (point.x / bounds.width - place.0.x) / (place.1.x - place.0.x), y = (point.y / bounds.height - place.0.y) / (place.1.y - place.0.y)
-      let share = light.alphaComponent * max(0, 1 - hypot(x, y) / 0.65)
-      color = color.blended(withFraction: share, of: light.withAlphaComponent(1)) ?? color
-    }
-    return color
-  }
   init() {
     super.init(Theme.canvas)
     for (light, place) in zip(lights, Self.places) {
@@ -200,32 +248,6 @@ final class Canvas: Surface {
   }
   override func layout() { super.layout(); lights.forEach { $0.frame = bounds } }
   override var mouseDownCanMoveWindow: Bool { true }
-}
-
-/// Rounds the corners of a terminal by covering them. Masking the terminal's
-/// own layer would cost the compositor another pass for every frame.
-final class Corner: NSView {
-  static let radius: CGFloat = 16
-  private let right: Bool, bottom: Bool
-  init(right: Bool, bottom: Bool) { self.right = right; self.bottom = bottom; super.init(frame: .zero); wantsLayer = true; clipsToBounds = true; layerContentsRedrawPolicy = .onSetNeedsDisplay }
-  required init?(coder: NSCoder) { fatalError("not used") }
-  override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func draw(_ rect: NSRect) {
-    let r = bounds.width, center = NSPoint(x: right ? 0 : r, y: bottom ? 0 : r)
-    let circle = NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r))
-    let outside = NSBezierPath(rect: bounds)
-    outside.append(circle)
-    outside.windingRule = .evenOdd
-    let backdrop = (window?.contentView as? RootView)?.color(behind: self) ?? Theme.canvas
-    backdrop.setFill()
-    outside.fill()
-    let line = NSBezierPath(ovalIn: NSRect(x: center.x - r + 0.5, y: center.y - r + 0.5, width: 2 * r - 1, height: 2 * r - 1))
-    backdrop.setStroke()
-    line.stroke()
-    Theme.edge.setStroke()
-    line.stroke()
-  }
 }
 
 /// An icon, a title, or both, with a background under the pointer.

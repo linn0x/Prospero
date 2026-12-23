@@ -15,8 +15,7 @@ struct SwarmView: View {
       if let detail = room.detail {
         let wide = space.size.width >= Self.wide && !detail.members.isEmpty
         VStack(spacing: 0) {
-          SwarmHeader(room: room, detail: detail, tab: tab, narrow: space.size.width < 620, controller: controller)
-          Rectangle().fill(Color(Theme.hairline)).frame(height: 1)
+          SwarmHeader(room: room, detail: detail, tab: tab, narrow: space.size.width < 620, controller: controller, headRoom: model.headRoom)
           if let note = room.note { Notice(kind: note.kind, text: note.text) { room.note = nil }.padding(.horizontal, 16).padding(.top, 10) }
           else if let problem = room.problem { Notice(kind: .warning, text: L("Showing the last known state. ", "显示的是上一次读到的状态。") + problem).padding(.horizontal, 16).padding(.top, 10) }
           HStack(spacing: 0) {
@@ -40,7 +39,7 @@ struct SwarmView: View {
       } else if let problem = room.problem { Empty(icon: "circle-alert", title: L("The swarm could not be read", "无法读取这个 Swarm"), about: problem).padding(24) }
       else { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
     }
-    .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent)).background(Color(Theme.content))
+    .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent))
   }
   private var controller: WindowController? { model.app.windows.first { $0.model === model } }
 
@@ -90,20 +89,18 @@ private struct SwarmHeader: View {
   let tab: SwarmRoom.Tab
   let narrow: Bool
   let controller: WindowController?
+  let headRoom: CGFloat
   var body: some View {
     let swarm = detail.swarm
     HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(swarm.title).font(.ui(size: 14, weight: .semibold)).lineLimit(1).help(swarm.title)
-        Text(status(swarm)).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1)
-      }.layoutPriority(-1)
+      Segments(value: Binding { room.person == nil ? tab : nil } set: { room.tab = $0; room.person = nil }, options: tabs).frame(width: CGFloat(tabs.count) * (narrow ? 74 : 86))
+      Text(status(swarm)).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1).layoutPriority(-1)
       Spacer(minLength: 0)
       if room.busy != nil { ProgressView().controlSize(.small) }
-      Segments(value: Binding { room.person == nil ? tab : nil } set: { room.tab = $0; room.person = nil }, options: tabs).frame(width: CGFloat(tabs.count) * (narrow ? 74 : 86))
       if swarm.isActive, !swarm.isBlackboard { Button { SwarmForms.add(room, controller) } label: { IconLabel(narrow ? "" : L("Add Member", "加成员"), "plus") }.buttonStyle(PillStyle()).accessibilityLabel(L("Add Member", "加成员")) }
       Menu { menu(swarm) } label: { Image(nsImage: Icon.image("ellipsis", 16)).frame(width: 28, height: 28).contentShape(Rectangle()) }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(L("Swarm Actions", "Swarm 操作")).disabled(room.busy != nil)
-    }.padding(.horizontal, 16).frame(height: 54)
+    }.padding(.leading, 6).padding(.trailing, 6 + headRoom).frame(height: 40)
   }
   private var tabs: [(SwarmRoom.Tab?, String)] {
     let all: [(SwarmRoom.Tab?, String)] = [(.overview, L("Overview", "概览")), (.board, L("Board", "留言板"))]

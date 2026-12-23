@@ -6,25 +6,25 @@ final class TabStrip: NSView {
   private let model: WindowModel
   private let scroll = NSScrollView()
   private let strip = NSView()
+  /// Lies under the tab in front and slides to the next one.
+  private let lens = Glass.capsule(28)
+  private var lensed: UUID?
   private var items: [UUID: TabItem] = [:]
   private var order: [UUID] = []
   private var dragging: (id: UUID, offset: CGFloat)?
   private var widths: [UUID: CGFloat] = [:]
-  private lazy var add = IconButton("plus", L("New Session", "新建会话"), size: 13) { [weak self] in
-    (self?.window?.windowController as? WindowController)?.newSession(nil)
-  }
 
   init(_ model: WindowModel) {
     self.model = model
     super.init(frame: .zero)
     scroll.documentView = strip
+    if let lens { strip.addSubview(lens); lens.isHidden = true }
     scroll.drawsBackground = false
     scroll.automaticallyAdjustsContentInsets = false
     scroll.horizontalScrollElasticity = .none
     scroll.verticalScrollElasticity = .none
     scroll.hasHorizontalScroller = false
     addSubview(scroll)
-    addSubview(add)
     setAccessibilityRole(.tabGroup)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -53,7 +53,7 @@ final class TabStrip: NSView {
       let marks = tab.tree.sessions.compactMap { id in sessions[id].map { Mark($0, unread: unread.contains(id)) } ?? app.bots.pane(id).map(app.bots.mark) }
       let mark = Mark.order.first(where: marks.contains) ?? .none
       let icon = sessions[tab.focused].map { Icon.agent($0.agent.rawValue) } ?? (SwarmSummary.parse(tab.focused) == nil ? nil : Icon.image("users", 15)) ?? app.bots.pane(tab.focused).map { Icon.sign($0.avatar) } ?? (RemoteSession.parse(tab.focused) == nil ? nil : Icon.image("square-terminal", 15)) ?? Icon.image("globe", 15)
-      item.show(names[tab.id] ?? "", icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected)
+      item.show(names[tab.id] ?? "", icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected, alone: group.tabs.count == 1)
     }
     let ids = group.tabs.map(\.id)
     for (id, item) in items where !ids.contains(id) { item.removeFromSuperview(); items[id] = nil }
@@ -70,7 +70,7 @@ final class TabStrip: NSView {
   /// together, then scroll.
   override func layout() {
     super.layout()
-    let room = max(0, bounds.width - 34), gaps = Self.gap * CGFloat(max(0, order.count - 1))
+    let room = max(0, bounds.width), gaps = Self.gap * CGFloat(max(0, order.count - 1))
     let natural = order.map { items[$0]?.wantedWidth ?? 0 }, sum = natural.reduce(0, +)
     let scale = sum > 0 ? min(1, (room - gaps) / sum) : 1
     for (id, width) in zip(order, natural) { widths[id] = scale < 1 ? max(min(width, 84), (width * scale).rounded(.down)) : width }
@@ -78,7 +78,19 @@ final class TabStrip: NSView {
     scroll.frame = NSRect(x: 0, y: 0, width: min(total, room), height: bounds.height)
     strip.frame = NSRect(x: 0, y: 0, width: total, height: bounds.height)
     place { $0.frame = $1 }
-    add.frame = NSRect(x: scroll.frame.maxX + 5, y: (bounds.height - 26) / 2, width: 26, height: 26)
+    placeLens()
+  }
+
+  private func placeLens() {
+    guard let lens else { return }
+    let selected = model.layout.group.selected, item = selected.flatMap { items[$0] }
+    let slides = lensed != nil && lensed != selected && item != nil && !lens.isHidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    lensed = selected
+    // One tab alone is only a title.
+    lens.isHidden = item == nil || order.count < 2
+    guard let item, lens.frame != item.frame else { return }
+    if slides { NSAnimationContext.runAnimationGroup { $0.duration = 0.16; $0.timingFunction = .init(name: .easeOut); lens.animator().frame = item.frame } }
+    else { lens.frame = item.frame }
   }
 
   private func place(_ set: (TabItem, NSRect) -> Void) {
@@ -102,6 +114,7 @@ final class TabStrip: NSView {
     if dragging == nil { dragging = (id, x - item.frame.minX); item.layer?.zPosition = 1 }
     guard let dragging else { return }
     item.frame.origin.x = min(max(0, x - dragging.offset), strip.bounds.width - item.frame.width)
+    if model.layout.group.selected == id { lens?.frame = item.frame }
     // It belongs before the first tab whose middle it has not passed.
     var target = 0, edge: CGFloat = 0
     for other in order where other != id {
@@ -130,7 +143,7 @@ final class TabItem: NSView {
   private let dot = StatusDot()
   private var icon: NSImage?
   private lazy var close = IconButton("x", L("Close Tab", "关闭标签"), size: 12, radius: 5) { [weak self] in self?.onClose?() }
-  private var selected = false
+  private var selected = false, alone = false
   private var hovering = false { didSet { refresh() } }
   private var start: NSPoint?
   private var moved = false
@@ -151,7 +164,8 @@ final class TabItem: NSView {
   override var mouseDownCanMoveWindow: Bool { false }
   override func accessibilityPerformPress() -> Bool { onSelect?(); return true }
 
-  func show(_ name: String, icon: NSImage, panes: Int, mark: Mark, selected: Bool) {
+  func show(_ name: String, icon: NSImage, panes: Int, mark: Mark, selected: Bool, alone: Bool) {
+    self.alone = alone
     title.stringValue = panes > 1 ? "\(name)  ⊞\(panes)" : name
     toolTip = name
     self.icon = icon
@@ -169,20 +183,23 @@ final class TabItem: NSView {
 
   private func refresh() {
     title.textColor = selected || hovering ? Theme.text : Theme.muted
-    close.isHidden = !(selected || hovering)
+    close.isHidden = !(selected && !alone || hovering)
     needsDisplay = true
   }
 
   override func draw(_ rect: NSRect) {
     if selected {
+      // Glass lies under it.
+      if !Theme.glass, !alone {
       let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6.5, yRadius: 6.5)
       Theme.raised.setFill()
       path.fill()
       Theme.borderStrong.withAlphaComponent(0.72).setStroke()
       path.stroke()
-    } else if hovering {
+      }
+    } else if hovering, !alone {
       Theme.hover.setFill()
-      NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+      NSBezierPath(roundedRect: bounds, xRadius: Theme.glass ? 14 : 7, yRadius: Theme.glass ? 14 : 7).fill()
     }
     icon?.drawTemplate(in: NSRect(x: 10, y: 6.5, width: 15, height: 15), selected || hovering ? Theme.text : Theme.muted)
   }
@@ -218,27 +235,26 @@ final class Toolbar: NSView {
   private lazy var stop = IconButton("square", L("Stop the current turn", "停止当前轮次"), size: 14) { [model] in
     if let session = model.session { model.app.interrupt(session) }
   }
-  private lazy var browser = IconButton("globe", L("Built-in browser (⇧⌘B)", "内置浏览器 (⇧⌘B)"), size: 14) { [weak self] in self?.controller?.newBrowser(nil) }
   private lazy var tools = IconButton("panel-right", L("Tools: files, search and git", "工具：文件、搜索与 Git"), size: 14) { [model] in model.toggleTools() }
-  private lazy var focus = IconButton("maximize-2", L("Focus mode (⌥⌘F)", "专注模式 (⌥⌘F)"), size: 14) { [model] in model.focusMode.toggle() }
   private lazy var more = IconButton("ellipsis", L("Session actions", "会话操作"), size: 15) { [weak self] in self?.showMenu() }
   private var controller: WindowController? { window?.windowController as? WindowController }
 
   init(_ model: WindowModel) {
     self.model = model
     super.init(frame: .zero)
-    [stop, browser, tools, focus, more].forEach(addSubview)
+    if let back { addSubview(back) }
+    [stop, tools, more].forEach(addSubview)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
 
-  private var shown: [IconButton] { [stop, browser, tools, focus, more].filter { !$0.isHidden } }
-  var wantedWidth: CGFloat { CGFloat(shown.count) * 30 - 2 }
+  private let back = Glass.capsule(30)
+  private var shown: [IconButton] { [stop, tools, more].filter { !$0.isHidden } }
+  var wantedWidth: CGFloat { CGFloat(shown.count) * 30 - 2 + (back == nil ? 0 : 8) }
 
   func update() {
     let active: [SessionStatus] = [.running, .starting, .waitingInput, .waitingPermission]
-    stop.isHidden = !(model.session.map { active.contains($0.status) && !$0.isArchived } ?? false)
-    more.isHidden = model.layout.tab == nil
+    stop.isHidden = !(model.session.map { active.contains($0.status) && !$0.isArchived && ($0.kind != .pty || $0.busySince != nil) } ?? false)
     tools.isHidden = model.root == nil
     tools.chosen = model.showsTools
     needsLayout = true
@@ -246,7 +262,8 @@ final class Toolbar: NSView {
 
   override func layout() {
     super.layout()
-    var x: CGFloat = 0
+    back?.frame = NSRect(x: 0, y: (bounds.height - 30) / 2, width: bounds.width, height: 30)
+    var x: CGFloat = back == nil ? 0 : 4
     for button in shown {
       let width: CGFloat = 28
       button.frame = NSRect(x: x, y: (bounds.height - 26) / 2, width: width, height: 26)
@@ -261,9 +278,13 @@ final class Toolbar: NSView {
       let place = (session.workspace as NSString).abbreviatingWithTildeInPath
       menu.addItem(.sectionHeader(title: [place, session.agent.rawValue, kind, session.model].compactMap { $0 }.joined(separator: " · ")))
     }
+    if model.layout.tab != nil {
     menu.addItem(ActionItem(L("Split Right", "向右分屏"), icon: "columns-2") { [model] in model.split(.right) })
     menu.addItem(ActionItem(L("Split Down", "向下分屏"), icon: "rows-2") { [model] in model.split(.down) })
     menu.addItem(ActionItem(L("Find…", "查找…"), icon: "search") { [weak self] in self?.controller?.find(nil) })
+    }
+    menu.addItem(ActionItem(L("Built-in Browser", "内置浏览器"), icon: "globe") { [weak self] in self?.controller?.newBrowser(nil) })
+    menu.addItem(ActionItem(L("Focus Mode", "专注模式"), icon: "maximize-2") { [model] in model.focusMode.toggle() })
     if let session = model.session {
       let app = model.app
       menu.addItem(.separator())

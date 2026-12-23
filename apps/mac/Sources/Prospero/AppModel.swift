@@ -126,11 +126,19 @@ final class AppModel {
 
   // MARK: Appearance
 
+  /// Listens for the system's wish for solid surfaces.
+  @ObservationIgnored private var solid: (any NSObjectProtocol)?
+
   func applyAppearance() {
     let values = preferences.values
     Language.set(values.language)
     Theme.set(tint: values.tint, glass: values.glass, font: values.interfaceFont)
     ChatStyle.base = values.conversationFontSize
+    if solid == nil {
+      solid = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { let was = Theme.glass; self?.applyAppearance(); if Theme.glass != was { self?.windows.forEach { $0.rebuild() } } }
+      }
+    }
     if Ghostty.fonts.isEmpty { Ghostty.fonts = values.terminalFont }
     NSApp.appearance = values.theme == "light" ? NSAppearance(named: .aqua) : values.theme == "dark" ? NSAppearance(named: .darkAqua) : nil
   }
@@ -499,6 +507,10 @@ final class AppModel {
 final class WindowModel {
   @ObservationIgnored unowned let app: AppModel
   var layout: WindowLayout { didSet { if layout != oldValue { app.saveWindows() } } }
+  /// The head of a Bot or swarm that is alone stands beside the window's
+  /// buttons, in place of its title. This much room is theirs.
+  var headRoom: CGFloat = 0
+  var hasHead: Bool { !focusMode && !rail && page == nil && layout.group.tabs.count == 1 && current.map { app.swarms.pane($0) != nil || app.bots.pane($0) != nil } == true }
   var focusMode = false
   /// The window is too narrow for the whole sidebar.
   var narrow = false { didSet { widened = false } }

@@ -203,11 +203,23 @@ struct FormSheet<Content: View, Extra: View>: View {
       }.padding(.horizontal, 16).padding(.vertical, 13)
     }
     .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent))
-    .frame(width: 600).background(Color(Theme.popover))
+    .frame(width: 600).background(SheetBack())
     .disabled(busy)
   }
 }
 struct FormError: View {
   let text: String?
   var body: some View { if let text { Text(text).foregroundStyle(Color(Theme.red)).font(.ui(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) } }
+}
+
+/// Behind a sheet: what is under it shows through, blurred.
+struct SheetBack: View {
+  private struct Blur: NSViewRepresentable {
+    func makeNSView(context: Context) -> Glass {
+      let glass = Glass(radius: 0, outside: true)
+      return glass
+    }
+    func updateNSView(_ view: Glass, context: Context) {}
+  }
+  var body: some View { if Theme.glass { ZStack { Blur(); Color(Theme.popover).opacity(0.5) } } else { Color(Theme.popover) } }
 }

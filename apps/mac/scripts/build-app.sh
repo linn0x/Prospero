@@ -12,6 +12,9 @@ APP=.build/${BENCH:+bench/}ProsperoDev.app
 rm -rf $APP
 mkdir -p $APP/Contents/{MacOS,Resources}
 cp "$(swift build -c $CONFIG $FLAGS --show-bin-path)/Prospero" $APP/Contents/MacOS/Prospero
+# SwiftPM records the oldest system as the SDK too, and macOS would then draw
+# the app as an old one, without Liquid Glass.
+vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace -output $APP/Contents/MacOS/Prospero $APP/Contents/MacOS/Prospero 2>/dev/null
 cp Ghostty/config $APP/Contents/Resources/terminal.conf
 cp -R .ghostty/resources $APP/Contents/Resources/ghostty
 cp .ghostty/GHOSTTY-LICENSE Ghostty/LUCIDE-LICENSE $APP/Contents/Resources/

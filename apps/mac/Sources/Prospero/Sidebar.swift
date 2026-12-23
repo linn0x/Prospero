@@ -71,7 +71,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       new: IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 15, font: .ui(ofSize: 13, weight: .medium), radius: 8, tint: ink) { [weak self] in self?.controller?.newSession(nil) },
       toggle: IconButton("panel-left", L("Toggle Sidebar (⌘B)", "收起或展开侧边栏 (⌘B)"), radius: 8) { [weak self] in self?.controller?.switchSidebar(nil) },
       find: IconButton("search", L("Search sessions", "搜索会话"), radius: 8) { [weak self] in if let self { if frame.searching { endSearch() } else { focusSearch() } } },
-      add: IconButton("plus", L("Add Workspace", "新增工作区")) { [weak self] in if let self { app.chooseProject(in: view.window) } },
+      add: IconButton("folder-plus", L("Add Workspace", "新增工作区")) { [weak self] in if let self { app.chooseProject(in: view.window) } },
       more: IconButton("ellipsis", L("Workspace Actions", "工作区更多操作")) { [weak self] in self?.showMore() },
       daemon: IconButton(nil, "Daemon", title: "Daemon", font: .ui(ofSize: 12), radius: 8) { [weak self] in self?.daemonClicked() },
       settings: IconButton("settings", L("Settings (⌘,)", "设置 (⌘,)"), title: L("Settings", "设置"), size: 16, font: .ui(ofSize: 13), radius: 8, tint: ink) { [weak self] in self?.controller?.showSettings(nil) })
@@ -93,7 +93,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       item.state = app.preferences.values.sortByName == byName ? .on : .off
       menu.addItem(item)
     }
-    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: frame.more.bounds.maxY + 4), in: frame.more)
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4 - menu.size.height), in: frame.more)
   }
 
   private func expandAll(_ open: Bool) {
@@ -423,11 +423,10 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 /// The sidebar's floating card: buttons above, the list, the service below.
 /// Collapsed it is a narrow strip with only the buttons.
 final class SidebarFrame: NSView {
-  private let card = Surface(Theme.sidebar, line: Theme.edge, radius: 16)
-  private let heading = NSTextField(labelWithString: L("Workspaces", "工作区"))
+  private let card = Surface(Theme.sidebar, line: Theme.glass ? nil : Theme.edge, radius: 16)
+  private let pane = Theme.glass ? Glass(radius: 16) : nil
   private let pill = Surface(Theme.field, radius: 15)
   private let glass = NSImageView(image: Icon.image("search", 13))
-  private let line = Surface(Theme.border.withAlphaComponent(0.72))
   private let search: NSTextField, scroll: NSScrollView
   private let new, toggle, find, add, daemon, settings: IconButton
   let more: IconButton
@@ -440,12 +439,10 @@ final class SidebarFrame: NSView {
     self.search = search; self.scroll = scroll; self.new = new; self.toggle = toggle; self.find = find
     self.add = add; self.more = more; self.daemon = daemon; self.settings = settings
     super.init(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
-    heading.font = .ui(ofSize: 12, weight: .medium)
-    heading.textColor = Theme.muted
     glass.contentTintColor = Theme.muted
     new.leftAligned = true
-    settings.leftAligned = true
-    ([card, heading, pill, glass, search, scroll, line, new, toggle, find, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
+    if let pane { addSubview(pane) }
+    ([card, pill, glass, search, scroll, new, toggle, find, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
     update()
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -465,12 +462,12 @@ final class SidebarFrame: NSView {
     update()
   }
   private func update() {
-    for item in [heading, scroll, add, more, find] as [NSView] { item.isHidden = rail }
+    for item in [scroll, add, more, find] as [NSView] { item.isHidden = rail }
     for item in [pill, glass, search] as [NSView] { item.isHidden = rail || !searching }
     find.chosen = searching
-    for item in [new, settings] { item.showsLabel = !rail }
+    new.showsLabel = !rail
     new.leftAligned = !rail
-    settings.leftAligned = !rail
+    settings.showsLabel = false
     needsLayout = true
   }
 
@@ -478,32 +475,31 @@ final class SidebarFrame: NSView {
     super.layout()
     let width = bounds.width, height = bounds.height
     card.frame = NSRect(x: 8, y: 8, width: width - 8, height: height - 16)
+    pane?.frame = card.frame
     var center: CGPoint
     if rail {
       let middle = (8 + width) / 2
       new.frame = NSRect(x: middle - 30, y: 53, width: 28, height: 28)
       toggle.frame = NSRect(x: middle + 2, y: 53, width: 28, height: 28)
-      line.frame = NSRect(x: 17, y: height - 91, width: width - 26, height: 1)
       daemon.frame = NSRect(x: middle - 14, y: height - 79, width: 28, height: 28)
       settings.frame = NSRect(x: middle - 14, y: height - 47, width: 28, height: 28)
       center = NSPoint(x: daemon.frame.midX, y: daemon.frame.midY)
     } else {
       toggle.frame = NSRect(x: width - 38, y: 9, width: 28, height: 28)
       find.frame = NSRect(x: width - 70, y: 9, width: 28, height: 28)
-      new.frame = NSRect(x: 17, y: 53, width: width - 27, height: 32)
+      new.frame = NSRect(x: 17, y: 46, width: width - 27, height: 32)
       let top: CGFloat = searching ? 38 : 0
-      pill.frame = NSRect(x: 17, y: 91, width: width - 27, height: 30)
-      glass.frame = NSRect(x: 26, y: 99, width: 14, height: 14)
-      search.frame = NSRect(x: 45, y: 98, width: width - 27 - 28 - 10, height: 16)
-      heading.frame = NSRect(x: 25, y: 101 + top, width: 120, height: 16)
-      more.frame = NSRect(x: width - 38, y: 95 + top, width: 28, height: 28)
-      add.frame = NSRect(x: width - 68, y: 95 + top, width: 28, height: 28)
-      line.frame = NSRect(x: 17, y: height - 55, width: width - 26, height: 1)
-      scroll.frame = NSRect(x: 9, y: 127 + top, width: width - 11, height: max(0, height - 55 - 127 - top))
-      let gear = settings.wantedWidth + 4, room = max(28, width - 10 - 17 - gear - 4)
-      settings.frame = NSRect(x: 17, y: height - 47, width: gear, height: 32)
+      pill.frame = NSRect(x: 17, y: 84, width: width - 27, height: 30)
+      glass.frame = NSRect(x: 26, y: 92, width: 14, height: 14)
+      search.frame = NSRect(x: 45, y: 91, width: width - 27 - 28 - 10, height: 16)
+      scroll.frame = NSRect(x: 9, y: 86 + top, width: width - 11, height: max(0, height - 46 - 86 - top))
+      let foot = height - 42
+      more.frame = NSRect(x: width - 38, y: foot, width: 28, height: 28)
+      add.frame = NSRect(x: width - 68, y: foot, width: 28, height: 28)
+      settings.frame = NSRect(x: 15, y: foot, width: 28, height: 28)
+      let room = max(28, width - 68 - 47 - 4)
       let wide = daemon.label.isEmpty ? 28 : min(room, daemon.wantedWidth)
-      daemon.frame = NSRect(x: width - 10 - wide, y: height - 47, width: wide, height: 32)
+      daemon.frame = NSRect(x: 47, y: foot, width: wide, height: 28)
       center = NSPoint(x: daemon.label.isEmpty ? daemon.frame.midX : daemon.frame.minX + 14, y: daemon.frame.midY)
     }
     halo.frame = NSRect(x: center.x - 6.5, y: center.y - 6.5, width: 13, height: 13)

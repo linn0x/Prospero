@@ -349,6 +349,8 @@ public enum BotText {
 
   /// The name as shown; the real one is what tasks and threads are matched by.
   public static func taskLabel(_ name: String) -> String { work.matches(name) ? "工作提醒" : name }
+  /// The task whose words these seem to be, only to show them as such.
+  public static func scheduled(_ body: String) -> (name: String, text: String)? { envelope.match(body).flatMap { found in found[1].flatMap { name in found[2].map { (name, $0) } } } }
   /// What the scheduler sent to a thread that it made. The same words from
   /// anyone else are only a message.
   public static func instruction(_ body: String, in title: String?) -> String? {

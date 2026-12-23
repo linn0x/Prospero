@@ -18,7 +18,7 @@ final class ToolsPanel: Surface {
   init(_ model: WindowModel) {
     self.model = model
     strip = ToolsStrip(model)
-    super.init(Theme.content, line: Theme.edge, radius: Corner.radius)
+    super.init(Theme.field, radius: 12)
     clipsToBounds = true
     empty.font = .ui(ofSize: 13)
     empty.textColor = Theme.muted

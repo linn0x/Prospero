@@ -59,7 +59,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     root?.content.host.closeAll()
     root?.content.panel?.close()
     root = RootView(model)
-    window?.backgroundColor = Theme.canvas
+    window?.isOpaque = !Theme.glass
+    window?.backgroundColor = Theme.glass ? .clear : Theme.canvas
     window?.contentView = root
     window?.initialFirstResponder = root.content
     (window as? MainWindow)?.placeButtons()
@@ -309,6 +310,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   func showSheet(_ make: (@escaping () -> Void) -> some View) {
     guard let window, window.attachedSheet == nil else { return }
     let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    sheet.appearance = window.effectiveAppearance
+    if Theme.glass { sheet.isOpaque = false; sheet.backgroundColor = .clear }
     sheet.contentViewController = NSHostingController(rootView: make { [weak self, weak sheet] in
       if let sheet { self?.window?.endSheet(sheet) }
       DispatchQueue.main.async { self?.focusTerminal() }
@@ -322,11 +325,12 @@ final class RootView: Surface {
   static let rail: CGFloat = 88
   private let model: WindowModel
   private let canvas = Canvas()
+  /// The desktop, blurred by the window server.
+  private let desktop = Theme.glass ? NSVisualEffectView() : nil
   let sidebar: Sidebar
   let content: ContentView
   private lazy var handle = SidebarHandle(model)
   private var scrim: Surface?
-  func color(behind view: NSView) -> NSColor { canvas.color(at: canvas.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), from: view)) }
   func dim(_ on: Bool) {
     scrim?.removeFromSuperview()
     scrim = on ? Surface(Theme.scrim) : nil
@@ -337,7 +341,25 @@ final class RootView: Surface {
     self.model = model
     sidebar = Sidebar(model)
     content = ContentView(model)
-    super.init(Theme.canvas)
+    super.init(Theme.glass ? .clear : Theme.canvas)
+    if let desktop {
+      desktop.material = .hudWindow
+      desktop.blendingMode = .behindWindow
+      desktop.state = .active
+      addSubview(desktop)
+      #if BENCH
+      // A capture of one window leaves out what is behind it; this stands in for it.
+      if let path = ProcessInfo.processInfo.environment["PROSPERO_BACKDROP"], let image = NSImage(contentsOfFile: path) {
+        desktop.blendingMode = .withinWindow
+        let paper = NSView(frame: bounds)
+        paper.wantsLayer = true
+        paper.layer?.contents = image
+        paper.layer?.contentsGravity = .resizeAspectFill
+        paper.autoresizingMask = [.width, .height]
+        addSubview(paper, positioned: .below, relativeTo: desktop)
+      }
+      #endif
+    }
     [canvas, sidebar.view, content, handle].forEach(addSubview)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -356,6 +378,7 @@ final class RootView: Surface {
     super.layout()
     let width = width
     canvas.frame = bounds
+    desktop?.frame = bounds
     scrim?.frame = bounds
     sidebar.view.isHidden = model.focusMode
     if width > 0 { sidebar.view.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height) }
@@ -386,13 +409,11 @@ private final class SidebarHandle: NSView {
 /// Tabs and tools above, panes below.
 final class ContentView: NSView {
   /// From the edge of the content to a terminal.
-  static let insets = NSEdgeInsets(top: 45, left: 9, bottom: 9, right: 9)
+  static let insets = NSEdgeInsets(top: 40, left: 8, bottom: 8, right: 8)
   private let model: WindowModel
   let host: PaneHost
   private let tabs: TabStrip
   private let tools: Toolbar
-  private let card = Surface(.clear, line: Theme.edge, radius: Corner.radius)
-  private let corners = [Corner(right: false, bottom: false), Corner(right: true, bottom: false), Corner(right: false, bottom: true), Corner(right: true, bottom: true)]
   private let empty = NSStackView()
   private let request: BrowserRequestBar
   private var pageView: NSView?
@@ -421,7 +442,7 @@ final class ContentView: NSView {
     new.widthAnchor.constraint(equalToConstant: new.wantedWidth + 8).isActive = true
     new.heightAnchor.constraint(equalToConstant: 30).isActive = true
     [title, hint, new].forEach(empty.addArrangedSubview)
-    ([card, host] + corners + [empty, tabs, tools, request]).forEach(addSubview)
+    [host, empty, tabs, tools, request].forEach(addSubview)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
@@ -430,14 +451,15 @@ final class ContentView: NSView {
 
   func update() {
     let page = model.page != nil, blank = model.layout.tab == nil
-    tabs.isHidden = model.focusMode || page
-    tools.isHidden = tabs.isHidden
+    let head = model.hasHead
+    tabs.isHidden = model.focusMode || page || head
+    tools.isHidden = model.focusMode || page
     host.update()
     tabs.update()
     tools.update()
+    let room = head ? tools.wantedWidth + 2 : 0
+    if model.headRoom != room { model.headRoom = room }
     host.isHidden = blank || page
-    corners.forEach { $0.isHidden = host.isHidden }
-    card.fill = blank || page ? Theme.content : .clear
     empty.isHidden = !blank || page
     if page, pageView == nil {
       let view = PageView.make(model)
@@ -473,27 +495,22 @@ final class ContentView: NSView {
   override func layout() {
     super.layout()
     let inner = Self.insets
-    let page = pageView != nil, top: CGFloat = page ? 8 : 44
+    let page = pageView != nil, top: CGFloat = page ? 8 : inner.top
     let space = max(0, bounds.width - 16), shown = panel?.isHidden == false
     let fit = ToolsDock.width(model.toolsWide ? ToolsDock.most : model.app.preferences.values.toolsWidth, in: space)
     let aside = shown && !fit.over ? fit.width + ToolsDock.gap : 0, edge = bounds.width - 8 - aside
     if let panel {
-      panel.frame = NSRect(x: bounds.width - 8 - fit.width, y: 44, width: fit.width, height: max(0, bounds.height - 52))
-      handle.frame = NSRect(x: panel.frame.minX - 8, y: 44, width: 8, height: panel.frame.height)
+      panel.frame = NSRect(x: bounds.width - 8 - fit.width, y: inner.top, width: fit.width, height: max(0, bounds.height - inner.top - 8))
+      handle.frame = NSRect(x: panel.frame.minX - 8, y: inner.top, width: 8, height: panel.frame.height)
       handle.isHidden = !shown || fit.over
       if model.toolsOver != fit.over { DispatchQueue.main.async { [model] in model.toolsOver = fit.over } }
     }
-    card.frame = NSRect(x: 8, y: top, width: max(0, edge - 8), height: max(0, bounds.height - top - 8))
     let wide = tools.wantedWidth
-    tools.frame = NSRect(x: bounds.width - 10 - wide, y: 6, width: wide, height: 32)
-    tabs.frame = NSRect(x: 10, y: 6, width: max(0, bounds.width - 20 - wide - 6), height: 32)
-    host.frame = NSRect(x: inner.left, y: inner.top, width: max(0, edge + 8 - inner.left - inner.right), height: max(0, bounds.height - inner.top - inner.bottom))
-    let r = Corner.radius
-    for (index, corner) in corners.enumerated() {
-      corner.frame = NSRect(x: index % 2 == 0 ? 8 : edge - r, y: index < 2 ? 44 : bounds.height - 8 - r, width: r, height: r)
-      corner.needsDisplay = true
-    }
-    pageView?.frame = card.frame
+    tools.frame = NSRect(x: bounds.width - 8 - wide, y: 4, width: wide, height: 32)
+    tabs.frame = NSRect(x: 8, y: 4, width: max(0, bounds.width - 16 - wide - 6), height: 32)
+    let over: CGFloat = model.hasHead ? 0 : inner.top
+    host.frame = NSRect(x: inner.left, y: over, width: max(0, edge - inner.left), height: max(0, bounds.height - over - inner.bottom))
+    pageView?.frame = NSRect(x: 8, y: top, width: max(0, edge - 8), height: max(0, bounds.height - top - 8))
     // Over the panes, not beside them, so terminals keep their size; at the
     // top, because the line being typed is usually at the bottom.
     request.frame = NSRect(x: 8, y: 44, width: max(0, bounds.width - 16), height: 48)

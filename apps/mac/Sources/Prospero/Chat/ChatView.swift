@@ -11,7 +11,7 @@ final class ChatView: NSView, LinkOpener {
   private let app: AppModel, store: TimelineStore
   /// The requests that the master Bot works on beside its conversation.
   private let talk: BotTalk?
-  private let scroll = NSScrollView(), list = List(), fade = Fade(), notice = NSTextField(labelWithString: "")
+  private let scroll = NSScrollView(), list = List(), notice = NSTextField(labelWithString: "")
   private let nav = Nav()
   private lazy var latest = PillButton(L("Jump to Latest", "回到最新"), .primary, radius: 6) { [weak self] in self?.jump() }
   private var turns: [(turn: Turn, view: TurnView)] = [], views: [String: TurnView] = [:], tops: [CGFloat] = []
@@ -23,12 +23,6 @@ final class ChatView: NSView, LinkOpener {
   private static var drafts: [String: Composer.Draft] = [:]
 
   private final class List: NSView { override var isFlipped: Bool { true } }
-
-  /// The text ends softly above the message field.
-  private final class Fade: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ rect: NSRect) { NSGradient(starting: Theme.content, ending: Theme.content.withAlphaComponent(0))?.draw(in: bounds, angle: 90) }
-  }
 
   /// A short line for every question; a click goes there.
   private final class Nav: NSView {
@@ -69,6 +63,7 @@ final class ChatView: NSView, LinkOpener {
     wantsLayer = true
     composer.owner = self
     scroll.drawsBackground = false
+    scroll.wantsLayer = true
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.scrollerStyle = .overlay
@@ -81,8 +76,7 @@ final class ChatView: NSView, LinkOpener {
     latest.font = .ui(ofSize: 13, weight: .medium)
     latest.isHidden = true
     nav.go = { [weak self] in self?.show(turn: $0) }
-    fade.wantsLayer = true
-    [scroll, fade, nav, notice, composer, latest, composer.skills].forEach(addSubview)
+    [scroll, nav, notice, composer, latest, composer.skills].forEach(addSubview)
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     store.onChange = { [weak self] in self?.update() }
     talk?.onChange = { [weak self] in self?.update() }
@@ -92,10 +86,24 @@ final class ChatView: NSView, LinkOpener {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
-  override var wantsUpdateLayer: Bool { true }
-  override func updateLayer() { layer?.backgroundColor = Theme.content.cgColor }
 
   func close() { watcher?.stop(); store.stop(); talk?.stop(); NotificationCenter.default.removeObserver(self) }
+
+  /// The text itself fades at the edges: there is no one colour behind it.
+  private func soften() {
+    guard let layer = scroll.layer, scroll.bounds.height > 40 else { return }
+    let mask = layer.mask as? CAGradientLayer ?? CAGradientLayer()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    mask.frame = layer.bounds
+    let share = Double(24 / scroll.bounds.height), down = layer.isGeometryFlipped || scroll.isFlipped
+    mask.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)
+    mask.locations = [0, share, 1 - share, 1].map { NSNumber(value: $0) }
+    mask.startPoint = CGPoint(x: 0.5, y: down ? 1 : 0)
+    mask.endPoint = CGPoint(x: 0.5, y: down ? 0 : 1)
+    if layer.mask == nil { layer.mask = mask }
+    CATransaction.commit()
+  }
 
   // Only a conversation on screen listens for changes.
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); listen() }
@@ -355,7 +363,7 @@ final class ChatView: NSView, LinkOpener {
       item.view.setFrameOrigin(NSPoint(x: x, y: y))
       y += (known?.height ?? 200) + 40
     }
-    list.setFrameSize(NSSize(width: bounds.width, height: max(scroll.contentView.bounds.height, turns.isEmpty ? 0 : y - 8)))
+    list.setFrameSize(NSSize(width: bounds.width, height: max(scroll.contentView.bounds.height, turns.isEmpty ? 0 : y - 8 + under)))
     if late { refine() }
   }
 
@@ -401,7 +409,7 @@ final class ChatView: NSView, LinkOpener {
   }
 
   func page(_ pages: CGFloat) {
-    let clip = scroll.contentView.bounds, y = pages == -.infinity ? 0 : clip.minY + pages * (clip.height - 60)
+    let clip = scroll.contentView.bounds, y = pages == -.infinity ? 0 : clip.minY + pages * (clip.height - under - 60)
     scroll.contentView.scroll(to: NSPoint(x: 0, y: min(bottom, max(0, y))))
     scroll.reflectScrolledClipView(scroll.contentView)
   }
@@ -424,7 +432,7 @@ final class ChatView: NSView, LinkOpener {
   // MARK: Layout
 
   func composerResized() { needsLayout = true }
-  private var laidOut = NSSize.zero
+  private var laidOut = NSSize.zero, under: CGFloat = 0
   /// Text stops short of the rounded corners.
   private static let inset: CGFloat = 16
 
@@ -440,9 +448,11 @@ final class ChatView: NSView, LinkOpener {
     let size = NSSize(width: bounds.width, height: max(0, top - 8 - Self.inset))
     if size != laidOut {
       laidOut = size
-      keepingPlace { scroll.frame = NSRect(origin: NSPoint(x: 0, y: Self.inset), size: size) }
+      // The conversation goes on beneath the field.
+      under = height > 0 ? bounds.height - top + 8 : 0
+      keepingPlace { scroll.frame = NSRect(x: 0, y: Self.inset, width: size.width, height: size.height + under) }
     }
-    fade.frame = NSRect(x: 0, y: size.height + Self.inset - 28, width: bounds.width - 12, height: 28)
+    soften()
     nav.frame = NSRect(x: 4, y: 40, width: 24, height: max(0, size.height - 80))
     let wide = latest.wantedWidth
     latest.frame = NSRect(x: ((bounds.width - wide) / 2).rounded(), y: size.height - 40, width: wide, height: 28)

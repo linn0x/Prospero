@@ -45,6 +45,6 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   if role == kAXStaticTextRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
   // "%item" is an item of an open menu and nothing else.
   if role == kAXMenuItemRole, get(e, kAXEnabledAttribute) as? Bool != false, let title = get(e, kAXTitleAttribute) as? String, title == wanted || "%" + title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
-  return depth < 24 && (get(e, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { walk($0, depth + 1) }
+  return depth < 40 && (get(e, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { walk($0, depth + 1) }
 }
 exit(walk(app) || ["-", "="].contains(wanted) ? 0 : 1)

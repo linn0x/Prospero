@@ -142,8 +142,11 @@ struct SaveBar: View {
 extension BotRoom {
   /// Only what was changed here; the rest may have changed elsewhere since.
   func save(_ draft: BotDraft, _ done: @escaping @MainActor () -> Void = {}) {
-    guard let bot, let base else { return }
-    act("save", "update", ["input": draft.rebased(from: base, on: BotDraft(bot)).json], notice: L("Saved.", "已保存。")) { [self] _ in
+    guard let base else { return }
+    run("save") { [self] in
+      let live = BotDraft(try await app.bots.fresh(id))
+      try await app.bots.act("update", id, ["input": draft.rebased(from: base, on: live).json])
+      say(L("Saved.", "已保存。"))
       if self.draft == draft { self.draft = nil; self.base = nil }
       done()
     }
@@ -257,8 +260,7 @@ private struct BotModelForm: View {
     busy = true; error = nil
     Task {
       do {
-        guard let live = room.bot else { return close() }
-        var next = BotDraft(live)
+        var next = BotDraft(try await room.app.bots.fresh(bot.id))
         try await BotForms.apply(runtime, custom: custom, to: &next)
         try await room.app.bots.act("update", bot.id, ["input": next.json])
         // Other changes that are not saved yet stay as they are.

@@ -27,7 +27,7 @@ class App:
         self.size = size; self.app = None; self.launch()
     def T(self, en, zh): return zh if self.language == "zh" else en
     def launch(self):
-        self.app = subprocess.Popen([str(mac / ".build/ProsperoDev.app/Contents/MacOS/Prospero"), "-NSWindow Frame main", f"60 80 {self.size} 0 0 1470 923"], stdout=open(self.work / "app.log", "a"), stderr=subprocess.STDOUT, env=self.env)
+        self.app = subprocess.Popen([os.environ.get("PROSPERO_APP", str(mac / ".build/ProsperoDev.app")) + "/Contents/MacOS/Prospero", "-NSWindow Frame main", f"60 80 {self.size} 0 0 1470 923"], stdout=open(self.work / "app.log", "a"), stderr=subprocess.STDOUT, env=self.env)
     def call(self, path, body=None, method=None):
         c = json.loads((self.data / "connection.json").read_text())
         r = urllib.request.Request(c["baseUrl"] + path, None if body is None else json.dumps(body).encode(), {"authorization": "Bearer " + c["token"], "content-type": "application/json"}, method=method)

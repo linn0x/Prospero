@@ -87,6 +87,7 @@ final class SessionPane: Pane {
     } else {
       let view = ChatView(session, app: app)
       chat = view
+      layer?.backgroundColor = nil
       addSubview(view, positioned: .below, relativeTo: subviews.first)
       view.onFocus = onFocus
       view.onReady = { [weak self] in self?.becomeReady() }
@@ -208,7 +209,9 @@ final class PaneHost: NSView {
     self.model = model
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.backgroundColor = Theme.terminal.cgColor
+    layer?.cornerRadius = 12
+    layer?.cornerCurve = .continuous
+    layer?.masksToBounds = true
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }

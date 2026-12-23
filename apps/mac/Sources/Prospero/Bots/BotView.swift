@@ -24,7 +24,6 @@ struct BotView: View {
         let listed = room.tab == .chat && (bot.threads.count > 1 || bot.hasReminders), wide = space.size.width >= Self.wide
         VStack(spacing: 0) {
           header(bot, narrow: space.size.width < 640, picks: listed && !wide)
-          Rectangle().fill(Color(Theme.hairline)).frame(height: 1)
           VStack(spacing: 8) { banners(bot) }.padding(.horizontal, 16)
           HStack(spacing: 0) {
             Group {
@@ -51,32 +50,26 @@ struct BotView: View {
         }
       } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
     }
-    .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent)).background(Color(Theme.content))
+    .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent))
   }
 
   private func page(@ViewBuilder _ content: () -> some View) -> some View {
     ScrollView { content().frame(maxWidth: 720, alignment: .leading).padding(24).frame(maxWidth: .infinity) }
   }
 
+  private var headRoom: CGFloat { model.headRoom }
   private func header(_ bot: Bot, narrow: Bool, picks: Bool) -> some View {
     HStack(spacing: 10) {
-      Image(nsImage: Icon.sign(bot.avatar, 20)).frame(width: 30, height: 30).background(Circle().fill(Color(Theme.secondary)))
-      VStack(alignment: .leading, spacing: 2) {
-        Text(bot.name).font(.ui(size: 14, weight: .semibold)).lineLimit(1)
-        Text(about(bot)).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1)
-      }.layoutPriority(-1)
+      Segments(value: Binding { room.tab } set: { room.tab = $0; picking = false }, options: [(.chat, L("Chat", "对话")), (.tasks, L("Tasks", "任务")), (.memory, L("Memory", "记忆")), (.settings, L("Settings", "设置"))]).frame(width: narrow ? 248 : 300)
+      Text(about).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1).layoutPriority(-1)
       Spacer(minLength: 0)
       if room.busy != nil { ProgressView().controlSize(.small) }
-      Segments(value: Binding { room.tab } set: { room.tab = $0; picking = false }, options: [(.chat, L("Chat", "对话")), (.tasks, L("Tasks", "任务")), (.memory, L("Memory", "记忆")), (.settings, L("Settings", "设置"))]).frame(width: narrow ? 248 : 300)
       if picks { PlainIcon(icon: "message-square", name: L("Chats", "对话列表")) { picking.toggle() } }
       if room.tab == .chat { PlainIcon(icon: "plus", name: L("New Chat", "新对话")) { room.newChat() }.disabled(room.busy != nil) }
-    }.padding(.horizontal, 16).frame(height: 54)
+    }.padding(.leading, 6).padding(.trailing, 6 + headRoom).frame(height: 40)
   }
-  private func about(_ bot: Bot) -> String {
-    let agent = [Session.agentNames[bot.agent] ?? bot.agent, bot.model].compactMap { $0 }.joined(separator: " · ")
-    guard room.tab == .chat, let thread = room.thread, !thread.isPrimary else { return agent }
-    return BotWords.title(thread)
-  }
+  /// Only what neither the tab nor the sidebar says.
+  private var about: String { room.tab == .chat ? room.thread.flatMap { $0.isPrimary ? nil : BotWords.title($0) } ?? "" : "" }
 
   @ViewBuilder private func banners(_ bot: Bot) -> some View {
     if let note = room.note { Notice(kind: note.kind, text: note.text) { room.note = nil }.padding(.top, 10) }

@@ -61,7 +61,7 @@ final class BotTodos {
   func job(_ item: Reminder) -> BotJob? { app.bots.work?.jobs.last { $0.dispatch?.item == item.id } }
   func toggle(_ item: Reminder) { if app.preferences.values.doneTodos.remove(item.id) == nil { app.preferences.values.doneTodos.insert(item.id) } }
   func claim(_ item: Reminder) { if app.preferences.values.claimedTodos.remove(item.id) == nil { app.preferences.values.claimedTodos.insert(item.id) } }
-  func open(_ item: Reminder) { form = Form(item: item.id, mode: Destination.mode(for: item.text)) }
+  func open(_ item: Reminder) { DispatchQueue.main.async { self.form = Form(item: item.id, mode: Destination.mode(for: item.text)) } }
 }
 
 struct BotTodoList: View {
@@ -183,7 +183,7 @@ private struct ResultSheet: View {
         Button(L("Close", "关闭"), action: close).keyboardShortcut(.cancelAction).buttonStyle(PillStyle())
         if room.todos.group(item) != .done { Button(L("Accept", "验收通过")) { room.todos.toggle(item); close() }.keyboardShortcut(.defaultAction).buttonStyle(PillStyle(prominent: true)) }
       }.padding(.horizontal, 16).padding(.vertical, 13)
-    }.foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent)).frame(width: 620).background(Color(Theme.popover))
+    }.foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent)).frame(width: 620).background(SheetBack())
   }
 }
 
@@ -195,7 +195,7 @@ private struct HandOver: View {
   private var form: BotTodos.Form { room.todos.form ?? .init(item: item.id, mode: "analysis") }
 
   private var words: String {
-    form.words[form.mode] ?? (form.mode == "analysis" ? L("Verify progress and report findings, evidence and open questions.", "核实进展，列出结论、依据和待确认项。")
+    form.words[form.mode] ?? (form.mode == "analysis" ? L("Verify progress and report what you found, the evidence and what is still open.", "核实进展，列出结论、依据和待确认项。")
       : form.mode == "draft" ? L("Produce a complete draft and flag unverified details.", "根据已有资料写出可直接使用的完整草稿，标出待核实内容。") : "")
   }
   var body: some View {

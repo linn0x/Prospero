@@ -15,8 +15,9 @@ class PagePane: Pane {
     self.onFocus = onFocus
     super.init(id)
     ready = true
-    layer?.backgroundColor = Theme.content.cgColor
+    layer?.backgroundColor = nil
     host.sizingOptions = []
+    host.safeAreaRegions = []
     host.rootView = AnyView(page { [weak self] in self?.talk = $0 })
     addSubview(host, positioned: .below, relativeTo: subviews.first)
     reader = Task { [weak self] in
@@ -31,8 +32,6 @@ class PagePane: Pane {
   required init?(coder: NSCoder) { fatalError("not used") }
   override func layout() { super.layout(); host.frame = bounds }
   override func close() { reader?.cancel(); super.close() }
-  override func updateLayer() { layer?.backgroundColor = Theme.content.cgColor }
-  override var wantsUpdateLayer: Bool { true }
 
   /// Not the terminal of the tab before, which would go on taking what is typed.
   override var focusTarget: NSView? { talk?.window == nil ? self : talk?.focusTarget ?? self }

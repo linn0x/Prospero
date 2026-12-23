@@ -8,7 +8,8 @@ final class Composer: NSView {
   struct Draft: Equatable { var text = ""; var pictures: [ChatAttachment] = [] }
   static let longest = 20_000, mostPictures = 6, pictureBytes = 5 << 20, allPictureBytes = 10 << 20
 
-  private let box = Raised(Theme.composer, line: Theme.edge, radius: 22), line = Surface(Theme.hairline)
+  private let glass = Theme.glass ? Glass(radius: 22) : nil
+  private let box = Raised(Theme.composer, line: Theme.glass ? nil : Theme.edge, radius: 22), line = Surface(Theme.hairline)
   private let scroll = NSScrollView(), hint = NSTextField(labelWithString: ""), note = NSTextField(labelWithString: "")
   let field = Field()
   private var pictures: [ChatAttachment] = [], chips: [IconButton] = [], rows: [(item: QueuedMessage, view: QueueRow)] = []
@@ -39,6 +40,8 @@ final class Composer: NSView {
     private var dark: Bool?
     override func updateLayer() {
       super.updateLayer()
+      // Glass casts its own; one of ours would be seen through it.
+      if Theme.glass { return }
       layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
       let dark = effectiveAppearance.isDark
       guard dark != self.dark else { return }
@@ -101,6 +104,7 @@ final class Composer: NSView {
 
   init(_ draft: Draft) {
     super.init(frame: .zero)
+    if let glass { addSubview(glass) }
     addSubview(box)
     field.composer = self
     field.font = .ui(ofSize: 16)
@@ -300,6 +304,7 @@ final class Composer: NSView {
     var y: CGFloat = 0
     if !note.isHidden { note.frame = NSRect(x: 8, y: 0, width: width - 16, height: 18); y = 24 }
     box.frame = NSRect(x: 0, y: y, width: width, height: bounds.height - y)
+    glass?.frame = box.frame
     y = 0
     if !rows.isEmpty { y = 6; for row in rows { row.view.frame = NSRect(x: 0, y: y, width: width, height: 28); y += 28 } }
     if !chips.isEmpty {

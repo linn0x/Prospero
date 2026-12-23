@@ -589,7 +589,7 @@ private final class JobBar: Block {
   override func arrange(_ width: CGFloat) -> CGFloat {
     var x: CGFloat = 0
     if !spinner.isHidden { spinner.frame = NSRect(x: 0, y: 5, width: 16, height: 16); x = 23 }
-    let wide = ceil(words.intrinsicContentSize.width) + 2
+    let wide = ceil(words.intrinsicContentSize.width) + 6
     words.frame = NSRect(x: x, y: 5, width: wide, height: 17)
     x += wide + 6
     for button in buttons { button.frame = NSRect(x: x, y: 0, width: button.wantedWidth, height: 26); x += button.wantedWidth + 2 }
@@ -729,9 +729,9 @@ final class TurnView: Block {
     }
     users = turn.users.map { record in
       if record.isChildReport { let note = view(record, "n") { NoteView() }; note.show("bot", L("News of the child sessions went to the agent.", "子会话的进展已交给 Agent。")); return note }
-      if let task = BotText.instruction(store.text(record), in: voices.thread) {
+      if voices.agent != nil, let task = BotText.scheduled(store.text(record)) {
         let note = view(record, "n") { NoteView() }
-        note.show("bell", L("Scheduled: ", "定时任务：") + BotText.plain(task).prefix(600))
+        note.show("bell", L("Scheduled: ", "定时任务：") + BotText.taskLabel(task.name) + " — " + BotText.plain(task.text).prefix(600))
         return note
       }
       let message = view(record, "u") { UserMessage() }
