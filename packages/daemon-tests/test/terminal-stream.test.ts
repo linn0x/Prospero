@@ -224,7 +224,7 @@ it("bounds an unacknowledged observer without stalling a consuming client", asyn
 }), 45000);
 
 it("replays complete journal history across restart with exact xterm state and lease continuity", async () => fixture(async ({ request, connect, connectOwner, restart }) => {
-  const created = await request("/v1/terminals", { title: "stream history", agent: "custom", size: { cols: 80, rows: 24 }, command: "stty raw -echo; printf '\x1b]9;notification\x07READY'; python3 -u -c 'import sys,time; [(sys.stdout.write(\"x\"*4096),sys.stdout.flush(),time.sleep(.002)) for _ in range(700)]; sys.stdout.write(\"HISTORY_END\"); sys.stdout.flush()'; cat" });
+  const created = await request("/v1/terminals", { title: "stream history", agent: "custom", size: { cols: 80, rows: 24 }, command: "stty raw -echo; printf '\x1b[1\"qREADY'; python3 -u -c 'import sys,time; [(sys.stdout.write(\"x\"*4096),sys.stdout.flush(),time.sleep(.002)) for _ in range(700)]; sys.stdout.write(\"HISTORY_END\"); sys.stdout.flush()'; cat" });
   expect(created.ok).toBe(true); const session = await created.json();
   const owner = await connectOwner(session.id); const hello = body(await owner.wait(f=>f.kind===K.Hello)); await owner.wait(f=>f.kind===K.Ready);
   const resize = new Uint8Array([0, 100, 0, 30]);

@@ -53,6 +53,7 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/react": "~19.2.2",
+    "@types/react-dom": "~19.2.5",
     "@types/react-test-renderer": "19.1.0",
     "@xterm/addon-search": "^0.16.0",
     "eslint": "^9.0.0",
