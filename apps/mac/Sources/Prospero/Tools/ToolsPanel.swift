@@ -18,7 +18,7 @@ final class ToolsPanel: Surface {
   init(_ model: WindowModel) {
     self.model = model
     strip = ToolsStrip(model)
-    super.init(Theme.field, radius: 12)
+    super.init(Theme.panel, radius: 12)
     clipsToBounds = true
     empty.font = .ui(ofSize: 13)
     empty.textColor = Theme.muted
@@ -238,7 +238,7 @@ private final class ToolTab: NSView {
     if selected {
       let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6.5, yRadius: 6.5)
       Theme.raised.setFill(); path.fill()
-      Theme.borderStrong.withAlphaComponent(0.68).setStroke(); path.stroke()
+      (Theme.glass ? Theme.border : Theme.borderStrong.withAlphaComponent(0.68)).setStroke(); path.stroke()
     } else if hovering { Theme.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill() }
     let ink = selected || hovering ? Theme.text : Theme.muted
     Icon.image(icon, 13).drawTemplate(in: NSRect(x: small ? 7.5 : 8, y: 6.5, width: 13, height: 13), tint ?? ink)

@@ -13,15 +13,17 @@ enum Theme {
       sidebar = canvas.blended(withFraction: sidebar.alphaComponent, of: sidebar.withAlphaComponent(1)) ?? canvas
       glow = glow.map { $0.withAlphaComponent(0) }
     }
-    /// The desktop shines through, blurred. Text keeps enough behind it to be read.
+    /// The desktop shines through, blurred. Text keeps enough behind it to be read. White glass is nearly white:
+    /// more of the desktop in it looks like dirt, and grey on it like more of that.
     mutating func thin() {
-      canvas = canvas.withAlphaComponent(isLight ? 0.66 : 0.68)
+      canvas = isLight ? (canvas.blended(withFraction: 0.6, of: .white) ?? canvas).withAlphaComponent(0.92) : canvas.withAlphaComponent(0.68)
+      if isLight { glow = glow.map { $0.withAlphaComponent($0.alphaComponent * 0.35) } }
       sidebar = .clear
       muted = muted.blended(withFraction: 0.3, of: text) ?? muted
       surface = surface.withAlphaComponent(isLight ? 0.68 : 0.60)
-      for path in [\Colors.secondary, \.strong, \.sunken] { self[keyPath: path] = text.withAlphaComponent(path == \.strong ? 0.11 : path == \.secondary ? 0.075 : 0.05) }
-      border = text.withAlphaComponent(isLight ? 0.11 : 0.10)
-      borderStrong = text.withAlphaComponent(isLight ? 0.19 : 0.20)
+      for path in [\Colors.secondary, \.strong, \.sunken] { self[keyPath: path] = text.withAlphaComponent((path == \.strong ? 0.11 : path == \.secondary ? 0.075 : 0.05) * (isLight ? 0.6 : 1)) }
+      border = text.withAlphaComponent(isLight ? 0.08 : 0.10)
+      borderStrong = text.withAlphaComponent(isLight ? 0.14 : 0.20)
     }
   }
   nonisolated(unsafe) private static var light = crystal.light
@@ -73,6 +75,9 @@ enum Theme {
   static let shine = color(hex(0xffffff, 0.92), hex(0xffffff, 0.14))
   static let hairline = color(hex(0x0f172a, 0.075), hex(0xffffff, 0.085))
   static let field = color(hex(0x141820, 0.05), hex(0xeceef3, 0.05))
+  /// The panel beside the conversation: a lighter sheet on white glass, never a grey one.
+  static var panel: NSColor { glass ? whitePanel : field }
+  private static let whitePanel = color(hex(0xffffff, 0.55), hex(0xeceef3, 0.05))
   static let hover = color(hex(0x141820, 0.07), hex(0xeceef3, 0.08))
   static let scrim = color(hex(0x141820, 0.32), hex(0x050810, 0.65))
   static let green = color(hex(0x16794c), hex(0x5fd19a))
