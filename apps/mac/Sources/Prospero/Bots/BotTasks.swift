@@ -50,7 +50,7 @@ struct BotTasks: View {
             room.app.confirm(L("Delete “\(BotText.taskLabel(task.name))”?", "删除「\(BotText.taskLabel(task.name))」？"), L("It will not run again. What it wrote stays.", "以后不再执行，已有的结果会保留。"), L("Delete", "删除"), in: controller?.window) { room.act("delete", "task.delete", ["taskId": .string(task.id)]) }
           }
         }.disabled(room.busy != nil)
-      }.padding(.vertical, 4).background { if room.task == task.id { RoundedRectangle(cornerRadius: 8).fill(Color(Theme.accentSoft)).padding(.horizontal, -8) } }
+      }.padding(.vertical, 4).background { if room.task == task.id { RoundedRectangle(cornerRadius: 8).fill(Color(Theme.strong)).padding(.horizontal, -8) } }
     }
   }
 }

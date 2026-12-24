@@ -476,9 +476,15 @@ private final class QuestionCard: Card {
         let field = NSTextField()
         field.placeholderString = question.options.isEmpty ? L("Your answer", "你的回答") : L("Other", "其他")
         field.font = .ui(ofSize: 14)
-        field.bezelStyle = .roundedBezel
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.isScrollable = true
         field.setAccessibilityLabel(field.placeholderString)
-        box.addSubview(field)
+        let around = Surface(Theme.field, line: Theme.border, radius: 8)
+        around.addSubview(field)
+        box.addSubview(around)
         other = field
       }
       parts.append((head, choices, other))
@@ -510,7 +516,7 @@ private final class QuestionCard: Card {
         for (column, choice) in row.enumerated() { choice.frame = NSRect(x: 16 + CGFloat(column) * (half + 8), y: y, width: half, height: tall) }
         y += tall + 8
       }
-      if let other = part.other { other.frame = NSRect(x: 16, y: y, width: width, height: 28); y += 36 }
+      if let other = part.other { other.superview?.frame = NSRect(x: 16, y: y, width: width, height: 30); other.frame = NSRect(x: 8, y: 6, width: width - 16, height: 18); y += 38 }
       y += 8
     }
     return y + 4
@@ -871,7 +877,9 @@ final class TurnView: Block {
     if let changes { place(changes) }
     if let bar { place(bar) }
     status.isHidden = status.stringValue.isEmpty
-    if !status.isHidden { status.frame = NSRect(x: 0, y: y, width: width, height: 19); y += 19 + 22 }
+    // In the line of the button that copies the answer, if that is what stands above.
+    if !status.isHidden, outcomes.last is AgentMessage, results == nil, changes == nil, bar == nil { status.frame = NSRect(x: 26, y: y - 22 - 20, width: width - 26, height: 19) }
+    else if !status.isHidden { status.frame = NSRect(x: 0, y: y, width: width, height: 19); y += 19 + 22 }
     return y - 22
   }
 

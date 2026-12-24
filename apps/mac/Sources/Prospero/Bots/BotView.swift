@@ -228,7 +228,7 @@ private struct BotThreadRow: View {
       if hovering, !thread.isPrimary { PlainIcon(icon: "archive", name: L("Archive Chat", "归档对话"), size: 13, action: archive).frame(width: 22, height: 22) }
     }
     .padding(.horizontal, 10).padding(.vertical, 8).frame(minHeight: 38)
-    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(chosen ? Theme.accentSoft : hovering ? Theme.hover : .clear)))
+    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(chosen ? Theme.strong : hovering ? Theme.hover : .clear)))
     .onHover { hovering = $0 }
     .contextMenu { if !thread.isPrimary { Button(L("Archive…", "归档…"), action: archive) } }
     .accessibilityAction(named: L("Archive", "归档")) { if !thread.isPrimary { archive() } }

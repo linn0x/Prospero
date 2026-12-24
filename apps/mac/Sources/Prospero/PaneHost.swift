@@ -22,7 +22,7 @@ class Pane: NSView {
     loading = words
   }
   func endLoading() { loading?.removeFromSuperview(); loading = nil }
-  var focused = true { didSet { shade.isHidden = focused } }
+  var focused = true { didSet { shade.isHidden = focused; shade.fill = layer?.backgroundColor == nil ? Shade.veil : Shade.dark } }
   /// What gets the keyboard when this pane does.
   var focusTarget: NSView? { nil }
 
@@ -31,8 +31,6 @@ class Pane: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.backgroundColor = Theme.terminal.cgColor
-    shade.wantsLayer = true
-    shade.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
     shade.isHidden = true
     addSubview(shade)
   }
@@ -73,7 +71,14 @@ class Pane: NSView {
   }
 
   /// Dims an unfocused pane; clicks go through it.
-  private final class Shade: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
+  private final class Shade: Surface {
+    static let dark = NSColor.black.withAlphaComponent(0.22)
+    /// Black on a white page would be dirt.
+    static let veil = NSColor(name: nil) { $0.isDark ? dark : NSColor.white.withAlphaComponent(0.45) }
+    init() { super.init(Self.dark) }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
 }
 
 /// In place of a terminal on a computer that this app does not know, or not yet.

@@ -84,6 +84,8 @@ enum SwarmWords {
     default: state
     }
   }
+  /// Whether a dot says so.
+  static func isNews(_ state: String) -> Bool { ["working", "running", "concluded", "failed", "question"].contains(state) }
   static func color(_ state: String) -> NSColor {
     switch state { case "working", "running", "concluded": Theme.green; case "failed": Theme.red; case "question": Theme.yellow; default: Theme.muted }
   }
@@ -188,13 +190,13 @@ private struct SwarmMemberRow: View {
           }
           Spacer(minLength: 0)
           if member.hasWorktree { Image(nsImage: Icon.image("git-branch", 13)).foregroundStyle(Color(Theme.muted)) }
-          if !hovering { Circle().fill(Color(SwarmWords.color(member.waiting > 0 ? "question" : member.state))).frame(width: 7, height: 7) }
+          if !hovering, member.waiting > 0 || SwarmWords.isNews(member.state) { Circle().fill(Color(SwarmWords.color(member.waiting > 0 ? "question" : member.state))).frame(width: 7, height: 7) }
         }.contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityLabel(member.name).accessibilityValue(member.waiting > 0 ? L("Needs you", "等你处理") : SwarmWords.state(member.state))
       if hovering { Menu { menu } label: { Image(nsImage: Icon.image("ellipsis", 14)).frame(width: 20, height: 20) }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(L("Member Actions", "成员操作")) }
     }
     .padding(.horizontal, 8).frame(height: 42)
-    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(chosen ? Theme.accentSoft : hovering ? Theme.hover : .clear)))
+    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(chosen ? Theme.strong : hovering ? Theme.hover : .clear)))
     .opacity(member.isKilled ? 0.55 : 1)
     .onHover { hovering = $0 }.contextMenu { menu }
     .help([SwarmWords.state(member.state), member.workspacePath, member.wakeMode == "any" ? L("Wakes for every post", "任何留言都会唤醒它") : "", member.lastPostSeq.map { L("Last post #\($0)", "最近留言 #\($0)") } ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
@@ -264,7 +266,7 @@ private struct SwarmSummaryView: View {
         Text(thread.title).font(.ui(size: 14, weight: .medium))
         Spacer(minLength: 12)
         ForEach(detail.members(of: thread)) { member in
-          Button { room.person = .init(name: member.name, session: member.sessionId) } label: { HStack(spacing: 5) { Circle().fill(Color(SwarmWords.color(member.state))).frame(width: 6, height: 6); Text(member.name) } }.buttonStyle(PillStyle(small: true))
+          Button { room.person = .init(name: member.name, session: member.sessionId) } label: { HStack(spacing: 5) { if SwarmWords.isNews(member.state) { Circle().fill(Color(SwarmWords.color(member.state))).frame(width: 6, height: 6) }; Text(member.name) } }.buttonStyle(PillStyle(small: true))
         }
       }
       if !thread.goal.isEmpty { Text(thread.goal).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).fixedSize(horizontal: false, vertical: true) }
