@@ -66,7 +66,7 @@ private struct StartRow: View {
         Text(title).font(.ui(size: 13)).lineLimit(1)
         Spacer(minLength: 8)
         Text(detail).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1).truncationMode(.middle)
-        if mark != .none { Circle().fill(Color(mark.color)).frame(width: 7, height: 7) }
+        if mark.isNews { Circle().fill(Color(mark.color)).frame(width: 7, height: 7) }
       }
       .padding(.horizontal, 10).frame(height: 30)
       .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hovering ? Theme.hover : .clear)))

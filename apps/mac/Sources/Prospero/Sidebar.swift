@@ -581,6 +581,8 @@ enum Mark: Equatable {
     default: .idle
     }
   }
+  /// Whether a dot says so.
+  var isNews: Bool { ![.none, .idle, .running].contains(self) }
   var color: NSColor {
     switch self {
     case .none, .idle: Theme.muted
@@ -609,7 +611,7 @@ final class StatusDot: Surface {
   func forget() { was = nil }
   func show(_ mark: Mark, breathes: Bool = false) {
     // Rest, and a terminal that merely exists, are not news.
-    isHidden = [.none, .idle, .running].contains(mark)
+    isHidden = !mark.isNews
     fill = mark.color
     // Three beats when a session begins to wait; nothing on screen moves for longer than that.
     if [.approval, .input].contains(mark), was != mark, was != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

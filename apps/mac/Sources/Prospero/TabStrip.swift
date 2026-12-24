@@ -266,12 +266,17 @@ final class TabItem: NSView {
 
   override func layout() {
     super.layout()
-    let height = title.intrinsicContentSize.height, end = bounds.width - (dot.isHidden ? 12 : 25)
+    let height = title.intrinsicContentSize.height, tight = bounds.width < wantedWidth, end = bounds.width - (dot.isHidden ? tight ? 6 : 12 : 25)
     title.frame = NSRect(x: 29, y: ((bounds.height - height) / 2).rounded(), width: max(0, end - 29 + 2), height: height)
     dot.frame = NSRect(x: bounds.width - 19, y: bounds.midY - 3.5, width: 7, height: 7)
     close.frame = NSRect(x: 8.5, y: bounds.midY - 9, width: 18, height: 18)
   }
 
+  /// What is not seen is not pressed: the pointer may be here before the tab knows, as when the window comes to the front.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === close && !hovering ? self : hit
+  }
   override func mouseEntered(with event: NSEvent) { hovering = true }
   override func mouseExited(with event: NSEvent) { hovering = false }
   override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2 { onClose?() } }

@@ -125,7 +125,7 @@ final class Composer: NSView {
     field.isAutomaticTextReplacementEnabled = false
     field.isVerticallyResizable = true
     field.autoresizingMask = .width
-    field.textContainerInset = NSSize(width: 6, height: 11)
+    field.textContainerInset = NSSize(width: 12, height: 11)
     field.setAccessibilityLabel(L("Message", "消息"))
     field.registerForDraggedTypes([.fileURL, .png, .tiff])
     scroll.drawsBackground = false
@@ -321,10 +321,11 @@ final class Composer: NSView {
       y += 32
     }
     scroll.frame = NSRect(x: 1, y: y, width: width - 2, height: text)
-    hint.frame = NSRect(x: 10, y: y + 10, width: width - 22, height: 22)
+    hint.frame = NSRect(x: 16, y: y + 10, width: width - 34, height: 22)
     y += text
     line.frame = NSRect(x: 1, y: y, width: width - 2, height: 1)
-    var x: CGFloat = 11
+    // Their words begin where the text does.
+    var x: CGFloat = 10
     let compact = width < 520
     for (view, wide, shown) in [(model as NSView, model.wantedWidth, true), (options, options.wantedWidth, true), (queue, queue.wantedWidth, busy), (steer, steer.wantedWidth, busy)] {
       view.isHidden = !shown

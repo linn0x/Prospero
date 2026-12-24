@@ -16,7 +16,7 @@ final class PillButton: NSButton {
     super.init(frame: .zero)
     self.title = title
     isBordered = false
-    font = .ui(ofSize: 14, weight: .medium)
+    font = look == .quiet ? .ui(ofSize: 13) : .ui(ofSize: 14, weight: .medium)
     setAccessibilityLabel(title)
     refusesFirstResponder = true
     target = self
@@ -28,10 +28,10 @@ final class PillButton: NSButton {
   @objc private func fire() { run() }
   override var title: String { didSet { needsDisplay = true } }
   private var words: NSAttributedString {
-    let color = switch look { case .primary: Theme.onAccent; case .danger: Theme.red; default: Theme.text }
+    let color = switch look { case .primary: Theme.onAccent; case .danger: Theme.red; case .quiet: chosen ? Theme.text : Theme.muted; default: Theme.text }
     return NSAttributedString(string: title, attributes: [.font: font!, .foregroundColor: color])
   }
-  var wantedWidth: CGFloat { ceil(words.size().width) + 22 + (icon == nil ? 0 : 22) + (opens ? 18 : 0) }
+  var wantedWidth: CGFloat { ceil(words.size().width) + (look == .quiet ? 16 : 22) + (icon == nil ? 0 : 22) + (opens ? 18 : 0) }
   override func draw(_ rect: NSRect) {
     let round = radius ?? bounds.height / 2, path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: round, yRadius: round)
     let faded: CGFloat = isEnabled ? isHighlighted ? 0.8 : 1 : 0.5
