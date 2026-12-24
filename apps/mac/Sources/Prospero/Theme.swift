@@ -16,10 +16,10 @@ enum Theme {
     /// The desktop shines through, blurred. Text keeps enough behind it to be read. White glass is nearly white:
     /// more of the desktop in it looks like dirt, and grey on it like more of that.
     mutating func thin() {
+      // The desktop gives the sidebar a hint of its colour, not its colour. White, the chosen row would not show on it.
+      sidebar = canvas.withAlphaComponent(isLight ? 0.75 : 0.5)
       canvas = isLight ? (canvas.blended(withFraction: 0.6, of: .white) ?? canvas).withAlphaComponent(0.92) : canvas.withAlphaComponent(0.68)
       if isLight { glow = glow.map { $0.withAlphaComponent($0.alphaComponent * 0.35) } }
-      // The desktop gives the sidebar a hint of its colour, not its colour.
-      sidebar = isLight ? NSColor.white.withAlphaComponent(0.35) : canvas.withAlphaComponent(0.5)
       muted = muted.blended(withFraction: 0.3, of: text) ?? muted
       surface = surface.withAlphaComponent(isLight ? 0.68 : 0.60)
       for path in [\Colors.secondary, \.strong, \.sunken] { self[keyPath: path] = text.withAlphaComponent((path == \.strong ? 0.11 : path == \.secondary ? 0.075 : 0.05) * (isLight ? 0.6 : 1)) }
