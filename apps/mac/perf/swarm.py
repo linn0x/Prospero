@@ -44,5 +44,7 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     a.press("f002"); a.sees("found something"); a.fill(T("What to look into from here", "从这条事实出发，探索什么"), "ask the clock", enter=False); a.press(T("Explore", "探索")); a.until(lambda: any(i["description"] == "ask the clock" for i in a.call(f"/v1/swarms/{b}")["swarm"]["blackboard"]["intents"]), "my intent"); a.shot("fact"); a.ok("blackboard")
 
     a.app.terminate(); a.app.wait(10); a.launch(); a.offers("f001", seconds=20); a.until(lambda: set(tabs()) == {"swarm:" + sid, "swarm:" + b}, "both after a restart"); a.ok("restart")
+    finish = T("Finish the Search…", "结束探索…"); board = lambda: a.call(f"/v1/swarms/{b}")["swarm"]; a.press(finish); a.offers(T("Finish", "完成")); a.press(T("Cancel", "取消")); a.offers(finish); assert "cookie expires" not in json.dumps(board())
+    a.press(finish); a.fill(T("The answer, in your words", "写下最终结论"), "the cookie expires", enter=False); a.shot("finish"); a.press(T("Finish", "完成")); a.until(lambda: "the cookie expires" in json.dumps(board()), "my answer"); a.sees(T("Finished", "已完成")); a.until(lambda: finish not in a.buttons().split("\n"), "nothing left to finish"); a.shot("finished"); a.ok("finish a search")
     act("archive", swarmId=b); a.sees(T("Archived", "已归档")); act("delete", swarmId=b); a.until(lambda: tabs() == ["swarm:" + sid], "the deleted swarm closed"); a.ok("archive and delete")
     print("all", len(a.done), "passed")

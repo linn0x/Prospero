@@ -56,6 +56,8 @@ with App(theme, language, env={"PROSPERO_REMOTE_VAULT": str(vault)}) as a:
 
         a.press(T("Settings (⌘,)", "设置 (⌘,)")); a.press(computers); a.offers(T("Remove Studio", "移除 Studio")); a.sees(T("Connected", "已连接")); a.shot("computers")
         a.press(T("Disconnect", "断开")); a.sees(T("Not connected", "未连接")); a.press(T("Connect", "连接")); a.sees(T("Connected", "已连接")); a.ok("disconnect and connect")
+        gone = T("Remove api from the list", "从列表移除 api"); a.press(gone); a.sees(T("Only the entry on this Mac goes", "只移除这台 Mac 上的入口")); a.shot("remove-folder"); a.press(T("Cancel", "取消")); a.offers(gone); assert len(a.prefs()["remoteWorkspaces"]) == 1, "Cancel keeps it"
+        a.press(gone); a.press(T("Remove", "移除")); a.until(lambda: a.prefs()["remoteWorkspaces"] == [], "the folder is off the list"); a.offers(T("Remove Studio", "移除 Studio")); assert len(other.terminals()) == 1, "its session goes on over there"; a.ok("remove a folder")
         device = other.call("/v1/devices")["items"][0]["id"]
         r = json.loads((other.data / "connection.json").read_text()); q = urllib.request.Request(r["baseUrl"] + "/v1/devices/" + device, None, {"authorization": "Bearer " + r["token"]}, method="DELETE"); opener.open(q, timeout=10).read()
         a.sees(T("The pairing was revoked", "配对已失效")); a.shot("revoked"); a.ok("revoked")

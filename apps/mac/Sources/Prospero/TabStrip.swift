@@ -312,7 +312,8 @@ final class Toolbar: NSView {
 
   func update() {
     let active: [SessionStatus] = [.running, .starting, .waitingInput, .waitingPermission]
-    stop.isHidden = !(model.session.map { active.contains($0.status) && !$0.isArchived && ($0.kind != .pty || $0.busySince != nil) } ?? false)
+    // Only a shell at its prompt has nothing to stop. Silence says nothing of other programs.
+    stop.isHidden = !(model.session.map { active.contains($0.status) && !$0.isArchived && ($0.agent != .shell || $0.busySince != nil) } ?? false)
     tools.isHidden = model.root == nil
     tools.chosen = model.showsTools
     needsLayout = true

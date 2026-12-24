@@ -276,7 +276,7 @@ Sources: workspace/SessionToolbar.tsx, workspace/TerminalMouseToggle.tsx
 Reached from: workspace/WorkspacePane.tsx:394. Merged into the window topbar unless split (workspace/WorkspacePane.tsx:390)
 Actions:
 - [x] Model source switcher, API-profile pty sessions only (workspace/SessionToolbar.tsx:43, 47) — built (AppModel.swift, TabStrip.swift)
-- [x] Stop current turn: running/starting/waiting_input/waiting_approval; no confirmation (workspace/SessionToolbar.tsx:48) — built (TabStrip.swift)
+- [x] Stop current turn: running/starting/waiting_input/waiting_approval; no confirmation (workspace/SessionToolbar.tsx:48) — built, for every running program; hidden for a shell at its prompt, where the menu still has it (TabStrip.swift; workbench.py)
 - [x] Resume: archived, or an ended pty (workspace/SessionToolbar.tsx:49) — built (PaneHost.swift)
 - [x] Browser toggle; Tools toggle; Focus mode (⌥⌘F) (workspace/SessionToolbar.tsx:50-52) — built (TabStrip.swift)
 - [x] "⋯" menu, full entries in section 3 (workspace/SessionToolbar.tsx:53-66) — built, terminal.py
@@ -806,7 +806,7 @@ Actions:
 - [x] "Independent Proxy URL", "NO_PROXY", "Custom Environment Variables (KEY=VALUE)" (only if editableKeys has proxy_url) (accounts/AdvancedConfigEditor.tsx:180-192) — built (Accounts.swift)
 - [x] Disclosure "Edit configuration source · FORMAT": raw text, max 16384, lists "Editable fields: …" and "Managed by Prospero" (accounts/AdvancedConfigEditor.tsx:193-197) — built (Accounts.swift)
 - [x] "Save configuration"/"Saving…"; "Close" (accounts/AdvancedConfigEditor.tsx:204) — built (Accounts.swift)
-- [x] Error row "Reload" or "Reload and discard draft" (accounts/AdvancedConfigEditor.tsx:202) — built, "Load Them and Drop My Changes" after a conflict; unverified
+- [x] Error row "Reload" or "Reload and discard draft" (accounts/AdvancedConfigEditor.tsx:202) — built, "Load Them and Drop My Changes" after a conflict; providers.py
 - [x] "Discard unsaved changes?" dialog: "Keep editing" / "Discard" or "Reload" (accounts/AdvancedConfigEditor.tsx:207) — built (Accounts.swift)
 States:
 - [x] "Loading configuration…", "This account does not expose any configuration documents.", "This document is a read-only preview.", "Configuration saved for new sessions." (accounts/AdvancedConfigEditor.tsx:148,150,198,203) — built (Accounts.swift)
@@ -1082,9 +1082,9 @@ Sources: remote-workspaces/RemoteWorkspaceList.tsx, remote-workspaces/use-remote
 Reached from: sidebar list below local projects (App.tsx:2173)
 Actions:
 - [x] Click opens; context menu (see section 3); "Show more remote workspaces" +40 (remote-workspaces/RemoteWorkspaceList.tsx:44-56) — built (Sidebar.swift)
-- [x] "Rename remote workspace" dialog, max 80, Enter saves (IME-guarded); "Remove remote workspace" dialog, "Remove shortcut" (remote-workspaces/RemoteWorkspaceList.tsx:57-63) — built, both places ask first; unverified
+- [x] "Rename remote workspace" dialog, max 80, Enter saves (IME-guarded); "Remove remote workspace" dialog, "Remove shortcut" (remote-workspaces/RemoteWorkspaceList.tsx:57-63) — built, both places ask first; remote.py presses the one on the Computers page, the sidebar's is the same
 States:
-- [x] "Only remove the shortcut from this computer. Remote files and sessions are not affected." (remote-workspaces/RemoteWorkspaceList.tsx:58); load error + "Retry remote workspaces" (App.tsx:2174) — built, in that question; unverified
+- [x] "Only remove the shortcut from this computer. Remote files and sessions are not affected." (remote-workspaces/RemoteWorkspaceList.tsx:58); load error + "Retry remote workspaces" (App.tsx:2174) — built, in that question; remote.py
 API: listRemoteWorkspaces, renameRemoteWorkspace, forgetRemoteWorkspace, subscribeRemoteWorkspaces
 Non-obvious:
 - Uses the sidebar search query over name/host/path and workspaceSort; recent = lastOpenedAt ?? createdAt (remote-workspaces/RemoteWorkspaceList.tsx:30)
@@ -1657,7 +1657,7 @@ Actions:
 - [x] Channel pills: "All" + each unarchived channel; bar shown only if more than one channel (swarm/SwarmBoard.tsx:426, swarm/SwarmBoard.tsx:441, swarm/SwarmBoard.tsx:453) — built (SwarmView.swift)
 - [x] "+ Channel" in the bar and "Channel" in the composer footer -> create dialog (swarm/SwarmBoard.tsx:472, swarm/SwarmBoard.tsx:657) — built (SwarmView.swift)
 - [x] Post author click -> select member, if the author is a member (swarm/SwarmBoard.tsx:507) — built, swarm.py
-- [x] Inline chips: @member selects member, @#channel switches channel, @all inert (swarm/SwarmBoard.tsx:159) — built, unverified by clicking; SwarmTests checks what becomes a link
+- [x] Inline chips: @member selects member, @#channel switches channel, @all inert (swarm/SwarmBoard.tsx:159) — built, SwarmTests checks what becomes a link; clicking one is unverified
 - [x] Attachment thumbnail -> single-image lightbox, no prev/next (swarm/SwarmBoard.tsx:544, swarm/SwarmBoard.tsx:688) — built (SwarmView.swift)
 - [x] Composer textarea; Cmd/Ctrl+Enter or "Post" sends; plain Enter = newline (swarm/SwarmBoard.tsx:384, swarm/SwarmBoard.tsx:666) — built (SwarmView.swift)
 - [x] "Mention" button inserts "@", with a leading space if needed (swarm/SwarmBoard.tsx:637) — built, swarm.py
@@ -1698,7 +1698,7 @@ Actions:
 - [x] View switch "Graph" / "List"; default graph, list when compact (swarm/SwarmBlackboard.tsx:263, swarm/SwarmBlackboard.tsx:348, swarm/SwarmBlackboard.tsx:358) — built, swarm.py
 - [x] "Pause" / "Resume" (swarm/SwarmBlackboard.tsx:372) — built (SwarmView.swift)
 - [x] "Reason": disabled while a reason run is active (swarm/SwarmBlackboard.tsx:397) — built (SwarmView.swift)
-- [x] "Complete" toggles an inline form: summary, "Cancel", "Mark Complete"; cites all facts (swarm/SwarmBlackboard.tsx:413, swarm/SwarmBlackboard.tsx:441, swarm/SwarmBlackboard.tsx:469) — built, "Finish the Search…"; unverified
+- [x] "Complete" toggles an inline form: summary, "Cancel", "Mark Complete"; cites all facts (swarm/SwarmBlackboard.tsx:413, swarm/SwarmBlackboard.tsx:441, swarm/SwarmBlackboard.tsx:469) — built, "Finish the Search…"; swarm.py
 - [x] Click node/card -> side inspector; X closes (swarm/SwarmBlackboard.tsx:545, swarm/SwarmBlackboard.tsx:570, swarm/SwarmBlackboard.tsx:606, swarm/SwarmBlackboard.tsx:639, swarm/SwarmBlackboard.tsx:684) — built (SwarmView.swift)
 - [x] Intent: "Open Session" if it has one (swarm/SwarmBlackboard.tsx:708) — built (SwarmView.swift)
 - [x] Intent open/running: conclusion text + "Conclude"; "Steer to Conclude" (running with session); "Abandon", no confirmation (swarm/SwarmBlackboard.tsx:734, swarm/SwarmBlackboard.tsx:758, swarm/SwarmBlackboard.tsx:776) — built (SwarmView.swift)
