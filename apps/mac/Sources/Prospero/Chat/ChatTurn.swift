@@ -448,7 +448,7 @@ private final class QuestionCard: Card {
     func height(for width: CGFloat) -> CGFloat { ceil(words.boundingRect(with: NSSize(width: width - 24, height: 10_000), options: [.usesLineFragmentOrigin]).height) + 20 }
     override func draw(_ rect: NSRect) {
       let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
-      (state == .on ? Theme.accentSoft : Theme.field).setFill(); path.fill()
+      (state == .on ? Theme.accentSoft : Theme.composer).setFill(); path.fill()
       (state == .on ? Theme.accent : Theme.border).setStroke(); path.stroke()
       words.draw(with: bounds.insetBy(dx: 12, dy: 10), options: [.usesLineFragmentOrigin])
     }
@@ -482,7 +482,7 @@ private final class QuestionCard: Card {
         field.lineBreakMode = .byTruncatingTail
         field.cell?.isScrollable = true
         field.setAccessibilityLabel(field.placeholderString)
-        let around = Surface(Theme.field, line: Theme.border, radius: 8)
+        let around = Surface(Theme.composer, line: Theme.border, radius: 8)
         around.addSubview(field)
         box.addSubview(around)
         other = field
