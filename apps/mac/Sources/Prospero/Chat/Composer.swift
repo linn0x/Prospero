@@ -33,6 +33,8 @@ final class Composer: NSView {
     send.setAccessibilityLabel(send.title)
     refresh()
   } } }
+  /// The agent cannot be told anything yet.
+  var starting = false { didSet { if starting != oldValue { refresh() } } }
   private var sending = false { didSet { refresh() } }
 
   /// Floats a little above the conversation.
@@ -157,7 +159,7 @@ final class Composer: NSView {
   var draft: Draft { Draft(text: field.string, pictures: pictures) }
   func setModel(_ name: String?) { model.title = name ?? L("Model", "模型"); needsLayout = true }
   func setOptions(_ name: String) { options.label = name; needsLayout = true }
-  func report(_ problem: String?) { note.stringValue = problem ?? ""; note.toolTip = problem; note.isHidden = problem == nil; owner?.composerResized() }
+  func report(_ problem: String?) { note.stringValue = problem ?? ""; note.textColor = Theme.red; note.toolTip = problem; note.isHidden = problem == nil; owner?.composerResized() }
 
   func setQueue(_ items: [QueuedMessage]) {
     guard items != rows.map(\.item) else { return }
@@ -204,7 +206,8 @@ final class Composer: NSView {
 
   private func refresh() {
     hint.isHidden = !field.string.isEmpty
-    [model, options, attach].forEach { $0.isEnabled = !archived }
+    [options, attach].forEach { $0.isEnabled = !archived }
+    model.isEnabled = !archived && !starting
     send.isEnabled = !sending && (archived || !pictures.isEmpty || field.string.contains { !$0.isWhitespace })
     if chips.map(\.label) != pictures.map({ $0.name ?? "" }) {
       chips.forEach { $0.removeFromSuperview() }
@@ -278,8 +281,9 @@ final class Composer: NSView {
     pictures = []
     edited()
     let steer = busy && steers
+    if !sent.pictures.isEmpty { note.stringValue = L("Sending \(sent.pictures.count) pictures…", "正在发送 \(sent.pictures.count) 张图片…"); note.textColor = Theme.muted; note.isHidden = false; owner.composerResized() }
     Task {
-      do { try await owner.say(sent, steer: steer) } catch {
+      do { try await owner.say(sent, steer: steer); if !sent.pictures.isEmpty { report(nil) } } catch {
         // What was typed meanwhile stays, after the message that failed.
         let typed = field.string
         field.string = typed.isEmpty ? sent.text : sent.text + "\n\n" + typed

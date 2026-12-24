@@ -17,6 +17,10 @@ public enum MarkdownBlock: Hashable, Sendable {
   case list([Item])
   case quote([MarkdownBlock])
   case rule
+  /// A formula on lines of its own.
+  case math(String)
+  /// What a mark like [^1] stands for.
+  case footnote(String, String)
 }
 
 public struct Markdown: Sendable {
@@ -75,6 +79,13 @@ public struct Markdown: Sendable {
       if let fence = fence(line) {
         let (block, next) = code(lines, at, fence)
         out.append((block, start, false)); at = next
+      } else if let (text, next) = math(lines, at) {
+        out.append((.math(text), start, false)); at = next
+      } else if let note = line.trimmed.firstMatch(of: /^\[\^([^\]\s]+)\]:\s?/), line.indent < 4 {
+        var body = [String(line.trimmed[note.range.upperBound...])]
+        at += 1
+        while at < lines.count, !lines[at].blank, lines[at].indent >= 2 || !startsBlock(lines[at]) { body.append(String(lines[at].trimmed)); at += 1 }
+        out.append((.footnote(String(note.output.1), body.joined(separator: "\n")), start, false))
       } else if let (level, title) = heading(line) {
         out.append((.heading(level, title), start, false)); at += 1
       } else if isRule(line) {
@@ -112,14 +123,14 @@ public struct Markdown: Sendable {
           body.append(String(lines[at].trimmed)); at += 1
         }
         let text = body.joined(separator: "\n")
-        out.append((level.map { .heading($0, text) } ?? .paragraph(text), start, false))
+        if level != nil || !MarkdownText.isOnlyTags(text) { out.append((level.map { .heading($0, text) } ?? .paragraph(text), start, false)) }
       }
     }
     return out
   }
 
   private static func startsBlock(_ line: Line) -> Bool {
-    if fence(line) != nil || heading(line) != nil || isRule(line) || line.trimmed.hasPrefix(">") { return true }
+    if fence(line) != nil || line.trimmed.hasPrefix("$$") || line.trimmed.hasPrefix("\\[") || line.trimmed.hasPrefix("[^") && line.trimmed.contains("]:") || heading(line) != nil || isRule(line) || line.trimmed.hasPrefix(">") { return true }
     // Only a list that starts at one may interrupt a paragraph.
     return marker(line).map { $0.marker == "•" || $0.marker == "1." } ?? false
   }
@@ -142,6 +153,26 @@ public struct Markdown: Sendable {
     }
     if !closed, body.last?.isEmpty == true { body.removeLast() }
     return (.code(language: String(open.info.prefix { !$0.isWhitespace && $0 != "{" }), text: body.joined(separator: "\n"), closed: closed), at)
+  }
+
+  /// Between `$$` or `\[` and its end, when nothing else is on those lines.
+  private static func math(_ lines: [Line], _ from: Int) -> (String, Int)? {
+    let first = lines[from].trimmed.trimmingCharacters(in: .whitespaces)
+    guard let (open, close) = [("$$", "$$"), ("\\[", "\\]")].first(where: { first.hasPrefix($0.0) }) else { return nil }
+    var body: [String] = [], at = from
+    while at < lines.count {
+      var line = at == from ? String(first.dropFirst(open.count)) : lines[at].text.trimmingCharacters(in: .whitespaces)
+      at += 1
+      if let end = line.range(of: close) {
+        // Words after it make it part of a paragraph.
+        guard line[end.upperBound...].allSatisfy({ $0.isWhitespace || ".,;。，；".contains($0) }) else { return nil }
+        line = String(line[..<end.lowerBound])
+        body.append(line)
+        return (body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), at)
+      }
+      body.append(line)
+    }
+    return (body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), at)
   }
 
   private static func heading(_ line: Line) -> (Int, String)? {

@@ -10,7 +10,7 @@ binary = os.environ.get("PROSPERO_RUST_BINARY", str(mac.parent.parent / "target/
 work = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix="prospero-mac-"))); data = work / "daemon"; board = "prospero-test-" + work.name
 shots = pathlib.Path(os.environ["SHOTS"]) if "SHOTS" in os.environ else None
 if shots: shots.mkdir(parents=True, exist_ok=True)
-for tool in ("key", "press", "board", "pointer"):
+for tool in ("key", "press", "board", "pointer", "type"):
     out = mac / f".build/{tool}"
     if not out.exists() or out.stat().st_mtime < (here / f"{tool}.swift").stat().st_mtime: subprocess.run(["swiftc", "-O", str(here / f"{tool}.swift"), "-o", str(out)], check=True)
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -64,6 +64,9 @@ try:
             if "1000 guide" in texts(): break
             key(115); time.sleep(.3)
         until(lambda: "1000 guide" in texts(), "scrolling up reaches the first message"); shot("history-start"); ok("older messages")
+        key(119); until(lambda: "echo 1029" in texts(), "back at the end")
+        app.terminate(); app.wait(10); app = launch(); until(lambda: "echo 1029" in texts(), "again", 20); assert "1001 short" not in texts()
+        key(3, "c"); time.sleep(.3); run("type", app.pid, "1001 short"); until(lambda: re.search(r"\n1 / 2\+?\n", texts()) and "1001 short" in texts(), "words in a message that was not loaded"); shot("history-find"); key(53); ok("find in older messages")
         key(119); until(lambda: "echo 1029" in texts(), "back at the end"); say("stream"); until(lambda: "第 9 节" in texts(), "a growing answer"); assert not idle(), "it is still growing"
         up(); time.sleep(.3); before = place("stream"); time.sleep(1.2); assert not idle(); after = place("stream"); assert before == after, f"text moved while reading {before} {after}"; shot("history-reading")
         until(idle, "end", 30); time.sleep(.5); assert place("stream") == before, "the end of the turn moved the text"; assert press(T("Jump to Latest", "回到最新")); until(lambda: T("Jump to Latest", "回到最新") not in run("press", app.pid, "-").stdout, "at the end"); ok("text stays while the answer grows")
@@ -98,7 +101,7 @@ try:
 
     say("fail"); until(lambda: "boom" in texts() and T("Turn failed", "本轮失败") in texts(), "failure"); until(idle, "idle"); ok("failed turn")
     say("stream"); until(lambda: "第 40 节" in texts(), "a long answer to its end", 60); until(idle, "idle"); assert "item" in texts(); ok("answer longer than a preview")
-    key(3, "c"); time.sleep(.2); [key(c) for c in (20, 20, 20)]; until(lambda: re.search(r"\n1 / [1-9]\d*\n", texts()), "find"); key(36); shot("chat-find"); key(53); ok("find")
+    key(3, "c"); time.sleep(.2); [key(c) for c in (20, 20, 20)]; until(lambda: re.search(r"\n1 / [1-9]\d*\+?\n", texts()), "find"); key(36); shot("chat-find"); key(53); ok("find")
 
     key(45, "c"); until(lambda: T("Create Session", "创建会话") in run("press", app.pid, "-").stdout, "the form"); time.sleep(1); shot("chat-new"); before = call("/v1/sessions/summary")["active"]; key(36)
     until(lambda: call("/v1/sessions/summary")["active"] == before + 1 and T("Say what", "说说你想") in texts(), "a conversation from the form", 20); say("444"); until(lambda: "echo 444" in texts(), "its first answer"); key(13, "c"); until(lambda: "echo 333 again" in texts() or "第 40 节" in texts(), "back"); ok("new conversation from the form")

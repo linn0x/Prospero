@@ -256,6 +256,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     case #selector(find(_:)): pane != nil || inTools
     case #selector(findNext(_:)), #selector(findPrevious(_:)): inTools && content.panel?.finder != nil || pane?.finder != nil
     case #selector(goBack(_:)): model.canGo(-1)
+    case #selector(stepQuestion(_:)): (pane as? SessionPane)?.chat != nil
     case #selector(moveTab(_:)): model.layout.group.tabs.count > 1
     case #selector(goForward(_:)): model.canGo(1)
     default: true
@@ -272,6 +273,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func previousTab(_ sender: Any?) { model.step(-1) }
   @objc func selectTab(_ sender: NSMenuItem) { model.select(index: sender.tag) }
   @objc func focusPane(_ sender: NSMenuItem) { model.focus([PaneTree.Edge.left, .right, .up, .down][sender.tag]) }
+  @objc func stepQuestion(_ sender: NSMenuItem) { (pane as? SessionPane)?.chat?.step(sender.tag) }
   @objc func moveTab(_ sender: NSMenuItem) {
     guard let id = model.layout.tab?.id, let place = model.moveTab(id, by: sender.tag) else { return }
     say(L("Tab \(place) of \(model.layout.group.tabs.count)", "第 \(place) 个标签，共 \(model.layout.group.tabs.count) 个"))

@@ -6,7 +6,8 @@ final class ChatView: NSView, LinkOpener {
   let id: String
   var onFocus: (() -> Void)?
   var onReady: (() -> Void)?
-  var onFind: ((_ count: Int, _ at: Int?) -> Void)?
+  /// How many were found, which one is shown, whether there may be more in older messages, and whether those are being read.
+  var onFind: ((_ count: Int, _ at: Int?, _ more: Bool, _ busy: Bool) -> Void)?
   let composer: Composer
   private let app: AppModel, store: TimelineStore
   /// The requests that the master Bot works on beside its conversation.
@@ -28,8 +29,29 @@ final class ChatView: NSView, LinkOpener {
   private final class Nav: NSView {
     var count = 0, current = 0
     var go: ((Int) -> Void)?
+    var title: ((Int) -> String)?
+    init() {
+      super.init(frame: .zero)
+      setAccessibilityElement(true)
+      setAccessibilityRole(.slider)
+      setAccessibilityLabel(L("Questions", "提问导航"))
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func accessibilityValue() -> Any? { count == 0 ? "" : L("\(current + 1) of \(count)", "第 \(current + 1) 个，共 \(count) 个") + (title.map { ": " + $0(current) } ?? "") }
+    override func accessibilityPerformIncrement() -> Bool { if current + 1 < count { go?(current + 1) }; return true }
+    override func accessibilityPerformDecrement() -> Bool { if current > 0 { go?(current - 1) }; return true }
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      trackingAreas.forEach(removeTrackingArea)
+      addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with event: NSEvent) {
+      let index = Int((convert(event.locationInWindow, from: nil).y - top) / 16)
+      toolTip = count > 1 && (0..<shown).contains(index) ? title?(index + first) : nil
+    }
     override var isFlipped: Bool { true }
-    private var first: Int { max(0, count - shown) }
+    /// The part of a long conversation around what is on screen.
+    private var first: Int { min(max(0, current - shown / 2), count - shown) }
     private var shown: Int { min(count, Int(bounds.height / 16)) }
     private var top: CGFloat { (bounds.height - CGFloat(shown) * 16) / 2 }
     override func draw(_ rect: NSRect) {
@@ -76,6 +98,7 @@ final class ChatView: NSView, LinkOpener {
     latest.font = .ui(ofSize: 13, weight: .medium)
     latest.isHidden = true
     nav.go = { [weak self] in self?.show(turn: $0) }
+    nav.title = { [weak self] index in self.flatMap { chat in chat.turns.indices.contains(index) ? chat.turns[index].turn.users.first.map { String(BotText.plain(chat.store.text($0)).prefix(120)) } : nil } ?? "" }
     [scroll, nav, notice, composer, latest, composer.skills].forEach(addSubview)
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     store.onChange = { [weak self] in self?.update() }
@@ -120,6 +143,7 @@ final class ChatView: NSView, LinkOpener {
     guard let session = app.store.sessions[id] else { return }
     composer.busy = [.running, .waitingPermission, .waitingInput].contains(session.status)
     composer.archived = session.isArchived
+    composer.starting = session.status == .starting
     composer.setModel(session.model.map { String($0.prefix(28)) })
     composer.setOptions(L("Options", "选项") + " · " + Self.policy(session.approvalPolicy))
     if session.revision != revision { revision = session.revision; loadQueue() }
@@ -220,12 +244,18 @@ final class ChatView: NSView, LinkOpener {
         if let session = app.store.sessions[id], session.accountId != nil {
           await app.providers.readSources()
           if app.providers.accounts?.contains(where: { $0.id == session.accountId }) != true { await app.providers.readAccounts() }
+          if app.providers.accounts?.first(where: { $0.id == session.accountId })?.isSubscription == false, composer.busy {
+            return composer.report(L("Another model can be chosen when this turn is over.", "本轮结束后才能更换模型。"))
+          }
           if let menu = app.modelMenu(session, { [weak self] in self?.composer.report($0.map(describe)) }) { return pop(menu, view) }
         }
         let found: Models = try await client().get("/v1/agent-sessions/\(id)/models")
         let menu = NSMenu()
+        // Antigravity lists one of these for every model that can plan.
+        let planners = NSMenu(), isPlanner = { (id: String) in id.hasPrefix("gemini-pro-orchestrator") }
         for model in found.models {
-          let item = ActionItem(model.label) { [weak self] in self?.change("models", ["model": model.id]) }
+          let planner = isPlanner(model.id)
+          let item = ActionItem(planner ? model.label.replacing(/^Orchestrator\s*(·\s*)?/, with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ()")) : model.label) { [weak self] in self?.change("models", ["model": model.id]) }
           item.state = model.id == found.currentModel ? .on : .off
           if !model.supportedEfforts.isEmpty {
             // An item with a menu of its own cannot be clicked.
@@ -239,8 +269,12 @@ final class ChatView: NSView, LinkOpener {
             }
             item.submenu = efforts
           }
-          menu.addItem(item)
+          if planner {
+            if planners.items.isEmpty { let group = NSMenuItem(title: "Orchestrator", action: nil, keyEquivalent: ""); group.submenu = planners; menu.addItem(group) }
+            planners.addItem(item)
+          } else { menu.addItem(item) }
         }
+        if let group = menu.items.first(where: { $0.submenu === planners }) { group.state = found.currentModel.map(isPlanner) == true ? .on : .off }
         if found.models.isEmpty { menu.addItem(ActionItem(L("No models to choose from", "没有可选的模型"), enabled: false) {}) }
         pop(menu, view)
       } catch { composer.report(error.localizedDescription) }
@@ -293,7 +327,7 @@ final class ChatView: NSView, LinkOpener {
       }
       for (id, view) in views where !kept.contains(id) { view.removeFromSuperview(); views[id] = nil; heights[id] = nil }
     }
-    notice.stringValue = store.problem != nil ? L("Reconnecting to the conversation…", "正在重新连接会话…") : store.loaded && turns.isEmpty ? L("Say what you want to do.", "说说你想做什么。") : ""
+    notice.stringValue = store.problem != nil ? L("Reconnecting to the conversation…", "正在重新连接会话…") : talk?.problem == true ? L("The latest requests could not be read. Trying again…", "无法读取最新的任务，正在重试…") : store.loaded && turns.isEmpty ? L("Say what you want to do.", "说说你想做什么。") : ""
     notice.isHidden = notice.stringValue.isEmpty
     needsLayout = true
     if store.loaded, !ready {
@@ -416,6 +450,13 @@ final class ChatView: NSView, LinkOpener {
     scroll.contentView.scroll(to: NSPoint(x: 0, y: min(bottom, max(0, y))))
     scroll.reflectScrolledClipView(scroll.contentView)
   }
+  /// To the question before or after the one on screen.
+  func step(_ step: Int) {
+    let y = scroll.contentView.bounds.minY + 16
+    // Halfway down an answer, the question before is its own.
+    guard let index = step < 0 ? tops.lastIndex(where: { $0 < y - 2 }) : tops.firstIndex(where: { $0 > y + 2 }) else { if step > 0 { jump() }; return }
+    show(turn: index)
+  }
   func jump() { follows = true; keepingPlace {} }
   private func show(turn index: Int) {
     guard tops.indices.contains(index) else { return }
@@ -472,9 +513,37 @@ final class ChatView: NSView, LinkOpener {
   private var matches: [(view: ChatTextView, range: NSRange)] = [], match = 0
   private var marked: [ChatTextView] = []
 
+  private var sought = "", seeking: Task<Void, Never>?
   func find(_ text: String) {
+    seeking?.cancel()
+    sought = text
+    guard !text.isEmpty else { clearFind(); return report() }
+    collect(text)
+    match = max(0, matches.count - 1)
+    if matches.isEmpty { seek() } else { showMatch() }
+  }
+  private func report() { onFind?(matches.count, matches.isEmpty ? nil : matches.count - 1 - match, store.hasOlder, seeking != nil) }
+  /// Goes through the messages that are not loaded, until one has the words.
+  private func seek() {
+    guard store.hasOlder, !sought.isEmpty else { return report() }
+    let known = matches.count, text = sought
+    seeking = Task { [weak self] in
+      var tries = 0
+      while let self, !Task.isCancelled, store.hasOlder, tries < 5 {
+        if await store.older() { tries = 0 } else { tries += 1; try? await Task.sleep(for: .milliseconds(100)) }
+        if Task.isCancelled { return }
+        collect(text)
+        if matches.count > known { break }
+      }
+      guard let self, !Task.isCancelled else { return }
+      seeking = nil
+      match = max(0, matches.count - 1 - known)
+      if matches.count > known { showMatch() } else { match = 0; report() }
+    }
+    report()
+  }
+  private func collect(_ text: String) {
     clearFind()
-    guard !text.isEmpty else { return onFind?(0, nil) ?? () }
     for item in turns {
       for view in item.view.texts {
         let string = view.string as NSString
@@ -489,17 +558,21 @@ final class ChatView: NSView, LinkOpener {
         }
       }
     }
-    match = max(0, matches.count - 1)
+  }
+  func findNext(_ step: Int) {
+    guard seeking == nil else { return }
+    if matches.isEmpty || match == 0 && step > 0 && store.hasOlder { return seek() }
+    match = (match - step + matches.count) % matches.count
     showMatch()
   }
-  func findNext(_ step: Int) { guard !matches.isEmpty else { return }; match = (match - step + matches.count) % matches.count; showMatch() }
+  func endFind() { seeking?.cancel(); seeking = nil; sought = ""; clearFind() }
   func clearFind() {
     for view in marked { view.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (view.string as NSString).length)) }
     marked = []
     matches = []
   }
   private func showMatch() {
-    guard matches.indices.contains(match) else { return onFind?(0, nil) ?? () }
+    guard matches.indices.contains(match) else { return report() }
     let (view, range) = matches[match]
     guard let turn = turns.first(where: { view.isDescendant(of: $0.view) }), let layout = view.layoutManager, let container = view.textContainer, NSMaxRange(range) <= (view.string as NSString).length else { return find("") }
     if turn.view.superview == nil { list.addSubview(turn.view) }
@@ -508,6 +581,6 @@ final class ChatView: NSView, LinkOpener {
     scroll.contentView.scroll(to: NSPoint(x: 0, y: min(bottom, max(0, rect.midY - scroll.contentView.bounds.height / 2))))
     scroll.reflectScrolledClipView(scroll.contentView)
     view.showFindIndicator(for: range)
-    onFind?(matches.count, matches.count - 1 - match)
+    report()
   }
 }

@@ -192,7 +192,7 @@ struct RuntimeFields: View {
   private var effort: some View {
     let efforts = runtime.efforts, own = runtime.usesAPI ? runtime.chosen?.route.defaultEffort : nil
     return FormField(L("Effort", "推理强度")) {
-      Choice(value: $runtime.effort, options: [("", L("Default", "默认") + (own.map { " · " + $0 } ?? ""))] + efforts.map { ($0, $0) }, name: L("Effort", "推理强度")).disabled(efforts.isEmpty).opacity(efforts.isEmpty ? 0.5 : 1)
+      Choice(value: $runtime.effort, options: [("", !runtime.usesAPI && !runtime.model.isEmpty && !runtime.loading && efforts.isEmpty ? L("This model has none to choose", "此模型没有可选强度") : L("Default", "默认") + (own.map { " · " + $0 } ?? ""))] + efforts.map { ($0, $0) }, name: L("Effort", "推理强度")).disabled(efforts.isEmpty).opacity(efforts.isEmpty ? 0.5 : 1)
     }
   }
   @ViewBuilder private var api: some View {

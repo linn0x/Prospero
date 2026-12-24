@@ -17,6 +17,8 @@ cp "$(swift build -c $CONFIG $FLAGS --show-bin-path)/Prospero" $APP/Contents/Mac
 vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace -output $APP/Contents/MacOS/Prospero $APP/Contents/MacOS/Prospero 2>/dev/null
 cp Ghostty/config $APP/Contents/Resources/terminal.conf
 cp -R .ghostty/resources $APP/Contents/Resources/ghostty
+cp -R Resources/mathFonts.bundle $APP/Contents/Resources/
+cp Sources/SwiftMath/LICENSE $APP/Contents/Resources/SWIFTMATH-LICENSE
 cp .ghostty/GHOSTTY-LICENSE Ghostty/LUCIDE-LICENSE $APP/Contents/Resources/
 cat > $APP/Contents/Info.plist <<P
 <?xml version="1.0" encoding="UTF-8"?>

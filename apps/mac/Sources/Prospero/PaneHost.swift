@@ -115,7 +115,9 @@ final class SessionPane: Pane {
       addSubview(view, positioned: .below, relativeTo: subviews.first)
       view.onFocus = onFocus
       view.onReady = { [weak self] in self?.becomeReady() }
-      view.onFind = { [weak self] total, at in self?.finder?.show(total == 0 ? L("Not found", "没有结果") : "\((at ?? 0) + 1) / \(total)") }
+      view.onFind = { [weak self] total, at, more, busy in
+        self?.finder?.show(busy ? L("Searching…", "查找中…") : total == 0 ? L("Not found", "没有结果") : "\((at ?? 0) + 1) / \(total)\(more ? "+" : "")")
+      }
     }
     addBar()
   }
@@ -218,7 +220,7 @@ final class SessionPane: Pane {
 
   override func find(_ text: String) { terminal?.search(text); chat?.find(text) }
   override func findNext(_ step: Int) { terminal?.searchNext(step); chat?.findNext(step) }
-  override func findEnded() { terminal?.endSearch(); chat?.clearFind() }
+  override func findEnded() { terminal?.endSearch(); chat?.endFind() }
 }
 
 /// Lays out the current tab. Terminals of other tabs stay attached but hidden,

@@ -110,7 +110,12 @@ private final class UserMessage: Block {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
-  func show(_ content: String, _ attachments: [TimelineRecord.Attachment], _ voices: TurnView.Voices) {
+  func show(_ content: String, _ attachments: [TimelineRecord.Attachment], _ voices: TurnView.Voices, more: Bool) {
+    defer {
+      if more { name.stringValue += L(" · follow-up", " · 补充") }
+      if attachments.isEmpty, text.texts.allSatisfy({ $0.string.allSatisfy(\.isWhitespace) }) { text.show(L("*(Empty message)*", "*（空消息）*")) }
+    }
+    name.stringValue = L("You", "你")
     // Notes that the daemon adds for the agent are not the user's words.
     let said = BotText.said(content)
     if voices.agent != nil, said.channel != nil {
@@ -152,11 +157,14 @@ private final class AgentMessage: Block {
     guard let self else { return }
     Clipboard.set(content)
     copier.icon = Icon.image("check", 13)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.copier.icon = Icon.image("copy", 13) }
+    copier.toolTip = L("Copied", "已复制")
+    window.map { NSAccessibility.post(element: $0, notification: .announcementRequested, userInfo: [.announcement: L("Copied", "已复制"), .priority: NSAccessibilityPriorityLevel.medium.rawValue]) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.copier.icon = Icon.image("copy", 13); self?.copier.toolTip = L("Copy Message", "复制消息") }
   }
   override init(frame: NSRect) { super.init(frame: frame); [avatar, name, text, copier].forEach(addSubview) }
   required init?(coder: NSCoder) { fatalError("not used") }
-  func show(_ content: String, _ voices: TurnView.Voices) { self.content = content; if let agent = voices.agent { name.stringValue = agent }; text.show(content) }
+  /// `all` is what the button copies, when that is more than this text.
+  func show(_ content: String, _ voices: TurnView.Voices, all: String? = nil) { self.content = all ?? content; if let agent = voices.agent { name.stringValue = agent }; text.show(content) }
   override func arrange(_ width: CGFloat) -> CGFloat {
     let height = text.fit(width - 42), called = min(ceil(name.intrinsicContentSize.width) + 4, width - 80)
     avatar.frame = NSRect(x: 0, y: 0, width: 32, height: 32)
@@ -172,9 +180,9 @@ private final class AgentMessage: Block {
 private final class TraceText: Block {
   private let text = RichText(.trace), toggle: IconButton?
   private var open: Bool
-  init(thoughts: Bool) {
+  init(thoughts: Bool, title: String = L("Reasoning", "思考过程")) {
     var flip: (() -> Void)?
-    toggle = thoughts ? IconButton("chevron-right", L("Reasoning", "思考过程"), title: L("Reasoning", "思考过程"), size: 13, font: .ui(ofSize: 13)) { flip?() } : nil
+    toggle = thoughts ? IconButton("chevron-right", title, title: title, size: 13, font: .ui(ofSize: 13)) { flip?() } : nil
     open = !thoughts
     super.init(frame: .zero)
     toggle?.leftAligned = true
@@ -507,6 +515,37 @@ private final class ErrorCard: Card {
   func show(_ text: String) { if note.stringValue != text { note.stringValue = text; changed() } }
 }
 
+/// The files that an answer names.
+private final class ResultFiles: Block {
+  private let title = label(L("Files", "成果文件"), 13, Theme.muted)
+  private var files: [String] = [], buttons: [IconButton] = []
+  override init(frame: NSRect) { super.init(frame: frame); addSubview(title) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func show(_ next: [String]) {
+    guard next != files else { return }
+    files = next
+    buttons.forEach { $0.removeFromSuperview() }
+    buttons = next.prefix(24).map { path in
+      let button = IconButton("file", L("Open file ", "打开文件 ") + path, title: path, size: 13, font: .ui(ofSize: 13), tint: Theme.text) { [weak self] in if let self { ChatView.of(self)?.openFile(path) } }
+      button.toolTip = path
+      addSubview(button)
+      return button
+    }
+    changed()
+  }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    title.frame = NSRect(x: 0, y: 0, width: width, height: 18)
+    var x: CGFloat = 0, y: CGFloat = 24
+    for button in buttons {
+      let wide = min(width, button.wantedWidth)
+      if x > 0, x + wide > width { x = 0; y += 28 }
+      button.frame = NSRect(x: x, y: y, width: wide, height: 26)
+      x += wide + 6
+    }
+    return y + 26
+  }
+}
+
 /// The files that a turn changed.
 private final class ChangesView: Block {
   private let title = label("", 13, Theme.muted)
@@ -619,9 +658,10 @@ private final class ProcessButton: NSButton {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   @objc private func fire() { run() }
-  func show(_ count: Int, open: Bool, done: Bool) {
+  /// `now` says what is being done.
+  func show(_ count: Int, open: Bool, done: Bool, now: String) {
     isEnabled = count > 0
-    text = count == 0 ? L("Working…", "处理中…") : "\(done ? L("Work", "查看过程") : L("Working", "执行过程"))  \(count)"
+    text = count == 0 ? L("Working…", "处理中…") : "\(done ? L("Work", "查看过程") : now)  \(count)"
     self.open = open
     self.done = done
     spinner.isHidden = done
@@ -682,7 +722,7 @@ final class TurnView: Block {
   private lazy var process = ProcessButton { [weak self] in self?.toggle() }
   private let rail = Surface(Theme.borderStrong), status = label("", 12, Theme.muted)
   private var dots: [Surface] = []
-  private var changes: ChangesView?
+  private var changes: ChangesView?, results: ResultFiles?
   /// What the user chose; otherwise open while the turn runs.
   private var chosen: Bool?
   private var turn: Turn?
@@ -707,7 +747,12 @@ final class TurnView: Block {
     func item(_ record: TimelineRecord, outcome: Bool) -> Block {
       switch record.body {
       case .message:
-        if outcome { let message = view(record, "a") { AgentMessage() }; message.show(store.text(record), voices); return message }
+        if outcome { 
+          let message = view(record, "a") { AgentMessage() }
+          let answers = voices.agent == nil ? [] : turn.activity.filter { if case .message(user: false, _, _) = $0.body { true } else { false } }
+          message.show(store.text(record), voices, all: answers.isEmpty ? nil : (answers + [record]).map(store.text).joined(separator: "\n\n"))
+          return message
+        }
         let text = view(record, "t") { TraceText(thoughts: false) }
         text.show(store.text(record))
         return text
@@ -733,15 +778,17 @@ final class TurnView: Block {
       default: let card = view(record, "e") { ErrorCard() }; card.show(store.text(record)); return card
       }
     }
-    users = turn.users.map { record in
+    let continued = turn.users.isEmpty && turn.job == nil && voices.agent != nil ? turn.activity.first ?? turn.outcomes.first : nil
+    users = turn.users.isEmpty ? continued.map { record in let note = view(record, "k") { NoteView() }; note.show("corner-down-right", L("Continued", "接着上一轮")); return [note] } ?? [] : turn.users.map { record in
       if record.isChildReport { let note = view(record, "n") { NoteView() }; note.show("bot", L("News of the child sessions went to the agent.", "子会话的进展已交给 Agent。")); return note }
       if voices.agent != nil, let task = BotText.scheduled(store.text(record)) {
-        let note = view(record, "n") { NoteView() }
-        note.show("bell", L("Scheduled: ", "定时任务：") + BotText.taskLabel(task.name) + " — " + BotText.plain(task.text).prefix(4000))
+        // What the agent was told is there for those who look for it.
+        let note = view(record, "n") { TraceText(thoughts: true, title: L("Scheduled: ", "定时任务：") + BotText.taskLabel(task.name)) }
+        note.show(BotText.plain(task.text))
         return note
       }
       let message = view(record, "u") { UserMessage() }
-      if case .message(_, _, let attachments) = record.body { message.show(store.text(record), attachments, voices) }
+      if case .message(_, _, let attachments) = record.body { message.show(store.text(record), attachments, voices, more: voices.agent != nil && record.id != turn.users.first?.id) }
       return message
     }
     trace = isOpen ? turn.activity.map { item($0, outcome: false) } : []
@@ -755,21 +802,38 @@ final class TurnView: Block {
     while dots.count > trace.count { dots.removeLast().removeFromSuperview() }
     // Also before the first step, so a message that was sent shows that it is being answered.
     process.isHidden = turn.activity.isEmpty && (turn.completed || turn.job != nil || !turn.outcomes.isEmpty)
-    process.show(turn.activity.count, open: isOpen, done: turn.completed)
+    process.show(turn.activity.count, open: isOpen, done: turn.completed, now: Self.doing(turn.activity.last))
     if turn.completed, !turn.diffs.isEmpty {
       let list = changes ?? ChangesView()
       if changes == nil { changes = list; addSubview(list) }
       list.show(turn.diffs, workspace)
     } else { changes?.removeFromSuperview(); changes = nil }
+    let files = turn.completed && !workspace.isEmpty ? turn.final.map { MarkdownText.files(store.text($0), in: workspace) } ?? [] : []
+    if files.isEmpty { results?.removeFromSuperview(); results = nil } else {
+      let list = results ?? ResultFiles()
+      if results == nil { results = list; addSubview(list) }
+      list.show(files)
+    }
     if let job = turn.job, job.number > 0 {
       let bar = bar ?? JobBar()
       if self.bar == nil { self.bar = bar; addSubview(bar) }
       bar.show(job)
     }
-    status.stringValue = !turn.completed || turn.job != nil ? "" : turn.finish == "failed" ? L("Turn failed", "本轮失败") : turn.finish == "interrupted" ? L("Turn stopped", "本轮已停止") : L("Turn complete", "本轮完成")
+    let silent = turn.final == nil
+    status.stringValue = !turn.completed || turn.job != nil ? "" : turn.finish == "failed" ? silent ? L("Turn failed without an answer", "本轮失败，没有最终答复") : L("Turn failed", "本轮失败")
+      : turn.finish == "interrupted" ? silent ? L("Turn stopped without an answer", "本轮已停止，没有最终答复") : L("Turn stopped", "本轮已停止") : silent ? L("Turn complete without an answer", "本轮完成，没有最终答复") : L("Turn complete", "本轮完成")
     changed()
   }
 
+  private static func doing(_ record: TimelineRecord?) -> String {
+    switch record?.body {
+    case .reasoning: L("Reasoning", "正在思考")
+    case .tool(let name, .running, _, _): L("Running \(name.prefix(40))", "正在运行 \(name.prefix(40))")
+    case .subagent: L("Working with a helper", "正在协调子任务")
+    case .message: L("Writing", "正在生成回答")
+    default: L("Working", "执行过程")
+    }
+  }
   private func toggle() {
     chosen = !isOpen
     ChatView.of(self)?.refresh(self)
@@ -795,6 +859,7 @@ final class TurnView: Block {
       y += 4
     }
     outcomes.forEach { place($0) }
+    if let results { place(results) }
     if let changes { place(changes) }
     if let bar { place(bar) }
     status.isHidden = status.stringValue.isEmpty

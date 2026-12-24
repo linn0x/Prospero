@@ -399,9 +399,9 @@ Reached from: any structured session tab, bot threads, swarm member inspector. R
 Actions: timeline
 - [x] Page through history: "Older records", "Newer records", "Jump to latest", spinner, "Reload" after an error (ChatPane.tsx:1741-1747) — built (ChatView.swift)
 - [x] Window controls inside the loaded page: "View N earlier events", "Showing a-b with N newer events", "View newer events", "Jump to latest", floating scroll button (ChatPane.tsx:1076-1126) — built (ChatView.swift)
-- [ ] Conversation rail: one marker per turn, click or Up/Down/Home/End jumps (chat/ConversationRail.tsx:30; ChatPane.tsx:1017-1034) — partly: mouse only; shows only the last turns that fit
+- [x] Conversation rail: one marker per turn, click or Up/Down/Home/End jumps (chat/ConversationRail.tsx:30; ChatPane.tsx:1017-1034) — built, click, accessibility steps (rich.py) and "Previous/Next Question" in the menu bar (unverified); shows the part around the current question
 - [x] Turn process: "In progress" / "View process" pill with step count, "Show earlier activity" +120 (chat/ConversationTurn.tsx:105-113) — built (ChatTurn.swift)
-- [ ] "Result files" buttons open project files (chat/ConversationTurn.tsx:63-70) — partly: only changed files are listed, not other result files
+- [x] "Result files" buttons open project files (chat/ConversationTurn.tsx:63-70) — built, files the final answer links to, only existing ones inside the project; rich.py
 - [x] "Turn changes": per-file diffs, 400 lines, then +1,000 or the rest, "Open file" (chat/ConversationTurn.tsx:20-59, 71-85) — built (ChatTurn.swift)
 - [x] Copy a code block (chat/MarkdownContent.tsx:65-75). There is no "copy message" action in this view — built (ChatText.swift)
 - [x] Links: project files open in project tools, everything else externally (chat/MarkdownContent.tsx:227-232) — built (ChatText.swift)
@@ -425,11 +425,11 @@ Actions: composer
 States
 - [-] Empty: generic "Start collaborating with X", bot identity, or main-bot text with up to 6 project chips that prefill a dispatch instruction (ChatPane.tsx:1037-1075, 1348-1357) — dropped: no hero for an empty Bot chat; an empty chat shows one line instead
 - [x] "Session connection interrupted" and "Session action failed" banners (ChatPane.tsx:1874-1879) — built (ChatView.swift)
-- [ ] "Processing image i/n…", sending, "The message was accepted, but the agent failed: …" (ChatPane.tsx:1514-1516, 1880) — partly: no progress text while pictures are processed or sent
+- [x] "Processing image i/n…", sending, "The message was accepted, but the agent failed: …" (ChatPane.tsx:1514-1516, 1880) — built, "Sending n pictures…" while they are sent (unverified); the failure itself is an entry in the conversation
 - [x] Attachment errors: count, type, name length, size, total (ChatPane.tsx:1548-1557) — built (Composer.swift)
-- [ ] Turn footer: "Turn complete", "Turn failed", "Turn stopped", or "… without a final answer" (chat/ConversationTurn.tsx:115-117) — partly: no "without a final answer"
+- [x] Turn footer: "Turn complete", "Turn failed", "Turn stopped", or "… without a final answer" (chat/ConversationTurn.tsx:115-117) — built, rich.py
 - [x] Permission "Resolved", question "Answered" (ChatPane.tsx:109, 142) — built (ChatTurn.swift)
-- [ ] Toasts for the newest agent error and for waiting approval/input (ChatPane.tsx:1358-1366) — partly: waiting sessions only; agent errors do not notify
+- [x] Toasts for the newest agent error and for waiting approval/input (ChatPane.tsx:1358-1366) — built, agent errors notify once (unit test); the system notification itself is unverified
 
 API: readTimeline, readTimelineChanges, lookupTimeline, cancelSessionPage; interact with chat.send, permission.respond, question.respond, approval.policy.set, chat.queue.remove, chat.queue.guide; getSubagentEvents, getAgentModes, setAgentMode, getSkillSuggestions, setSessionArchived, writeClipboard, openExternal; legacy only: getSessionView, cancelSessionView, getToolOutput.
 
@@ -513,13 +513,13 @@ Non-obvious: pages carry a generation, so the text cannot change between pages (
 Sources: workspace/ModelSwitcher.tsx, workspace/ApiModelSourceSwitcher.tsx, workspace/AgyModelPicker.tsx, workspace/model-catalog.ts
 Reached from: ChatPane.tsx:1881; workspace/SessionToolbar.tsx:47 (pty)
 Actions:
-- [ ] Dialog "Model and reasoning effort": search, refresh, pick (list capped at 200), effort incl. "Use model default", Cancel, "Apply to next turn" (workspace/ModelSwitcher.tsx:53, 127-144) — partly: a menu without search or refresh; "use model default" is missing for models with efforts
-- [ ] Agy: cascading menu Model › effort, plus Orchestrator › planner › effort; applies at once (workspace/AgyModelPicker.tsx:280-474, workspace/ModelSwitcher.tsx:99-125) — partly: orchestrator planners are in one flat model list
-- [ ] API profile: dialog "Switch model source / model": source selector, "Execution engine", effort; "Apply to next turn" or "Switch & restart terminal" (workspace/ApiModelSourceSwitcher.tsx:204-274) — partly: the execution engine cannot be chosen
+- [x] Dialog "Model and reasoning effort": search, refresh, pick (list capped at 200), effort incl. "Use model default", Cancel, "Apply to next turn" (workspace/ModelSwitcher.tsx:53, 127-144) — built, a menu instead of a dialog: read again each time it opens, type to find, "Default effort" for each model with efforts
+- [x] Agy: cascading menu Model › effort, plus Orchestrator › planner › effort; applies at once (workspace/AgyModelPicker.tsx:280-474, workspace/ModelSwitcher.tsx:99-125) — built, planners in a menu of their own; unverified, needs an Antigravity account
+- [-] API profile: dialog "Switch model source / model": source selector, "Execution engine", effort; "Apply to next turn" or "Switch & restart terminal" (workspace/ApiModelSourceSwitcher.tsx:204-274) — dropped: source, model and effort can be chosen; the execution engine is chosen automatically, as decided for the whole app
 States:
-- [ ] Disabled when starting/failed/cancelled/exited/stopped (workspace/ModelSwitcher.tsx:54) — partly: only disabled for archived sessions
+- [x] Disabled when starting/failed/cancelled/exited/stopped (workspace/ModelSwitcher.tsx:54) — built, also while the agent starts; a stopped session cannot be told apart from one that goes on with the next message
 - [x] Loading, no matches, error, saving; dialog cannot close while saving (workspace/ModelSwitcher.tsx:132-138) — built (ChatView.swift)
-- [ ] API: a busy structured turn blocks switching; a pty may switch but its terminal restarts (workspace/ApiModelSourceSwitcher.tsx:95, 243-246) — partly: not blocked beforehand; the daemon refuses with an error
+- [x] API: a busy structured turn blocks switching; a pty may switch but its terminal restarts (workspace/ApiModelSourceSwitcher.tsx:95, 243-246) — built, says so before a menu opens while a turn runs; unverified
 API: getAgentModels, setAgentModel, switchAgentModelSource
 Non-obvious:
 - Engines by protocol: anthropic → claude, pi; openai_responses → codex, pi; chat_completions → pi, agy, plus opencode when not pty (workspace/ApiModelSourceSwitcher.tsx:23-27)
@@ -530,10 +530,10 @@ Non-obvious:
 Sources: workspace/LaunchModelFields.tsx
 Reached from: App.tsx:2912, ChatPane.tsx:386 and 740, bots/BotEditorDialog.tsx:737, swarm/AddWorkerDialog.tsx:478, swarm/SwarmRoster.tsx:442, swarm/NewSwarmDialog.tsx:499
 Actions:
-- [ ] Model; Reasoning effort incl. "Use model default"; "Refresh model list" / "Retry loading models" (workspace/LaunchModelFields.tsx:252-352) — partly: no refresh or retry; a failed load is silent
+- [x] Model; Reasoning effort incl. "Use model default"; "Refresh model list" / "Retry loading models" (workspace/LaunchModelFields.tsx:252-352) — built, the list is read again when the form opens; a failed load says why and offers "Try Again"
 - [x] "Advanced: Custom model ID (optional override)" with Clear (workspace/LaunchModelFields.tsx:360-396) — built (Runtime.swift)
 States:
-- [ ] Loading; "No models available"; "This model has no selectable effort levels." (workspace/LaunchModelFields.tsx:267-268, 346) — partly: a failed list says so and can be read again; no text while loading or for no effort levels
+- [x] Loading; "No models available"; "This model has no selectable effort levels." (workspace/LaunchModelFields.tsx:267-268, 346) — built, "Reading the models…", "This model has none to choose"; the second is unverified
 API: getLaunchModels (codex, claude, agy, deepseek, pi only, workspace/LaunchModelFields.tsx:15)
 Non-obvious:
 - Stale selection falls back in a fixed order (workspace/LaunchModelFields.tsx:18-49)
@@ -1294,7 +1294,7 @@ Actions:
 - [x] Job waiting for approval or an answer: permission/question cards appear inline in that turn (bots/BotQaListView.tsx:598; ChatPane.tsx:1239-1249) — built (ChatTurn.swift)
 States:
 - [x] Job states: queued, starting, running, waiting, pausing, cancelling, paused, cancelled, failed, done (shared/bot-work.ts:4-14) — built (Bots.swift)
-- [ ] "Unable to load the latest messages." above the composer (bots/ParallelWork.tsx:74; ChatPane.tsx:1879) — partly: failure to read parallel work is silent; only the conversation itself says "Reconnecting"
+- [x] "Unable to load the latest messages." above the composer (bots/ParallelWork.tsx:74; ChatPane.tsx:1879) — built, said in the status line after two failures in a row; unverified
 - [-] Any main-process error becomes one generic Chinese message (main/index.ts:1645-1647) — dropped: obsolete, the real error is shown
 API: botWork `list`, `submit`, `pause`, `resume`, `cancel`, `retry`; onBotWorkChanged (bots/ParallelWork.tsx:73, :78, :95, :126)
 Non-obvious (would be lost in a rewrite):
@@ -1319,21 +1319,21 @@ Reached from: ChatPane.tsx:1816-1842 in bot mode, unless the view mode is "Timel
 Actions:
 - [-] View picker "Messages" (default), "Q&A table", "Timeline" (ChatPane.tsx:1804-1810) — dropped: the Q&A table is part of Messages
 - [ ] "Find in chat": replaces the title with a search field; Escape or X closes and clears; hidden in Timeline and in empty chats (ChatPane.tsx:1750-1768, :1798-1803) — partly: finds in loaded messages only
-- [ ] "Copy" copies all answers of a turn, "Copied" for 1.5s (bots/BotQaListView.tsx:429-444, :710-722) — partly: copies the final answer only, no "Copied" mark
+- [x] "Copy" copies all answers of a turn, "Copied" for 1.5s (bots/BotQaListView.tsx:429-444, :710-722) — built, the copy button copies all answers, the icon becomes a check mark for a moment; unverified
 - [x] "Process" / "Hide" opens the reasoning and tool drawer; "Collapse" inside. Q&A table only, because Messages drops activity (bots/BotQaListView.tsx:333, :694-709, :729-738) — built (ChatTurn.swift)
 - [-] "Show earlier activity": 120 more each time (bots/BotQaListView.tsx:379, :740-749) — dropped: the Q&A table is part of Messages
 - [x] "Read full question" / "Read full answer" for truncated text (bots/BotQaListView.tsx:580-591, :609-620) — built (ChatText.swift)
-- [ ] "Show instructions" / "Hide instructions" on reminder turns, Q&A table only (bots/BotQaListView.tsx:528-538) — partly: instructions are cut at 600 characters and cannot be opened
+- [x] "Show instructions" / "Hide instructions" on reminder turns, Q&A table only (bots/BotQaListView.tsx:528-538) — built, the scheduled line folds out; unverified
 - [x] "View N earlier turns", "View newer turns", "Jump to latest", floating scroll button (bots/BotQaListView.tsx:882-896, :944-967, :971) — built (ChatView.swift)
 - [-] "Clear search" on the no-match screen (bots/BotQaListView.tsx:876) — dropped: the Q&A table is part of Messages
 - [x] Unresolved permission and question cards inline (bots/BotQaListView.tsx:312-317, :642-649) — built (ChatTurn.swift)
 States:
 - [-] Empty chat: avatar, name, description or "Send a message to start the conversation." (bots/BotQaListView.tsx:845-863) — dropped: no hero for an empty chat
 - [x] "No matching Q&A turns" (bots/BotQaListView.tsx:865-880) — built (FindBar.swift)
-- [ ] Working: Messages shows "Working…"; the table shows "Running tool: X", "Reasoning…", "Coordinating subtask…", "Drafting answer…" (bots/BotQaListView.tsx:143-159, :462) — partly: nothing shows between sending and the first step; reasoning, drafting are not named
-- [ ] No answer: "Couldn’t finish this request. Please try again.", "This turn stopped without a text answer.", "This turn completed without a text answer.", "Paused for now.", "Stopped." (bots/BotQaListView.tsx:630-639) — partly: only "Turn complete/stopped/failed"; not said that there is no answer
+- [x] Working: Messages shows "Working…"; the table shows "Running tool: X", "Reasoning…", "Coordinating subtask…", "Drafting answer…" (bots/BotQaListView.tsx:143-159, :462) — built, the line of the running turn names the step; rich.py
+- [x] No answer: "Couldn’t finish this request. Please try again.", "This turn stopped without a text answer.", "This turn completed without a text answer.", "Paused for now.", "Stopped." (bots/BotQaListView.tsx:630-639) — built, "… without an answer"; rich.py
 - [x] Status pill "Running", "Failed", "Stopped", "Done" (Done only in the table) (bots/BotQaListView.tsx:657-677) — built (ChatTurn.swift)
-- [ ] "(Empty message)", "(Continued turn)", "Follow-up", "Scheduled reminder" (bots/BotQaListView.tsx:526, :543, :562) — partly: only "Scheduled" is marked; an empty message shows an empty bubble
+- [x] "(Empty message)", "(Continued turn)", "Follow-up", "Scheduled reminder" (bots/BotQaListView.tsx:526, :543, :562) — built, "(Empty message)", "Continued", "follow-up", "Scheduled"; unverified
 - [x] Feishu threads have no composer, only error banners (ChatPane.tsx:1871-1877) — built (BotView.swift)
 API: writeClipboard (bots/BotQaListView.tsx:432)
 Non-obvious (would be lost in a rewrite):
@@ -2045,13 +2045,13 @@ Windowing
 - Not virtualized: at most 120 turns are mounted (chat-events.ts:33), and off-screen ones are skipped with `content-visibility` (components/ui/message-scroller.tsx:74; chat/ConversationTurn.tsx:15-18). Native needs cell reuse with variable heights and a stable position when older pages are added.
 
 Markdown (chat/MarkdownContent.tsx)
-- [ ] GitHub flavour: tables in a horizontal scroll area, task lists, strikethrough, autolinks, footnotes (lines 55, 240) — partly: no footnotes; wide tables wrap instead of scrolling
-- [ ] Math with KaTeX; `\(..\)` and `\[..\]` are converted, but not inside code (chat/markdown.ts:3-14) — remaining
-- [ ] `:emoji:` shortcodes (line 55) — remaining
+- [x] GitHub flavour: tables in a horizontal scroll area, task lists, strikethrough, autolinks, footnotes (lines 55, 240) — built, footnotes at the place they are written; wide tables scroll sideways; rich.py, unit tests
+- [x] Math with KaTeX; `\(..\)` and `\[..\]` are converted, but not inside code (chat/markdown.ts:3-14) — built, drawn natively with SwiftMath (MIT) and Latin Modern Math; not in code; rich.py, unit tests
+- [x] `:emoji:` shortcodes (line 55) — built, names of Unicode and the common GitHub ones; unit test
 - [x] Highlighting for the highlight.js common set plus dockerfile, toml and zig; never guessed when no language is given (lines 43-59) — built (ChatText.swift)
 - [x] Code block header with language and Copy; 36rem maximum height (lines 65-75; styles.css:1539-1541) — built (ChatText.swift)
 - [x] Images are links with an icon, never loaded (lines 233-239) — built (ChatText.swift)
-- [ ] Raw HTML is dropped (line 248) — partly: inline and block tags are shown as text
+- [x] Raw HTML is dropped (line 248) — built, known web tags are dropped, br breaks the line, <T> of a program stays; rich.py, unit test
 - [x] Links to files in the project open at their line; other links open externally; unsafe ones become plain text (lines 227-232) — built (ChatView.swift)
 - [x] Terminal control codes are removed first (line 265) — built (ChatText.swift)
 - Mermaid: no support anywhere (no match in apps/desktop/src).

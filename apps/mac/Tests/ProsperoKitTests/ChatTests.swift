@@ -111,6 +111,51 @@ final class ChatTests: XCTestCase {
     XCTAssertEqual(changed.blocks, [.paragraph("other")])
   }
 
+  func testFormulas() {
+    func found(_ text: String) -> [String] { MarkdownText.formulas(text).formulas.map(\.latex) }
+    XCTAssertEqual(found("a $x^2$ b \\(y\\) c $$z$$ d \\[ w \\]"), ["x^2", "y", "z", "w"])
+    XCTAssertEqual(MarkdownText.formulas("a $x$ b").text, "a \(MarkdownText.mark) b")
+    for none in ["it is $5 or $6", "from $5 to $10 each", "`$x$` and ``a ` $y$``", "$HOME/bin:$PATH", "\\$x\\$", "$ x $", "one $", "$$", "`open $x"] { XCTAssertEqual(found(none), [], none); XCTAssertEqual(MarkdownText.formulas(none).text, none) }
+    XCTAssertEqual(found("$2x + 1 = 3$"), ["2x + 1 = 3"])
+    XCTAssertEqual(found("an open ` tick, $x$"), ["x"])
+  }
+
+  func testMathAndNotesAndTags() {
+    XCTAssertEqual(Markdown("a\n$$\nx\n\ny\n$$\nb").blocks, [.paragraph("a"), .math("x\n\ny"), .paragraph("b")])
+    XCTAssertEqual(Markdown("\\[ x \\]").blocks, [.math("x")])
+    XCTAssertEqual(Markdown("$$x$$ is it").blocks, [.paragraph("$$x$$ is it")])
+    XCTAssertEqual(Markdown("see[^1]\n\n[^1]: note\nmore\n[^b]: two").blocks, [.paragraph("see[^1]"), .footnote("1", "note\nmore"), .footnote("b", "two")])
+    XCTAssertEqual(Markdown("<!-- hidden -->\n\n<div>\n\ntext\n\n</div>").blocks, [.paragraph("text")])
+    XCTAssertEqual(Markdown("<T>").blocks, [.paragraph("<T>")])
+    let text = "a $x$\n\n$$\nx\n\ny\n$$\n\n[^1]: note\n\n<p>\n\nend"
+    for size in [1, 2, 3, 7] {
+      var streamed = Markdown(), at = text.startIndex
+      while at < text.endIndex { at = text.index(at, offsetBy: size, limitedBy: text.endIndex) ?? text.endIndex; streamed.update(String(text[..<at])) }
+      XCTAssertEqual(streamed.blocks, Markdown(text).blocks, "in steps of \(size)")
+    }
+  }
+
+  func testEmojiNames() {
+    XCTAssertEqual(MarkdownText.emoji(":rocket: :+1: :snake: 10:30:45 :no_such_name: a::b"), "🚀 👍 🐍 10:30:45 :no_such_name: a::b")
+  }
+
+  func testFilesOfAnAnswer() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("src"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    for name in ["a.ts", "b.png", "src/c d.md"] { try Data().write(to: root.appendingPathComponent(name)) }
+    XCTAssertEqual(MarkdownText.files("[a](a.ts:3) ![b](b.png) [again](./a.ts) [c][r] [no](gone.ts) [out](../../etc/hosts) [dir](src) [web](https://a.b/a.ts) `[x](b.png)`\n\n[r]: src/c%20d.md", in: root.path), ["a.ts", "b.png", "src/c d.md"])
+  }
+
+  func testFailuresAreNewsOnce() throws {
+    func session(_ status: String) throws -> Session { try JSONDecoder().decode(Session.self, from: Data(#"{"id":"a","title":"t","status":"\#(status)","agent":"claude","workspace":"/","kind":"structured","lifecycle":"active","createdAt":1,"updatedAt":1,"revision":1}"#.utf8)) }
+    var tracker = AttentionTracker()
+    XCTAssertEqual(tracker.failures([try session("failed")]).count, 0, "failed before the app started")
+    XCTAssertEqual(tracker.failures([try session("idle")]).count, 0)
+    XCTAssertEqual(tracker.failures([try session("failed")]).count, 1)
+    XCTAssertEqual(tracker.failures([try session("failed")]).count, 0)
+  }
+
   func testLinks() throws {
     XCTAssertNotNil(ChatLink.url("https://example.com/a"))
     for bad in ["javascript:alert(1)", "file:///etc/passwd", "x-apple.systempreferences:", "src/a.ts"] { XCTAssertNil(ChatLink.url(bad), bad) }

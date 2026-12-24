@@ -209,7 +209,8 @@ final class BotTalk {
   private var replies: [BotJob] = []
   private var asks: [String: [TimelineRecord]] = [:]
   private var loop: Task<Void, Never>?
-  private var serial = 0
+  private var serial = 0, missed = 0
+  private(set) var problem = false
 
   init(_ session: String, _ app: AppModel) { self.session = session; self.app = app }
 
@@ -218,7 +219,9 @@ final class BotTalk {
     loop = Task { [weak self] in
       while !Task.isCancelled {
         guard let self else { return }
-        try? await read()
+        // One failure may be the service starting again.
+        do { try await read(); missed = 0 } catch { missed += 1 }
+        if problem != (missed > 1) { problem = missed > 1; onChange?() }
         try? await Task.sleep(for: .seconds(jobs.contains { $0.isActive || $0.state == "queued" } ? 1 : 3))
       }
     }

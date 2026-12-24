@@ -37,8 +37,16 @@ public struct Visits: Equatable, Sendable {
 
 /// Which sessions have begun to wait for the user, and which no longer do.
 public struct AttentionTracker: Sendable {
-  private var waiting: [String: SessionStatus]?
+  private var waiting: [String: SessionStatus]?, broken: Set<String>?
   public init() {}
+
+  /// Those whose agent failed since the last time.
+  public mutating func failures(_ sessions: some Sequence<Session>) -> [Session] {
+    let now = sessions.filter { $0.status == .failed && !$0.isArchived }
+    defer { broken = Set(now.map(\.id)) }
+    guard let broken else { return [] }
+    return now.filter { !broken.contains($0.id) }
+  }
 
   /// Sessions already waiting on the first read are not news.
   public mutating func update(_ sessions: some Sequence<Session>) -> (began: [Session], ended: [String]) {

@@ -13,7 +13,7 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     chat = a.call("/v1/agent-sessions", {"agent": "claude", "title": "Login chat", "workspace": root, "approvalPolicy": "strict", "autoApprove": False})["id"]
     a.offers(T("Send", "发送")); time.sleep(.5)
     a.press(new); a.offers(accounts); a.choose("Agent", "%Grok"); a.sees(T("This agent asks as its own configuration says.", "此终端的操作确认由 CLI 自身的配置决定。")); a.shot("grok")
-    a.choose("Agent", "%Claude"); a.choose(T("Session type", "会话类型"), "%" + T("Agent TUI · Terminal", "终端 (Agent TUI)")); a.choose(T("Approval", "操作确认"), "%" + T("Strict", "严格")); a.shot("form")
+    a.choose("Agent", "%Claude"); a.choose(T("Session type", "会话类型"), "%" + T("Agent TUI · Terminal", "终端 (Agent TUI)")); a.choose(T("Approval", "操作确认"), "%" + T("Strict", "严格")); a.sees(T("Asks before every action", "每个会改变内容的操作都先请求确认")); a.shot("form")
     a.press(accounts); a.sees(T("Your new session is waiting.", "新建会话还没完成。")); a.shot("waiting"); a.press(T("Continue", "继续创建")); a.offers(create)
     a.until(lambda: T("Asks before every action", "每个会改变内容的操作都先请求确认") in a.texts(), "the approval chosen before"); a.ok("a form put aside")
     a.press(create); a.until(lambda: any(s["kind"] == "pty" and s["approvalPolicy"] == "strict" for s in a.call("/v1/sessions?limit=9")["items"]), "a strict terminal", 30)

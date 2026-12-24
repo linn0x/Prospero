@@ -42,11 +42,11 @@ func walk(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   }
   // "~label" focuses a text with that label; "!row|action" runs another action of the row whose label starts so.
   if wanted.hasPrefix("~"), role == kAXTextAreaRole || role == kAXTextFieldRole, [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: { get(e, $0) as? String == String(wanted.dropFirst()) }) { return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
-  // "^label" moves a splitter one step on, "^-label" one back.
-  if wanted.hasPrefix("^"), role == kAXSplitterRole, [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: { get(e, $0) as? String == wanted.dropFirst().trimmingCharacters(in: ["-"]) }) {
+  // "^label" moves a splitter or slider one step on, "^-label" one back.
+  if wanted.hasPrefix("^"), role == kAXSplitterRole || role == kAXSliderRole, [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: { get(e, $0) as? String == wanted.dropFirst().trimmingCharacters(in: ["-"]) }) {
     return AXUIElementPerformAction(e, (wanted.hasPrefix("^-") ? kAXDecrementAction : kAXIncrementAction) as CFString) == .success
   }
-  if role == kAXStaticTextRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
+  if role == kAXStaticTextRole || role == kAXSliderRole, wanted == "=" { print(get(e, kAXValueAttribute) as? String ?? "") }
   // "%item" is an item of an open menu and nothing else.
   if role == kAXMenuItemRole, get(e, kAXEnabledAttribute) as? Bool != false, let title = get(e, kAXTitleAttribute) as? String, title == wanted || "%" + title == wanted { return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
   return depth < 40 && (get(e, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { walk($0, depth + 1) }

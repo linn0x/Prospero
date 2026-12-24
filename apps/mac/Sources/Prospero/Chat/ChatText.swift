@@ -1,5 +1,6 @@
 import AppKit
 import ProsperoKit
+import SwiftMath
 
 /// A view that knows its height for a width, and arranges itself for that width.
 class Block: NSView {
@@ -46,7 +47,7 @@ private enum Fonts {
   }
 }
 
-private let inlineCode = NSAttributedString.Key("prospero.code"), codeRoom = NSAttributedString.Key("prospero.code.room")
+private let inlineCode = NSAttributedString.Key("prospero.code"), codeRoom = NSAttributedString.Key("prospero.code.room"), written = NSAttributedString.Key("prospero.written")
 
 /// Puts text in the middle of its line and draws a box behind inline code.
 private final class ChatLayout: NSLayoutManager, NSLayoutManagerDelegate {
@@ -122,7 +123,9 @@ final class ChatTextView: NSTextView, NSTextViewDelegate {
   private func plain(_ range: NSRange) -> String {
     guard let storage = textStorage else { return "" }
     var out = ""
-    storage.enumerateAttribute(codeRoom, in: range) { value, part, _ in if value == nil { out += (storage.string as NSString).substring(with: part) } }
+    storage.enumerateAttributes(in: range) { attributes, part, _ in
+      if let source = attributes[written] as? String { out += source } else if attributes[codeRoom] == nil { out += (storage.string as NSString).substring(with: part) }
+    }
     return out.replacingOccurrences(of: "\u{2028}", with: "\n")
   }
   override func keyDown(with event: NSEvent) {
@@ -163,10 +166,55 @@ enum ChatRender {
     guard text.utf8.contains(0x1b) else { return text }
     return codes.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
   }
-  private static let special = CharacterSet(charactersIn: "*_`[<!~\\&")
+  private static let special = CharacterSet(charactersIn: "*_`[<!~\\&\(MarkdownText.mark)")
   private static let address = try! NSRegularExpression(pattern: #"https?://[^\s<>()\[\]{}"'`，。；：！？、）】》]+"#)
 
-  static func inline(_ text: String, _ style: ChatStyle, bold: Bool = false) -> NSMutableAttributedString {
+  private struct Drawn: Hashable { var formula: MarkdownText.Formula; var size: CGFloat; var color: NSColor }
+  private static var drawn: [Drawn: (image: NSImage, descent: CGFloat)] = [:]
+  static func draw(_ formula: MarkdownText.Formula, _ size: CGFloat, _ color: NSColor) -> (image: NSImage, descent: CGFloat)? {
+    let key = Drawn(formula: formula, size: size, color: color)
+    if let known = drawn[key] { return known }
+    guard let new = MathFormula.render(formula.latex, size: size, color: color, display: formula.display) else { return nil }
+    // The color follows the appearance, which a kept bitmap would not.
+    new.image.cacheMode = .never
+    if drawn.count > 400 { drawn = [:] }
+    drawn[key] = new
+    return new
+  }
+  private static let footnote = try! NSRegularExpression(pattern: #"\[\^([^\]\s]{1,40})\]"#)
+  /// Formulas, footnote marks and `:names:` of pictures, in text that is no code.
+  private static func finish(_ part: String, _ attributes: [NSAttributedString.Key: Any], _ formulas: inout ArraySlice<MarkdownText.Formula>, _ style: ChatStyle) -> NSAttributedString {
+    let out = NSMutableAttributedString(string: MarkdownText.emoji(part), attributes: attributes)
+    for match in footnote.matches(in: out.string, range: NSRange(location: 0, length: out.length)).reversed() {
+      var small = attributes
+      small[.font] = Fonts.get((style.size * 0.72).rounded())
+      small[.baselineOffset] = (style.size * 0.35).rounded()
+      small[.foregroundColor] = Theme.accent
+      small[written] = (out.string as NSString).substring(with: match.range)
+      out.replaceCharacters(in: match.range, with: NSAttributedString(string: (out.string as NSString).substring(with: match.range(at: 1)), attributes: small))
+    }
+    while let formula = formulas.first {
+      let place = (out.string as NSString).range(of: String(MarkdownText.mark))
+      guard place.location != NSNotFound else { break }
+      formulas = formulas.dropFirst()
+      var plain = attributes
+      if let (image, descent) = draw(formula, style.size * 1.08, style.color) {
+        let picture = NSTextAttachment()
+        picture.image = image
+        picture.bounds = NSRect(x: 0, y: -descent, width: image.size.width, height: image.size.height)
+        image.accessibilityDescription = formula.latex
+        plain[written] = formula.source
+        let one = NSMutableAttributedString(attachment: picture)
+        one.addAttributes(plain, range: NSRange(location: 0, length: 1))
+        out.replaceCharacters(in: place, with: one)
+      } else { out.replaceCharacters(in: place, with: NSAttributedString(string: formula.source, attributes: plain)) }
+    }
+    return out
+  }
+
+  static func inline(_ source: String, _ style: ChatStyle, bold: Bool = false) -> NSMutableAttributedString {
+    let (text, formulas) = MarkdownText.formulas(source)
+    var left = formulas[...]
     let base: [NSAttributedString.Key: Any] = [.font: Fonts.get(style.size, bold: bold), .foregroundColor: style.color], out: NSMutableAttributedString
     if text.rangeOfCharacter(from: special) != nil,
       let parsed = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)) {
@@ -178,7 +226,10 @@ enum ChatRender {
         if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if let link = run.link ?? run.imageURL { attributes[.link] = link.absoluteString }
         let part = String(parsed.characters[run.range])
-        guard code else { out.append(NSAttributedString(string: part, attributes: attributes)); continue }
+        if intent.contains(.inlineHTML) {
+          switch MarkdownText.tag(part) { case .dropped: continue; case .lineBreak: out.append(NSAttributedString(string: "\n", attributes: attributes)); continue; case .text: break }
+        }
+        guard code else { out.append(finish(part, attributes, &left, style)); continue }
         attributes[inlineCode] = true
         // Room for the box around it. In the fixed-width font a thin space is as wide as a letter.
         var room = attributes
@@ -190,7 +241,7 @@ enum ChatRender {
         out.append(NSAttributedString(string: part, attributes: attributes))
         out.append(space)
       }
-    } else { out = NSMutableAttributedString(string: text, attributes: base) }
+    } else { out = NSMutableAttributedString(attributedString: finish(text, base, &left, style)) }
     if text.contains("://") {
       for match in address.matches(in: out.string, range: NSRange(location: 0, length: out.length)) where out.attribute(.link, at: match.range.location, effectiveRange: nil) == nil && out.attribute(inlineCode, at: match.range.location, effectiveRange: nil) == nil {
         let url = (out.string as NSString).substring(with: match.range), kept = url.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?*"))
@@ -201,6 +252,12 @@ enum ChatRender {
     return out
   }
 
+  /// A formula may be taller than a line of text.
+  private static func makeRoom(_ text: NSMutableAttributedString, _ shape: NSMutableParagraphStyle) {
+    text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+      if let picture = value as? NSTextAttachment { shape.maximumLineHeight = max(shape.maximumLineHeight, picture.bounds.height + 8) }
+    }
+  }
   private static func paragraph(_ line: CGFloat, before: CGFloat = 0) -> NSMutableParagraphStyle {
     let style = NSMutableParagraphStyle()
     style.minimumLineHeight = line
@@ -228,19 +285,29 @@ enum ChatRender {
         shape.tabStops = [NSTextTab(textAlignment: .right, location: indent - style.size * 0.45), NSTextTab(textAlignment: .left, location: indent)]
         shape.headIndent = indent
         let mark = item.checked.map { $0 ? "☑" : "☐" } ?? item.marker
+        let body = inline(item.text.trimmingCharacters(in: .newlines), style)
+        makeRoom(body, shape)
         out.append(NSAttributedString(string: "\t\(mark)\t", attributes: [.font: Fonts.get(style.size), .foregroundColor: item.marker == "•" && item.checked == nil ? Theme.muted : style.color]))
-        out.append(inline(item.text.trimmingCharacters(in: .newlines), style))
+        out.append(body)
         out.append(NSAttributedString(string: "\n", attributes: [.font: Fonts.get(style.size)]))
         out.addAttribute(.paragraphStyle, value: shape, range: NSRange(location: start, length: out.length - start))
       }
       return out
     case .paragraph(let text): return plain(inline(text, style), style, first: first)
+    case .footnote(let label, let text):
+      var small = style
+      (small.size, small.line, small.color) = ((style.size * 0.86).rounded(), (style.size * 1.4).rounded(), Theme.muted)
+      let out = NSMutableAttributedString(string: label + "  ", attributes: [.font: Fonts.get(small.size), .foregroundColor: Theme.accent])
+      out.append(inline(text, small))
+      return plain(out, small, first: first)
     default: return NSAttributedString()
     }
   }
   static func plain(_ text: NSMutableAttributedString, _ style: ChatStyle, first: Bool = true) -> NSAttributedString {
     text.append(NSAttributedString(string: "\n", attributes: [.font: Fonts.get(style.size)]))
-    text.addAttribute(.paragraphStyle, value: paragraph(style.line, before: first ? 0 : style.size * 0.65), range: NSRange(location: 0, length: text.length))
+    let shape = paragraph(style.line, before: first ? 0 : style.size * 0.65)
+    makeRoom(text, shape)
+    text.addAttribute(.paragraphStyle, value: shape, range: NSRange(location: 0, length: text.length))
     return text
   }
 
@@ -316,11 +383,17 @@ final class Prose: Block {
 
 /// A table is a text too, so that several cells can be selected at once.
 final class TableText: Block {
-  private let text = ChatTextView.make()
+  private let text = ChatTextView.make(), scroll = SideScroll()
   private let style: ChatStyle
   private var rows: [[String]] = [], align: [MarkdownBlock.Align] = []
 
-  init(_ style: ChatStyle) { self.style = style; super.init(frame: .zero); addSubview(text) }
+  init(_ style: ChatStyle) {
+    self.style = style
+    super.init(frame: .zero)
+    scroll.sideways()
+    scroll.documentView = text
+    addSubview(scroll)
+  }
   required init?(coder: NSCoder) { fatalError("not used") }
 
   func show(_ header: [String], _ align: [MarkdownBlock.Align], _ body: [[String]]) {
@@ -331,14 +404,23 @@ final class TableText: Block {
     changed()
   }
 
-  override func arrange(_ width: CGFloat) -> CGFloat {
+  override func arrange(_ shown: CGFloat) -> CGFloat {
+    let width = shown
     let size = (style.size * 0.9 * 10).rounded() / 10, padX = size * 0.8, padY = size * 0.55
     let cells = rows.enumerated().map { row, texts in
       texts.map { ChatRender.inline($0, ChatStyle(size: size, line: size * 1.8, color: row == 0 ? Theme.muted : style.color), bold: false) }
     }
     let count = align.count
     var wanted = (0..<count).map { column in cells.map { ceil($0[column].size().width) }.max()! + 2 * padX + 2 }
-    let total = wanted.reduce(0, +)
+    var total = wanted.reduce(0, +), room = width
+    // A long text wraps at a width that reads well; what is still too wide scrolls.
+    let least = wanted.map { min($0, size * 14) }.reduce(0, +)
+    if least > width { wanted = wanted.map { min($0, size * 22) }; total = wanted.reduce(0, +); room = max(width, total) }
+    let seen = scroll
+    return lay(cells, count, wanted, total, room, size, padX, padY, seen, shown)
+  }
+  private func lay(_ cells: [[NSMutableAttributedString]], _ count: Int, _ widths: [CGFloat], _ total: CGFloat, _ width: CGFloat, _ size: CGFloat, _ padX: CGFloat, _ padY: CGFloat, _ seen: NSScrollView, _ shown: CGFloat) -> CGFloat {
+    var wanted = widths
     if total <= width { wanted = wanted.map { ($0 * width / total).rounded(.down) } } else {
       // Narrow columns keep their width; the others share the rest.
       var left = width, open = Set(0..<count)
@@ -372,13 +454,67 @@ final class TableText: Block {
     text.textStorage?.setAttributedString(out)
     let height = text.height(for: width)
     text.frame = NSRect(x: 0, y: 0, width: width, height: height)
+    seen.frame = NSRect(x: 0, y: 0, width: shown, height: height)
     return height
   }
   override var texts: [ChatTextView] { [text] }
 }
 
+/// A formula in the middle of its own line. One that is too wide scrolls.
+private final class FormulaView: Block {
+  private let scroll = SideScroll(), picture = NSImageView()
+  private let style: ChatStyle, words: Prose
+  private var latex = ""
+  init(_ style: ChatStyle) {
+    self.style = style
+    words = Prose(style)
+    super.init(frame: .zero)
+    scroll.sideways()
+    scroll.documentView = picture
+    picture.imageScaling = .scaleNone
+    [scroll, words].forEach(addSubview)
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
+  func show(_ text: String) {
+    latex = text
+    let drawn = ChatRender.draw(.init(latex: text, display: true, source: text), style.size * 1.15, style.color)
+    picture.image = drawn?.image
+    picture.setAccessibilityLabel(text)
+    // While it is still being written, or if it cannot be drawn.
+    if drawn == nil { words.show(ChatRender.plain(ChatRender.code(text, size: 14, line: 22, color: Theme.muted), .trace)) }
+    changed()
+  }
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let menu = NSMenu()
+    menu.addItem(ActionItem(L("Copy Formula", "复制公式"), icon: "copy") { [weak self] in if let self { Clipboard.set(latex) } })
+    return menu
+  }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    guard let size = picture.image?.size else {
+      let height = words.fit(width)
+      (scroll.isHidden, words.isHidden) = (true, false)
+      words.frame = NSRect(x: 0, y: 0, width: width, height: height)
+      return height
+    }
+    (scroll.isHidden, words.isHidden) = (false, true)
+    picture.frame = NSRect(x: 0, y: 0, width: max(width, size.width), height: size.height + 8)
+    scroll.frame = NSRect(x: 0, y: 0, width: width, height: size.height + 8)
+    return size.height + 8
+  }
+  override var texts: [ChatTextView] { picture.image == nil ? words.texts : [] }
+}
+
 /// Scrolls sideways and lets the conversation have the rest.
 final class SideScroll: NSScrollView {
+  func sideways() {
+    drawsBackground = false
+    hasHorizontalScroller = true
+    autohidesScrollers = true
+    scrollerStyle = .overlay
+    automaticallyAdjustsContentInsets = false
+    verticalScrollElasticity = .none
+    horizontalScrollElasticity = .none
+  }
   override func scrollWheel(with event: NSEvent) {
     let sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY), clip = contentView.bounds, all = documentView?.frame.height ?? 0
     let inside = event.scrollingDeltaY > 0 ? clip.minY > 0.5 : clip.maxY < all - 0.5
@@ -450,7 +586,7 @@ final class CodeBox: Block {
 
 /// Markdown blocks below each other.
 class BlockList: Block {
-  private enum Part: Equatable { case prose([MarkdownBlock]), table([String], [MarkdownBlock.Align], [[String]]), code(String, String), quote([MarkdownBlock]), rule }
+  private enum Part: Equatable { case prose([MarkdownBlock]), table([String], [MarkdownBlock.Align], [[String]]), code(String, String), quote([MarkdownBlock]), rule, math(String) }
   private var parts: [Part] = [], views: [NSView] = []
   let style: ChatStyle
 
@@ -466,6 +602,7 @@ class BlockList: Block {
       case .table(let header, let align, let rows): flush(); next.append(.table(header, align, rows))
       case .quote(let inner): flush(); next.append(.quote(inner))
       case .rule: flush(); next.append(.rule)
+      case .math(let text): flush(); next.append(.math(text))
       default: run.append(block)
       }
     }
@@ -479,6 +616,7 @@ class BlockList: Block {
       case .table(let header, let align, let rows): let table = old as? TableText ?? TableText(style); table.show(header, align, rows); view = table
       case .code(let language, let text): let box = old as? CodeBox ?? CodeBox(); box.show(text, language: language); view = box
       case .quote(let blocks): let quote = old as? Quote ?? Quote(style); quote.inner.show(blocks); view = quote
+      case .math(let text): let formula = old as? FormulaView ?? FormulaView(style); formula.show(text); view = formula
       case .rule: view = old.flatMap { $0 is Surface ? $0 : nil } ?? Surface(Theme.border)
       }
       if view === old { continue }

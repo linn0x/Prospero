@@ -19,7 +19,7 @@ let app: [Target] = !FileManager.default.fileExists(atPath: "\(ghostty)/libghost
   ),
   .executableTarget(
     name: "Prospero",
-    dependencies: ["ProsperoKit", "GhosttyC"],
+    dependencies: ["ProsperoKit", "GhosttyC", "SwiftMath"],
     swiftSettings: [.unsafeFlags(["-Xcc", "-I\(ghostty)/include"])]
   ),
 ]
@@ -30,6 +30,8 @@ let package = Package(
   targets: [
     .target(name: "NaClC"),
     .target(name: "ProsperoKit", dependencies: ["NaClC"]),
+    // Not ours; see Formula.swift in it.
+    .target(name: "SwiftMath", exclude: ["LICENSE"], swiftSettings: [.swiftLanguageMode(.v5)]),
     .testTarget(name: "ProsperoKitTests", dependencies: ["ProsperoKit"]),
   ] + app
 )

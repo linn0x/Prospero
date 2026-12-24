@@ -67,6 +67,8 @@ enum MainMenu {
       item(L("Split Down", "向下分屏"), #selector(W.splitDown(_:)), "d", [.command, .shift]),
       .separator(), item(L("Previous Session", "返回上一个会话"), #selector(W.goBack(_:)), arrows[0], [.command, .control]),
       item(L("Next Session", "前往下一个会话"), #selector(W.goForward(_:)), arrows[1], [.command, .control]), .separator(),
+      item(L("Previous Question", "上一个提问"), #selector(W.stepQuestion(_:)), arrows[2], [.command, .control], tag: -1),
+      item(L("Next Question", "下一个提问"), #selector(W.stepQuestion(_:)), arrows[3], [.command, .control], tag: 1), .separator(),
     ] + edges.indices.map { item(edges[$0], #selector(W.focusPane(_:)), arrows[$0], [.command, .option], tag: $0) } + [
       .separator(), item(L("Enter Full Screen", "进入全屏幕"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
     ])

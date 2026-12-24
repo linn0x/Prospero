@@ -51,7 +51,7 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
     if busy != working { working = busy; showWork() }
     guard app.store.loaded else { return }
     let change = tracker.update(sessions.values)
-    let news = change.began.filter { !app.isVisible($0.id) }
+    let news = (change.began + tracker.failures(sessions.values)).filter { !app.isVisible($0.id) }
     if !news.isEmpty, !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
     guard !quiet else { return }
     if !change.ended.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: change.ended) }
@@ -83,7 +83,7 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
       let member = app.inner(session)
       content.title = member?.name ?? session.label
       content.subtitle = member?.group ?? app.projectName(session.workspace)
-      content.body = session.status == .waitingPermission ? L("Needs your approval", "需要你批准一项操作") : L("Has a question for you", "有问题等你回答")
+      content.body = session.status == .failed ? L("The agent ran into an error", "Agent 运行出错") : session.status == .waitingPermission ? L("Needs your approval", "需要你批准一项操作") : L("Has a question for you", "有问题等你回答")
       content.sound = .default
       return UNNotificationRequest(identifier: session.id, content: content, trigger: nil)
     }
@@ -91,7 +91,7 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
       let center = UNUserNotificationCenter.current()
       guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
       // It may have been answered while macOS asked.
-      for request in requests where app.store.sessions[request.identifier]?.needsAttention == true { try? await center.add(request) }
+      for request in requests where app.store.sessions[request.identifier].map({ $0.needsAttention || $0.status == .failed }) == true { try? await center.add(request) }
     }
   }
 

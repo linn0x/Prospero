@@ -321,23 +321,28 @@ public final class TimelineStore {
     }
   }
 
-  public func loadOlder() {
-    guard hasOlder, !loadingOlder, loaded, let client, let first = records.first else { return }
+  public func loadOlder() { Task { await older() } }
+  /// False when nothing came: there is no more, or it is being read already.
+  @discardableResult
+  public func older() async -> Bool {
+    guard hasOlder, !loadingOlder, loaded, let client, let first = records.first else { return false }
     loadingOlder = true
-    Task {
+    do {
       defer { loadingOlder = false }
       do {
         var items = try await client.timeline(session, before: first.position).items
         try await completeFirstTurn(&items, client)
         let more = try await read(items, client)
-        guard records.first?.id == first.id else { return }
+        guard records.first?.id == first.id else { return false }
         texts.merge(more) { old, _ in old }
         records = items + records
         hasOlder = !items.isEmpty && items[0].position > 1
         publish()
+        return true
       } catch {
         // Asked again when the user is still at the top.
         try? await Task.sleep(for: .seconds(1))
+        return false
       }
     }
   }

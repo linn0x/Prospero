@@ -20,7 +20,7 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     a.press(leave); a.until(lambda: not a.prefs()["focusMode"], "and ends"); a.ok("focus mode")
 
     back = T("Previous Session", "返回上一个会话")
-    a.press(T("Settings (⌘,)", "设置 (⌘,)")); a.press(T("Accounts", "账号")); a.press(T("Phones", "手机")); a.command(back); a.until(lambda: "windows" in a.prefs() and T("Accounts", "账号") in a.run("press", a.app.pid, "=").stdout, "the accounts again"); a.shot("back")
+    a.press(T("Settings (⌘,)", "设置 (⌘,)")); a.press(T("Accounts", "账号")); a.press(T("Phones", "手机")); a.command(back); a.until(lambda: "windows" in a.prefs() and T("sign-in", "账号") in a.texts(), "the accounts again"); a.shot("back")
     a.command(back); a.command(back); a.offers(T("Send", "发送")); a.ok("settings are in the history")
 
     for _ in range(16): a.command(T("Close", "关闭"))

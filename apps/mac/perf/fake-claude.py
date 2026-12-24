@@ -56,6 +56,22 @@ export async function redirectAfterLogin(target: string) {
 
 > 旧链接仍然可用，不需要迁移。
 """
+RICH = r"""质能关系 $E = mc^2$ 只需 $5，也不贵 :rocket:。看 [结果](src/hello.txt) 和 ![图](chart.png)，以及 [外面](../../etc/passwd)[^1]
+
+$$
+x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}
+$$
+
+<div align="center">居中<br>两行 <kbd>⌘K</kbd></div>
+
+类型 Vec<String> 保留，代码 `$HOME :rocket:` 不动。
+
+| 名称 | 第一列的说明文字很长很长 | 第二列的说明文字很长很长 | 第三列的说明文字很长很长 | 第四列的说明文字很长很长 | 第五列的说明文字很长很长 |
+|---|---|---|---|---|---|
+| 甲 | 一段需要换行才能读完的说明文字 | 一段需要换行才能读完的说明文字 | 一段需要换行才能读完的说明文字 | 一段需要换行才能读完的说明文字 | 宽表末尾 |
+
+[^1]: 这是脚注的内容
+""".replace("\\\\", "\\")
 def long(parts): return "\n\n".join(f"## 第 {i + 1} 节\n\n" + "会话在重新连接后恢复历史记录，while the terminal keeps its own screen。" * 4 + (f"\n\n```swift\nlet value{i} = compute({i}, name: \"item\") // a comment\nprint(value{i})\n```" if i % 2 else "\n\n- one item\n- `another` item\n- **third**") for i in range(parts))
 
 emit({"type": "system", "subtype": "init", "session_id": next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--resume=")), f"native-{os.getpid()}")})
@@ -87,6 +103,9 @@ while True:
         use(f"read{turn}", "Read", {"file_path": "src/login.ts"}); answer(f"read{turn}", "export function redirectAfterLogin() {}\n" * 3)
         use(f"test{turn}", "Bash", {"command": "npm test"}); answer(f"test{turn}", "12 passed\n")
         block("text", GUIDE); done()
+    elif "formulas" in text: block("text", RICH, 40, 0.01); done()
+    elif "slowly" in text: block("thinking", "hm"); use(f"slow{turn}", "Bash", {"command": "sleep 4"}); time.sleep(4); answer(f"slow{turn}", "ok"); block("text", "slept"); done()
+    elif "nothing" in text: use(f"none{turn}", "Bash", {"command": "true"}); answer(f"none{turn}", "ok"); done()
     elif "colors" in text: block("text", "\x1b[31mred words\x1b[0m\n\n![the plan](https://example.com/plan.png)"); done()
     elif "stream" in text: block("text", long(40), 60, 0.03); done()
     elif "twice" in text: block("text", "first half"); block("thinking", "pause"); block("text", "second half"); done()
