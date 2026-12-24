@@ -38,6 +38,9 @@ final class RuntimeChoice {
   @ObservationIgnored var prefersSubscription = false
   /// Why there is no list of models.
   private(set) var problem: String?
+  private(set) var loading = false
+  /// Opens where accounts and sources are set up, if the form can wait.
+  @ObservationIgnored var manage: ((Page) -> Void)?
   /// The model that runs now, if the list does not have it.
   private(set) var unlisted: String?
   /// What cannot be chosen here.
@@ -72,6 +75,8 @@ final class RuntimeChoice {
   func readModels() async {
     model = ""; catalog = nil; problem = nil; typing = false; typed = ""
     guard choosesModel, let client = app.store.client else { return }
+    loading = true
+    defer { if !Task.isCancelled { loading = false } }
     var found: Catalog?, failure: String?
     do { found = try await client.get("/v1/launch/models", ["agent": agent, "accountId": account.isEmpty ? nil : account], timeout: 30) } catch { failure = error.localizedDescription }
     if Task.isCancelled { return }
@@ -135,7 +140,13 @@ struct RuntimeFields: View {
     VStack(alignment: .leading, spacing: 20) {
       if runtime.takesAPI || runtime.choosesModel || runtime.accounts.count > 1 {
         VStack(alignment: .leading, spacing: 14) {
-          if runtime.takesAPI { Segments(value: $runtime.usesAPI, options: [(false, L("Subscription", "订阅账号")), (true, L("API", "API 模型源"))]) }
+          if runtime.takesAPI || runtime.manage != nil { HStack { if runtime.takesAPI { Segments(value: $runtime.usesAPI, options: [(false, L("Subscription", "订阅账号")), (true, L("API", "API 模型源"))]) }
+            Spacer(minLength: 0)
+            if let manage = runtime.manage {
+              Button(runtime.usesAPI ? L("Set Up Sources…", "管理模型源…") : L("Set Up Accounts…", "管理账号…")) { manage(runtime.usesAPI ? .sources : .accounts) }
+                .buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).help(L("What you chose here is kept", "这里已选的内容会保留"))
+            }
+          } }
           if runtime.usesAPI { api } else { subscription }
         }
         .padding(14).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.content).opacity(0.6)))
@@ -164,6 +175,7 @@ struct RuntimeFields: View {
         FormField(L("Model", "模型")) { Choice(value: Binding { runtime.typing ? Self.other : runtime.model } set: { runtime.typing = $0 == Self.other; runtime.model = $0 == Self.other ? "" : $0 }, options: [("", L("Default", "默认"))] + (runtime.catalog?.models ?? []).map { ($0.id, $0.label) } + (runtime.offersTyping ? [(Self.other, L("Other…", "其他…"))] : []), name: L("Model", "模型")) }
         effort
       }
+      if runtime.loading { Text(L("Reading the models…", "正在读取模型列表…")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) }
       if runtime.typing { OtherModelField(id: $runtime.typed) }
       if let problem = runtime.problem {
         HStack(spacing: 10) {
@@ -173,10 +185,14 @@ struct RuntimeFields: View {
       }
     }
   }
+  private static func summary(_ source: ModelSource, _ route: ModelSource.Route, key: String?) -> String {
+    let name = source.credentials.first { $0.id == key ?? route.credentialId }?.name
+    return [route.protocol.name, route.model, route.modelCapabilities?.contextWindow.map { L("\($0.formatted()) tokens of context", "上下文 \($0.formatted())") }, name.map { L("key \($0)", "密钥 \($0)") }].compactMap { $0 }.joined(separator: " · ")
+  }
   private var effort: some View {
-    let efforts = runtime.efforts
+    let efforts = runtime.efforts, own = runtime.usesAPI ? runtime.chosen?.route.defaultEffort : nil
     return FormField(L("Effort", "推理强度")) {
-      Choice(value: $runtime.effort, options: [("", L("Default", "默认"))] + efforts.map { ($0, $0) }, name: L("Effort", "推理强度")).disabled(efforts.isEmpty).opacity(efforts.isEmpty ? 0.5 : 1)
+      Choice(value: $runtime.effort, options: [("", L("Default", "默认") + (own.map { " · " + $0 } ?? ""))] + efforts.map { ($0, $0) }, name: L("Effort", "推理强度")).disabled(efforts.isEmpty).opacity(efforts.isEmpty ? 0.5 : 1)
     }
   }
   @ViewBuilder private var api: some View {
@@ -201,6 +217,9 @@ struct RuntimeFields: View {
           if !runtime.efforts.isEmpty { effort }
         }
       }
+      Text(Self.summary(chosen.source, chosen.route, key: choice.credentialId)).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(2)
+    } else if runtime.app.providers.sources == nil {
+      Text(L("Reading the model sources…", "正在读取模型源…")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted))
     } else {
       Text(L("No model source has a model that \(name) can use here. Add one in Settings, under Model Sources.", "没有 \(name) 可用的 API 模型，请到“设置 › 模型源”添加。"))
         .font(.ui(size: 13)).foregroundStyle(Color(Theme.yellow)).fixedSize(horizontal: false, vertical: true)
@@ -211,6 +230,8 @@ struct RuntimeFields: View {
 /// A sheet with a title, its fields and the buttons below them.
 struct FormSheet<Content: View, Extra: View>: View {
   let title, action: String
+  /// Another way to begin, at the right of the title.
+  var aside: (name: String, go: () -> Void)?
   var icon = "plus"
   let busy, ready: Bool
   let cancel, go: () -> Void
@@ -218,7 +239,11 @@ struct FormSheet<Content: View, Extra: View>: View {
   @ViewBuilder let extra: Extra
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text(title).font(.ui(size: 16, weight: .semibold)).padding(18)
+      HStack {
+        Text(title).font(.ui(size: 16, weight: .semibold))
+        Spacer()
+        if let aside { Button(aside.name, action: aside.go).buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) }
+      }.padding(18)
       VStack(alignment: .leading, spacing: 20) { content }.padding(.horizontal, 18).padding(.bottom, 20)
       Rectangle().fill(Color(Theme.border)).frame(height: 1)
       HStack(spacing: 8) {

@@ -22,12 +22,14 @@ public final class Preferences {
     public var sortByName = false
     public var sidebarWidth = 240.0
     public var sidebarHidden = false
+    public var focusMode = false
     public var terminalFontSize = 14.0
     public var newSessionAgent = "claude"
     /// What was last chosen for each agent, "structured" or "pty".
     public var newSessionKinds: [String: String] = [:]
     /// How much a new session may do without asking, as chosen last.
     public var newSessionPolicy: String?
+    public var newSessionTerminalPolicy: String?
     /// The API model last used for a new session; nil when it ran on a subscription.
     public var newSessionSource: SourceChoice?
     /// "zh" or "en".

@@ -40,12 +40,16 @@ class App:
             except (OSError, ValueError, KeyError, IndexError, StopIteration): pass
             time.sleep(.05)
         self.shot("failed"); raise SystemExit(f"--- texts\n{self.texts()[-2500:]}\n--- buttons\n{self.buttons()[-2000:]}\n--- log\n{(self.work / 'app.log').read_text()[-800:]}\nFAIL {what}")
+    def front(self):
+        front = subprocess.run("lsappinfo info -only pid $(lsappinfo front)", shell=True, capture_output=True, text=True).stdout
+        if f"={self.app.pid}" not in front.replace(" ", ""): raise SystemExit("INTERRUPTED: another program is in front; run this again on an idle Mac")
     def run(self, tool, *args):
         # Shortcuts reach only the front app.
-        if tool == "key" and "c" in "".join(map(str, args[2:])):
-            front = subprocess.run("lsappinfo info -only pid $(lsappinfo front)", shell=True, capture_output=True, text=True).stdout
-            if f"={self.app.pid}" not in front.replace(" ", ""): raise SystemExit("INTERRUPTED: another program is in front; run this again on an idle Mac")
+        if tool == "key" and "c" in "".join(map(str, args[2:])): self.front()
         return subprocess.run([str(mac / f".build/{tool}"), *map(str, args)], capture_output=True, text=True)
+    def command(self, title):
+        """An item of the menu bar. Those have a window to act on only in the front app."""
+        self.front(); self.press("%" + title)
     def press(self, title, seconds=10):
         last = [""]
         def go(): r = self.run("press", self.app.pid, title); last[0] = r.stderr.strip(); return r.returncode == 0

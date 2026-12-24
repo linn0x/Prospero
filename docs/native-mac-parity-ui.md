@@ -32,9 +32,9 @@ Reached from: app launch.
 Actions
 - [x] Switch top-level view: remote, mobile, workspaces, providers, skills, diagnostics, settings (App.tsx:360-376). Stored legacy values overview/inbox/files/search/git/runs must map to workspaces (App.tsx:381). — built (WindowController.swift)
 - [-] Switch shell mode Workspaces / Bots (App.tsx:1708-1743), persisted. — dropped: became a section of the sidebar
-- [ ] Back / Forward across views, sessions and remote workspaces; 60 entries (app-shell/use-navigation-history.ts:11; App.tsx:4139). — partly: settings pages are not in the history
-- [ ] Focus mode: hides the tab rail and sidebar chrome; workspaces view only; persisted; exit button in the sidebar header (App.tsx:4028-4049, 4154, 1705). — partly: not remembered after a restart; no visible exit button (menu or shortcut only)
-- [ ] Pending new-session draft banner "Continue creating your session after setup": Continue creation / Discard draft, shown in providers and workspaces (App.tsx:4260-4271). — remaining
+- [x] Back / Forward across views, sessions and remote workspaces; 60 entries (app-shell/use-navigation-history.ts:11; App.tsx:4139). — built, 60 entries, settings pages included (AppModel.swift)
+- [x] Focus mode: hides the tab rail and sidebar chrome; workspaces view only; persisted; exit button in the sidebar header (App.tsx:4028-4049, 4154, 1705). — built, kept after a restart; exit button at the top right (WindowController.swift)
+- [x] Pending new-session draft banner "Continue creating your session after setup": Continue creation / Discard draft, shown in providers and workspaces (App.tsx:4260-4271). — built, shown above the settings, where accounts and sources are set up; ⌘N continues it too (Page.swift, NewSession.swift)
 - [x] Session-action error banner with Dismiss (App.tsx:4272). — built (AppModel.swift)
 - [-] Skip-to-content link (App.tsx:4211) - native equivalent is full keyboard access and VoiceOver landmarks. — dropped: web only; native accessibility instead
 - [x] Window: close hides to the menu bar when `minimizeToTray` is on, otherwise quits the app (main/index.ts:527-543). — built (main.swift)
@@ -45,7 +45,7 @@ Actions
 
 States
 - [x] "Connecting to Prospero…" spinner, "Unable to load Prospero" + error + Retry, "Preparing workspace…" (main.tsx:13-46). — built (Sidebar.swift)
-- [ ] Dock progress: indeterminate while any session is running or starting, paused-full when approvals/questions are pending, none otherwise (main/index.ts:434-442). — partly: the Dock shows a badge for waiting sessions only, nothing while sessions run
+- [x] Dock progress: indeterminate while any session is running or starting, paused-full when approvals/questions are pending, none otherwise (main/index.ts:434-442). — built, a green dot on the Dock icon while an agent works, the badge when something waits (Attention.swift); the dot itself is unverified
 - [x] New approval or question: dock bounce plus system notification "Prospero 等待你的处理" with a count (main/index.ts:443-447). Chinese-only. — built (Attention.swift)
 - [x] Theme light/dark/system applied live (App.tsx:3582-3595); custom UI font (App.tsx:3597-3604). — built (AppModel.swift)
 - [x] Sidebar glass: vibrancy `sidebar`, material stays active when the window is unfocused, hidden-inset title bar (main/index.ts:470-483). — built (WindowController.swift)
@@ -69,27 +69,27 @@ Obsolete natively: WindowsTitlebar (returns null on macOS, app-shell/WindowsTitl
 Sources: App.tsx (478-2254), workspace-sidebar-state.ts, managed-workspaces.ts, WorkspaceHistory.tsx, workspace-session-pager.ts, workspace/session-presentation.tsx, workspace/use-session-unread.ts, workspace/session-status.ts, workspace/chat-branch.ts, AgentLogo.tsx, attention/attention-state.ts, components/ui/sidebar.tsx, hooks/use-mobile.ts.
 
 Actions
-- [ ] Header: New session (New thread in Bots mode), collapse sidebar, Exit focus (App.tsx:1662-1706). — partly: no Exit Focus button
-- [ ] Needs attention group: only shown with pending approvals, pending questions or an offline daemon. The offline row starts the daemon and is disabled while starting; up to 4 approval and 4 question sessions with counts (App.tsx:1776-1838). — partly: no counts per session
+- [x] Header: New session (New thread in Bots mode), collapse sidebar, Exit focus (App.tsx:1662-1706). — built, (Sidebar.swift; the exit button is at the top right, as the sidebar is hidden then)
+- [x] Needs attention group: only shown with pending approvals, pending questions or an offline daemon. The offline row starts the daemon and is disabled while starting; up to 4 approval and 4 question sessions with counts (App.tsx:1776-1838). — built, offline row in the footer and on the start screen; the mark tells approval from question, every waiting session is its own row (Sidebar.swift)
 - [x] Pinned group with Load more and spinner, pages of 24 (App.tsx:1839-1901). — built (Sidebar.swift)
-- [ ] Swarms group for active swarms that match no project; Archived nested; rows show working/waiting counts (App.tsx:1902-1958). — partly: no working/waiting counts on the rows
+- [x] Swarms group for active swarms that match no project; Archived nested; rows show working/waiting counts (App.tsx:1902-1958). — built, swarms are listed in their workspace, archived ones in its menu; rows show what waits or works (Sidebar.swift)
 - [x] Workspaces group: Add workspace; More menu with Archived chats, Add workspace, Expand all, Collapse all, Sort by Recent / Name (App.tsx:1970-2046). — built (Sidebar.swift)
-- [ ] Session search: 500 chars, 150 ms debounce, daemon query 60 per page, 120 visible cap, Retry; archived chats are included (App.tsx:2047-2140). — partly: a failed search says so, without a Retry button
-- [ ] Project row: expand/collapse (persisted), hover "+" for a new session, count badge (hidden on hover, styles.css), pinned mark, "Cleaned" tag for removed worktrees. — partly: no pinned mark, no "Cleaned" tag
+- [x] Session search: 500 chars, 150 ms debounce, daemon query 60 per page, 120 visible cap, Retry; archived chats are included (App.tsx:2047-2140). — built, a click on the note tries again (Sidebar.swift)
+- [x] Project row: expand/collapse (persisted), hover "+" for a new session, count badge (hidden on hover, styles.css), pinned mark, "Cleaned" tag for removed worktrees. — built, pinned mark; "Cleaned" belonged to the task worktrees of orchestration 1.11, which has no entry point (Sidebar.swift)
 - [x] Project context menu - see section 3. — built (Sidebar.swift)
 - [x] Swarm rows nested inside their project. — built (Sidebar.swift)
-- [ ] Task workspaces: managed worktrees grouped under the parent repo with "N running · N pending" (App.tsx:1620-1654; managed-workspaces.ts:32-112). — remaining
-- [ ] Session row: open, hover Pin and Archive buttons (they replace the status mark, styles.css:1660-1667), context menu - see section 3. — partly: no "Copy Session Configuration" in the menu
-- [ ] Per-project history: first 6, then pages of 24 with First / Previous / Next / Show fewer, and Retry on failure (WorkspaceHistory.tsx; workspace-session-pager.ts). — partly: no "Show fewer"; the list cannot be shortened again
+- [-] Task workspaces: managed worktrees grouped under the parent repo with "N running · N pending" (App.tsx:1620-1654; managed-workspaces.ts:32-112). — dropped: these worktrees were made by orchestration 1.11, which has no entry point any more
+- [x] Session row: open, hover Pin and Archive buttons (they replace the status mark, styles.css:1660-1667), context menu - see section 3. — built, "New Session with These Settings" (Sidebar.swift)
+- [x] Per-project history: first 6, then pages of 24 with First / Previous / Next / Show fewer, and Retry on failure (WorkspaceHistory.tsx; workspace-session-pager.ts). — built, all at once instead of pages, and "Show fewer" (Sidebar.swift)
 - [x] Show more workspaces; Remote workspaces list with error + Retry; empty state "Add workspace". — built (Sidebar.swift)
 - [x] Footer "Connections & tools": Remote computers, Mobile, Agents, Skills, Diagnostics (App.tsx:397-403, 2195); Settings; Daemon button (App.tsx:2202-2245). — built (Sidebar.swift)
 - [x] Daemon button: opens Settings when running, starts the daemon otherwise. Hover card "Online agents" with sessions per agent and remaining usage % (App.tsx:686-759, 2204-2232). — built (Sidebar.swift)
-- [ ] Resize: default 240, min 200, max 420 or window-480; dragging below 144 collapses; double-click resets; Left/Right step 10 px, Home/End min/max, Esc cancels a drag (components/ui/sidebar.tsx:31-105, 325-448). — partly: mouse only, no arrow keys, Home/End or Esc
+- [x] Resize: default 240, min 200, max 420 or window-480; dragging below 144 collapses; double-click resets; Left/Right step 10 px, Home/End min/max, Esc cancels a drag (components/ui/sidebar.tsx:31-105, 325-448). — built, arrows, Home, End and Esc (Grip.swift); Esc is unverified
 - [x] Bots mode: offline row, bot roster - see Bots. — built (Bots.swift, Sidebar.swift)
 
 States
-- [ ] Row status: approval/input blink, running "breathes" only when `busySince` is set, unread bounce for completed/idle, terminated; all animation off under Reduce Motion (workspace/session-status.ts:4-16). — partly: marks in the sidebar never animate; only the selected tab breathes
-- [ ] "Search incomplete; showing loaded sessions only" when the daemon query fails; local matches appear immediately. — partly: local matches appear at once, but a failed service search is silent
+- [x] Row status: approval/input blink, running "breathes" only when `busySince` is set, unread bounce for completed/idle, terminated; all animation off under Reduce Motion (workspace/session-status.ts:4-16). — built, three beats when a session begins to wait, breathing on the selected tab only: glass that moves without end costs power; nothing under Reduce Motion (Sidebar.swift)
+- [x] "Search incomplete; showing loaded sessions only" when the daemon query fails; local matches appear immediately. — built, (Sidebar.swift)
 - [x] Auto-collapse at window width <=1080 and expand at >=1320 (workspace-sidebar-state.ts:7-8; App.tsx:3611-3626); below 768 px the sidebar becomes a drawer (hooks/use-mobile.ts:3). — built (WindowController.swift)
 
 API: listSessions, setSessionPinned, setSessionArchived, setSessionUnread, renameSession, renameProject, setProjectPinned, forgetProject, forgetMissingSession, forkSession, createSession, interruptSession, revealPath, openWindowsTerminal, updateSettings (workspaceSort), getUsage, startDaemon.
@@ -111,12 +111,12 @@ Sources: app-shell/WorkspaceTabs.tsx, components/TabStrip.tsx, components/tab-st
 
 - [x] Tabs show only sessions of the active workspace, falling back to all (app-shell/workspace-tab-ids.ts:17-22). — built (TabStrip.swift)
 - [-] Fixed "Prospero Bot" tab with a model badge. — dropped: Bots are a section of the sidebar
-- [ ] Session tab: click, middle-click closes, hover Pin and Close; the active tab's Close is always visible (styles.css:1642-1648). — partly: no pin on tabs
-- [ ] Swarm tab with counts; its Close only hides the pane. — partly: no counts on the tab
+- [x] Session tab: click, middle-click closes, hover Pin and Close; the active tab's Close is always visible (styles.css:1642-1648). — built, pin is in the tab's menu, not on the tab (TabStrip.swift)
+- [x] Swarm tab with counts; its Close only hides the pane. — built, working of all members after the name (TabStrip.swift)
 - [-] "+" starts a session in the current workspace; right side hosts the active pane's toolbar. — dropped: no "+" beside the tabs, by decision
-- [ ] Overflow: scroll buttons and an "All tabs" menu; a vertical wheel scrolls horizontally. — partly: no "All tabs" menu or scroll buttons; a vertical wheel does not scroll
-- [ ] Drag reorder: 6 px threshold, edge auto-scroll, drop marker, Esc / blur / lost capture cancels, click suppressed for 250 ms after a drop (components/TabStrip.tsx:100-180). — partly: Esc does not cancel a drag
-- [ ] Keyboard: Left/Right (wrap), Home, End select; Delete closes; Shift+Cmd+Left/Right reorders with a spoken position (components/TabStrip.tsx:195-217). — partly: tabs cannot be reordered or closed with arrow/Delete keys
+- [x] Overflow: scroll buttons and an "All tabs" menu; a vertical wheel scrolls horizontally. — built, "All tabs" menu when they do not fit; a plain wheel scrolls sideways, which is unverified (TabStrip.swift)
+- [x] Drag reorder: 6 px threshold, edge auto-scroll, drop marker, Esc / blur / lost capture cancels, click suppressed for 250 ms after a drop (components/TabStrip.tsx:100-180). — built, Esc cancels, which is unverified (TabStrip.swift)
+- [x] Keyboard: Left/Right (wrap), Home, End select; Delete closes; Shift+Cmd+Left/Right reorders with a spoken position (components/TabStrip.tsx:195-217). — built, as menu commands with shortcuts, because a terminal keeps the keyboard: ⌃⇧⌘←/→ moves with the place spoken, ⌘W closes (MainMenu.swift)
 - [x] Duplicate titles are numbered "name · 1" (workspace/session-tab-labels.ts). — built (TabStrip.swift)
 
 Non-obvious: with `bots.v1` the Prospero Bot tab goes to Bots mode; without it, it opens or unarchives a remembered session or silently creates a codex structured YOLO session (App.tsx:3904-3959). The current daemon always reports `bots.v1` (apps/daemon-rs/src/server.rs:4919), so the fallback can probably be dropped (unverified against every supported daemon).
@@ -127,22 +127,22 @@ Sources: App.tsx (2442-2997), workspace/session-launch-preferences.ts, shared/se
 Reached from: Cmd+N, sidebar header, project "+", tab "+", command palette, Quick open on a project without sessions.
 
 - [x] Switch between New session, New workspace (workspace picker) and New Swarm. — built (NewSession.swift)
-- [ ] Workspace selector grouped into Projects, Worktrees, Remote workspaces; default is explicit project, else the longest matching path of the active session (shared/session-launch-options.ts:141-150). — partly: one plain list, no groups, remote folders are not offered
+- [x] Workspace selector grouped into Projects, Worktrees, Remote workspaces; default is explicit project, else the longest matching path of the active session (shared/session-launch-options.ts:141-150). — built, this Mac first, then other computers; worktrees of 1.11 do not exist any more (NewSession.swift)
 - [x] Remote workspace: button becomes "Create remote Shell". — built (WindowController.swift)
 - [x] Agent: codex, claude, agy, pi, opencode, deepseek, grok, trae, shell. — built (NewSession.swift)
 - [x] Session type Conversation (structured) or Agent TUI (pty). DeepSeek is structured only; grok, trae and shell are pty only; an `openai_chat_completions` profile forces structured (workspace/session-launch-preferences.ts:15-20; shared/session-launch-options.ts:124-127). — built (NewSession.swift)
-- [ ] Sign-in card: subscription login (account count) or API model source; account or source + route selection; opencode also offers "Local OpenCode CLI"; "Manage subscriptions & model sources" stashes the draft and opens that view. — partly: no account count and no link to add an account or source
+- [x] Sign-in card: subscription login (account count) or API model source; account or source + route selection; opencode also offers "Local OpenCode CLI"; "Manage subscriptions & model sources" stashes the draft and opens that view. — built, "Set Up Accounts…" or "Set Up Sources…" keeps the form; accounts are listed instead of counted (Runtime.swift)
 - [x] Model and reasoning effort. — built (Runtime.swift)
-- [ ] Action approval: Strict, Tiered, Auto (YOLO); PTY sessions keep a separate default (terminalApprovalPolicy). — partly: no separate default for terminals
-- [ ] Blocker text explains why Create is disabled; the dialog cannot be closed while creating. — partly: Create is often disabled without saying why
+- [x] Action approval: Strict, Tiered, Auto (YOLO); PTY sessions keep a separate default (terminalApprovalPolicy). — built, (NewSession.swift)
+- [x] Blocker text explains why Create is disabled; the dialog cannot be closed while creating. — built, (NewSession.swift)
 
 States
 - [x] "Unable to create session" alert (App.tsx:2708-2716) — built (NewSession.swift)
-- [ ] Blockers: choose a workspace, remote workspace unavailable, loading model sources, choose a source and model, account cannot launch this type, loading models (App.tsx:2619-2633) — partly: only a missing source or model and a missing sign-in are explained
+- [x] Blockers: choose a workspace, remote workspace unavailable, loading model sources, choose a source and model, account cannot launch this type, loading models (App.tsx:2619-2633) — built, reading the models does not block, the default works without them (NewSession.swift)
 - [x] "No subscription accounts (switch to API model source above)" (App.tsx:2892-2896) — built (Runtime.swift)
 - [x] "This account supports conversation sessions only." (App.tsx:2846) — built (Runtime.swift)
-- [ ] Approval select disabled with "This terminal uses the CLI's own approval configuration." (App.tsx:2946, 2958) — partly: stays enabled for Grok and Trae, without the note
-- [ ] No workspace yet: "Add your first workspace" (App.tsx:2759-2764) — partly: no "add your first workspace" text, only a folder button
+- [x] Approval select disabled with "This terminal uses the CLI's own approval configuration." (App.tsx:2946, 2958) — built, (NewSession.swift)
+- [x] No workspace yet: "Add your first workspace" (App.tsx:2759-2764) — built, (NewSession.swift)
 - [x] Creating: fields disabled, "Creating your session…" (App.tsx:2969-2984) — built (NewSession.swift)
 
 Accounts are refreshed each time the dialog opens (App.tsx:2539).
@@ -153,9 +153,9 @@ Non-obvious: last agent and type per agent are remembered, as is the last source
 
 Sources: App.tsx (2999-3265); file quick open is project-tools/QuickOpenDialog.tsx.
 
-- [ ] Cmd+K command mode: go to each view, Open Settings, New Session, New Swarm (also typed `/swarm`); once you type, up to 12 matching sessions. — partly: typing "/swarm" finds nothing
+- [x] Cmd+K command mode: go to each view, Open Settings, New Session, New Swarm (also typed `/swarm`); once you type, up to 12 matching sessions. — built, (Palette.swift)
 - [x] Quick mode: projects (opens the most recent session, or New session if none) and all sessions. — built (Palette.swift)
-- [ ] Max 60 results, arrows wrap, Enter, Esc, hover selects. — partly: hovering does not select
+- [x] Max 60 results, arrows wrap, Enter, Esc, hover selects. — built, (Palette.swift)
 
 Non-obvious: two handlers claim Cmd+P. The focused workspace opens the project file finder (workspace/WorkspacePane.tsx:334-337); App opens the project/session switcher when nothing handled the key first (App.tsx:3965). Order depends on listener registration, so pick one rule natively: file finder when a workspace pane is focused, switcher otherwise.
 
@@ -164,7 +164,7 @@ Non-obvious: two handlers claim Cmd+P. The focused workspace opens the project f
 Sources: App.tsx (2256-2434), ArchivedChatsDialog.tsx, NativeSessionBindingDialog.tsx, TimelineBodyDialog.tsx.
 
 - [x] Rename workspace (80 chars) and rename session (120 chars); Enter saves, ignored during IME composition. — built (AppModel.swift)
-- [ ] Archived chats: 100 per page, View history, Resume, Show more, Retry. — partly: first 100 only, no Show more; a failed load shows an empty list
+- [x] Archived chats: 100 per page, View history, Resume, Show more, Retry. — built, "Show More" and "Try Again" (Palette.swift)
 - [x] Link native conversation: searchable candidates (250 ms debounce); archiving offers "Archive without linking" / "Link, stop and archive"; resuming offers "Resume without linking" / "Link and resume". — built (LinkForm.swift)
 
 API: renameProject, renameSession, listSessions, setSessionArchived(id, archived, nativeId), nativeConversationCandidates.
@@ -173,8 +173,8 @@ API: renameProject, renameSession, listSessions, setSessionArchived(id, archived
 Sources: attention/attention-state.ts
 Reached from: sidebar section (App.tsx:943,1776-1835), workspace home (workspace/WorkspacePane.tsx:50-51,96-135)
 Actions:
-- [ ] Sidebar: collapsible "Needs attention" + count; "Daemon offline · Reconnect"; up to 4 approval and 4 question sessions, click opens (App.tsx:1792-1832) — partly: cannot be collapsed and has no count
-- [ ] Workbench: same with up to 3 each and "Daemon is offline"/"Reconnect" (workspace/WorkspacePane.tsx:104-133) — partly: only in the sidebar, not on the start screen
+- [x] Sidebar: collapsible "Needs attention" + count; "Daemon offline · Reconnect"; up to 4 approval and 4 question sessions, click opens (App.tsx:1792-1832) — built, (Sidebar.swift)
+- [x] Workbench: same with up to 3 each and "Daemon is offline"/"Reconnect" (workspace/WorkspacePane.tsx:104-133) — built, (StartView.swift)
 API: startDaemon
 Non-obvious:
 - Count = max(reported count, 1 if status is waiting); ended sessions excluded (attention/attention-state.ts:9-25)
@@ -185,9 +185,9 @@ Non-obvious:
 Sources: notifications/DesktopToasts.tsx, notifications/notifications.ts, notifications/notifications.css
 Reached from: wraps the whole app (main.tsx:46)
 Actions:
-- [ ] "Dismiss notification" X, swipe right to dismiss (notifications/DesktopToasts.tsx:24,27) — partly: no toasts; alerts and in-place notices instead
+- [-] "Dismiss notification" X, swipe right to dismiss (notifications/DesktopToasts.tsx:24,27) — dropped: no toasts: what happened is said where it happened, or by the system's notifications
 States:
-- [ ] Kinds error/warning/reminder; default titles "Action failed"/"Attention"; error 12 s, others 8 s (notifications/DesktopToasts.tsx:13,25); max 3 visible (notifications/DesktopToasts.tsx:33); top right under the title bar, 360px (notifications/notifications.css:1) — partly: no toasts; alerts, in-place notices and system notifications instead
+- [-] Kinds error/warning/reminder; default titles "Action failed"/"Attention"; error 12 s, others 8 s (notifications/DesktopToasts.tsx:13,25); max 3 visible (notifications/DesktopToasts.tsx:33); top right under the title bar, 360px (notifications/notifications.css:1) — dropped: no toasts: what happened is said where it happened, or by the system's notifications
 API: none. Sources: reportError (state.ts:91), daemon lastError (App.tsx:3270), unread bot notices (App.tsx:3824-3833; also a web Notification when the window is hidden and permission is granted, App.tsx:3834-3836), chat errors/approvals (ChatPane.tsx:1362,1365), native terminal (NativeTerminalPane.tsx:83), any unhandled rejection except AbortError (notifications/DesktopToasts.tsx:15-22)
 Non-obvious:
 - Same key (or kind+message) suppressed for 30 s, even after dismissal; 100 keys kept (notifications/notifications.ts:4-16); up to 3 queued before mount (notifications/notifications.ts:22-28)
@@ -214,17 +214,17 @@ Sources: workspace/WorkspacePane.tsx:38-227
 Reached from: App.tsx:4338 renders WorkspacePane; shown when there is no active session (workspace/WorkspacePane.tsx:448, 646)
 Actions:
 - [x] "New session" with a shortcut hint (⌘N; the key itself comes from the app menu, main/application-menu.ts:35) (workspace/WorkspacePane.tsx:84-88) — built (WindowController.swift)
-- [ ] "Add workspace" (workspace/WorkspacePane.tsx:89-92) — partly: only in the sidebar, the start screen offers just New Session
-- [ ] Daemon row "Daemon is offline" / "Connecting to local daemon…": click calls startDaemon, disabled while starting (workspace/WorkspacePane.tsx:103-115) — partly: only in the sidebar
-- [ ] Attention rows, open the session: max 3 "N approval", max 3 "N reply" (workspace/WorkspacePane.tsx:116-133) — partly: only in the sidebar
-- [ ] Active / recent session rows, max 6 (workspace/WorkspacePane.tsx:52-68, 138-167) — partly: no recent sessions on the start screen
-- [ ] Workspace row, max 8: opens that workspace's newest session, or New session if it has none (workspace/WorkspacePane.tsx:69-72, 189) — partly: only in the sidebar; a click folds the project instead of opening its newest session
-- [ ] "+" on a workspace row: "New session in X" (workspace/WorkspacePane.tsx:200-209) — partly: only in the sidebar
-- [ ] "Choose folder" when there are no workspaces (workspace/WorkspacePane.tsx:214-221) — partly: only the sidebar button
+- [x] "Add workspace" (workspace/WorkspacePane.tsx:89-92) — built, "Choose Folder…" while there is none, else in the sidebar (StartView.swift)
+- [x] Daemon row "Daemon is offline" / "Connecting to local daemon…": click calls startDaemon, disabled while starting (workspace/WorkspacePane.tsx:103-115) — built, (StartView.swift)
+- [x] Attention rows, open the session: max 3 "N approval", max 3 "N reply" (workspace/WorkspacePane.tsx:116-133) — built, up to 6 (StartView.swift)
+- [x] Active / recent session rows, max 6 (workspace/WorkspacePane.tsx:52-68, 138-167) — built, (StartView.swift)
+- [-] Workspace row, max 8: opens that workspace's newest session, or New session if it has none (workspace/WorkspacePane.tsx:69-72, 189) — dropped: the sidebar beside it lists the workspaces; twice would be clutter
+- [-] "+" on a workspace row: "New session in X" (workspace/WorkspacePane.tsx:200-209) — dropped: on the row in the sidebar, which is beside it
+- [x] "Choose folder" when there are no workspaces (workspace/WorkspacePane.tsx:214-221) — built, (StartView.swift)
 States:
 - [x] Attention section only if approvals+questions > 0 or daemon not running (workspace/WorkspacePane.tsx:96) — built (Sidebar.swift)
-- [ ] Offline subtitle is daemon.lastError, else "Click to reconnect local runtime" (workspace/WorkspacePane.tsx:112) — partly: the reason is only in a tooltip and on the Service page
-- [ ] Empty recent-sessions hint (workspace/WorkspacePane.tsx:163-165); empty workspaces (workspace/WorkspacePane.tsx:214-221) — partly: only a sidebar note
+- [x] Offline subtitle is daemon.lastError, else "Click to reconnect local runtime" (workspace/WorkspacePane.tsx:112) — built, (StartView.swift)
+- [x] Empty recent-sessions hint (workspace/WorkspacePane.tsx:163-165); empty workspaces (workspace/WorkspacePane.tsx:214-221) — built, (Sidebar.swift)
 API: startDaemon, platform
 Non-obvious:
 - Shows active sessions (running/starting/waiting_approval/waiting_input) if any, otherwise recent; excludes bot and archived sessions; pinned/unread sort (workspace/WorkspacePane.tsx:52-68)
@@ -238,7 +238,7 @@ Actions:
 - [ ] "Current project" select, no session only; topbar variant shows it only with more than 1 project (workspace/WorkspacePane.tsx:418-435) — partly: no project selector; the tools follow the last used project
 - [x] "Toggle tools", disabled without a root (workspace/WorkspacePane.tsx:426, 437) — built (TabStrip.swift)
 - [x] ⌘⇧F Search, ⌘⇧B Browser, ⌘P Files + Quick Open (needs a root) (workspace/WorkspacePane.tsx:323-339) — built (MainMenu.swift)
-- [ ] Dock resizer: drag; double-click = default 560; Esc cancels; Home = min, End = max, ←/→ ±20 (workspace/WorkspacePane.tsx:452-492) — partly: mouse only, no arrow keys, Home/End or Esc
+- [x] Dock resizer: drag; double-click = default 560; Esc cancels; Home = min, End = max, ←/→ ±20 (workspace/WorkspacePane.tsx:452-492) — built, (Grip.swift); Esc is unverified
 - [x] Expand/restore dock: target is min(max, max(720, 65% of available)) (workspace/WorkspacePane.tsx:364-368) — built (ToolsPanel.swift)
 States:
 - [ ] "Loading session…" (workspace/WorkspacePane.tsx:447) — partly: nothing is shown while a session loads
@@ -259,9 +259,9 @@ Non-obvious:
 Sources: workspace/WorkspacePane.tsx:526-669, workspace/pane-layout-state.ts, workspace/retained-terminals.ts
 Reached from: "Split sessions" in the session menu
 Actions:
-- [ ] "Split sessions": needs another open tab and no current split; opens the first other tab (workspace/WorkspacePane.tsx:606) — partly: beside another session from the sidebar's menu; no picker for the other side
-- [ ] "Split session" select; "Close split view" (workspace/WorkspacePane.tsx:591-597) — partly: no selector for the other session; no way to end a split and keep both open
-- [ ] Splitter: drag; double-click = 50; Esc cancels; Home 25, End 75, arrows ±5 (workspace/WorkspacePane.tsx:609-645) — partly: mouse only, no arrow keys, Home/End or Esc
+- [x] "Split sessions": needs another open tab and no current split; opens the first other tab (workspace/WorkspacePane.tsx:606) — built, "Split With" lists the other sessions (TabStrip.swift)
+- [x] "Split session" select; "Close split view" (workspace/WorkspacePane.tsx:591-597) — built, "Split With" and "Move to Its Own Tab" (TabStrip.swift)
+- [x] Splitter: drag; double-click = 50; Esc cancels; Home 25, End 75, arrows ±5 (workspace/WorkspacePane.tsx:609-645) — built, (Grip.swift); Esc is unverified
 - [x] Click or focus in a pane makes it the focused pane and clears its unread mark (workspace/WorkspacePane.tsx:564-568) — built (PaneHost.swift)
 States:
 - [ ] Stacks vertically under 900 px stack width (workspace/WorkspacePane.tsx:555, workspace/pane-layout-state.ts:1-4) — remaining
@@ -360,7 +360,7 @@ Sources: workspace/ContextDock.tsx, workspace/ContextTabs.tsx, workspace/dock-st
 Reached from: workspace/WorkspacePane.tsx:502
 Actions:
 - [x] Tabs: Files, Search, Task, Git, Browser, Swarm, Execution, Terminal, Trajectory; open file tabs share the strip (workspace/ContextTabs.tsx:11-20) — built (ToolsPanel.swift)
-- [ ] Click, middle-click or X to close, drag to reorder (workspace/ContextTabs.tsx:19-25) — partly: tool tabs cannot be reordered, only file tabs
+- [x] Click, middle-click or X to close, drag to reorder (workspace/ContextTabs.tsx:19-25) — built, (ToolsPanel.swift); dragging is unverified
 - [x] "+" Open tool tab; Expand / Restore dock width (not in sheet mode); Hide tools (workspace/ContextTabs.tsx:29-31) — built (ToolsPanel.swift)
 - [x] Execution: "Open workspace" reveals the folder (workspace/ContextDock.tsx:61-68, 86) — built (DetailsView.swift)
 - [ ] Retry on load errors; "Open task" when all tabs are closed (workspace/ContextDock.tsx:79, 88) — partly: failed loads in Details are silent, no Retry
@@ -928,10 +928,10 @@ Non-obvious (validation at save, bilingual errors): integers 1..100,000,000; bot
 Sources: model-sources/SourceSelector.tsx, model-sources/source-state.ts
 Reached from: New Session (App.tsx:2869), chat child-dispatch and cross-model dialogs (ChatPane.tsx:375,729), Bot editor (bots/BotEditorDialog.tsx:724), Add worker (swarm/AddWorkerDialog.tsx:465), New swarm (swarm/NewSwarmDialog.tsx:486), in-session switcher (workspace/ApiModelSourceSwitcher.tsx:214)
 Actions:
-- [ ] "Model source" + "Refresh sources"; "Model"; "Credential (API key)" (shown if allowAddKey or >1 key; "Use model default · X", "(route default)"); "+ Add key" (only New Session passes allowAddKey; max 32); "Reasoning effort" ("Route default (x)" / "Use model default") (model-sources/SourceSelector.tsx:33-93) — partly: no "+ Add key", no refresh, the route's default effort is not named
-- [ ] "Use updated configuration" when the source revision moved (model-sources/SourceSelector.tsx:106) — partly: not told that the source changed; creating fails with a conflict until the form is opened again
+- [x] "Model source" + "Refresh sources"; "Model"; "Credential (API key)" (shown if allowAddKey or >1 key; "Use model default · X", "(route default)"); "+ Add key" (only New Session passes allowAddKey; max 32); "Reasoning effort" ("Route default (x)" / "Use model default") (model-sources/SourceSelector.tsx:33-93) — built, keys are added under "Set Up Sources…", which keeps the form; read again each time the form opens; the default effort is named (Runtime.swift)
+- [x] "Use updated configuration" when the source revision moved (model-sources/SourceSelector.tsx:106) — built, the form always uses the source as it is now; a conflict loads the new one and says so (Providers.swift)
 States:
-- [ ] "Loading…", "Choose source", "Choose enabled model", " (disabled)"; summary "Protocol: · Model: · Context: · Key: · effort"; "The source changed. Confirm before using its new configuration."; "Add a source and enable models on the Accounts & model sources page." (model-sources/SourceSelector.tsx:39-40,51,104,106-107) — partly: no summary of protocol, context and key
+- [x] "Loading…", "Choose source", "Choose enabled model", " (disabled)"; summary "Protocol: · Model: · Context: · Key: · effort"; "The source changed. Confirm before using its new configuration."; "Add a source and enable models on the Accounts & model sources page." (model-sources/SourceSelector.tsx:39-40,51,104,106-107) — built, (Runtime.swift)
 API: none directly (parents pass sources); credential.set through the nested dialog
 Non-obvious:
 - Auto-selects when no value: remembered source/route, else source default route, else first; ignores disabled or tools=false routes (model-sources/SourceSelector.tsx:20-25; model-sources/source-state.ts:36-58)
@@ -1066,7 +1066,7 @@ Non-obvious:
 Sources: remote-workspaces/AddWorkspaceDialog.tsx (WorkspacePicker), remote-workspaces/workspace-location.ts, remote-workspaces/workspace-picker.css
 Reached from: New Session dialog workspace tab (App.tsx:2988-2992). The AddWorkspaceDialog wrapper has no importer (see section 7)
 Actions:
-- [ ] Radio "This computer (default)" / "Remote computer", arrow keys/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-112) — partly: New Session offers local folders only; remote ones are added under Computers
+- [x] Radio "This computer (default)" / "Remote computer", arrow keys/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-112) — built, one list with a heading for other computers (NewSession.swift)
 - [x] Local: "Choose local folder" => native folder panel (remote-workspaces/AddWorkspaceDialog.tsx:134,87-89; main/index.ts:1073-1078) — built (NewSession.swift)
 - [x] Remote: "Paired computer" select + "Refresh remote computers"; "Pair a remote computer" when none (remote-workspaces/AddWorkspaceDialog.tsx:114-120) — built (Computers.swift)
 - [ ] Browse: "Up","Home","Computer" (if supportsRoots); "Filter folders" max 200; click folder to descend; "Add current remote folder"; "Cancel" (remote-workspaces/AddWorkspaceDialog.tsx:122-126,134) — partly: no Home button, only Up
@@ -1142,9 +1142,9 @@ Actions:
 - [-] Host: "+" in the sidebar header is "New thread" in bots mode (App.tsx:1669-1698) — dropped: the mode switch became a section of the sidebar
 - [x] Host: "Daemon offline · Reconnect" row starts the daemon; disabled and "Connecting…" while starting (App.tsx:1746-1763) — built (Sidebar.swift)
 States:
-- [ ] Search without a match: "No bots found"; empty groups are hidden while searching (bots/BotRoster.tsx:37, :40) — partly: sidebar search covers sessions only
-- [ ] Row: avatar, name, Feishu state dot if Feishu enabled, then unread pill OR relative time of the newest thread (bots/BotRoster.tsx:63-71) — partly: no Feishu state dot, no time
-- [ ] Second line: "Main chat", else chat name / reminder title / thread title / description / agent (bots/BotRoster.tsx:55-56) — remaining
+- [x] Search without a match: "No bots found"; empty groups are hidden while searching (bots/BotRoster.tsx:37, :40) — built, Bots are found by the sidebar's search (Sidebar.swift)
+- [x] Row: avatar, name, Feishu state dot if Feishu enabled, then unread pill OR relative time of the newest thread (bots/BotRoster.tsx:63-71) — built, time of the newest thread; Feishu's state is in the tooltip (Sidebar.swift)
+- [x] Second line: "Main chat", else chat name / reminder title / thread title / description / agent (bots/BotRoster.tsx:55-56) — built, in the tooltip, rows have one line (Sidebar.swift)
 - [x] Tooltip "name · agent · model" (bots/BotRoster.tsx:60) — built (Sidebar.swift)
 API: none directly. Host: startDaemon; botAction `thread.create` (App.tsx:3880)
 Non-obvious (would be lost in a rewrite):
@@ -1171,7 +1171,7 @@ Actions:
 - [x] No-bot screen: "Create Sub-Bot" (bots/BotsModePane.tsx:258) — built (Sidebar.swift)
 States:
 - [ ] No bot: "Welcome to Prospero Bot Mode" / "Connecting to local daemon…" (bots/BotsModePane.tsx:242-264) — partly: no welcome or connecting screen; the Bots section is just missing
-- [ ] Daemon offline or without "bots.v1": on first load the same "Connecting…" screen, with no hint to update the daemon; after a good load the old bots stay on screen (App.tsx:3722-3725; bots/use-bots.ts:33-34, :65) — partly: nothing says that Bots could not be loaded; the section is missing
+- [x] Daemon offline or without "bots.v1": on first load the same "Connecting…" screen, with no hint to update the daemon; after a good load the old bots stay on screen (App.tsx:3722-3725; bots/use-bots.ts:33-34, :65) — built, "Bots could not be loaded" (Sidebar.swift)
 - [-] Hero when the bot has no active thread; description fallback "Always-on personal agent…"; inline error (bots/BotsModePane.tsx:549-568) — dropped: no hero for an empty chat
 - [x] Proactive banner when unreadProactiveCount > 0 and a latest notice exists (bots/BotsModePane.tsx:474) — built (BotView.swift)
 - [x] "Remembered:" banner only if the newest memory event is "added", not reverted and at most 10 min old (bots/BotsModePane.tsx:235-240) — built (BotView.swift)
@@ -1502,9 +1502,9 @@ Actions:
 - [x] If there are no unmapped active swarms the same section becomes "Archived Swarms" (App.tsx:1906). "Archived" list = every status other than `active`, so `completed` too (App.tsx:895) — built (Sidebar.swift)
 - [x] Sidebar item click -> open swarm; tooltip = title · workspace, or title · status when archived (App.tsx:904, App.tsx:906) — built (Sidebar.swift)
 - [x] Project context menu item "New Swarm", prefilled with the project (App.tsx:1510) — built (Sidebar.swift)
-- [ ] New Session dialog, "New Swarm" button beside the tabs: closes that dialog, passes the chosen local path (none if remote); hidden in bot mode (App.tsx:2689, App.tsx:2699) — partly: no New Swarm button in New Session
+- [x] New Session dialog, "New Swarm" button beside the tabs: closes that dialog, passes the chosen local path (none if remote); hidden in bot mode (App.tsx:2689, App.tsx:2699) — built, (NewSession.swift)
 - [x] Command palette "New Swarm (/swarm)" (App.tsx:3075, App.tsx:3079) — built (Palette.swift)
-- [ ] Workspace tab strip: one tab per active swarm plus the open one, scoped to the active workspace, falling back to all if none match (app-shell/WorkspaceTabs.tsx:172); click opens (app-shell/WorkspaceTabs.tsx:243); X "Close Swarm tab" (app-shell/WorkspaceTabs.tsx:260) — partly: tabs for opened swarms only; the others are in the sidebar
+- [-] Workspace tab strip: one tab per active swarm plus the open one, scoped to the active workspace, falling back to all if none match (app-shell/WorkspaceTabs.tsx:172); click opens (app-shell/WorkspaceTabs.tsx:243); X "Close Swarm tab" (app-shell/WorkspaceTabs.tsx:260) — dropped: the sidebar lists every swarm; tabs hold what was opened
 - [-] Dock tool tab "Swarm" (workspace/ContextTabs.tsx:11, workspace/ContextDock.tsx:76) — dropped: the dock's pane is part of Details
 States:
 - [x] Section hidden when it would be empty (App.tsx:896); tab strip gets no swarms when unsupported (App.tsx:4314) — built (Sidebar.swift)
@@ -1984,7 +1984,7 @@ Keyboard:
 - [x] Interface font: Enter saves (settings/SettingsPane.tsx:176); terminal font and size: Enter blurs and saves, IME-safe (settings/SettingsPane.tsx:193,196) — built (Settings.swift)
 - [ ] Model catalog: Esc closes list; Up/Down/Home/End move (accounts/ModelCatalogPicker.tsx:85-88,93-99) — partly: the default model of an account is a plain text field, without the catalog list
 - [ ] Onboarding: Enter in search is swallowed; Enter in manual ID adds the model (model-sources/SourceOnboardingModels.tsx:72,81) — partly: manual ID works; Return in the list's search is not swallowed
-- [ ] Workspace location: Left/Right/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-110) — partly: New Session has no choice between local and remote
+- [x] Workspace location: Left/Right/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-110) — built, one list instead of two buttons (NewSession.swift)
 - [x] Remote shell tabs: Left/Right/Home/End (remote-workspaces/RemoteWorkspacePane.tsx:120-126) — built (MainMenu.swift)
 - [x] Remote workspace rename: Enter, IME-safe (remote-workspaces/RemoteWorkspaceList.tsx:59) — built (AppModel.swift)
 - [ ] Remote terminal: Cmd+C copies the selection (Ctrl+C still goes to the shell), Cmd+V and Shift+Insert paste, Cmd+A selects all (remote-workspaces/RemoteTerminal.tsx:143-152; terminal-clipboard.ts:3-12) — partly: no Shift+Insert

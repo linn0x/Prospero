@@ -349,7 +349,7 @@ final class PaneHost: NSView {
         if used == dividers.count { dividers.append(Divider()) }
         let divider = dividers[used]
         used += 1
-        divider.place(line, axis: axis, area: rect) { [weak self] in self?.model.setRatio($0, at: path) }
+        divider.place(line, axis: axis, ratio: ratio, area: rect) { [weak self] in self?.model.setRatio($0, at: path) }
         if divider.superview == nil || subviews.last !== divider { addSubview(divider) }
         divide(first, a, path + [false])
         divide(second, b, path + [true])
@@ -361,29 +361,31 @@ final class PaneHost: NSView {
 }
 
 /// The line between two panes, with a wider area to grab.
-private final class Divider: NSView {
-  private var axis = PaneTree.Axis.horizontal
-  private var area = NSRect.zero
-  private var change: ((Double) -> Void)?
+private final class Divider: Grip {
+  private var area = NSRect.zero, ratio = 0.5
+  init() {
+    super.init(L("Resize the panes", "调整分屏大小"))
+    toolTip = nil
+    stride = 0.05
+    spot = { [unowned self] in CGFloat(self.ratio) }
+    range = { 0.25...0.75 }
+    read = { [unowned self] point in
+      guard let superview else { return CGFloat(self.ratio) }
+      let point = superview.convert(point, from: nil)
+      return upright ? (point.x - area.minX) / area.width : (point.y - area.minY) / area.height
+    }
+    restore = { [unowned self] in move(0.5) }
+  }
+  required init?(coder: NSCoder) { fatalError("not used") }
 
-  override var isFlipped: Bool { true }
-
-  func place(_ line: NSRect, axis: PaneTree.Axis, area: NSRect, change: @escaping (Double) -> Void) {
-    self.axis = axis; self.area = area; self.change = change
-    let next = axis == .horizontal ? line.insetBy(dx: -3, dy: 0) : line.insetBy(dx: 0, dy: -3)
+  func place(_ line: NSRect, axis: PaneTree.Axis, ratio: Double, area: NSRect, change: @escaping (Double) -> Void) {
+    self.area = area; self.ratio = ratio; upright = axis == .horizontal
+    move = { change(Double($0)) }
+    let next = upright ? line.insetBy(dx: -3, dy: 0) : line.insetBy(dx: 0, dy: -3)
     if frame != next { frame = next; window?.invalidateCursorRects(for: self) }
   }
-
   override func draw(_ rect: NSRect) {
     NSColor.white.withAlphaComponent(0.13).setFill()
-    (axis == .horizontal ? NSRect(x: 3, y: 0, width: 1, height: bounds.height) : NSRect(x: 0, y: 3, width: bounds.width, height: 1)).fill()
-  }
-
-  override func resetCursorRects() { addCursorRect(bounds, cursor: axis == .horizontal ? .resizeLeftRight : .resizeUpDown) }
-  override func mouseDown(with event: NSEvent) { if event.clickCount == 2 { change?(0.5) } }
-  override func mouseDragged(with event: NSEvent) {
-    guard let superview else { return }
-    let point = superview.convert(event.locationInWindow, from: nil)
-    change?(axis == .horizontal ? (point.x - area.minX) / area.width : (point.y - area.minY) / area.height)
+    (upright ? NSRect(x: 3, y: 0, width: 1, height: bounds.height) : NSRect(x: 0, y: 3, width: bounds.width, height: 1)).fill()
   }
 }

@@ -4,7 +4,7 @@ import ProsperoKit
 /// Projects and their sessions.
 final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
   private final class Node: NSObject {
-    enum Kind: Equatable { case header(String), project(String), session(String), swarm(String), bot(String), more(String, Int), note(String) }
+    enum Kind: Equatable { case header(String), project(String), session(String), swarm(String), bot(String), more(String, Int), note(String), act(String) }
     let key: String
     var kind: Kind
     var children: [Node] = []
@@ -137,13 +137,13 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       next = app.bots.items.filter { $0.name.localizedCaseInsensitiveContains(query) }.map { node("find/\($0.id)", .bot($0.id)) }
         + app.swarms.items.filter { $0.title.localizedCaseInsensitiveContains(query) }.map { node("find/\($0.id)", .swarm($0.id)) }
         + hits.map { node("find/\($0.id)", .session($0.id)) }
-      if searchFailed { next.append(node("none", .note(L("Older sessions could not be searched", "未能搜索较早的会话")))) }
+      if searchFailed { next.append(node("act/search", .act(L("Older sessions could not be searched. Try again", "未能搜索较早的会话，点击重试")))) }
       else if next.isEmpty { next = [node("none", .note(L("No sessions found", "没有找到会话")))] }
     } else {
       let waiting = live.filter(\.needsAttention)
       if !waiting.isEmpty {
-        next.append(node("h/attention", .header(L("Needs Attention", "等待处理"))))
-        next += waiting.map { node("attention/\($0.id)", .session($0.id)) }
+        next.append(node("h/attention", .header(L("Needs Attention", "等待处理") + "  \(waiting.count)")))
+        if !values.collapsed.contains("h/attention") { next += waiting.map { node("attention/\($0.id)", .session($0.id)) } }
       }
       let pinned = live.filter { values.pinnedSessions.contains($0.id) }
       if !pinned.isEmpty {
@@ -166,6 +166,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         var children = all.prefix(count).map { node("project/\(path)/\($0.id)", .session($0.id)) }
         children = app.swarms.active(in: path).map { node("project/\(path)/\($0.id)", .swarm($0.id)) } + children
         if count < all.count { children.append(node("more/\(path)", .more(path, all.count - count))) }
+        else if expandedLists.contains(path), all.count > max(important, Self.preview) { children.append(node("act/fewer/\(path)", .act(L("Show fewer", "收起")))) }
         return node("project/\(path)", .project(path), children)
       }
       if projects.isEmpty, app.store.loaded { next.append(node("empty", .note(L("Add a workspace to begin", "添加一个工作区开始使用")))) }
@@ -208,7 +209,8 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     }
   }
 
-  func controlTextDidChange(_ notification: Notification) {
+  func controlTextDidChange(_ notification: Notification) { look() }
+  private func look() {
     query = String(search.stringValue.trimmingCharacters(in: .whitespaces).prefix(500))
     found = []
     searchFailed = false
@@ -272,6 +274,10 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     case .project(let path):
       if node.children.isEmpty, let remote = app.remotes.workspace(path) { model.open(remote) } else { toggle(node) }
     case .more(let path, _): expandedLists.insert(path); rebuild()
+    case .act:
+      if node.key == "act/search" { look() } else { expandedLists.remove(String(node.key.dropFirst("act/fewer/".count))); rebuild() }
+    case .header where node.key == "h/attention":
+      if app.preferences.values.collapsed.remove(node.key) == nil { app.preferences.values.collapsed.insert(node.key) }
     case .header, .note: break
     }
   }
@@ -311,6 +317,9 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
             model.open(new.id)
           }
         })
+      }
+      if session.agent != .custom {
+        menu.addItem(ActionItem(L("New Session with These Settings", "按此配置新建会话"), icon: "copy") { [app, model] in app.duplicate(session) { model.open($0) } })
       }
       menu.addItem(.separator())
       menu.addItem(ActionItem(pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), icon: pinned ? "pin-off" : "pin") { [app] in app.togglePin(session: id) })
@@ -377,7 +386,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   func outlineView(_ view: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
   func outlineView(_ view: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
     switch (item as? Node)?.kind {
-    case .session, .swarm, .bot, .more: 30
+    case .session, .swarm, .bot, .more, .act: 30
     default: 28
     }
   }
@@ -398,11 +407,18 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     if let node = outline.item(atRow: outline.row(for: row)) as? Node { fill(cell, node) }
   }
 
+  /// How long ago, as short as it gets.
+  static func ago(_ milliseconds: Int64) -> String {
+    let minutes = max(0, Int(Date().timeIntervalSince1970 - Double(milliseconds) / 1000) / 60)
+    return minutes < 1 ? L("now", "刚刚") : minutes < 60 ? L("\(minutes)m", "\(minutes) 分") : minutes < 1440 ? L("\(minutes / 60)h", "\(minutes / 60) 小时") : L("\(minutes / 1440)d", "\(minutes / 1440) 天")
+  }
+
   private func fill(_ cell: SidebarRow, _ node: Node) {
     cell.selected = outline.isRowSelected(outline.row(forItem: node))
-    cell.open = switch node.kind { case .header, .note: nil; default: { [weak self, weak node] in if let self, let node { activate(outline.row(forItem: node)) } } }
+    cell.open = switch node.kind { case .note: nil; case .header where node.key != "h/attention": nil; default: { [weak self, weak node] in if let self, let node { activate(outline.row(forItem: node)) } } }
     switch node.kind {
     case .header(let title): cell.show(title, style: .header)
+    case .act(let title): cell.show(title, style: node.key == "act/search" ? .action : .more)
     case .note(let title): cell.show(title, style: .note)
     case .more(_, let count): cell.show(L("Show \(count) more", "再显示 \(count) 个"), style: .more)
     case .project(let path) where RemoteWorkspace.isRemote(path):
@@ -417,16 +433,17 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       cell.actions = [("plus", L("New Bot", "新建 Bot"), false, { [weak self] in self?.controller?.newBot(nil) })]
     case .bot(let id):
       guard let bot = app.bots[id] else { return }
-      cell.show(bot.name, style: .nested, icon: Icon.sign(bot.avatar), detail: bot.unread > 0 ? String(bot.unread) : "", mark: app.bots.mark(bot), unread: bot.unread > 0, tip: [Session.agentNames[bot.agent] ?? bot.agent, bot.model].compactMap { $0 }.joined(separator: " · "))
+      cell.show(bot.name, style: .nested, icon: Icon.sign(bot.avatar), detail: bot.unread > 0 ? String(bot.unread) : bot.conversations.map(\.updatedAt).max().map(Self.ago) ?? "", mark: app.bots.mark(bot), unread: bot.unread > 0, tip: ([[Session.agentNames[bot.agent] ?? bot.agent, bot.model].compactMap { $0 }.joined(separator: " · "), bot.threads.max { $0.updatedAt < $1.updatedAt }.map(BotWords.title) ?? bot.description] + (bot.feishu.enabled ? [L("Feishu: ", "飞书：") + (bot.feishuStatus.state == "connected" ? L("connected", "已连接") : bot.feishuStatus.lastError ?? L("not connected", "未连接"))] : [])).filter { !$0.isEmpty }.joined(separator: "\n"))
       cell.actions = [("plus", L("New chat with \(bot.name)", "与 \(bot.name) 新建对话"), false, { [model, app] in model.show(bot: id); app.bots.room(id).newChat() })]
     case .project(let path):
       let active = app.store.sessions.values.count { $0.workspace == path && !$0.isArchived && !app.isInner($0) } + app.swarms.active(in: path).count
       cell.show(app.projectName(path), style: .project, icon: Icon.image(outline.isItemExpanded(node) ? "folder-open" : "folder", 16),
         detail: active > 0 ? String(active) : "", tip: path)
+      cell.pinned = app.preferences.values.pinnedProjects.contains(path)
       cell.actions = [("plus", L("New session in \(app.projectName(path))", "在 \(app.projectName(path)) 中新建会话"), false, { [weak self] in self?.controller?.newSession(in: path) })]
     case .swarm(let id):
       guard let swarm = app.swarms[id] else { return }
-      cell.show(swarm.title, style: .nested, icon: Icon.image("users", 15), detail: "",
+      cell.show(swarm.title, style: .nested, icon: Icon.image("users", 15), detail: swarm.waitingCount > 0 ? L("\(swarm.waitingCount) waiting", "\(swarm.waitingCount) 个等待") : swarm.workingCount > 0 ? "\(swarm.workingCount)/\(swarm.memberCount)" : "",
         mark: app.store.sessions.values.contains { $0.needsAttention && app.swarms.of($0.id)?.id == id } ? .input : swarm.workingCount > 0 ? .working : .idle, tip: swarm.goal)
     case .session(let id) where RemoteSession.parse(id) != nil:
       cell.show(app.name(id) ?? "", style: .nested, icon: Icon.agent(app.remotes.session(id)?.agent.rawValue ?? "shell"), tip: app.remotes.session(id)?.cwd)
@@ -581,9 +598,18 @@ enum Mark: Equatable {
 final class StatusDot: Surface {
   init() { super.init(Theme.muted, radius: 3.5); isHidden = true }
   required init?(coder: NSCoder) { fatalError("not used") }
+  private var was: Mark?
+  func forget() { was = nil }
   func show(_ mark: Mark, breathes: Bool = false) {
     isHidden = mark == .none
     fill = mark.color
+    // Three beats when a session begins to wait; nothing on screen moves for longer than that.
+    if [.approval, .input].contains(mark), was != mark, was != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let beat = CABasicAnimation(keyPath: "opacity")
+      beat.fromValue = 1; beat.toValue = 0.15; beat.duration = 0.35; beat.autoreverses = true; beat.repeatCount = 3
+      layer?.add(beat, forKey: "beat")
+    }
+    was = mark
     let on = breathes && mark == .working && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     guard on else { layer?.removeAnimation(forKey: "breathe"); return }
     guard layer?.animation(forKey: "breathe") == nil else { return }
@@ -613,11 +639,21 @@ final class SidebarRowView: NSTableRowView {
 
 final class SidebarRow: NSTableCellView {
   static let identifier = NSUserInterfaceItemIdentifier("row")
-  enum Style { case header, project, session, nested, more, note }
+  enum Style { case header, project, session, nested, more, action, note }
+  private func showMenu() {
+    var view = superview
+    while let next = view, !(next is SidebarOutline) { view = next.superview }
+    guard let outline = view as? SidebarOutline else { return }
+    outline.menuFor?(outline.row(for: self))?.popUp(positioning: nil, at: NSPoint(x: 24, y: bounds.maxY), in: self)
+  }
   /// What the mouse can do with the row, for those who do not use one.
   override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
     guard let open else { return nil }
-    return [NSAccessibilityCustomAction(name: L("Open", "打开")) { open(); return true }] + actions.map { item in NSAccessibilityCustomAction(name: item.label) { item.action(); return true } }
+    return [NSAccessibilityCustomAction(name: L("Open", "打开")) { open(); return true }, NSAccessibilityCustomAction(name: L("Menu", "菜单")) { [weak self] in
+      // The caller does not wait for the menu to close.
+      DispatchQueue.main.async { self?.showMenu() }
+      return true
+    }] + actions.map { item in NSAccessibilityCustomAction(name: item.label) { item.action(); return true } }
   }
   private let title = NSTextField(labelWithString: "")
   var open: (() -> Void)?
@@ -630,6 +666,8 @@ final class SidebarRow: NSTableCellView {
   /// A computer that is not connected.
   var faded = false { didSet { title.alphaValue = faded ? 0.6 : 1 } }
   var selected = false { didSet { if selected != oldValue { needsDisplay = true } } }
+  /// A small pin after the name.
+  var pinned = false { didSet { if pinned != oldValue { needsDisplay = true } } }
   var actions: [(symbol: String, label: String, always: Bool, action: () -> Void)] = [] { didSet { updateHover() } }
 
   init() {
@@ -650,12 +688,13 @@ final class SidebarRow: NSTableCellView {
     self.style = style
     self.icon = icon
     faded = false
+    pinned = false
     actions = []
     title.stringValue = text
     detail.stringValue = more
     toolTip = tip
     title.font = .ui(ofSize: style == .project ? 14 : 12, weight: style == .header || unread ? .medium : .regular)
-    title.textColor = [.header, .note, .more].contains(style) ? Theme.muted : Theme.text
+    title.textColor = [.header, .note, .more, .action].contains(style) ? Theme.muted : Theme.text
     dot.show(mark)
     setAccessibilityLabel([text, more, mark.spoken, unread ? L("unread", "未读") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
     needsLayout = true
@@ -673,7 +712,7 @@ final class SidebarRow: NSTableCellView {
   }
   override func mouseEntered(with event: NSEvent) { hovering = true }
   override func mouseExited(with event: NSEvent) { hovering = false }
-  override func prepareForReuse() { super.prepareForReuse(); hovering = false }
+  override func prepareForReuse() { super.prepareForReuse(); hovering = false; dot.forget() }
 
   /// The part of the row that is a button. Sessions of a workspace hang on a line.
   private var box: NSRect {
@@ -693,6 +732,12 @@ final class SidebarRow: NSTableCellView {
       let size = icon.size
       icon.drawTemplate(in: NSRect(x: box.minX + 8, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height), selected || style == .project ? Theme.text : Theme.muted, style == .project ? 0.72 : 1)
     }
+    if pinned { drawPin() }
+  }
+
+  private func drawPin() {
+    let end = title.frame.minX + min(title.frame.width, ceil(title.intrinsicContentSize.width)) + 3
+    if end + 11 < (detail.stringValue.isEmpty ? box.maxX - 8 : detail.frame.minX) { Icon.image("pin", 11).drawTemplate(in: NSRect(x: end, y: ((bounds.height - 11) / 2).rounded(), width: 11, height: 11), Theme.muted) }
   }
 
   override func layout() {

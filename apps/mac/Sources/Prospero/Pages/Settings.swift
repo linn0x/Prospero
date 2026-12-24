@@ -202,14 +202,20 @@ struct Segments<Value: Hashable>: View {
 struct Choice<Value: Hashable>: View {
   @Binding var value: Value
   let options: [(Value, String)]
+  /// More of them under a heading.
+  var more: (title: String, options: [(Value, String)])?
   var width: CGFloat?
   var name = ""
+  private var chosen: String { (options + (more?.options ?? [])).first { $0.0 == value }?.1 ?? "" }
   var body: some View {
     Menu {
-      Picker(name, selection: $value) { ForEach(options, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.inline).labelsHidden()
+      Picker(name, selection: $value) {
+        ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
+        if let more { Section(more.title) { ForEach(more.options, id: \.0) { Text($0.1).tag($0.0) } } }
+      }.pickerStyle(.inline).labelsHidden()
     } label: {
       HStack(spacing: 6) {
-        Text(options.first { $0.0 == value }?.1 ?? "").font(.ui(size: 13)).lineLimit(1).truncationMode(.middle)
+        Text(chosen).font(.ui(size: 13)).lineLimit(1).truncationMode(.middle)
         Spacer(minLength: 0)
         Image(nsImage: Icon.image("chevron-down", 15)).foregroundStyle(Color(Theme.muted))
       }
@@ -220,6 +226,6 @@ struct Choice<Value: Hashable>: View {
       .contentShape(Rectangle())
     }
     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-    .accessibilityLabel(name).accessibilityValue(options.first { $0.0 == value }?.1 ?? "")
+    .accessibilityLabel(name).accessibilityValue(chosen)
   }
 }

@@ -72,32 +72,32 @@ final class ToolsPanel: Surface {
 }
 
 /// Drag to resize; a double click restores the width.
-final class ToolsHandle: NSView {
-  private let model: WindowModel
+final class ToolsHandle: Grip {
   private var hovering = false { didSet { needsDisplay = true } }
   init(_ model: WindowModel) {
-    self.model = model
-    super.init(frame: .zero)
-    toolTip = L("Resize the tools", "调整工具面板宽度")
+    super.init(L("Resize the tools", "调整工具面板宽度"))
+    let app = model.app
+    // The panel is at the right: its width grows as the line goes left.
+    stride = 20
+    let most = { [unowned self] in min(ToolsDock.most, (superview?.bounds.width ?? 0) - 16 - ToolsDock.room - ToolsDock.gap) }
+    spot = { [unowned self] in -(superview.map { $0.bounds.width - 16 - frame.minX } ?? 0) }
+    range = { -max(ToolsDock.least, most())...(-ToolsDock.least) }
+    read = { [unowned self] point in superview.map { -($0.bounds.width - 8 - $0.convert(point, from: nil).x - 4) } ?? 0 }
+    move = { next in
+      let width = min(max(ToolsDock.least, -next), most()).rounded()
+      if model.toolsWide { model.widened(false) }
+      if app.preferences.values.toolsWidth != width { app.preferences.values.toolsWidth = width }
+    }
+    restore = { model.widened(false); app.preferences.values.toolsWidth = 0 }
     addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
   }
   required init?(coder: NSCoder) { fatalError("not used") }
-  override var mouseDownCanMoveWindow: Bool { false }
-  override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
   override func mouseEntered(with event: NSEvent) { hovering = true }
   override func mouseExited(with event: NSEvent) { hovering = false }
   override func draw(_ rect: NSRect) {
     guard hovering else { return }
     Theme.accent.withAlphaComponent(0.65).setFill()
     NSBezierPath(roundedRect: NSRect(x: bounds.midX - 1.5, y: bounds.midY - 16, width: 3, height: 32), xRadius: 1.5, yRadius: 1.5).fill()
-  }
-  override func mouseDown(with event: NSEvent) { if event.clickCount == 2 { model.widened(false); model.app.preferences.values.toolsWidth = 0 } }
-  override func mouseDragged(with event: NSEvent) {
-    guard let area = superview else { return }
-    let width = Double(area.bounds.width - 8 - area.convert(event.locationInWindow, from: nil).x - 4)
-    let next = min(max(ToolsDock.least, width), min(ToolsDock.most, area.bounds.width - 16 - ToolsDock.room - ToolsDock.gap)).rounded()
-    if model.toolsWide { model.widened(false) }
-    if model.app.preferences.values.toolsWidth != next { model.app.preferences.values.toolsWidth = next }
   }
 }
 
@@ -106,9 +106,9 @@ final class ToolsHandle: NSView {
 /// The tools and the open files, in one row.
 private final class ToolsStrip: NSView {
   private let model: WindowModel
-  private let scroll = NSScrollView(), row = NSView(), line = Surface(Theme.hairline)
+  private let scroll = SidewaysScroll(), row = NSView(), line = Surface(Theme.hairline)
   private var tabs: [ToolTab] = [], files: [FileDocument] = []
-  private var dragging: (document: FileDocument, offset: CGFloat)?
+  private var dragging: (document: FileDocument, offset: CGFloat)?, draggingTool: ToolsDock.Tool?
   private lazy var add = IconButton("plus", L("Open a tool", "打开工具标签"), size: 14) { [weak self] in self?.showMenu() }
   private lazy var wide = IconButton("maximize-2", L("Expand tools", "展开工具面板"), size: 13) { [model] in model.widened(!model.toolsWide) }
   private lazy var hide = IconButton("panel-right-close", L("Hide tools", "隐藏工具"), size: 14) { [model] in model.toggleTools() }
@@ -141,7 +141,7 @@ private final class ToolsStrip: NSView {
       tab.show(tool.title, icon: tool.icon, tint: nil, note: "", dirty: false, small: !files.isEmpty, selected: selected)
       tab.onSelect = { [weak self] in self?.show(tool) }
       tab.onClose = { [model] in model.closeTool(tool) }
-      tab.onDrag = nil
+      tab.onDrag = { [weak self, weak tab] event, ended in if let self, let tab { drag(tool, tab, event, ended) } }
       if selected { chosen = tab }
     }
     for (tab, file) in zip(tabs.dropFirst(dock.tools.count), files) {
@@ -177,9 +177,20 @@ private final class ToolsStrip: NSView {
     let x = row.convert(event.locationInWindow, from: nil).x
     if ended { dragging = nil; needsLayout = true; return }
     if dragging == nil { dragging = (file, x - tab.frame.minX) }
+    let file = dragging?.document ?? file, tab = files.firstIndex { $0 === file }.map { tabs[model.dock.tools.count + $0] } ?? tab
     let middle = x - (dragging?.offset ?? 0) + tab.frame.width / 2, others = tabs.dropFirst(model.dock.tools.count).filter { $0 !== tab }
     let target = others.filter { $0.frame.midX < middle }.count
     if files.firstIndex(where: { $0 === file }) != target { tools.move(file, to: target) }
+  }
+
+  private func drag(_ tool: ToolsDock.Tool, _ tab: ToolTab, _ event: NSEvent, _ ended: Bool) {
+    // The tabs are filled again after every move, so what is dragged is kept here.
+    let tool = draggingTool ?? tool
+    draggingTool = ended ? nil : tool
+    if ended { return }
+    let x = row.convert(event.locationInWindow, from: nil).x, list = model.dock.tools
+    let target = min(list.count - 1, tabs.prefix(list.count).filter { $0.frame.maxX <= x }.count)
+    if list.firstIndex(of: tool) != target { model.dock.move(tool, to: target) }
   }
 
   override func layout() {

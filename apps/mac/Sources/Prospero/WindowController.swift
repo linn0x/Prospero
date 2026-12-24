@@ -256,6 +256,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     case #selector(find(_:)): pane != nil || inTools
     case #selector(findNext(_:)), #selector(findPrevious(_:)): inTools && content.panel?.finder != nil || pane?.finder != nil
     case #selector(goBack(_:)): model.canGo(-1)
+    case #selector(moveTab(_:)): model.layout.group.tabs.count > 1
     case #selector(goForward(_:)): model.canGo(1)
     default: true
     }
@@ -271,6 +272,11 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func previousTab(_ sender: Any?) { model.step(-1) }
   @objc func selectTab(_ sender: NSMenuItem) { model.select(index: sender.tag) }
   @objc func focusPane(_ sender: NSMenuItem) { model.focus([PaneTree.Edge.left, .right, .up, .down][sender.tag]) }
+  @objc func moveTab(_ sender: NSMenuItem) {
+    guard let id = model.layout.tab?.id, let place = model.moveTab(id, by: sender.tag) else { return }
+    say(L("Tab \(place) of \(model.layout.group.tabs.count)", "第 \(place) 个标签，共 \(model.layout.group.tabs.count) 个"))
+  }
+  func say(_ text: String) { if let window { NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue]) } }
   @objc func toggleFocusMode(_ sender: Any?) { if !repeating { model.focusMode.toggle() } }
   @objc func switchSidebar(_ sender: Any?) {
     if repeating { return }
@@ -300,8 +306,10 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   func newChild(of parent: Session) { showNew { NewSessionForm(app: $0, project: parent.workspace, parent: parent, done: $1) } }
   func newSession(in project: String?, source: SourceChoice? = nil) {
     if let project, RemoteWorkspace.isRemote(project) { return model.app.newTerminal(in: project) { [model] in model.open($0) } }
+    // What was put aside to set up an account goes on.
+    let draft = project == nil && source == nil ? model.app.draft : nil
     let project = project ?? model.folder ?? ""
-    showNew { NewSessionForm(app: $0, project: project, source: source, done: $1) }
+    showNew { NewSessionForm(app: $0, project: project, source: source, draft: draft, done: $1) }
   }
   private func showNew(_ make: (AppModel, @escaping (Session?) -> Void) -> NewSessionForm) {
     showSheet { [model] close in make(model.app) { session in close(); if let session { model.open(session.id) } } }
@@ -388,22 +396,27 @@ final class RootView: Surface {
 }
 
 /// Drag to resize, further in to collapse; a double click restores the width.
-private final class SidebarHandle: NSView {
-  private let model: WindowModel
-  init(_ model: WindowModel) { self.model = model; super.init(frame: .zero); toolTip = L("Resize the sidebar", "调整侧栏宽度") }
+private final class SidebarHandle: Grip {
+  init(_ model: WindowModel) {
+    super.init(L("Resize the sidebar", "调整侧栏宽度"))
+    let app = model.app
+    var hidden = false
+    spot = { model.rail ? 0 : app.preferences.values.sidebarWidth }
+    range = { 200...420 }
+    read = { $0.x }
+    restore = { app.preferences.values.sidebarWidth = 240; model.setSidebar(shown: true) }
+    move = { x in
+      if x < 144 { if !model.rail { hidden = true; model.setSidebar(shown: false) }; return }
+      if model.rail { hidden = false; model.setSidebar(shown: true) }
+      let width = Double(min(max(200, x), 420).rounded())
+      if app.preferences.values.sidebarWidth != width { app.preferences.values.sidebarWidth = width }
+    }
+    cancel = { before in
+      if hidden { hidden = false; model.setSidebar(shown: true) }
+      if before > 0 { app.preferences.values.sidebarWidth = before } else { model.setSidebar(shown: false) }
+    }
+  }
   required init?(coder: NSCoder) { fatalError("not used") }
-  override var mouseDownCanMoveWindow: Bool { false }
-  override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-  override func mouseDown(with event: NSEvent) {
-    if event.clickCount == 2 { model.app.preferences.values.sidebarWidth = 240; model.setSidebar(shown: true) }
-  }
-  override func mouseDragged(with event: NSEvent) {
-    let x = event.locationInWindow.x
-    if x < 144 { if !model.rail { model.setSidebar(shown: false) }; return }
-    if model.rail { model.setSidebar(shown: true) }
-    let width = Double(min(max(200, x), 420).rounded())
-    if model.app.preferences.values.sidebarWidth != width { model.app.preferences.values.sidebarWidth = width }
-  }
 }
 
 /// Tabs and tools above, panes below.
@@ -414,7 +427,9 @@ final class ContentView: NSView {
   let host: PaneHost
   private let tabs: TabStrip
   private let tools: Toolbar
-  private let empty = NSStackView()
+  private let empty: NSView
+  /// The way out of focus mode for whoever does not know the shortcut.
+  private lazy var leave = IconButton("minimize-2", L("Exit Focus Mode (⌥⌘F)", "退出专注模式 (⌥⌘F)"), size: 14) { [model] in model.focusMode = false }
   private let request: BrowserRequestBar
   private var pageView: NSView?
   /// Made when it is first shown.
@@ -427,22 +442,10 @@ final class ContentView: NSView {
     tabs = TabStrip(model)
     tools = Toolbar(model)
     request = BrowserRequestBar(model.app.browser)
+    empty = StartView.make(model)
     super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
-    empty.orientation = .vertical
-    empty.spacing = 10
-    let title = NSTextField(labelWithString: L("No session open", "没有打开的会话"))
-    title.font = .ui(ofSize: 15, weight: .medium)
-    title.textColor = Theme.text
-    let hint = NSTextField(labelWithString: L("⌘N new session   ⌘T new terminal   ⌘K search", "⌘N 新建会话   ⌘T 新建终端   ⌘K 搜索"))
-    hint.font = .ui(ofSize: 12)
-    hint.textColor = Theme.muted
-    let new = IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 14, font: .ui(ofSize: 13, weight: .medium), radius: 99, tint: Theme.text) { [weak self] in
-      (self?.window?.windowController as? WindowController)?.newSession(nil)
-    }
-    new.widthAnchor.constraint(equalToConstant: new.wantedWidth + 8).isActive = true
-    new.heightAnchor.constraint(equalToConstant: 30).isActive = true
-    [title, hint, new].forEach(empty.addArrangedSubview)
-    [host, empty, tabs, tools, request].forEach(addSubview)
+    leave.isHidden = true
+    [host, empty, tabs, tools, leave, request].forEach(addSubview)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
@@ -454,6 +457,7 @@ final class ContentView: NSView {
     let head = model.hasHead
     tabs.isHidden = model.focusMode || page || head
     tools.isHidden = model.focusMode || page
+    leave.isHidden = !model.focusMode || page
     host.update()
     tabs.update()
     tools.update()
@@ -515,7 +519,7 @@ final class ContentView: NSView {
     // Over the panes, not beside them, so terminals keep their size; at the
     // top, because the line being typed is usually at the bottom.
     request.frame = NSRect(x: 8, y: 44, width: max(0, bounds.width - 16), height: 48)
-    let size = empty.fittingSize
-    empty.frame = NSRect(x: ((edge + 8 - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+    leave.frame = NSRect(x: bounds.width - 40, y: 6, width: 28, height: 28)
+    empty.frame = NSRect(x: 8, y: inner.top, width: max(0, edge - 8), height: max(0, bounds.height - inner.top - 8))
   }
 }

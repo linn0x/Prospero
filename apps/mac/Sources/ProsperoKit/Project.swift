@@ -345,6 +345,10 @@ public struct ToolsDock: Codable, Equatable, Sendable {
   public var visible = false
   public init() {}
   public mutating func show(_ tool: Tool) { if !tools.contains(tool) { tools.append(tool) }; active = tool; visible = true }
+  public mutating func move(_ tool: Tool, to index: Int) {
+    guard let from = tools.firstIndex(of: tool), tools.indices.contains(index) else { return }
+    tools.insert(tools.remove(at: from), at: index)
+  }
   /// Its left neighbour is next.
   public mutating func close(_ tool: Tool) {
     guard let index = tools.firstIndex(of: tool) else { return }

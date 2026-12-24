@@ -84,6 +84,8 @@ enum MainMenu {
       item(L("Minimize", "最小化"), #selector(NSWindow.performMiniaturize(_:)), "m"), item(L("Zoom", "缩放"), #selector(NSWindow.performZoom(_:))), .separator(),
       item(L("Previous Tab", "上一个标签"), #selector(W.previousTab(_:)), "[", [.command, .shift]),
       item(L("Next Tab", "下一个标签"), #selector(W.nextTab(_:)), "]", [.command, .shift]),
+      item(L("Move Tab Left", "标签左移"), #selector(W.moveTab(_:)), arrows[0], [.command, .control, .shift], tag: -1),
+      item(L("Move Tab Right", "标签右移"), #selector(W.moveTab(_:)), arrows[1], [.command, .control, .shift], tag: 1),
     ] + alternates + (0..<9).map { item($0 == 8 ? L("Last Tab", "最后一个标签") : L("Tab \($0 + 1)", "标签 \($0 + 1)"), #selector(W.selectTab(_:)), String($0 + 1), tag: $0) })
     NSApp.windowsMenu = window
     NSApp.mainMenu = main

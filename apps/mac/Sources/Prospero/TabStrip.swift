@@ -4,7 +4,10 @@ import ProsperoKit
 /// The tabs of the current project, in the title bar.
 final class TabStrip: NSView {
   private let model: WindowModel
-  private let scroll = NSScrollView()
+  private let scroll = SidewaysScroll()
+  private let escape = DragEscape()
+  /// Every tab by name, when they do not fit.
+  private lazy var all = IconButton("chevron-down", L("All tabs", "全部标签"), size: 14) { [weak self] in self?.showAll() }
   private let strip = NSView()
   /// Lies under the tab in front and slides to the next one.
   private let lens = Glass.capsule(28)
@@ -24,7 +27,8 @@ final class TabStrip: NSView {
     scroll.horizontalScrollElasticity = .none
     scroll.verticalScrollElasticity = .none
     scroll.hasHorizontalScroller = false
-    addSubview(scroll)
+    all.isHidden = true
+    [scroll, all].forEach(addSubview)
     setAccessibilityRole(.tabGroup)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -47,13 +51,15 @@ final class TabStrip: NSView {
         strip.addSubview(new)
         new.onSelect = { [weak self] in self?.model.select(tab.id) }
         new.onClose = { [weak self] in if let self, let tab = self.model.layout.group.tabs.first(where: { $0.id == new.tabID }) { self.model.closeTab(tab) } }
+        new.menuFor = { [weak self] in self?.menu(tab.id) }
         new.onDrag = { [weak self] in self?.drag(tab.id, $0, ended: $1) }
         return new
       }()
       let marks = tab.tree.sessions.compactMap { id in sessions[id].map { Mark($0, unread: unread.contains(id)) } ?? app.bots.pane(id).map(app.bots.mark) }
       let mark = Mark.order.first(where: marks.contains) ?? .none
+      let team = app.swarms.pane(tab.focused).flatMap { $0.isActive && $0.workingCount > 0 ? "\($0.workingCount)/\($0.memberCount)" : nil }
       let icon = sessions[tab.focused].map { Icon.agent($0.agent.rawValue) } ?? (SwarmSummary.parse(tab.focused) == nil ? nil : Icon.image("users", 15)) ?? app.bots.pane(tab.focused).map { Icon.sign($0.avatar) } ?? (RemoteSession.parse(tab.focused) == nil ? nil : Icon.image("square-terminal", 15)) ?? Icon.image("globe", 15)
-      item.show(names[tab.id] ?? "", icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected, alone: group.tabs.count == 1)
+      item.show([names[tab.id], team].compactMap { $0 }.joined(separator: "  "), icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected, alone: group.tabs.count == 1)
     }
     let ids = group.tabs.map(\.id)
     for (id, item) in items where !ids.contains(id) { item.removeFromSuperview(); items[id] = nil }
@@ -70,8 +76,12 @@ final class TabStrip: NSView {
   /// together, then scroll.
   override func layout() {
     super.layout()
-    let room = max(0, bounds.width), gaps = Self.gap * CGFloat(max(0, order.count - 1))
+    let whole = max(0, bounds.width), gaps = Self.gap * CGFloat(max(0, order.count - 1))
     let natural = order.map { items[$0]?.wantedWidth ?? 0 }, sum = natural.reduce(0, +)
+    let least = natural.reduce(gaps) { $0 + min($1, 84) }
+    all.isHidden = least <= whole
+    let room = all.isHidden ? whole : max(0, whole - 30)
+    all.frame = NSRect(x: whole - 28, y: (bounds.height - 26) / 2, width: 28, height: 26)
     let scale = sum > 0 ? min(1, (room - gaps) / sum) : 1
     for (id, width) in zip(order, natural) { widths[id] = scale < 1 ? max(min(width, 84), (width * scale).rounded(.down)) : width }
     let total = order.reduce(gaps) { $0 + (widths[$1] ?? 0) }
@@ -102,16 +112,52 @@ final class TabStrip: NSView {
     }
   }
 
+  private func showAll() {
+    let menu = NSMenu()
+    for tab in model.layout.group.tabs {
+      let item = ActionItem(model.app.name(tab.focused) ?? "…") { [model] in model.select(tab.id) }
+      item.state = tab.id == model.layout.group.selected ? .on : .off
+      menu.addItem(item)
+    }
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: all.bounds.maxY + 4), in: all)
+  }
+  private func menu(_ id: UUID) -> NSMenu? {
+    guard let tab = model.layout.group.tabs.first(where: { $0.id == id }) else { return nil }
+    let menu = NSMenu(), app = model.app
+    if let session = app.store.sessions[tab.focused] {
+      let pinned = app.preferences.values.pinnedSessions.contains(session.id)
+      menu.addItem(ActionItem(pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), icon: pinned ? "pin-off" : "pin") { app.togglePin(session: session.id) })
+      menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in app.rename(session, in: self?.window) })
+      menu.addItem(.separator())
+    }
+    menu.addItem(ActionItem(L("Close Tab", "关闭标签"), icon: "x") { [model] in model.closeTab(tab) })
+    menu.addItem(ActionItem(L("Close Other Tabs", "关闭其他标签"), enabled: order.count > 1) { [model] in model.closeOthers(id) })
+    return menu
+  }
+
   private func drag(_ id: UUID, _ event: NSEvent, ended: Bool) {
     guard let item = items[id], let index = order.firstIndex(of: id) else { return }
     let x = strip.convert(event.locationInWindow, from: nil).x
     if ended {
+      escape.stop()
+      if dragging == nil { return }
       dragging = nil
       needsLayout = true
       model.move(id, to: index)
       return
     }
-    if dragging == nil { dragging = (id, x - item.frame.minX); item.layer?.zPosition = 1 }
+    if dragging == nil {
+      dragging = (id, x - item.frame.minX)
+      item.layer?.zPosition = 1
+      escape.start { [weak self, weak item] in
+        guard let self else { return }
+        item?.giveUp()
+        escape.stop()
+        dragging = nil
+        order = model.layout.group.tabs.map(\.id)
+        needsLayout = true
+      }
+    }
     guard let dragging else { return }
     item.frame.origin.x = min(max(0, x - dragging.offset), strip.bounds.width - item.frame.width)
     if model.layout.group.selected == id { lens?.frame = item.frame }
@@ -139,6 +185,10 @@ final class TabItem: NSView {
   var onSelect: (() -> Void)?
   var onClose: (() -> Void)?
   var onDrag: ((NSEvent, Bool) -> Void)?
+  var menuFor: (() -> NSMenu?)?
+  override func menu(for event: NSEvent) -> NSMenu? { menuFor?() }
+  /// The rest of this drag is ignored.
+  func giveUp() { start = nil; moved = false; layer?.zPosition = 0 }
   private let title = NSTextField(labelWithString: "")
   private let dot = StatusDot()
   private var icon: NSImage?
@@ -288,6 +338,14 @@ final class Toolbar: NSView {
     menu.addItem(ActionItem(L("Focus Mode", "专注模式"), icon: "maximize-2") { [model] in model.focusMode.toggle() })
     if let session = model.session {
       let app = model.app
+      let others = app.sorted(app.store.sessions.values.filter { model.canPlace($0.id) && !app.isInner($0) }).prefix(20)
+      if !others.isEmpty {
+        let item = NSMenuItem(title: L("Split With", "与其他会话分屏"), action: nil, keyEquivalent: ""), list = NSMenu()
+        item.image = Icon.image("columns-2", 15)
+        for other in others { list.addItem(ActionItem(other.label) { [model] in model.place(other.id, .right) }) }
+        item.submenu = list
+        menu.addItem(item)
+      }
       menu.addItem(.separator())
       menu.addItem(ActionItem(L("Open in Terminal", "在外部终端打开"), icon: "terminal") { app.openInTerminal(session.workspace) })
       menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示"), icon: "folder-open") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.workspace) })

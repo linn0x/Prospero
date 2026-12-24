@@ -27,10 +27,28 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
     watcher = Watcher { [weak self] in self?.update() }
   }
 
+  /// A dot on the Dock icon while an agent works.
+  private var working = false
+  private func showWork() {
+    let tile = NSApp.dockTile
+    if working {
+      let icon = NSApp.applicationIconImage ?? NSImage(), view = NSImageView(image: NSImage(size: NSSize(width: 128, height: 128), flipped: false) { box in
+        icon.draw(in: box)
+        NSColor.white.setFill(); NSBezierPath(ovalIn: NSRect(x: 92, y: 12, width: 24, height: 24)).fill()
+        NSColor.systemGreen.setFill(); NSBezierPath(ovalIn: NSRect(x: 95, y: 15, width: 18, height: 18)).fill()
+        return true
+      })
+      tile.contentView = view
+    } else { tile.contentView = nil }
+    tile.display()
+  }
+
   private func update() {
     let sessions = app.store.sessions, count = sessions.values.count { $0.needsAttention && !$0.isArchived }
     item.button?.title = count > 0 ? " \(count)" : ""
     NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+    let busy = sessions.values.contains { !$0.isArchived && ($0.status == .starting || $0.status == .running && $0.busySince != nil) }
+    if busy != working { working = busy; showWork() }
     guard app.store.loaded else { return }
     let change = tracker.update(sessions.values)
     let news = change.began.filter { !app.isVisible($0.id) }

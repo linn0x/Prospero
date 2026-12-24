@@ -5,7 +5,7 @@ import ProsperoKit
 /// main window keeps its focused terminal and gets the keyboard back on close.
 final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
   enum Mode { case commands, open, files, archived }
-  private struct Entry { var title: String; var detail: String; var symbol: String; var run: () -> Void }
+  private struct Entry { var title: String; var detail: String; var symbol: String; var stays = false; var run: () -> Void }
   private unowned let controller: WindowController
   private let mode: Mode
   private var commands: Bool { mode == .commands }
@@ -113,7 +113,9 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
   }
 
   private func refresh() {
-    let model = controller.model, app = model.app, query = field.stringValue.trimmingCharacters(in: .whitespaces)
+    let model = controller.model, app = model.app, typed = field.stringValue.trimmingCharacters(in: .whitespaces)
+    // “/swarm” as in a conversation finds the command too.
+    let query = commands && typed.hasPrefix("/") ? String(typed.dropFirst()) : typed
     if mode == .archived { return refreshArchived(query) }
     if mode == .files { return refreshFiles(query) }
     var all: [Entry] = []
@@ -182,7 +184,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
   }
 
   /// The daemon searches: archived sessions are not all kept here.
-  private func refreshArchived(_ query: String) {
+  private func refreshArchived(_ query: String, after: (cursor: String, shown: [Entry])? = nil) {
     loading?.cancel()
     let model = controller.model, app = model.app
     loading = Task {
@@ -191,25 +193,37 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
       let page: SessionPage
       do {
         guard let client = app.store.client else { throw URLError(.cannotConnectToHost) }
-        page = try await client.sessions(archived: true, text: query.isEmpty ? nil : query)
+        page = try await client.sessions(archived: true, text: query.isEmpty ? nil : query, cursor: after?.cursor)
       } catch {
-        if !Task.isCancelled { entries = []; showEntries(); count.stringValue = error.localizedDescription }
+        if !Task.isCancelled {
+          let shown = after?.shown ?? []
+          entries = shown + [Entry(title: L("Try Again", "重试"), detail: error.localizedDescription, symbol: "refresh-cw", stays: true) { [weak self] in self?.refreshArchived(query, after: after) }]
+          showEntries(at: shown.count)
+          count.stringValue = L("The archived sessions could not be read", "无法读取已归档的会话")
+        }
         return
       }
       guard !Task.isCancelled else { return }
       let dates = RelativeDateTimeFormatter()
-      entries = page.items.map { session in
+      let more = page.items.map { session in
         let when = dates.localizedString(for: Date(timeIntervalSince1970: Double(session.updatedAt) / 1000), relativeTo: Date())
         return Entry(title: session.label, detail: "\(app.projectName(session.workspace)) · \(when)", symbol: "archive") { app.store.adopt(session); model.open(session.id) }
       }
-      showEntries()
+      let shown = after?.shown ?? []
+      entries = shown + more
+      if let cursor = page.nextCursor, !more.isEmpty {
+        let all = entries
+        entries.append(Entry(title: L("Show More", "显示更多"), detail: "", symbol: "chevron-down", stays: true) { [weak self] in self?.refreshArchived(query, after: (cursor, all)) })
+      }
+      showEntries(at: shown.count)
     }
   }
 
-  private func showEntries() {
-    count.stringValue = L("\(entries.count) results", "\(entries.count) 项结果")
+  private func showEntries(at row: Int = 0) {
+    let found = entries.count { !$0.stays }
+    count.stringValue = L("\(found) results", "\(found) 项结果")
     table.reloadData()
-    if !entries.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false); table.scrollRowToVisible(0) }
+    if entries.indices.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false); table.scrollRowToVisible(row) }
   }
 
   func controlTextDidChange(_ notification: Notification) { refresh() }
@@ -233,7 +247,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
   private func run(_ row: Int) {
     guard entries.indices.contains(row) else { return }
     let action = entries[row].run
-    close()
+    if !entries[row].stays { close() }
     action()
   }
 
@@ -241,6 +255,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
   func tableView(_ view: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
     let cell = PaletteRow(entries[row].title, entries[row].detail, Icon.image(entries[row].symbol, 16))
     cell.selected = row == table.selectedRow
+    cell.onHover = { [weak table] in table?.selectRowIndexes([row], byExtendingSelection: false) }
     return cell
   }
   func tableViewSelectionDidChange(_ notification: Notification) {
@@ -257,9 +272,13 @@ private final class PaletteRow: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel([title, detail].filter { !$0.isEmpty }.joined(separator: ", "))
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
+  var onHover: (() -> Void)?
+  /// Only a mouse that moves chooses: rows also pass under one that rests.
+  override func mouseMoved(with event: NSEvent) { if !selected { onHover?() } }
   override func draw(_ rect: NSRect) {
     if selected {
       Theme.accent.setFill()

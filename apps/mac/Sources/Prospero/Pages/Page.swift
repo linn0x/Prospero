@@ -2,7 +2,7 @@ import ProsperoKit
 import SwiftUI
 
 /// The settings, shown in place of the sessions.
-enum Page: CaseIterable {
+enum Page: String, CaseIterable {
   case general, appearance, terminal, accounts, sources, skills, computers, mobile, service
 
   /// The list at the side, in groups.
@@ -60,10 +60,20 @@ struct PageView: View {
       .padding(.vertical, 16).padding(.horizontal, 10).frame(width: 176)
       Rectangle().fill(Color(Theme.hairline)).frame(width: 1)
       // A new page starts at its top.
+      VStack(spacing: 0) {
+      if model.app.draft != nil {
+        HStack(spacing: 10) {
+          Text(L("Your new session is waiting.", "新建会话还没完成。")).font(.ui(size: 13))
+          Spacer()
+          Button(L("Discard", "放弃")) { model.app.draft = nil }.buttonStyle(PillStyle(small: true))
+          Button(L("Continue", "继续创建")) { model.app.front?.newSession(nil) }.buttonStyle(PillStyle(prominent: true, small: true))
+        }.padding(.horizontal, 16).padding(.vertical, 8).background(Color(Theme.secondary))
+      }
       ScrollView {
         content.frame(maxWidth: 680, alignment: .leading).padding(EdgeInsets(top: 26, leading: 28, bottom: 36, trailing: 28)).frame(maxWidth: .infinity)
       }
       .id(model.page)
+      }
     }
     .foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent))
     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

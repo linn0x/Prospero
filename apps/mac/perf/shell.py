@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""The frame of the window: start screen, tabs, sidebar, focus mode, history.
+Isolated, with a fake agent. shell.py [dark|light] [zh|en]"""
+import pathlib, sys, time
+from ui import App
+theme, language = (sys.argv[1:] + ["dark", "zh"][len(sys.argv) - 1:])[:2]
+fake = pathlib.Path(__file__).with_name("fake-claude.py")
+with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO_CLAUDE_BIN": str(fake)}) as a:
+    T = a.T; root = str(a.project)
+    tabs = lambda: [t["focused"] for g in (a.prefs().get("windows") or [{"groups": {}}])[0]["groups"].values() for t in g["tabs"]]
+    chats = [a.call("/v1/agent-sessions", {"agent": "claude", "title": f"Chat {n}", "workspace": root, "approvalPolicy": "strict", "autoApprove": False})["id"] for n in range(16)]
+    a.until(lambda: len(tabs()) == 16, "a tab for each")
+    a.choose(T("All tabs", "全部标签"), "%Chat 12"); a.until(lambda: a.prefs()["windows"][0]["groups"][root]["tabs"][12]["id"] == a.prefs()["windows"][0]["groups"][root]["selected"], "the chosen tab is in front"); a.shot("tabs"); a.ok("all tabs in a menu")
+    a.command(T("Move Tab Left", "标签左移")); a.until(lambda: tabs()[11] == chats[12], "one place to the left"); a.ok("move a tab")
+
+    more = T("Show 10 more", "再显示 10 个"); fewer = T("Show fewer", "收起"); act = "|" + T("Open", "打开")
+    a.press("!" + more + act); a.sees(fewer); a.press("!" + fewer + act); a.sees(more); a.ok("a shorter list again")
+
+    a.command(T("Focus Mode", "专注模式")); leave = T("Exit Focus Mode (⌥⌘F)", "退出专注模式 (⌥⌘F)"); a.offers(leave); a.until(lambda: a.prefs()["focusMode"], "focus mode is kept"); a.shot("focus")
+    a.press(leave); a.until(lambda: not a.prefs()["focusMode"], "and ends"); a.ok("focus mode")
+
+    back = T("Previous Session", "返回上一个会话")
+    a.press(T("Settings (⌘,)", "设置 (⌘,)")); a.press(T("Accounts", "账号")); a.press(T("Phones", "手机")); a.command(back); a.until(lambda: "windows" in a.prefs() and T("Accounts", "账号") in a.run("press", a.app.pid, "=").stdout, "the accounts again"); a.shot("back")
+    a.command(back); a.command(back); a.offers(T("Send", "发送")); a.ok("settings are in the history")
+
+    for _ in range(16): a.command(T("Close", "关闭"))
+    a.sees(T("No session open", "没有打开的会话")); a.shot("start"); a.press("Chat 15, website, " + T("Idle", "空闲")); a.until(lambda: tabs() == [chats[15]], "the session from the start screen"); a.ok("start screen")
+    print("all", len(a.done), "passed")

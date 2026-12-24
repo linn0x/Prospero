@@ -466,6 +466,35 @@ final class AppModel {
     if let window, window.attachedSheet == nil { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
   }
 
+  /// A new session of the same agent, account and model, with nothing said yet.
+  func duplicate(_ session: Session, _ show: @escaping @MainActor (String) -> Void) {
+    perform(L("Could not copy the settings of the session", "无法按此会话的配置新建")) { [self] client in
+      var model = session.model
+      if let id = session.accountId {
+        guard let account = try await client.accounts().first(where: { $0.id == id }) else { throw FeatureError(code: "", message: L("Its account was removed.", "它使用的账号已删除。")) }
+        guard account.status != "unavailable" else { throw FeatureError(code: "", message: L("Its account cannot be used now: \(account.name)", "它使用的账号当前不可用：\(account.name)")) }
+        // The model is part of an API connection.
+        if !account.isSubscription { model = nil }
+      }
+      let title = L("\(session.label) Copy", "\(session.label) 副本"), new: Session
+      if session.kind == .structured {
+        var request = NewAgentSession(agent: session.agent, title: title, workspace: session.workspace, approvalPolicy: session.approvalPolicy ?? "standard")
+        (request.accountId, request.model, request.effort) = (session.accountId, model, session.effort)
+        new = try await client.create(request)
+      } else {
+        var request = NewTerminal(title: title, workspace: session.workspace, agent: session.agent)
+        request.approvalPolicy = session.approvalPolicy ?? "standard"
+        (request.accountId, request.model, request.effort) = (session.accountId, model, session.effort)
+        new = try await client.create(request)
+      }
+      store.adopt(new)
+      show(new.id)
+    }
+  }
+
+  /// A new session put aside while the user sets up an account or a source.
+  var draft: Draft?
+  struct Draft { var runtime: RuntimeChoice; var project, policy: String }
   // MARK: Projects
 
   func projectName(_ path: String) -> String {
@@ -522,13 +551,23 @@ final class WindowModel {
   /// buttons, in place of its title. This much room is theirs.
   var headRoom: CGFloat = 0
   var hasHead: Bool { !focusMode && !rail && page == nil && layout.group.tabs.count == 1 && layout.tab?.tree.sessions.count == 1 && current.map { app.swarms.pane($0) != nil || app.bots.pane($0) != nil } == true }
-  var focusMode = false
+  var focusMode = false { didSet { if focusMode != oldValue { app.preferences.values.focusMode = focusMode } } }
   /// The window is too narrow for the whole sidebar.
   var narrow = false { didSet { widened = false } }
   /// The user opened the sidebar in a narrow window.
   private var widened = false
   /// Shown instead of the sessions.
-  var page: Page?
+  var page: Page? {
+    didSet {
+      guard let page, page != oldValue, !travelling else { return }
+      if oldValue == nil, let current { visits.visit(current) }
+      visits.visit(Self.pageMark + page.rawValue)
+    }
+  }
+  private static let pageMark = "page:"
+  /// The page is put back or reached with Back, which is no visit.
+  @ObservationIgnored private var travelling = false
+  private func put(_ page: Page?) { travelling = true; self.page = page; travelling = false }
 
   /// The sidebar shows only its buttons.
   var rail: Bool { app.preferences.values.sidebarHidden || narrow && !widened }
@@ -538,7 +577,7 @@ final class WindowModel {
     if narrow { widened = shown }
   }
 
-  init(app: AppModel, layout: WindowLayout) { self.app = app; self.layout = layout }
+  init(app: AppModel, layout: WindowLayout) { self.app = app; self.layout = layout; focusMode = app.preferences.values.focusMode && layout.tab != nil }
 
   var current: String? { layout.tab?.focused }
   var session: Session? { current.flatMap { app.store.sessions[$0] } }
@@ -597,11 +636,12 @@ final class WindowModel {
   func workspace(of id: String) -> String? { layout.groups.first { $0.value.sessions.contains(id) }?.key }
 
   @ObservationIgnored private var visits = Visits()
-  private func exists(_ id: String) -> Bool { app.store.sessions[id] != nil || app.browser.pages[id] != nil || app.swarms.pane(id) != nil || app.bots.pane(id) != nil || RemoteSession.parse(id) != nil && workspace(of: id) != nil }
+  private func exists(_ id: String) -> Bool { id.hasPrefix(Self.pageMark) || app.store.sessions[id] != nil || app.browser.pages[id] != nil || app.swarms.pane(id) != nil || app.bots.pane(id) != nil || RemoteSession.parse(id) != nil && workspace(of: id) != nil }
   func canGo(_ step: Int) -> Bool { visits.peek(step, where: exists) != nil }
   func go(_ step: Int) {
-    if let current { visits.visit(current) }
+    if let here = page.map({ Self.pageMark + $0.rawValue }) ?? current { visits.visit(here) }
     guard let id = visits.go(step, where: exists) else { return }
+    if id.hasPrefix(Self.pageMark) { focusMode = false; return put(Page(rawValue: String(id.dropFirst(Self.pageMark.count)))) }
     if let workspace = home(of: id) { change { $0.open(id, in: workspace) } }
   }
 
@@ -664,7 +704,7 @@ final class WindowModel {
     if let last = layout.groups[remote.id]?.current?.focused { return open(last) }
     app.remotes.open(remote) { id in self.change { $0.open(id, in: remote.id) } }
   }
-  func leave(_ workspace: String) { let shown = page; change { $0.leave(workspace) }; page = shown }
+  func leave(_ workspace: String) { let shown = page; change { $0.leave(workspace) }; put(shown) }
   func close(_ id: String) { change { $0.close(id) } }
   func closeTab(_ tab: SessionTab) { change { layout in tab.tree.sessions.forEach { layout.close($0) } } }
   func focus(_ id: String) { if current != id { change { $0.focus(id) } } }
@@ -676,6 +716,14 @@ final class WindowModel {
     if let tab = index == 8 ? tabs.last : tabs.indices.contains(index) ? tabs[index] : nil { select(tab.id) }
   }
   func move(_ id: UUID, to index: Int) { change { $0.move(id, to: index) } }
+  /// Where the tab is afterwards, counted from 1; nil when it is at the end already.
+  func moveTab(_ id: UUID, by step: Int) -> Int? {
+    let tabs = layout.group.tabs
+    guard let index = tabs.firstIndex(where: { $0.id == id }), tabs.indices.contains(index + step) else { return nil }
+    move(id, to: index + step)
+    return index + step + 1
+  }
+  func closeOthers(_ id: UUID) { change { layout in layout.group.tabs.filter { $0.id != id }.flatMap(\.tree.sessions).forEach { layout.close($0) } } }
   func setRatio(_ ratio: Double, at path: [Bool]) { layout.setRatio(ratio, at: path) }
 
   func split(_ edge: PaneTree.Edge) {
@@ -696,7 +744,7 @@ final class WindowModel {
   func show(page id: String, in workspace: String) { change { $0.open(id, in: workspace) } }
   func place(page id: String, beside other: String?, in workspace: String, focus: Bool) {
     let shown = page
-    defer { if !focus { page = shown } }
+    defer { if !focus { put(shown) } }
     change { layout in
       if focus { layout.open(id, in: workspace) } else { layout.add(id, beside: other, in: workspace) }
     }
