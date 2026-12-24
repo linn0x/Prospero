@@ -60,6 +60,7 @@ final class TabStrip: NSView {
       let team = app.swarms.pane(tab.focused).flatMap { $0.isActive && $0.workingCount > 0 ? "\($0.workingCount)/\($0.memberCount)" : nil }
       let icon = sessions[tab.focused].map { Icon.agent($0.agent.rawValue) } ?? (SwarmSummary.parse(tab.focused) == nil ? nil : Icon.image("users", 15)) ?? app.bots.pane(tab.focused).map { Icon.sign($0.avatar) } ?? (RemoteSession.parse(tab.focused) == nil ? nil : Icon.image("square-terminal", 15)) ?? Icon.image("globe", 15)
       item.show([names[tab.id], team].compactMap { $0 }.joined(separator: "  "), icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected, alone: group.tabs.count == 1)
+      item.toolTip = tab.tree.sessions.map(about).joined(separator: "\n\n")
     }
     let ids = group.tabs.map(\.id)
     for (id, item) in items where !ids.contains(id) { item.removeFromSuperview(); items[id] = nil }
@@ -112,6 +113,14 @@ final class TabStrip: NSView {
     }
   }
 
+  /// What a pane without a heading does not say itself.
+  private func about(_ id: String) -> String {
+    let name = model.app.name(id) ?? "…"
+    guard let session = model.app.store.sessions[id] else { return name }
+    let kind = session.kind == .structured ? L("Chat", "对话") : session.agent == .shell ? "Shell" : "TUI"
+    return [name, DetailsView.word(session.isArchived ? "exited" : session.status.rawValue) + " · " + (session.workspace as NSString).abbreviatingWithTildeInPath,
+      [Session.agentNames[session.agent.rawValue] ?? session.agent.rawValue, kind, session.model].compactMap { $0 }.joined(separator: " · ")].joined(separator: "\n")
+  }
   private func showAll() {
     let menu = NSMenu()
     for tab in model.layout.group.tabs {
@@ -217,7 +226,6 @@ final class TabItem: NSView {
   func show(_ name: String, icon: NSImage, panes: Int, mark: Mark, selected: Bool, alone: Bool) {
     self.alone = alone
     title.stringValue = panes > 1 ? "\(name)  ⊞\(panes)" : name
-    toolTip = name
     self.icon = icon
     dot.show(mark, breathes: selected)
     self.selected = selected
@@ -356,8 +364,13 @@ final class Toolbar: NSView {
         item.submenu = models
         menu.addItem(item)
       }
+      if let terminal = controller?.terminal(session.id) {
+        let control = terminal.controlItems()
+        menu.addItem(TerminalView.mouseItem(app.preferences))
+        control.forEach(menu.addItem)
+      }
       if !(session.isArchived && session.agent == .custom) {
-        menu.addItem(ActionItem(session.isArchived ? L("Resume Session", "恢复会话") : L("Archive Session", "归档会话"), icon: session.isArchived ? "archive-restore" : "archive") { app.setArchived(session, !session.isArchived) })
+        menu.addItem(ActionItem(session.isArchived ? L("Resume Session", "恢复会话") : L("Archive Session", "归档会话"), icon: session.isArchived ? "archive-restore" : "archive", enabled: !app.busy.contains(session.id)) { app.setArchived(session, !session.isArchived) })
       }
     }
     menu.popUp(positioning: nil, at: NSPoint(x: more.frame.maxX - menu.size.width, y: bounds.maxY + 4), in: self)

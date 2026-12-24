@@ -8,6 +8,20 @@ class Pane: NSView {
   var ready = false
   var onReady: (() -> Void)?
   private let shade = Shade()
+  /// Said when there is nothing to show for a while.
+  private var loading: NSTextField?
+  func showLoading() {
+    guard !ready, loading == nil else { return }
+    let words = NSTextField(labelWithString: L("Loading the session…", "正在载入会话…"))
+    words.font = .ui(ofSize: 13)
+    words.textColor = Theme.muted
+    words.sizeToFit()
+    words.frame.origin = NSPoint(x: ((bounds.width - words.frame.width) / 2).rounded(), y: ((bounds.height - words.frame.height) / 2).rounded())
+    words.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+    addSubview(words)
+    loading = words
+  }
+  func endLoading() { loading?.removeFromSuperview(); loading = nil }
   var focused = true { didSet { shade.isHidden = focused } }
   /// What gets the keyboard when this pane does.
   var focusTarget: NSView? { nil }
@@ -94,7 +108,7 @@ final class SessionPane: Pane {
   private let bar = Surface(Theme.popover, line: Theme.borderStrong, radius: 9)
   private let message = NSTextField(labelWithString: "")
   private lazy var button = IconButton(nil, "", font: .ui(ofSize: 12, weight: .medium), radius: 6, tint: Theme.accent) { [weak self] in self?.action?() }
-  private var action: (() -> Void)?
+  private var action: (() -> Void)?, noted = false
   override var focusTarget: NSView? { terminal ?? chat.flatMap { $0.composer.isHidden ? nil : $0.composer.field } }
 
   /// The computer that a remote terminal runs on.
@@ -135,6 +149,7 @@ final class SessionPane: Pane {
     terminal = view
     addSubview(view, positioned: .below, relativeTo: subviews.first)
     view.onFocus = onFocus
+    view.preferences = app.preferences
     view.onSearch = { [weak self] total, selected in
       self?.finder?.show(total == 0 ? L("Not found", "没有结果") : selected.map { "\($0 + 1) / \(total)" } ?? "\(total)")
     }
@@ -176,8 +191,17 @@ final class SessionPane: Pane {
         // One more refresh gives Ghostty time to draw what just arrived.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self] in self?.becomeReady() }
       }
-      if status.observing {
-        text = L("Another device is using this terminal.", "另一台设备正在使用这个终端。")
+      if status.truncated, !noted {
+        noted = true
+        text = L("The oldest output of this terminal is no longer kept.", "更早的终端历史已被裁剪，从保留的部分开始显示。")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in if let self, let terminal { show(terminal.status, app) } }
+      }
+      if status.observing, status.unclaimed {
+        text = L("You released this terminal. Any device can use it.", "已释放控制，其他设备可以使用这个终端。")
+        title = L("Request Control", "请求控制")
+        action = { [weak self] in self?.terminal?.requestControl() }
+      } else if status.observing {
+        text = status.refused ? L("The other device keeps this terminal.", "另一台设备仍在使用这个终端。") : L("Another device is using this terminal.", "另一台设备正在使用这个终端。")
         title = L("Take Control", "接管")
         action = { [weak self] in self?.terminal?.takeControl() }
       }
@@ -213,6 +237,7 @@ final class SessionPane: Pane {
   func becomeReady() {
     guard !ready else { return }
     ready = true
+    endLoading()
     onReady?()
   }
 
@@ -264,7 +289,7 @@ final class PaneHost: NSView {
     for id in wanted where panes[id] == nil {
       let focus: () -> Void = { [weak self] in self?.model.focus(id) }
       let pane: Pane
-      if let page = pages[id] { pane = BrowserPane(page, onFocus: focus) }
+      if let page = pages[id] { let view = BrowserPane(page, onFocus: focus); view.onClose = { [model] in model.close(id) }; pane = view }
       else if let swarm = SwarmSummary.parse(id) { pane = SwarmPane(model.app.swarms.room(swarm), model: model, onFocus: focus) }
       else if let bot = model.app.bots.pane(id) { pane = BotPane(model.app.bots.room(bot.id), model: model, onFocus: focus) }
       else if let session = store.sessions[id] { pane = SessionPane(session, app: model.app, onFocus: focus) }
@@ -296,7 +321,7 @@ final class PaneHost: NSView {
       switching += 1
       let token = switching
       finishSwitch()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in if self?.switching == token { self?.finishSwitch(force: true) } }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in if let self, switching == token { finishSwitch(force: true); visible.forEach { self.panes[$0]?.showLoading() } } }
     }
     takeFocus()
   }
@@ -343,7 +368,9 @@ final class PaneHost: NSView {
       switch tree {
       case .leaf(let id):
         if let pane = panes[id], pane.frame != rect { pane.frame = rect }
-      case .split(let axis, let ratio, let first, let second):
+      case .split(var axis, let ratio, let first, let second):
+        // Side by side they would be too narrow to read.
+        if bounds.width < 900 { axis = .vertical }
         let along = axis == .horizontal ? rect.width : rect.height
         let point = ((along - 1) * ratio).rounded()
         let (a, rest) = rect.divided(atDistance: point, from: axis == .horizontal ? .minXEdge : .minYEdge)

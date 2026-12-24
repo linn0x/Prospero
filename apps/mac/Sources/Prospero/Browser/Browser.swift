@@ -121,8 +121,11 @@ final class Browser {
 
   // MARK: Asking the user
 
-  func answer(_ id: UUID, _ choice: Choice) {
+  /// What the user told the agent after a page was theirs.
+  private var note: String?
+  func answer(_ id: UUID, _ choice: Choice, note: String? = nil) {
     guard let waiting = answers.removeValue(forKey: id) else { return }
+    self.note = note?.trimmingCharacters(in: .whitespacesAndNewlines)
     if approval?.id == id {
       if choice == .site, let request = approval, request.action != "eval" { trusted.insert(BrowserRules.site(request.url)) }
       approval = nil
@@ -164,12 +167,12 @@ final class Browser {
     }
   }
 
-  func handOff(_ page: BrowserPage, _ reason: String) async throws {
+  func handOff(_ page: BrowserPage, _ reason: String) async throws -> String? {
     guard handoff == nil else { throw BrowserError("当前已存在等待人工接管的浏览器操作") }
     let request = Handoff(page: page.id, reason: reason)
     handoff = request
     switch await wait(request.id, seconds: 300) {
-    case .once, .site: return
+    case .once, .site: return note.flatMap { $0.isEmpty ? nil : String($0.prefix(2000)) }
     case .timeout: throw BrowserError("等待用户人工接管超时")
     case .deny: throw BrowserError("用户取消了人工接管")
     case .cancelled: throw BrowserError("浏览器人工接管已取消")

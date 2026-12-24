@@ -151,6 +151,8 @@ final class AppModel {
       }
     }
     if Ghostty.fonts.isEmpty { Ghostty.fonts = values.terminalFont }
+    Ghostty.mouseSelects = values.terminalMouseSelects
+    Ghostty.size = values.terminalFontSize
     NSApp.appearance = values.theme == "light" ? NSAppearance(named: .aqua) : values.theme == "dark" ? NSAppearance(named: .darkAqua) : nil
   }
   func appearanceChanged(rebuild: Bool) {
@@ -408,8 +410,13 @@ final class AppModel {
     window.beginSheet(sheet)
   }
 
+  /// Sessions that are being archived or resumed; doing it twice at once would fail.
+  private(set) var busy: Set<String> = []
   private func archive(_ session: Session, _ archived: Bool, _ conversation: String?) {
-    perform(archived ? L("Could not archive the session", "无法归档会话") : L("Could not resume the session", "无法恢复会话")) { client in
+    guard busy.insert(session.id).inserted else { return }
+    perform(archived ? L("Could not archive the session", "无法归档会话") : L("Could not resume the session", "无法恢复会话")) { [self] () async throws in
+      defer { busy.remove(session.id) }
+      guard let client = store.client else { throw DaemonError(status: 0, code: "offline", message: L("The Prospero daemon is not running.", "Prospero 后台服务没有运行。"), retryable: true) }
       let next = if archived { try await client.archive(session.id, nativeId: conversation) } else { try await client.resume(session.id, nativeId: conversation) }
       self.store.adopt(next)
       if archived {

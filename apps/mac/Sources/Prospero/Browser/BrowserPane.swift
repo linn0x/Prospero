@@ -12,6 +12,9 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
   private let notice = NSTextField(labelWithString: "")
   private let badge = NSTextField(labelWithString: L("Agent", "Agent 操作中"))
   private var watcher: Watcher?
+  private let quick = NSStackView()
+  var onClose: (() -> Void)?
+  private lazy var shut = IconButton(nil, L("Close Tab", "关闭标签"), title: L("Close Tab", "关闭标签"), font: .ui(ofSize: 11)) { [weak self] in self?.onClose?() }
   private lazy var back = IconButton("arrow-left", L("Back", "后退")) { [page] in page.web.goBack() }
   private lazy var forward = IconButton("arrow-right", L("Forward", "前进")) { [page] in page.web.goForward() }
   private lazy var reload = IconButton("rotate-cw", L("Reload", "重新载入"), size: 14) { [page] in page.loading ? page.web.stopLoading() : page.reload() }
@@ -44,6 +47,12 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
     page.web.autoresizingMask = []
     addSubview(page.web, positioned: .below, relativeTo: subviews.first)
     page.wake()
+    for port in [3000, 5173, 8080] {
+      quick.addArrangedSubview(PillButton("localhost:\(port)", .plain) { [weak self] in self?.page.go(URL(string: "http://localhost:\(port)")!); self?.window?.makeFirstResponder(self?.page.web) })
+    }
+    quick.spacing = 8
+    addSubview(quick)
+    bar.addSubview(shut)
     watcher = Watcher { [weak self] in self?.update() }
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -59,6 +68,9 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
     notice.stringValue = page.lastError ?? ""
     notice.toolTip = page.lastError
     line.isHidden = !page.loading
+    shut.isHidden = page.lastError == nil
+    quick.isHidden = page.url != nil || page.loading || page.lastError != nil
+    if let activity = page.browser.activity { badge.stringValue = "Agent · " + Self.name(activity.action); badge.toolTip = activity.detail }
     badge.isHidden = page.browser.activity == nil || page.browser.active != page.id
     needsLayout = true
   }
@@ -87,12 +99,29 @@ final class BrowserPane: Pane, NSTextFieldDelegate {
     let tag = badge.isHidden ? 0 : badge.fittingSize.width + 6
     badge.frame = NSRect(x: width - 34 - tag, y: y + 5, width: tag, height: 14)
     field.frame = NSRect(x: 84, y: y + 2, width: max(20, width - 84 - 36 - tag), height: 20)
-    notice.frame = NSRect(x: 12, y: 3, width: max(0, width - 24), height: 16)
+    let closing = shut.isHidden ? 0 : shut.wantedWidth + 8
+    notice.frame = NSRect(x: 12, y: 3, width: max(0, width - 24 - closing), height: 16)
+    shut.frame = NSRect(x: width - 8 - shut.wantedWidth, y: 1, width: shut.wantedWidth, height: 20)
+    let links = quick.fittingSize
+    quick.frame = NSRect(x: ((width - links.width) / 2).rounded(), y: height + 40, width: links.width, height: 30)
     line.frame = NSRect(x: 0, y: 0, width: width * page.progress, height: 2)
     // Never empty, so the page keeps a usable size while its pane is folded.
     if page.web.superview === self, width > 1 { page.web.frame = NSRect(x: 0, y: height, width: width, height: max(1, bounds.height - height)) }
   }
 
+  static func name(_ action: String) -> String {
+    switch action {
+    case "navigate", "open", "newTab", "new_tab": L("opening", "打开网页")
+    case "click": L("clicking", "点击")
+    case "type", "fill", "press", "key": L("typing", "输入")
+    case "scroll": L("scrolling", "滚动")
+    case "snapshot", "text", "html": L("reading", "读取网页")
+    case "screenshot": L("taking a picture", "截图")
+    case "eval": L("running a script", "执行脚本")
+    case "wait": L("waiting", "等待")
+    default: action
+    }
+  }
   private var full: String { page.url?.absoluteString ?? "" }
   /// Without the scheme, so a narrow pane still shows the site.
   private var short: String { full.replacing(/^https?:\/\//, with: "").replacing(/^([^\/]+)\/$/) { $0.1 } }
@@ -182,6 +211,7 @@ final class BrowserRequestBar: NSView {
   private let title = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
   private let stack = NSStackView()
   private var shown: UUID?
+  private let note = NSTextField()
 
   init(_ browser: Browser) {
     self.browser = browser
@@ -227,7 +257,15 @@ final class BrowserRequestBar: NSView {
       detail.stringValue = handoff.reason
       button(L("Cancel", "取消")) { [browser] in browser.answer(id, .deny) }
       button(L("Show Page", "显示网页")) { [browser] in browser.reveal(handoff.page) }
-      button(L("Done, Continue", "已完成，继续")) { [browser] in browser.answer(id, .once) }
+      note.stringValue = ""
+      note.placeholderString = L("Note for the agent, optional", "给 Agent 的备注，可不填")
+      note.setAccessibilityLabel(note.placeholderString)
+      note.font = .ui(ofSize: 12)
+      note.controlSize = .small
+      note.bezelStyle = .roundedBezel
+      note.widthAnchor.constraint(equalToConstant: 170).isActive = true
+      stack.insertArrangedSubview(note, at: 0)
+      button(L("Done, Continue", "已完成，继续")) { [browser, note] in browser.answer(id, .once, note: note.stringValue) }
     }
     detail.toolTip = detail.stringValue
     needsLayout = true

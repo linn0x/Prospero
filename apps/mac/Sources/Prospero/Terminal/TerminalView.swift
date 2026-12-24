@@ -12,7 +12,7 @@ private final class SurfaceIO: @unchecked Sendable {
 }
 
 /// A session's terminal, drawn by Ghostty and fed straight from the daemon.
-final class TerminalView: NSView, @preconcurrency NSTextInputClient {
+final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemValidation {
   let session: String
   var onStatus: ((TerminalStatus) -> Void)?
   var onFocus: (() -> Void)?
@@ -98,6 +98,28 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   }
 
   func takeControl() { io.stream.takeControl() }
+
+  /// Who types here. Empty for a terminal that has ended or belongs to another computer.
+  func controlItems() -> [NSMenuItem] {
+    guard !isRemote else { return [] }
+    if case .exited = status.phase { return [] }
+    let stream = io.stream!
+    let owner: [NSMenuItem] = status.phase != .live ? [] : status.observing
+      ? [ActionItem(L("Request Control", "请求控制"), icon: "square-terminal") { stream.requestControl() }, ActionItem(L("Take Control", "接管")) { stream.takeControl() }]
+      : [ActionItem(L("Release Control", "释放控制"), icon: "square-terminal") { stream.release() }]
+    return owner + [ActionItem(L("Reconnect Terminal", "重新连接终端"), icon: "rotate-cw") { stream.reconnect() }]
+  }
+  static func mouseItem(_ preferences: Preferences) -> NSMenuItem {
+    let item = ActionItem(L("Mouse Always Selects Text", "鼠标始终用来选择文字")) {
+      preferences.values.terminalMouseSelects.toggle()
+      Ghostty.shared.setMouse(selects: preferences.values.terminalMouseSelects)
+    }
+    item.toolTip = L("Otherwise a program such as an editor gets the mouse; hold ⌥ to select there.", "关闭时，编辑器等程序会接收鼠标操作；按住 ⌥ 拖动仍可选择文字。")
+    item.state = preferences.values.terminalMouseSelects ? .on : .off
+    return item
+  }
+  var preferences: Preferences?
+  func requestControl() { io.stream.requestControl() }
   func interrupt() { io.stream.input(Data([3])) }
 
   private func apply(_ new: TerminalStatus) {
@@ -189,12 +211,18 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   private func movePointer(_ event: NSEvent) {
     guard let surface else { return }
     let point = convert(event.locationInWindow, from: nil)
-    ghostty_surface_mouse_pos(surface, point.x, point.y, event.ghosttyMods)
+    ghostty_surface_mouse_pos(surface, point.x, point.y, mods(event))
   }
 
-  private func press(_ event: NSEvent, _ state: ghostty_input_mouse_state_e, _ button: ghostty_input_mouse_button_e) {
+  @discardableResult
+  private func press(_ event: NSEvent, _ state: ghostty_input_mouse_state_e, _ button: ghostty_input_mouse_button_e) -> Bool {
     movePointer(event)
-    if let surface { _ = ghostty_surface_mouse_button(surface, state, button, event.ghosttyMods) }
+    return surface.map { ghostty_surface_mouse_button($0, state, button, mods(event)) } ?? false
+  }
+  /// While a program has the mouse, a drag with ⌥ selects text all the same.
+  private var borrowed = false
+  private func mods(_ event: NSEvent) -> ghostty_input_mods_e {
+    borrowed ? ghostty_input_mods_e(event.ghosttyMods.rawValue & ~GHOSTTY_MODS_ALT.rawValue) : event.ghosttyMods
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -208,9 +236,20 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   }
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
+    if event.modifierFlags.contains(.option), let surface, ghostty_surface_mouse_captured(surface) { borrowed = true; binding("toggle_mouse_reporting") }
     press(event, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT)
   }
-  override func mouseUp(with event: NSEvent) { press(event, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT) }
+  override func mouseUp(with event: NSEvent) {
+    press(event, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT)
+    if borrowed { borrowed = false; binding("toggle_mouse_reporting") }
+  }
+  /// Selects the word there and opens the menu, unless the program wants the click.
+  override func rightMouseDown(with event: NSEvent) {
+    window?.makeFirstResponder(self)
+    if !press(event, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT) { super.rightMouseDown(with: event) }
+  }
+  override func rightMouseUp(with event: NSEvent) { if !press(event, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT) { super.rightMouseUp(with: event) } }
+  override func rightMouseDragged(with event: NSEvent) { movePointer(event) }
   override func otherMouseDown(with event: NSEvent) { press(event, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_MIDDLE) }
   override func otherMouseUp(with event: NSEvent) { press(event, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_MIDDLE) }
 
@@ -221,6 +260,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     menu.addItem(withTitle: L("Paste", "粘贴"), action: #selector(paste(_:)), keyEquivalent: "")
     menu.addItem(.separator())
     menu.addItem(withTitle: L("Select All", "全选"), action: #selector(selectAll(_:)), keyEquivalent: "")
+    menu.addItem(withTitle: L("Clear", "清屏"), action: #selector(clearScreen(_:)), keyEquivalent: "")
+    if let preferences { menu.addItem(.separator()); menu.addItem(Self.mouseItem(preferences)) }
+    let control = controlItems()
+    if !control.isEmpty { menu.addItem(.separator()); control.forEach(menu.addItem) }
     return menu
   }
 
@@ -250,6 +293,19 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   @objc func copy(_ sender: Any?) { binding("copy_to_clipboard") }
   @objc func paste(_ sender: Any?) { if status.acceptsInput { binding("paste_from_clipboard") } }
   override func selectAll(_ sender: Any?) { binding("select_all") }
+  /// Also what was scrolled away. The shell draws its prompt again.
+  @objc func clearScreen(_ sender: Any?) {
+    guard status.acceptsInput else { return }
+    binding("clear_screen")
+    io.stream.input(Data([12]))
+  }
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    switch item.action {
+    case #selector(copy(_:)): surface.map(ghostty_surface_has_selection) ?? false
+    case #selector(paste(_:)), #selector(clearScreen(_:)): status.acceptsInput
+    default: true
+    }
+  }
 
   // MARK: Find
 

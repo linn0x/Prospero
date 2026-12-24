@@ -284,6 +284,17 @@ private final class ProjectView: NSView {
   private var lists: [ToolsDock.Tool: ToolList] = [:], active: ToolsDock.Tool?
   private var file: FileView?
   private var controller: WindowController? { window?.windowController as? WindowController }
+  private lazy var pick = IconButton("chevron-down", L("Choose the project", "选择项目"), size: 13) { [weak self] in self?.choose() }
+  private func choose() {
+    let menu = NSMenu()
+    for path in model.app.projects where !RemoteWorkspace.isRemote(path) {
+      let item = ActionItem(model.app.projectName(path)) { [model] in model.layout.workspace = path }
+      item.state = path == tools.root ? .on : .off
+      item.toolTip = path
+      menu.addItem(item)
+    }
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: pick.bounds.maxY + 4), in: pick)
+  }
   private lazy var opened = IconButton(nil, "", title: "", font: .ui(ofSize: 12)) { [tools] in tools.showsFile = true }
   private lazy var quick = IconButton("file-search", L("Quick Open (⌘P)", "快速打开文件 (⌘P)"), size: 14) { [weak self] in self?.controller?.quickOpen(nil) }
   private lazy var newFile = IconButton("file-plus-2", L("New file", "新建文件"), size: 14) { [weak self] in if let self { controller?.create(in: tools, at: "", folder: false) } }
@@ -300,7 +311,7 @@ private final class ProjectView: NSView {
     name.textColor = Theme.muted
     name.lineBreakMode = .byTruncatingTail
     name.toolTip = tools.root
-    [folder, name, opened, quick, newFile, newFolder, reload, headLine].forEach(side.addSubview)
+    [folder, name, pick, opened, quick, newFile, newFolder, reload, headLine].forEach(side.addSubview)
     [side, sideLine, back, backLine].forEach(addSubview)
     tools.refresh()
   }
@@ -312,6 +323,8 @@ private final class ProjectView: NSView {
 
   func update(_ tool: ToolsDock.Tool?) {
     name.stringValue = model.app.projectName(tools.root)
+    // With no session in front, the project of the tools can be chosen.
+    pick.isHidden = model.layout.tab != nil || model.app.projects.filter { !RemoteWorkspace.isRemote($0) }.count < 2
     if let tool, tool != active {
       active = tool
       let list = lists[tool] ?? {
@@ -372,7 +385,9 @@ private final class ProjectView: NSView {
       x -= 2
     }
     folder.frame = NSRect(x: 12, y: 13, width: 14, height: 14)
-    name.frame = NSRect(x: 33, y: 12, width: max(0, x - 36), height: 17)
+    let room = max(0, x - 36), wide = pick.isHidden ? room : min(max(0, room - 24), ceil(name.intrinsicContentSize.width) + 2)
+    name.frame = NSRect(x: 33, y: 12, width: wide, height: 17)
+    pick.frame = NSRect(x: 33 + wide + 2, y: 9, width: 22, height: 22)
     headLine.frame = NSRect(x: 0, y: 39, width: listWidth, height: 1)
     for list in lists.values { list.frame = NSRect(x: 0, y: 40, width: listWidth, height: max(0, bounds.height - 40)) }
     if model.toolsBeside != beside { DispatchQueue.main.async { [model, weak self] in if let self { model.toolsBeside = self.beside } } }
@@ -491,6 +506,7 @@ private final class SearchList: ToolList {
   private let summary = NSTextField(labelWithString: ""), line = Surface(Theme.border), list = RowList(L("Results", "搜索结果"))
   private lazy var matchCase = IconButton("case-sensitive", L("Match case", "区分大小写"), size: 17) { [tools] in tools.query.matchCase.toggle() }
   private lazy var wholeWord = IconButton("whole-word", L("Whole word", "全字匹配"), size: 17) { [tools] in tools.query.wholeWord.toggle() }
+  private lazy var again = PillButton(L("Try Again", "重试"), .plain) { [tools] in tools.search() }
   private var rows: [Row] = [], shown: SearchResult?, shownNote: String?
 
   override init(_ tools: ProjectTools) {
@@ -507,7 +523,7 @@ private final class SearchList: ToolList {
     summary.font = .ui(ofSize: 12)
     summary.textColor = Theme.muted
     summary.lineBreakMode = .byTruncatingTail
-    [text, filter, matchCase, wholeWord, summary, line, list].forEach(addSubview)
+    [text, filter, matchCase, wholeWord, summary, line, list, again].forEach(addSubview)
     watch()
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -522,10 +538,12 @@ private final class SearchList: ToolList {
     line.frame = NSRect(x: 0, y: 91, width: bounds.width, height: 1)
     summary.frame = NSRect(x: 14, y: 100, width: max(0, bounds.width - 28), height: 16)
     list.frame = NSRect(x: 0, y: 122, width: bounds.width, height: max(0, bounds.height - 122))
+    again.frame = NSRect(x: bounds.width - 12 - again.wantedWidth, y: 95, width: again.wantedWidth, height: 26)
   }
 
   override func update() {
     let query = tools.query, found = tools.found
+    again.isHidden = tools.searchError == nil || tools.searching
     matchCase.chosen = query.matchCase
     wholeWord.chosen = query.wholeWord
     let files = Set(found?.matches.map(\.path) ?? []).count

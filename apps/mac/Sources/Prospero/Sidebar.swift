@@ -324,7 +324,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       menu.addItem(.separator())
       menu.addItem(ActionItem(pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), icon: pinned ? "pin-off" : "pin") { [app] in app.togglePin(session: id) })
       if !(session.isArchived && session.agent == .custom) {
-        menu.addItem(ActionItem(session.isArchived ? L("Resume Session", "恢复会话") : L("Archive Session", "归档会话"), icon: session.isArchived ? "archive-restore" : "archive") { [app] in app.setArchived(session, !session.isArchived) })
+        menu.addItem(ActionItem(session.isArchived ? L("Resume Session", "恢复会话") : L("Archive Session", "归档会话"), icon: session.isArchived ? "archive-restore" : "archive", enabled: !app.busy.contains(id)) { [app] in app.setArchived(session, !session.isArchived) })
       }
       menu.addItem(ActionItem(L("Reveal in Finder", "在访达中显示"), icon: "folder-open") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.workspace) })
       if session.status == .running, !session.isArchived {

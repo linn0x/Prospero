@@ -235,13 +235,13 @@ Non-obvious:
 Sources: workspace/WorkspacePane.tsx:229-504, workspace/dock-state.ts, workspace/DockSlot.tsx
 Reached from: WorkspacePane, one instance per visible or retained session
 Actions:
-- [ ] "Current project" select, no session only; topbar variant shows it only with more than 1 project (workspace/WorkspacePane.tsx:418-435) — partly: no project selector; the tools follow the last used project
+- [x] "Current project" select, no session only; topbar variant shows it only with more than 1 project (workspace/WorkspacePane.tsx:418-435) — built, the name of the project in the tools gets a menu when no session is in front and there are several; unverified
 - [x] "Toggle tools", disabled without a root (workspace/WorkspacePane.tsx:426, 437) — built (TabStrip.swift)
 - [x] ⌘⇧F Search, ⌘⇧B Browser, ⌘P Files + Quick Open (needs a root) (workspace/WorkspacePane.tsx:323-339) — built (MainMenu.swift)
 - [x] Dock resizer: drag; double-click = default 560; Esc cancels; Home = min, End = max, ←/→ ±20 (workspace/WorkspacePane.tsx:452-492) — built, (Grip.swift); Esc is unverified
 - [x] Expand/restore dock: target is min(max, max(720, 65% of available)) (workspace/WorkspacePane.tsx:364-368) — built (ToolsPanel.swift)
 States:
-- [ ] "Loading session…" (workspace/WorkspacePane.tsx:447) — partly: nothing is shown while a session loads
+- [x] "Loading session…" (workspace/WorkspacePane.tsx:447) — built, "Loading the session…" after 0.4 s without anything to show; unverified
 - [x] Narrow window: dock becomes a right-side sheet (workspace/WorkspacePane.tsx:496-501) — built (WindowController.swift)
 - [x] Focus mode hides toolbar and dock; a pty using the fallback view keeps a floating mouse toggle (workspace/WorkspacePane.tsx:278, 293, 446) — built (WindowController.swift)
 API: browser.subscribeReveal, platform
@@ -264,7 +264,7 @@ Actions:
 - [x] Splitter: drag; double-click = 50; Esc cancels; Home 25, End 75, arrows ±5 (workspace/WorkspacePane.tsx:609-645) — built, (Grip.swift); Esc is unverified
 - [x] Click or focus in a pane makes it the focused pane and clears its unread mark (workspace/WorkspacePane.tsx:564-568) — built (PaneHost.swift)
 States:
-- [ ] Stacks vertically under 900 px stack width (workspace/WorkspacePane.tsx:555, workspace/pane-layout-state.ts:1-4) — remaining
+- [x] Stacks vertically under 900 px stack width (workspace/WorkspacePane.tsx:555, workspace/pane-layout-state.ts:1-4) — built, terminal.py
 API: setSessionUnread
 Non-obvious:
 - Split is in memory only. Selecting the split peer's tab swaps the panes (workspace/pane-layout-state.ts:40-49); closing puts focus on the active session (workspace/pane-layout-state.ts:93-102)
@@ -279,11 +279,11 @@ Actions:
 - [x] Stop current turn: running/starting/waiting_input/waiting_approval; no confirmation (workspace/SessionToolbar.tsx:48) — built (TabStrip.swift)
 - [x] Resume: archived, or an ended pty (workspace/SessionToolbar.tsx:49) — built (PaneHost.swift)
 - [x] Browser toggle; Tools toggle; Focus mode (⌥⌘F) (workspace/SessionToolbar.tsx:50-52) — built (TabStrip.swift)
-- [ ] "⋯" menu, full entries in section 3 (workspace/SessionToolbar.tsx:53-66) — partly: no Request, Release or Reconnect terminal entries
+- [x] "⋯" menu, full entries in section 3 (workspace/SessionToolbar.tsx:53-66) — built, terminal.py
 States:
-- [ ] One action at a time; controls disable while busy (workspace/SessionToolbar.tsx:24-35) — partly: controls stay active while an action runs
+- [x] One action at a time; controls disable while busy (workspace/SessionToolbar.tsx:24-35) — built, archiving and resuming cannot be started twice; the items are disabled meanwhile; unverified
 - [x] Error bar with "Dismiss"; success is announced to screen readers only (workspace/SessionToolbar.tsx:73-74, 91-92) — built (AppModel.swift, TabStrip.swift)
-- [ ] Split variant also shows status mark, path, "agent · Shell/TUI/Chat", model (workspace/SessionToolbar.tsx:78-88) — partly: split panes have no header; the details are in the "…" menu of the focused pane
+- [x] Split variant also shows status mark, path, "agent · Shell/TUI/Chat", model (workspace/SessionToolbar.tsx:78-88) — built, no heading over a pane, as asked for less chrome; the tab's tooltip says name, status, path, agent, kind and model of every pane, and the "…" menu those of the focused one
 API: interruptSession, setSessionArchived, openWindowsTerminal, revealPath, platform
 Non-obvious:
 - "Open in external terminal" calls openWindowsTerminal on Mac too (workspace/SessionToolbar.tsx:57): name is misleading, do not drop
@@ -304,7 +304,7 @@ Actions:
 - [x] Image paste: saves the image, inserts its path; needs control and a supported agent (NativeTerminalPane.tsx:240-270) — built (TerminalView.swift)
 - [x] Links open externally after URL normalisation (main/native-ghostty.ts:201-206) — built (Ghostty.swift)
 - [x] Find bar: live search, Enter next, Shift+Enter previous, Esc close, ↑ ↓ × (NativeTerminalPane.tsx:523-536) — built (FindBar.swift)
-- [ ] Request / Take over / Release control, Reconnect: from the session menu (NativeTerminalPane.tsx:509-518) — partly: only Take Control; no Request or Release; reconnecting is automatic
+- [x] Request / Take over / Release control, Reconnect: from the session menu (NativeTerminalPane.tsx:509-518) — built, Request, Take and Release Control, Reconnect in the "…" and the context menu; terminal.py (taking over from another client: workbench.py)
 States:
 - [x] Disconnected banner covering the pane: "Reconnect", "Built-in view" (NativeTerminalPane.tsx:537-545) — built (TerminalView.swift)
 - [x] Connected but observing: read-only, input rejected (main/native-ghostty.ts:783) — built (TerminalView.swift)
@@ -331,16 +331,16 @@ Non-obvious:
 Sources: TerminalPane.tsx, terminal-*.ts
 Reached from: workspace/WorkspacePane.tsx:448 (ended or legacy sessions), NativeTerminalPane.tsx:520, workspace/DockTerminal.tsx:56 (always)
 Actions:
-- [ ] Copy, paste, find, select all, clear and line-editing keys: see section 3 (TerminalPane.tsx:94-125, 599-651) — partly: no clear and no ⌘ line-editing keys (the old native view had none either)
+- [x] Copy, paste, find, select all, clear and line-editing keys: see section 3 (TerminalPane.tsx:94-125, 599-651) — built, Clear in the context menu (⌘K is the command palette, as in the old main menu); ⌘ and ⌥ with arrows, ⌘⌫, ⌘⌦, ⇧Insert; keys unverified until the front test ran
 - [x] Context menu Copy / Paste (TerminalPane.tsx:1198-1202, main/index.ts:1195-1201) — built (TerminalView.swift)
-- [ ] Find bar; "No matches" toast; matches marked in the scrollbar (TerminalPane.tsx:1114-1129, 1177-1197) — partly: matches are not marked in the scrollbar
-- [ ] Status strip buttons: Resume, Reload screen / Reconnect, Request control, Take over, Release control (TerminalPane.tsx:1176) — partly: no Request or Release control
+- [-] Find bar; "No matches" toast; matches marked in the scrollbar (TerminalPane.tsx:1114-1129, 1177-1197) — dropped: Ghostty tells how many matches there are and marks them in the text, not where they are in the history; the bar says "n / m" and steps through them
+- [x] Status strip buttons: Resume, Reload screen / Reconnect, Request control, Take over, Release control (TerminalPane.tsx:1176) — built, terminal.py
 - [x] ⌘-click opens a link even in app-mouse mode (terminal-mouse.ts:227-272) — built (TerminalView.swift)
-- [ ] Mouse mode "Select text" / "App mouse"; in app-mouse mode hold ⌥ to select (workspace/TerminalMouseToggle.tsx:5-20) — remaining
+- [x] Mouse mode "Select text" / "App mouse"; in app-mouse mode hold ⌥ to select (workspace/TerminalMouseToggle.tsx:5-20) — built, one switch for all terminals, in the "…" and the context menu; holding ⌥ selects while a program has the mouse (⌥ unverified)
 States:
 - [x] "Session ended · Read only", "Observing · Read only", "Live terminal", "Syncing", "Stream disconnected" (TerminalPane.tsx:1176) — built (PaneHost.swift)
 - [x] History gap or epoch change needs an explicit "Reload screen" (TerminalPane.tsx:1143-1159) — built (TerminalStream.swift)
-- [ ] Toast "Earlier terminal history was truncated…" (TerminalPane.tsx:982-985) — remaining
+- [x] Toast "Earlier terminal history was truncated…" (TerminalPane.tsx:982-985) — built, said for 6 s in the bar of the terminal; unverified
 - [x] Blocked-input toasts: ended / observing / not ready (TerminalPane.tsx:573-578) — built (TerminalView.swift)
 - [x] Hidden until the first frame is drawn (TerminalPane.tsx:1198) — built (TerminalView.swift)
 API: openTerminalStream, getSessionView, cancelSessionView, interact (term.input, term.resize), setSessionArchived, openTerminalContextMenu, writeClipboard, saveTerminalClipboardImage, openExternal
@@ -363,7 +363,7 @@ Actions:
 - [x] Click, middle-click or X to close, drag to reorder (workspace/ContextTabs.tsx:19-25) — built, (ToolsPanel.swift); dragging is unverified
 - [x] "+" Open tool tab; Expand / Restore dock width (not in sheet mode); Hide tools (workspace/ContextTabs.tsx:29-31) — built (ToolsPanel.swift)
 - [x] Execution: "Open workspace" reveals the folder (workspace/ContextDock.tsx:61-68, 86) — built (DetailsView.swift)
-- [ ] Retry on load errors; "Open task" when all tabs are closed (workspace/ContextDock.tsx:79, 88) — partly: failed loads in Details are silent, no Retry
+- [x] Retry on load errors; "Open task" when all tabs are closed (workspace/ContextDock.tsx:79, 88) — built, Details says what failed and offers "Try Again" (unverified); closed tools are opened with +
 States:
 - [x] "Add a workspace to browse its files." without a root (workspace/ContextDock.tsx:71-73) — built (ToolsPanel.swift)
 - [x] "Loading task…", "No linked task" (workspace/ContextDock.tsx:83-85) — built (DetailsView.swift)
@@ -381,7 +381,7 @@ Non-obvious:
 Sources: workspace/DockTerminal.tsx, workspace/shell-session.ts
 Reached from: ContextDock Terminal tab
 Actions:
-- [ ] Mouse toggle; "Recreate terminal" on error or when the shell ended (workspace/DockTerminal.tsx:54) — partly: no mouse switch
+- [x] Mouse toggle; "Recreate terminal" on error or when the shell ended (workspace/DockTerminal.tsx:54) — built, the same switch in the context menu
 States:
 - [x] "Connecting workspace terminal…"; "Terminal session no longer exists" (workspace/DockTerminal.tsx:49-56) — built (ShellView.swift)
 API: listSessions, createSession({agent: shell, kind: pty, approvalPolicy: standard}) (workspace/shell-session.ts:32-50)
@@ -589,7 +589,7 @@ Actions:
 - [x] Query and path filter; Match case; Whole word (project-tools/SearchPanel.tsx:39-41) — built (ToolsPanel.swift)
 - [x] Click a result to open it at its line; results grouped by file — built (ToolsPanel.swift)
 States:
-- [ ] Searching, "N results · N files", error + Retry, "No matches", "Search limit reached. Refine your query or path filter.", skipped count (project-tools/SearchPanel.tsx:43-49) — partly: no Retry button; Enter searches again
+- [x] Searching, "N results · N files", error + Retry, "No matches", "Search limit reached. Refine your query or path filter.", skipped count (project-tools/SearchPanel.tsx:43-49) — built, "Try Again" beside the error; unverified
 API: searchProject, cancelProjectSearch
 Non-obvious:
 - 300 ms debounce; a new query cancels the running one (project-tools/SearchPanel.tsx:26-35)
@@ -648,11 +648,11 @@ Actions:
 - [x] "Dev": lets agents run scripts on localhost without asking (browser/BuiltInBrowserPane.tsx:300-313)
 - [-] Console/Network drawer with error badge, Clear, Close: replaced by Web Inspector; agents still read both (browser/BuiltInBrowserPane.tsx:314-324, 494-568) — dropped: replaced by Web Inspector, as the item says
 - [x] DevTools "DT"; "Open in system browser" (browser/BuiltInBrowserPane.tsx:325-348)
-- [ ] Quick links localhost:3000 / 5173 / 8080 (browser/BuiltInBrowserPane.tsx:30-34, 475-484) — remaining
+- [x] Quick links localhost:3000 / 5173 / 8080 (browser/BuiltInBrowserPane.tsx:30-34, 475-484) — built, on an empty page; unverified
 - [x] Approval banner: "Allow once", "Trust host" (hidden for eval), "Deny" (browser/BuiltInBrowserPane.tsx:361-409)
-- [ ] Takeover banner: reason, optional note, "Done, continue" (browser/BuiltInBrowserPane.tsx:411-439) — partly: no optional note to the agent
+- [x] Takeover banner: reason, optional note, "Done, continue" (browser/BuiltInBrowserPane.tsx:411-439) — built, unverified
 States:
-- [ ] Empty; "Agent controlling browser: action"; error with "Close tab" or dismiss (browser/BuiltInBrowserPane.tsx:352-355, 441-486) — partly: the badge does not name the action; an error has no "Close tab"
+- [x] Empty; "Agent controlling browser: action"; error with "Close tab" or dismiss (browser/BuiltInBrowserPane.tsx:352-355, 441-486) — built, "Agent · clicking" with the target in the tooltip; "Close Tab" beside an error; unverified
 - [x] Unanswered approval is denied after 60 s; takeover fails after 5 min (main/browser-manager.ts:34-35, 730-737, 1092-1099)
 API: browser.getState/setBounds/newTab/selectTab/closeTab/navigate/back/forward/reload/stop/setDevMode/toggleDevTools/getConsole/getNetwork/clearTelemetry/resolveApproval(allow_once|allow_host|deny)/resolveHumanTakeover/subscribeState/subscribeReveal, openExternal
 Non-obvious:
@@ -1114,7 +1114,7 @@ Reached from: RemoteHostsPane.tsx:107, remote-workspaces/RemoteWorkspacePane.tsx
 Actions:
 - [x] Type, IME text and binary input (remote-workspaces/RemoteTerminal.tsx:129-137); copy/paste/select-all keys (section 3); paste file => shell-escaped paths (terminal-clipboard.ts:36-44) — built (TerminalView.swift)
 - [x] Click links (OSC 8 and detected URLs) => openExternal, with javascript/data/vbscript blocked (remote-workspaces/RemoteTerminal.tsx:21-27,58,64; shared/external-url.ts:3-19) — built (Ghostty.swift)
-- [ ] Right click: selects word, native Copy/Paste menu (remote-workspaces/RemoteTerminal.tsx:57,192-196); Option-drag forces selection — partly: right click does not select the word; no Option-drag handling found
+- [x] Right click: selects word, native Copy/Paste menu (remote-workspaces/RemoteTerminal.tsx:57,192-196); Option-drag forces selection — built, unverified
 - [x] "Retry" on error (remote-workspaces/RemoteTerminal.tsx:190) — built (PaneHost.swift)
 States:
 - [x] "Restoring remote terminal…"; "Terminal restoration timed out. Retry the connection." after 12 s; "The remote terminal is not ready; connect before pasting"; "This remote terminal accepts text; upload the image to the remote host and paste its remote path"; "Upload the image to the remote host, then paste its remote path" (remote-workspaces/RemoteTerminal.tsx:91-94,139-142,189) — built (PaneHost.swift)
@@ -1987,13 +1987,13 @@ Keyboard:
 - [x] Workspace location: Left/Right/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-110) — built, one list instead of two buttons (NewSession.swift)
 - [x] Remote shell tabs: Left/Right/Home/End (remote-workspaces/RemoteWorkspacePane.tsx:120-126) — built (MainMenu.swift)
 - [x] Remote workspace rename: Enter, IME-safe (remote-workspaces/RemoteWorkspaceList.tsx:59) — built (AppModel.swift)
-- [ ] Remote terminal: Cmd+C copies the selection (Ctrl+C still goes to the shell), Cmd+V and Shift+Insert paste, Cmd+A selects all (remote-workspaces/RemoteTerminal.tsx:143-152; terminal-clipboard.ts:3-12) — partly: no Shift+Insert
+- [x] Remote terminal: Cmd+C copies the selection (Ctrl+C still goes to the shell), Cmd+V and Shift+Insert paste, Cmd+A selects all (remote-workspaces/RemoteTerminal.tsx:143-152; terminal-clipboard.ts:3-12) — built, unverified
 - [x] Forms submit on Enter: create account, edit account, source editors, pairing import (accounts/AccountCreateForm.tsx:41; accounts/AccountEditDialog.tsx:88; model-sources/SourceDialogs.tsx:40; RemoteHostsPane.tsx:86) — built (Providers.swift, Computers.swift)
 - [x] Cmd+, opens Settings (main/application-menu.ts:26) — built (MainMenu.swift)
 
 Menus:
 - [x] Remote workspace context menu: "Open remote workspace", "New remote Shell", "Rename", "Remove from list" (remote-workspaces/RemoteWorkspaceList.tsx:49-54) — built (Sidebar.swift)
-- [ ] Remote terminal context menu (native): Copy (enabled with a selection), Paste (enabled when input is allowed) (main/index.ts:1195-1201) — partly: Copy and Paste always look enabled
+- [x] Remote terminal context menu (native): Copy (enabled with a selection), Paste (enabled when input is allowed) (main/index.ts:1195-1201) — built, unverified
 - [x] Sidebar workspace menu, sort part: "Sort by" > "Recent", "Name" (App.tsx:2022-2044); its other entries belong to the sidebar section — built (Sidebar.swift)
 - [x] Menu bar (tray) menu, Chinese only: 打开 Prospero, 启动 daemon, 重启 daemon (if managed or running), 退出 (main/index.ts:600-612) — built (Attention.swift)
 

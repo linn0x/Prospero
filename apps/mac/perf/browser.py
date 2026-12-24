@@ -161,7 +161,8 @@ try:
     b("open", local, "--tab", page); b("type", "--tab", page, "--selector", "#q", "--text", "", "--clear"); time.sleep(.6)
     p = start("handoff", "--reason", "Please sign in", "--tab", page); until(lambda: b("tabs")["state"].get("humanTakeover"), "handoff"); shot("browser-4")
     key(124, "co"); time.sleep(.3); key(digits["7"]); key(digits["8"])
-    until(lambda: press("Done, Continue") or press("已完成，继续"), "continue"); assert finish(p)["resumed"]
+    assert press(":Note for the agent, optional=signed in as a guest") or press(":给 Agent 的备注，可不填=signed in as a guest"), "the note"
+    until(lambda: press("Done, Continue") or press("已完成，继续"), "continue"); back = finish(p); assert back["resumed"] and back["note"] == "signed in as a guest", back
     assert 'value="78"' in b("snapshot")["snapshot"], "typing during a handoff"
     # The same while an agent waits, for a yes or for the page.
     time.sleep(.6); key(123, "co"); time.sleep(.3); p = start("eval", "1"); until(lambda: b("tabs")["state"].get("pendingApproval"), "approval"); key(124, "co"); time.sleep(.3); key(digits["9"])

@@ -13,6 +13,12 @@ public struct TerminalStatus: Equatable, Sendable {
   public var phase: Phase = .connecting
   /// Another client owns the keyboard and the grid.
   public var observing = false
+  /// Nobody does, so it can be had for the asking.
+  public var unclaimed = false
+  /// The other client keeps it.
+  public var refused = false
+  /// The oldest output is gone; what is on screen starts later.
+  public var truncated = false
   public init() {}
   public var acceptsInput: Bool { phase == .live && !observing }
 }
@@ -25,6 +31,17 @@ public protocol TerminalSource: AnyObject, Sendable {
   func input(_ bytes: Data)
   func resize(_ size: TerminalSize)
   func takeControl()
+  /// Only if no other client has it.
+  func requestControl()
+  func release()
+  /// Reads the whole screen again.
+  func reconnect()
+}
+/// A terminal of another computer has one viewer.
+extension TerminalSource {
+  public func requestControl() {}
+  public func release() {}
+  public func reconnect() {}
 }
 
 /// One attachment to a session's terminal. Network, parsing and acknowledgement
@@ -60,7 +77,7 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
   private var operation: UInt64 = 0
   /// The daemon does one input or resize at a time and refuses the next until
   /// it has answered. What is typed meanwhile waits here.
-  private var resizeOperation: UInt64?
+  private var resizeOperation: UInt64?, asking: UInt64?
   private var sentInput: (operation: UInt64, bytes: Data)?
   private var waitingInput = Data()
   private var desired: TerminalSize?
@@ -105,6 +122,29 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     queue.async {
       self.wantControl = true
       if self.ready { self.request(.acquire, Data(#"{"takeover":true}"#.utf8)) }
+    }
+  }
+
+  public func requestControl() {
+    queue.async {
+      self.wantControl = true
+      guard self.ready else { return }
+      self.request(.acquire, Data(#"{"takeover":false}"#.utf8))
+      self.asking = self.operation
+    }
+  }
+  public func release() {
+    queue.async {
+      // Nor does it come back by itself after the next connection.
+      self.wantControl = false
+      if self.ready { self.request(.release, Data()) }
+    }
+  }
+  public func reconnect() {
+    queue.async {
+      switch self.status.phase { case .exited: return; case .failed: self.publish { $0.phase = .connecting }; default: break }
+      self.retry = 0
+      self.restart()
     }
   }
 
@@ -235,7 +275,7 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
         granted = TerminalSize(cols: cols, rows: rows)
         handlers.grid(TerminalSize(cols: cols, rows: rows))
       }
-      publish { $0.observing = hello.controllerId != hello.clientId || hello.readOnly == true }
+      publish { $0.observing = hello.controllerId != hello.clientId || hello.readOnly == true; $0.unclaimed = hello.controllerId == nil; $0.refused = false }
     case .snapshot:
       filter.reset()
       draw(Data([27, UInt8(ascii: "c")]))
@@ -259,7 +299,7 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
       flush()
     case .state:
       let state = try control(frame)
-      publish { $0.observing = state.controllerId != self.clientID || state.readOnly == true }
+      publish { $0.observing = state.controllerId != self.clientID || state.readOnly == true; $0.unclaimed = state.controllerId == nil; $0.refused = false }
       flush()
     case .exit:
       let code = try control(frame).exitCode
@@ -269,7 +309,10 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     case .error:
       let failure = try control(frame)
       switch failure.code {
-      case "history_gap", "history_truncated", "epoch_mismatch": restart()
+      case "history_gap", "history_truncated":
+        publish { $0.truncated = true }
+        restart()
+      case "epoch_mismatch": restart()
       default:
         if failure.recoverable == true { return }
         publish { $0.phase = .failed(failure.message ?? "Terminal stream error") }
@@ -277,6 +320,10 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
         connection = nil
       }
     case .result:
+      if frame.sequence == asking {
+        asking = nil
+        if try control(frame).ok != true { publish { $0.refused = true } }
+      }
       if frame.sequence == resizeOperation {
         resizeOperation = nil
         if try control(frame).ok != true { granted = nil }

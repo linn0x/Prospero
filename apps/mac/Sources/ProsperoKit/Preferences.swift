@@ -24,6 +24,8 @@ public final class Preferences {
     public var sidebarHidden = false
     public var focusMode = false
     public var terminalFontSize = 14.0
+    /// Programs in a terminal do not get the mouse.
+    public var terminalMouseSelects = false
     public var newSessionAgent = "claude"
     /// What was last chosen for each agent, "structured" or "pty".
     public var newSessionKinds: [String: String] = [:]

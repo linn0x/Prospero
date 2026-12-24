@@ -41,17 +41,23 @@ final class Ghostty {
 
   /// Families by order of preference, before the first terminal opens.
   static var fonts = ""
+  static var mouseSelects = false
+  /// Named in every configuration, or a new one would put terminals back to the size in the file.
+  static var size = 14.0
 
   private static func configuration(_ fonts: String) -> ghostty_config_t? {
     guard let resources else { return nil }
     let config = ghostty_config_new()
     ghostty_config_load_file(config, resources.appendingPathComponent("terminal.conf").path)
+    var lines = "font-size = \(size)\n" + (mouseSelects ? "mouse-reporting = false\n" : "")
     let names = fonts.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains(where: \.isNewline) }
     if !names.isEmpty {
       // An empty value forgets the fonts named before it.
-      let text = (["font-family = \"\""] + names.map { "font-family = \"\($0.replacingOccurrences(of: "\"", with: ""))\"" }).joined(separator: "\n") + "\n"
+      lines += (["font-family = \"\""] + names.map { "font-family = \"\($0.replacingOccurrences(of: "\"", with: ""))\"" }).joined(separator: "\n") + "\n"
+    }
+    if !lines.isEmpty {
       let file = FileManager.default.temporaryDirectory.appendingPathComponent("prospero-terminal-\(getpid()).conf")
-      if (try? Data(text.utf8).write(to: file, options: .atomic)) != nil {
+      if (try? Data(lines.utf8).write(to: file, options: .atomic)) != nil {
         ghostty_config_load_file(config, file.path)
         try? FileManager.default.removeItem(at: file)
       }
@@ -63,7 +69,14 @@ final class Ghostty {
   /// Applies to every open terminal; each keeps its font size.
   func setFonts(_ fonts: String) {
     Self.fonts = fonts
-    guard let app, let next = Self.configuration(fonts) else { return }
+    renew()
+  }
+  func setMouse(selects: Bool) {
+    Self.mouseSelects = selects
+    renew()
+  }
+  private func renew() {
+    guard let app, let next = Self.configuration(Self.fonts) else { return }
     ghostty_app_update_config(app, next)
     if let config { ghostty_config_free(config) }
     config = next

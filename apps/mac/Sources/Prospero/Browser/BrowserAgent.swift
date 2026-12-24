@@ -224,8 +224,8 @@ extension Browser {
       try await ask("eval", L("Run a script on this page: ", "在页面执行脚本：") + expression.prefix(300))
       return ["ok": true, "value": try await page.evaluate(expression)]
     case "handoff":
-      try await handOff(page, params.text("reason") ?? L("Finish signing in or verifying on this page, then continue.", "请在网页中完成登录或验证，然后点击继续。"))
-      return ["ok": true, "resumed": true, "tab": pages[page.id].map(info) ?? [:]]
+      let note = try await handOff(page, params.text("reason") ?? L("Finish signing in or verifying on this page, then continue.", "请在网页中完成登录或验证，然后点击继续。"))
+      return ["ok": true, "resumed": true, "tab": pages[page.id].map(info) ?? [:]].merging(note.map { ["note": $0] } ?? [:]) { $1 }
     default: throw BrowserError("Unsupported browser action: \(action)")
     }
   }

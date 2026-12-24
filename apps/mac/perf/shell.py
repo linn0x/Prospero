@@ -25,4 +25,10 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
 
     for _ in range(16): a.command(T("Close", "关闭"))
     a.sees(T("No session open", "没有打开的会话")); a.shot("start"); a.press("Chat 15, website, " + T("Idle", "空闲")); a.until(lambda: tabs() == [chats[15]], "the session from the start screen"); a.ok("start screen")
+
+    a.call("/v1/terminals", {"title": "Keys", "agent": "shell", "workspace": root, "size": {"cols": 80, "rows": 24}}); out = a.project / "keys.txt"
+    a.until(lambda: "website %" in a.texts() or "$ " in a.texts(), "a prompt", 20); key = lambda code, mods="": (a.run("key", a.app.pid, code, mods), time.sleep(.1))
+    def letters(text): [a.run("key", a.app.pid, {"a": 0, "b": 11, "c": 8, "e": 14, "h": 4, "o": 31, " ": 49}[c], "") for c in text]; time.sleep(.2)
+    a.press("~Terminal"); letters("bbb"); key(123, "c"); letters("echo "); key(124, "c"); letters("ccc"); a.sees("echo bbbccc")
+    key(123, "o"); key(51, "c"); a.sees("bbbccc"); a.until(lambda: "echo bbbccc" not in a.texts(), "delete to the beginning"); key(117, "c"); a.gone("bbbccc"); a.ok("editing the line of a terminal")
     print("all", len(a.done), "passed")

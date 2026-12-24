@@ -8,11 +8,19 @@ struct DetailsView: View {
   @State private var tokens: Int64?
   @State private var task: LinkedTask?
   @State private var children: [ChildSession] = []
+  @State private var problem: String?
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
         if let session = model.session { about(session) }
+        if let problem {
+          HStack {
+            Text(problem).font(.ui(size: 13)).foregroundStyle(Color(Theme.yellow)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(L("Try Again", "重试")) { Task { await read() } }.buttonStyle(PillStyle(small: true))
+          }
+        }
         Section(title: L("Project", "项目")) {
           line(L("Name", "名称"), model.root.map(model.app.projectName) ?? "")
           SettingRow(title: L("Folder", "文件夹"), about: ((model.root ?? "") as NSString).abbreviatingWithTildeInPath) {
@@ -79,9 +87,15 @@ struct DetailsView: View {
     async let linked = client.task(of: session.id)
     async let made = session.kind == .structured ? client.children(of: session.id) : []
     async let used = session.agent == .shell ? nil : client.tokens(of: session.id)
-    let found = (try? await linked, try? await made, try? await used)
+    var failure: String?
+    // Each is worth showing without the others.
+    var next: (LinkedTask?, [ChildSession], Int64?) = (nil, [], nil)
+    do { next.0 = try await linked } catch { failure = error.localizedDescription }
+    do { next.1 = try await made } catch { failure = error.localizedDescription }
+    do { next.2 = try await used } catch { failure = error.localizedDescription }
     guard !Task.isCancelled else { return }
-    (task, children, tokens) = (found.0, found.1 ?? [], found.2)
+    (task, children, tokens) = next
+    problem = failure
   }
 
   static func word(_ status: String) -> String {
