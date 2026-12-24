@@ -6,29 +6,33 @@ struct SwarmView: View {
   let model: WindowModel
   let talk: (SessionPane) -> Void
   /// Beside the rest only when there is room for both.
-  private static let roster: CGFloat = 220, wide: CGFloat = 760
+  private static let roster: CGFloat = 220, wide: CGFloat = 760, both: CGFloat = 1080
 
   private var tab: SwarmRoom.Tab { room.tab ?? (room.detail?.swarm.isBlackboard == true ? .graph : .overview) }
 
   var body: some View {
     GeometryReader { space in
       if let detail = room.detail {
-        let wide = space.size.width >= Self.wide && !detail.members.isEmpty
+        let wide = space.size.width >= Self.wide && !detail.members.isEmpty, both = space.size.width >= Self.both
         VStack(spacing: 0) {
-          SwarmHeader(room: room, detail: detail, tab: tab, narrow: space.size.width < 620, controller: controller, headRoom: model.headRoom)
+          SwarmHeader(room: room, detail: detail, tab: tab, narrow: space.size.width < 620, both: both, controller: controller, headRoom: model.headRoom)
           if let note = room.note { Notice(kind: note.kind, text: note.text) { room.note = nil }.padding(.horizontal, 16).padding(.top, 10) }
           else if let problem = room.problem { Notice(kind: .warning, text: L("Showing the last known state. ", "显示的是上一次读到的状态。") + problem).padding(.horizontal, 16).padding(.top, 10) }
           HStack(spacing: 0) {
             Group {
-              if let person = room.person { conversation(person) }
+              if let person = room.person, !both { conversation(person) }
               else {
                 switch tab {
                 case .overview: SwarmSummaryView(room: room, detail: detail, showsRoster: !wide, controller: controller)
                 case .board: SwarmBoard(room: room, detail: detail)
-                case .graph: if let board = detail.blackboard { SwarmGraphView(room: room, detail: detail, board: board) } else { SwarmSummaryView(room: room, detail: detail, showsRoster: !wide, controller: controller) }
+                case .graph: if let board = detail.blackboard { SwarmGraphView(room: room, detail: detail, board: board, narrow: space.size.width < 620) } else { SwarmSummaryView(room: room, detail: detail, showsRoster: !wide, controller: controller) }
                 }
               }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if both, let person = room.person {
+              Rectangle().fill(Color(Theme.hairline)).frame(width: 1)
+              conversation(person, beside: true).frame(width: min(560, space.size.width * 0.42))
+            }
             if wide {
               Rectangle().fill(Color(Theme.hairline)).frame(width: 1)
               ScrollView { SwarmRoster(room: room, detail: detail, controller: controller).padding(12) }.frame(width: Self.roster)
@@ -43,13 +47,15 @@ struct SwarmView: View {
   }
   private var controller: WindowController? { model.app.windows.first { $0.model === model } }
 
-  @ViewBuilder private func conversation(_ person: SwarmRoom.Person) -> some View {
+  @ViewBuilder private func conversation(_ person: SwarmRoom.Person, beside: Bool = false) -> some View {
     VStack(spacing: 0) {
       HStack(spacing: 6) {
-        PlainIcon(icon: "arrow-left", name: L("Back to the swarm", "返回 Swarm")) { room.person = nil }
-        Text(person.name).font(.ui(size: 13, weight: .semibold))
-        if let member = room.detail?.members.first(where: { $0.name == person.name }) { Text(SwarmWords.state(member.state)).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)) }
-        Spacer()
+        PlainIcon(icon: beside ? "x" : "arrow-left", name: L("Back to the swarm", "返回 Swarm")) { room.person = nil }
+        let member = room.detail?.members.first { $0.name == person.name }
+        if let member { Image(nsImage: Icon.agent(member.agent)).foregroundStyle(Color(Theme.muted)) }
+        Text(person.name).font(.ui(size: 13, weight: .semibold)).lineLimit(1)
+        if let member { Text(([SwarmWords.state(member.state), member.model].compactMap { $0 } + [(member.workspacePath as NSString).lastPathComponent]).joined(separator: " · ")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1).truncationMode(.middle).help(member.workspacePath) }
+        Spacer(minLength: 4)
         Button(L("Open in a Tab", "在标签页中打开")) { model.find(person.session) }.buttonStyle(PillStyle(small: true))
       }.padding(.horizontal, 10).frame(height: 40)
       if let session = model.app.store.sessions[person.session] { MemberTalk(session: session, model: model, shown: talk).id(session.id) }
@@ -87,14 +93,14 @@ private struct SwarmHeader: View {
   @Bindable var room: SwarmRoom
   let detail: SwarmDetail
   let tab: SwarmRoom.Tab
-  let narrow: Bool
+  let narrow, both: Bool
   let controller: WindowController?
   let headRoom: CGFloat
   var body: some View {
     let swarm = detail.swarm
     HStack(spacing: 12) {
-      Segments(value: Binding { room.person == nil ? tab : nil } set: { room.tab = $0; room.person = nil }, options: tabs).frame(width: CGFloat(tabs.count) * (narrow ? 74 : 86))
-      Text(status(swarm)).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1).layoutPriority(-1)
+      Segments(value: Binding { room.person == nil || both ? tab : nil } set: { room.tab = $0; if !both { room.person = nil } }, options: tabs).frame(width: CGFloat(tabs.count) * (narrow ? 74 : 86))
+      Text((narrow ? "" : room.app.projectName(swarm.workspace) + " · ") + status(swarm)).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1).layoutPriority(-1).help(about(swarm))
       Spacer(minLength: 0)
       if room.busy != nil { ProgressView().controlSize(.small) }
       if swarm.isActive, !swarm.isBlackboard { Button { SwarmForms.add(room, controller) } label: { IconLabel(narrow ? "" : L("Add Member", "加成员"), "plus") }.buttonStyle(PillStyle()).accessibilityLabel(L("Add Member", "加成员")) }
@@ -103,10 +109,16 @@ private struct SwarmHeader: View {
     }.padding(.leading, 6).padding(.trailing, 6 + headRoom).frame(height: 40)
   }
   private var tabs: [(SwarmRoom.Tab?, String)] {
-    let all: [(SwarmRoom.Tab?, String)] = [(.overview, L("Overview", "概览")), (.board, L("Board", "留言板"))]
+    let all: [(SwarmRoom.Tab?, String)] = [(.overview, L("Overview", "概览")), (.board, L("Board", "留言板") + (detail.posts.isEmpty ? "" : " \(detail.posts.count)"))]
     return detail.swarm.isBlackboard ? [(.graph, L("Findings", "黑板"))] + all : all
   }
+  private func about(_ swarm: SwarmSummary) -> String {
+    guard let board = detail.blackboard else { return swarm.workspace }
+    func count(_ status: String) -> Int { board.intents.count { $0.status == status } }
+    return swarm.workspace + "\n" + L("\(board.facts.count) facts, \(count("open")) open, \(count("running")) running, \(count("concluded")) done, \(board.hints.count) hints", "\(board.facts.count) 条事实，\(count("open")) 个待探索，\(count("running")) 个探索中，\(count("concluded")) 个已完成，\(board.hints.count) 条提示")
+  }
   private func status(_ swarm: SwarmSummary) -> String {
+    if swarm.status == "completed" { return L("Finished", "已完成") }
     guard swarm.isActive else { return L("Archived", "已归档") }
     if let board = detail.blackboard {
       let running = board.intents.count { $0.status == "running" }
@@ -153,6 +165,7 @@ struct SwarmRoster: View {
           ForEach(part.members) { SwarmMemberRow(room: room, detail: detail, member: $0, controller: controller) }
         }
       }
+      if detail.swarm.isActive, !detail.members.contains(where: { !$0.isCoordinator }) { Text(L("No other members yet", "还没有其他成员")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).padding(.leading, 8) }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 }
@@ -170,10 +183,11 @@ private struct SwarmMemberRow: View {
         HStack(spacing: 8) {
           Image(nsImage: Icon.agent(member.agent)).foregroundStyle(Color(Theme.muted))
           VStack(alignment: .leading, spacing: 1) {
-            Text(member.isCoordinator ? L("Coordinator", "协调者") : member.name).font(.ui(size: 13, weight: chosen ? .medium : .regular)).lineLimit(1)
-            Text(member.waiting > 0 ? L("Needs you", "等你处理") : ([SwarmWords.state(member.state)] + [member.model].compactMap { $0 }).joined(separator: " · ")).font(.ui(size: 11)).foregroundStyle(Color(member.waiting > 0 ? Theme.yellow : Theme.muted)).lineLimit(1)
+            Text(member.isCoordinator ? L("Coordinator", "协调者") : member.name).font(.ui(size: 13, weight: chosen ? .medium : .regular)).lineLimit(1).strikethrough(member.isKilled)
+            Text(member.waiting > 0 ? L("Needs you", "等你处理") + " · \(member.waiting)" : ([SwarmWords.state(member.state)] + [member.model].compactMap { $0 }).joined(separator: " · ")).font(.ui(size: 11)).foregroundStyle(Color(member.waiting > 0 ? Theme.yellow : Theme.muted)).lineLimit(1)
           }
           Spacer(minLength: 0)
+          if member.hasWorktree { Image(nsImage: Icon.image("git-branch", 13)).foregroundStyle(Color(Theme.muted)) }
           if !hovering { Circle().fill(Color(SwarmWords.color(member.waiting > 0 ? "question" : member.state))).frame(width: 7, height: 7) }
         }.contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityLabel(member.name).accessibilityValue(member.waiting > 0 ? L("Needs you", "等你处理") : SwarmWords.state(member.state))
@@ -183,7 +197,7 @@ private struct SwarmMemberRow: View {
     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(chosen ? Theme.accentSoft : hovering ? Theme.hover : .clear)))
     .opacity(member.isKilled ? 0.55 : 1)
     .onHover { hovering = $0 }.contextMenu { menu }
-    .help(member.workspacePath)
+    .help([SwarmWords.state(member.state), member.workspacePath, member.wakeMode == "any" ? L("Wakes for every post", "任何留言都会唤醒它") : "", member.lastPostSeq.map { L("Last post #\($0)", "最近留言 #\($0)") } ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
   }
   @ViewBuilder private var menu: some View {
     let active = detail.swarm.isActive
@@ -320,21 +334,22 @@ private struct SwarmBoard: View {
   @State private var names: [String] = []
   @State private var chosen = 0
   @State private var insert: String?
-  @State private var all = false
+  private var all: Bool { room.everywhere }
 
   var body: some View {
     let channels = detail.channels.filter { !$0.archived }, posts = channels.count < 2 || all ? detail.posts : detail.posts.filter { $0.channel == room.channel || $0.kind == "system" }
     VStack(spacing: 0) {
       if channels.count > 1 {
         HStack(spacing: 6) {
-          chip(L("All", "全部"), on: all) { all = true }
-          ForEach(channels) { channel in chip("#" + channel.name, on: !all && room.channel == channel.name) { all = false; room.channel = channel.name }.help(channel.topic) }
+          chip(L("All", "全部"), on: all) { room.everywhere = true }
+          ForEach(channels) { channel in chip("#" + channel.name, on: !all && room.channel == channel.name) { room.everywhere = false; room.channel = channel.name }.help(channel.topic) }
           Spacer()
         }.padding(.horizontal, 16).padding(.top, 12)
       }
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
-          ForEach(posts) { post in SwarmPostRow(room: room, post: post, folder: detail.swarm.workspace, channel: all && post.channel != "main" ? post.channel : nil) }
+          if posts.isEmpty { Text(L("No posts here yet. Mention a member with @ to wake it.", "这里还没有留言。用 @ 提及成员可以唤醒它。")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).frame(maxWidth: .infinity).padding(.top, 60) }
+          ForEach(posts) { post in SwarmPostRow(room: room, detail: detail, post: post, folder: detail.swarm.workspace, channel: all && post.channel != "main" ? post.channel : nil) }
         }.padding(.horizontal, 24).padding(.vertical, 18).frame(maxWidth: 860).frame(maxWidth: .infinity)
       }.defaultScrollAnchor(.bottom)
       if detail.swarm.isActive { composer(channels) }
@@ -365,6 +380,7 @@ private struct SwarmBoard: View {
             if step == 0 { take(names[chosen]) } else { chosen = (chosen + step + names.count) % names.count }
             return true
           }, send: room.post, insert: $insert)
+        PlainIcon(icon: "at-sign", name: L("Mention", "提及")) { insert = "@" }.padding(.bottom, 7)
         Button(action: room.post) { IconLabel(L("Post", "发布"), "send") }.buttonStyle(PillStyle(prominent: true)).disabled(room.busy != nil || room.draft.allSatisfy(\.isWhitespace)).padding(.bottom, 6).padding(.trailing, 6)
       }
     }
@@ -376,6 +392,7 @@ private struct SwarmBoard: View {
 
 private struct SwarmPostRow: View {
   let room: SwarmRoom
+  let detail: SwarmDetail
   let post: SwarmPost
   let folder: String
   let channel: String?
@@ -386,18 +403,31 @@ private struct SwarmPostRow: View {
     } else {
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 8) {
-          Text(post.author == "user" ? L("You", "你") : post.author == "coordinator" ? L("Coordinator", "协调者") : post.author).font(.ui(size: 13, weight: .semibold))
+          let name = Text(post.author == "user" ? L("You", "你") : post.author == "coordinator" ? L("Coordinator", "协调者") : post.author).font(.ui(size: 13, weight: .semibold))
+          if detail.members.contains(where: { $0.name == post.author }) { Button { _ = go(post.author) } label: { name }.buttonStyle(.plain).accessibilityLabel(L("Open ", "打开 ") + post.author) } else { name }
           if post.kind == "done" { Tag(text: L("Done", "完成"), color: Theme.green) }
           if let channel { Text("#" + channel).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)) }
           time.font(.ui(size: 11)).foregroundStyle(Color(Theme.muted))
           Spacer()
         }
-        PostText(text: post.text, folder: folder)
+        PostText(text: SwarmText.linked(post.text, in: detail), folder: folder) { link in
+          guard let target = SwarmText.target(of: link) else { return false }
+          if target.isChannel { room.channel = target.name; room.everywhere = false } else { _ = go(target.name) }
+          return true
+        }
         if !post.screenshots.isEmpty {
           HStack(spacing: 8) { ForEach(post.screenshots, id: \.self) { shot in SwarmThumb(room: room, picture: SwarmPicture(path: shot.path, caption: shot.caption, author: post.author, seq: post.seq, createdAt: post.createdAt), folder: folder).frame(width: 170) } }.padding(.top, 4)
         }
       }
     }
+  }
+}
+
+private extension SwarmPostRow {
+  func go(_ name: String) -> Bool {
+    guard let member = detail.members.first(where: { $0.name.lowercased() == name.lowercased() }) else { return false }
+    room.person = .init(name: member.name, session: member.sessionId)
+    return true
   }
 }
 
@@ -407,13 +437,17 @@ private struct SwarmGraphView: View {
   let room: SwarmRoom
   let detail: SwarmDetail
   let board: SwarmBlackboard
+  let narrow: Bool
   @State private var selected: String?
+  @State private var finishing = false
+  private var listed: Bool { room.listed ?? narrow }
   @State private var text = ""
   private var active: Bool { detail.swarm.isActive }
 
   var body: some View {
     let graph = SwarmGraph(board)
     VStack(spacing: 0) {
+      Group { if listed { list } else {
       ScrollView([.horizontal, .vertical]) {
         ZStack(alignment: .topLeading) {
           SwiftUI.Canvas { context, _ in
@@ -428,19 +462,28 @@ private struct SwarmGraphView: View {
           }
           ForEach(graph.nodes, id: \.id) { node in card(node.id).frame(width: SwarmGraph.width, height: SwarmGraph.height).offset(x: node.x, y: node.y) }
         }.frame(width: graph.size.width, height: graph.size.height)
-      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      } }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      .overlay(alignment: .topTrailing) { PlainIcon(icon: listed ? "git-branch" : "list", name: listed ? L("Show as Graph", "显示为图谱") : L("Show as List", "显示为列表")) { room.listed = !listed }.padding(8) }
       Rectangle().fill(Color(Theme.hairline)).frame(height: 1)
       ScrollView { below.padding(16).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 190)
     }
   }
 
+  private var list: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 6) {
+        ForEach(board.facts.map(\.id) + board.intents.map(\.id), id: \.self) { card($0) }
+      }.padding(16).padding(.trailing, 28).frame(maxWidth: 860).frame(maxWidth: .infinity)
+    }
+  }
   private func card(_ id: String) -> some View {
     let fact = board.facts.first { $0.id == id }, intent = board.intents.first { $0.id == id }
     let color = intent.map { SwarmWords.color($0.status) } ?? Theme.accent
     return Button { selected = selected == id ? nil : id; text = "" } label: {
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 5) { Circle().fill(Color(color)).frame(width: 6, height: 6); Text(fact != nil ? L("Fact", "事实") : SwarmWords.state(intent?.status ?? "")); Spacer(); Text(id) }.font(.ui(size: 11)).foregroundStyle(Color(Theme.muted))
-        Text(fact?.description ?? intent?.description ?? "").font(.ui(size: 12)).lineLimit(2).multilineTextAlignment(.leading)
+        Text(fact?.description ?? intent?.description ?? "").font(.ui(size: 12)).lineLimit(listed ? 6 : 2).multilineTextAlignment(.leading)
         Spacer(minLength: 0)
       }.padding(9).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(fact != nil ? Theme.raised : Theme.content)))
@@ -474,7 +517,13 @@ private struct SwarmGraphView: View {
       }
     } else {
       VStack(alignment: .leading, spacing: 10) {
-        if active { entry(L("Give a hint", "给一条提示"), L("Add", "添加")) { room.act("hint", .hint($0)) { _ in text = "" } } }
+        if active, finishing {
+          entry(L("The answer, in your words", "写下最终结论"), L("Finish", "完成")) { room.act("complete", .complete(facts: board.facts.map(\.id), $0)) { _ in text = ""; finishing = false } }
+          Button(L("Cancel", "取消")) { finishing = false; text = "" }.buttonStyle(PillStyle(small: true))
+        } else if active {
+          entry(L("Give a hint", "给一条提示"), L("Add", "添加")) { room.act("hint", .hint($0)) { _ in text = "" } }
+          if !board.facts.isEmpty { Button(L("Finish the Search…", "结束探索…")) { finishing = true; text = "" }.buttonStyle(PillStyle(small: true)) }
+        }
         ForEach(board.hints) { hint in HStack(alignment: .firstTextBaseline, spacing: 8) { Text(L("Hint", "提示")).foregroundStyle(Color(Theme.muted)); Text(hint.content).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }.font(.ui(size: 13)) }
         if board.hints.isEmpty { Text(L("Choose a card to read it or go on from it.", "点一张卡片查看内容，或从它继续。")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) }
       }

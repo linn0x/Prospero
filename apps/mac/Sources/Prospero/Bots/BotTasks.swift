@@ -15,8 +15,7 @@ struct BotTasks: View {
       if bot.tasks.isEmpty {
         Empty(icon: "calendar-clock", title: L("No tasks yet", "还没有定时任务"), about: L("Start with one of these, or make your own.", "可以从下面的例子开始，也可以自己新建。")) {
           HStack(spacing: 8) {
-            Button(L("Morning brief", "每日晨报")) { edit(.init(name: L("Morning brief", "每日晨报"), prompt: L("Summarize what matters today: open work, deadlines and what I should do first.", "汇总今天的重点：未完成的工作、截止时间，以及我应该先做什么。"), rule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0")) }
-            Button(L("Remind me in an hour", "一小时后提醒我")) { edit(.init(name: L("Reminder", "提醒"), prompt: "", kind: "one_shot")) }
+            ForEach(TaskDraft.presets, id: \.name) { preset in Button(preset.name) { edit(preset) } }
           }.buttonStyle(PillStyle(small: true)).padding(.top, 8)
         }
       } else {
@@ -51,7 +50,7 @@ struct BotTasks: View {
             room.app.confirm(L("Delete “\(BotText.taskLabel(task.name))”?", "删除「\(BotText.taskLabel(task.name))」？"), L("It will not run again. What it wrote stays.", "以后不再执行，已有的结果会保留。"), L("Delete", "删除"), in: controller?.window) { room.act("delete", "task.delete", ["taskId": .string(task.id)]) }
           }
         }.disabled(room.busy != nil)
-      }.padding(.vertical, 4)
+      }.padding(.vertical, 4).background { if room.task == task.id { RoundedRectangle(cornerRadius: 8).fill(Color(Theme.accentSoft)).padding(.horizontal, -8) } }
     }
   }
 }
@@ -65,6 +64,12 @@ struct TaskDraft: Equatable {
   var time = Calendar.current.date(bySettingHour: 8, minute: 0, second: 0, of: Date())!
   var days: Set<String> = ["MO"]
   var at = Date().addingTimeInterval(3600)
+
+  static var presets: [TaskDraft] { [
+    .init(name: L("Morning brief", "每日晨报"), prompt: L("Summarize what matters today: open work, deadlines and what I should do first.", "汇总今天的重点：未完成的工作、截止时间，以及我应该先做什么。"), rule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0"),
+    .init(name: L("Hourly check", "每小时巡检"), prompt: L("Check whether anything needs me: failed work, waiting questions, new replies. Say nothing when all is well.", "检查是否有需要我处理的事：失败的任务、等待回答的问题、新的回复。一切正常就不用说。"), rule: "FREQ=HOURLY;INTERVAL=1"),
+    .init(name: L("Remind me in an hour", "一小时后提醒我"), prompt: "", kind: "one_shot"),
+  ] }
 
   init() {}
   init(name: String, prompt: String, kind: String = "cron", rule: String = "") { self.name = name; self.prompt = prompt; self.kind = kind; read(rule) }
@@ -109,6 +114,7 @@ private struct TaskForm: View {
     let once = draft.kind == "one_shot", past = once && draft.at < Date()
     FormSheet(title: task == nil ? L("New Task", "新建任务") : L("Edit Task", "编辑任务"), action: task == nil ? L("Create", "创建") : L("Save", "保存"), icon: "check", busy: busy,
       ready: !draft.name.trimmingCharacters(in: .whitespaces).isEmpty && !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !past && (once || !draft.schedule.isEmpty && (draft.often != .weeks || !draft.days.isEmpty)), cancel: close, go: go) {
+      if task == nil { HStack(spacing: 8) { ForEach(TaskDraft.presets, id: \.name) { preset in Button(preset.name) { draft = preset }.buttonStyle(PillStyle(small: true)) } } }
       FormField(L("Name", "名称")) { Field(name: L("Name", "名称"), text: $draft.name, limit: 80) }
       FormField(L("What to do", "要做什么")) { LongField(name: L("What to do", "要做什么"), text: $draft.prompt, height: 90) }
       Segments(value: Binding { once } set: { draft.kind = $0 ? "one_shot" : task.map { $0.kind == "one_shot" ? "cron" : $0.kind } ?? "cron" }, options: [(false, L("Again and Again", "重复执行")), (true, L("Once", "只执行一次"))])

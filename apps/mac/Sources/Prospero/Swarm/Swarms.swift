@@ -68,6 +68,10 @@ final class SwarmRoom {
   /// The conversation shown instead of the tab.
   var person: Person?
   var channel = "main"
+  /// The posts of every channel.
+  var everywhere = false
+  /// Findings as a list; nil for what suits the width.
+  var listed: Bool?
   var draft = ""
   var picture: String?
   var note: Notes?

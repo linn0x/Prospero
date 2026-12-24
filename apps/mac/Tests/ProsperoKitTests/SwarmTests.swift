@@ -112,3 +112,14 @@ func swarmsOnARealDaemon() async throws {
   try await client.swarm(.complete(facts: ["f001"], "answer"), board)
   try await client.swarm(.delete, board)
 }
+
+@Test func mentionsBecomeLinks() throws {
+  let detail = try JSONDecoder().decode(SwarmDetail.self, from: Data("""
+    {"swarm":{"id":"s","title":"t","goal":"g","workspace":"/w","status":"active","coordinatorSessionId":"c","memberCount":1,"workingCount":0,"waitingCount":0,"postCount":0,"createdAt":0,"updatedAt":0},
+     "overview":{"goalTitle":"","goalLine":"","tasks":{},"threads":[]},"channels":[{"name":"main","topic":"","archived":false}],
+     "members":[{"name":"ui","role":"worker","sessionId":"x","agent":"claude","state":"waiting","workspaceMode":"inherit","workspacePath":"/w"}],"posts":[],"screenshots":[]}
+    """.utf8))
+  let text = SwarmText.linked("@ui 请看 @#main，@all\n`@ui` a@ui.com\n```\n@ui\n```", in: detail)
+  #expect(text == "[@ui](prospero-swarm:member/ui) 请看 [@#main](prospero-swarm:channel/main)，@all\n`@ui` a@ui.com\n```\n@ui\n```")
+  #expect(SwarmText.target(of: "prospero-swarm:channel/main")! == (true, "main") && SwarmText.target(of: "https://a.b") == nil)
+}

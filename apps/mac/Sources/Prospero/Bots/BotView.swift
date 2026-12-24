@@ -21,9 +21,9 @@ struct BotView: View {
     GeometryReader { space in
       if let bot = room.bot {
         // The other conversations are listed only when there are some.
-        let listed = room.tab == .chat && (bot.threads.count > 1 || bot.hasReminders), wide = space.size.width >= Self.wide
+        let listed = room.tab == .chat && (bot.threads.count > 1 || bot.hasReminders), wide = space.size.width >= Self.wide, shown = model.app.preferences.values.botSide
         VStack(spacing: 0) {
-          header(bot, narrow: space.size.width < 640, picks: listed && !wide)
+          header(bot, narrow: space.size.width < 640, picks: listed && !wide, sides: listed && wide)
           VStack(spacing: 8) { banners(bot) }.padding(.horizontal, 16)
           HStack(spacing: 0) {
             Group {
@@ -34,7 +34,7 @@ struct BotView: View {
               case .settings: page { BotSettings(room: room, bot: bot, model: model, controller: controller) }
               }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if listed, wide {
+            if listed, wide, shown {
               Rectangle().fill(Color(Theme.hairline)).frame(width: 1)
               BotSide(room: room, bot: bot, controller: controller).frame(width: bot.hasReminders ? 300 : Self.side)
             }
@@ -58,13 +58,14 @@ struct BotView: View {
   }
 
   private var headRoom: CGFloat { model.headRoom }
-  private func header(_ bot: Bot, narrow: Bool, picks: Bool) -> some View {
+  private func header(_ bot: Bot, narrow: Bool, picks: Bool, sides: Bool) -> some View {
     HStack(spacing: 10) {
       Segments(value: Binding { room.tab } set: { room.tab = $0; picking = false }, options: [(.chat, L("Chat", "对话")), (.tasks, L("Tasks", "任务")), (.memory, L("Memory", "记忆")), (.settings, L("Settings", "设置"))]).frame(width: narrow ? 248 : 300)
       Text(about).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1).layoutPriority(-1)
       Spacer(minLength: 0)
       if room.busy != nil { ProgressView().controlSize(.small) }
       if picks { PlainIcon(icon: "message-square", name: L("Chats", "对话列表")) { picking.toggle() } }
+      if sides { PlainIcon(icon: "panel-right", name: L("Show or Hide the List", "显示或隐藏列表")) { model.app.preferences.values.botSide.toggle() } }
       if room.tab == .chat { PlainIcon(icon: "plus", name: L("New Chat", "新对话")) { room.newChat() }.disabled(room.busy != nil) }
     }.padding(.leading, 6).padding(.trailing, 6 + headRoom).frame(height: 40)
   }
@@ -132,6 +133,18 @@ struct BotSide: View {
         Segments(value: $chats, options: [(false, L("To Do", "待办") + (room.todos.mine > 0 ? " \(room.todos.mine)" : "")), (true, L("Chats", "对话"))]).padding(10)
       }
       if bot.hasReminders, !chats { BotTodoList(room: room, bot: bot, controller: controller) } else { BotThreads(room: room, bot: bot, controller: controller, picked: picked) }
+      let next = bot.tasks.filter { $0.status == "enabled" }.sorted { $0.nextRunAt ?? .max < $1.nextRunAt ?? .max }.prefix(3)
+      if !next.isEmpty {
+        Rectangle().fill(Color(Theme.hairline)).frame(height: 1)
+        VStack(alignment: .leading, spacing: 0) {
+          Button(L("Next Tasks", "接下来的任务")) { room.task = nil; room.tab = .tasks }.buttonStyle(.plain).font(.ui(size: 11, weight: .medium)).foregroundStyle(Color(Theme.muted)).padding(.bottom, 2)
+          ForEach(next) { task in
+            Button { room.task = task.id; room.tab = .tasks } label: {
+              HStack { Text(BotText.taskLabel(task.name)).lineLimit(1); Spacer(minLength: 8); Text(BotWords.next(task.nextRunAt, Date())).foregroundStyle(Color(Theme.muted)).lineLimit(1) }.font(.ui(size: 12)).frame(height: 24).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+          }
+        }.padding(.horizontal, 16).padding(.vertical, 10)
+      }
     }
   }
 }
@@ -148,12 +161,12 @@ private struct BotThreads: View {
     let all = bot.conversations, feishu = all.contains { !$0.isDesktop }
     let shown = all.filter { (channel.isEmpty || $0.channel == channel) && matches($0) }
     VStack(spacing: 8) {
-      if all.count > 8 { Field(name: L("Search chats", "搜索对话"), text: $query, prompt: L("Search", "搜索")).padding(.horizontal, 10) }
-      if feishu { Segments(value: $channel, options: [("", L("All", "全部")), ("desktop", L("App", "桌面")), ("feishu_group", L("Groups", "群聊")), ("feishu_p2p", L("Direct", "私聊"))]).padding(.horizontal, 10) }
+      if all.count > 8 { Field(name: L("Search chats", "搜索对话"), text: $query, prompt: L("Search", "搜索"), clears: true).padding(.horizontal, 10) }
+      if feishu || bot.feishu.enabled { Segments(value: $channel, options: [("", L("All", "全部")), ("desktop", L("App", "桌面")), ("feishu_group", L("Groups", "群聊")), ("feishu_p2p", L("Direct", "私聊"))].map { kind in (kind.0, "\(kind.1) \(all.count { kind.0.isEmpty || $0.channel == kind.0 })") }).padding(.horizontal, 10) }
       ScrollView {
         LazyVStack(spacing: 2) {
           ForEach(shown) { thread in
-            BotThreadRow(room: room, thread: thread, running: running(thread), chosen: room.thread?.id == thread.id, archive: {
+            BotThreadRow(room: room, thread: thread, running: running(thread), chosen: room.thread?.id == thread.id, admin: bot.feishu.adminUsers.contains { $0.openId == thread.lastSenderId }, archive: {
               room.app.confirm(L("Archive “\(BotWords.title(thread))”?", "归档「\(BotWords.title(thread))」？"), L("The conversation ends. Requests that still run in it are stopped.", "对话会结束，其中仍在进行的任务会停止。"), L("Archive", "归档"), in: controller?.window) {
                 room.act("archive", "thread.archive", ["threadId": .string(thread.id)]) { _ in if room.session == thread.sessionId { room.session = nil } }
               }
@@ -177,7 +190,7 @@ private struct BotThreads: View {
 private struct BotThreadRow: View {
   let room: BotRoom
   let thread: BotThread
-  let running, chosen: Bool
+  let running, chosen, admin: Bool
   let archive, open: () -> Void
   @State private var hovering = false
   private var icon: String { thread.isPrimary ? "pin" : thread.reminder != nil ? "bell" : thread.isGroup ? "users" : thread.isDesktop ? "message-square" : "user-round" }
@@ -196,6 +209,12 @@ private struct BotThreadRow: View {
           Image(nsImage: Icon.image(icon, 14)).foregroundStyle(Color(Theme.muted)).padding(.top, 2)
           VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.ui(size: 13, weight: chosen || thread.unreadCount > 0 ? .medium : .regular)).lineLimit(1)
+            if !thread.isDesktop {
+              HStack(spacing: 4) {
+                Text(thread.isGroup ? L("Group", "群聊") : L("Direct", "私聊")); Text("· " + L("\(thread.messageCount) messages", "\(thread.messageCount) 条消息"))
+                if admin { Image(nsImage: Icon.image("shield-check", 11)).help(L("From an admin", "来自管理员")) }
+              }.font(.ui(size: 11)).foregroundStyle(Color(Theme.muted))
+            }
             if !preview.isEmpty, preview != title { Text(preview).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1) }
           }
           Spacer(minLength: 0)

@@ -78,6 +78,9 @@ public struct Account: Decodable, Identifiable, Hashable, Sendable {
   public struct Validation: Decodable, Hashable, Sendable {
     public var status, detail: String
     public var checkedAt: Int64
+    public var engine, cliVersion: String?
+    /// "passed", "failed" or "not_tested" for each thing that was tried.
+    public var checks: [String: String]?
     public var passed: Bool { status == "passed" }
   }
   public var id, name, status: String
@@ -152,6 +155,8 @@ public struct Usage: Decodable, Hashable, Sendable {
   public var spendRemainingPercent: Double?
   public var windows: [Window]
   public var reason: String?
+  public struct Day: Decodable, Hashable, Sendable { public var date: String; public var tokens: Int64 }
+  public var dailyUsage: [Day]?
 }
 
 /// What Prospero adds to a subscription's own configuration.
@@ -273,6 +278,9 @@ public struct CatalogModel: Decodable, Identifiable, Hashable, Sendable {
   public var id: String
   public var label, owner, description: String?
   public var modelCapabilities: ModelCapabilities?
+  public init(id: String) { self.id = id }
+  /// `usable` drops what this model says about its limits.
+  public func losesLimits(for protocol: APIProtocol) -> Bool { modelCapabilities.map { $0.contextWindow != nil || $0.maxOutputTokens != nil } == true && modelCapabilities?.usable(for: `protocol`)?.contextWindow == nil && modelCapabilities?.usable(for: `protocol`)?.maxOutputTokens == nil }
   public var name: String { let label = label?.trimmingCharacters(in: .whitespaces) ?? ""; return label.isEmpty ? id : label }
   public func matches(_ query: String) -> Bool { query.isEmpty || [id, label, owner, description].contains { $0?.localizedCaseInsensitiveContains(query) == true } }
 }
@@ -333,7 +341,7 @@ public struct SourceResult: Decodable, Sendable {
 }
 
 extension JSON {
-  static func from(_ capabilities: ModelCapabilities) -> JSON {
+  public static func from(_ capabilities: ModelCapabilities) -> JSON {
     var value: [String: JSON] = [:]
     value["contextWindow"] = capabilities.contextWindow.map(JSON.int)
     value["maxOutputTokens"] = capabilities.maxOutputTokens.map(JSON.int)
@@ -450,11 +458,13 @@ extension DaemonClient {
     let result: AccountResult = try await account("agent.account.api.test", engine ? ["accountId": .string(id), "scope": "engine"] : ["accountId": .string(id)], timeout: engine ? 95 : 50)
     return engine ? result.engineValidation : result.validation
   }
-  public func configure(profile id: String, name: String, address: String?, model: String?, key: String?) async throws {
+  public func configure(profile id: String, name: String, address: String?, model: String?, key: String?, protocol kind: APIProtocol? = nil, capabilities: JSON? = nil) async throws {
     var body: [String: JSON] = ["accountId": .string(id), "name": .string(name)]
     body["baseUrl"] = address.map(JSON.string)
     body["model"] = model.map(JSON.string)
     body["apiKey"] = key.map(JSON.string)
+    if let kind { body["protocol"] = .string(kind.rawValue); body["provider"] = .string(kind == .anthropic ? "anthropic_compatible" : "openai_compatible") }
+    body["modelCapabilities"] = capabilities
     let _: AccountResult = try await account("agent.account.api.configure", body)
   }
 
@@ -462,6 +472,12 @@ extension DaemonClient {
   public func models(at endpoint: ModelSource.Endpoint, key: String) async throws -> [CatalogModel] {
     guard case .object(let address) = JSON.from(endpoint) else { return [] }
     let result: Models = try await account("agent.account.api.models.get", address.merging(["apiKey": .string(key)]) { $1 }, timeout: 35)
+    if let error = result.error, !result.ok { throw error }
+    return result.models.items
+  }
+  /// The models at the address of an older profile, read with its saved key.
+  public func models(of account: String) async throws -> [CatalogModel] {
+    let result: Models = try await self.account("agent.account.api.models.get", ["accountId": .string(account)], timeout: 35)
     if let error = result.error, !result.ok { throw error }
     return result.models.items
   }

@@ -24,6 +24,8 @@ public final class Preferences {
     public var sidebarHidden = false
     public var focusMode = false
     public var terminalFontSize = 14.0
+    /// The conversations beside that of a Bot.
+    public var botSide = true
     /// Programs in a terminal do not get the mouse.
     public var terminalMouseSelects = false
     public var newSessionAgent = "claude"

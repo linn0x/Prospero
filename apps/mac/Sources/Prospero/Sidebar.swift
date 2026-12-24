@@ -154,7 +154,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       if !next.isEmpty { next.append(node("h/projects", .header(L("Workspaces", "工作区")))) }
       let byProject = Dictionary(grouping: live.filter { !app.isInner($0) }) { $0.workspace }
       let projects = app.places
-      if !app.bots.items.isEmpty { next.append(node("project/" + Bot.place, .project(Bot.place), app.bots.items.map { node("project/\(Bot.place)/\($0.id)", .bot($0.id)) })) }
+      if !app.bots.items.isEmpty || app.bots.loaded && app.bots.problem == nil { next.append(node("project/" + Bot.place, .project(Bot.place), app.bots.items.map { node("project/\(Bot.place)/\($0.id)", .bot($0.id)) })) }
       else if app.bots.problem != nil, app.store.link == .online { next.append(node("bots", .note(L("Bots could not be loaded", "无法加载 Bot")))) }
       next += projects.map { path in
         if let remote = app.remotes.workspace(path) {
@@ -365,7 +365,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       menu.addItem(.separator())
       menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in self?.app.renameProject(path, in: self?.view.window) })
       menu.addItem(ActionItem(pinned ? L("Unpin Workspace", "取消置顶工作区") : L("Pin Workspace", "置顶工作区"), icon: pinned ? "pin-off" : "pin") { [app] in app.togglePin(project: path) })
-      if let remote { menu.addItem(ActionItem(L("Remove from List", "从列表移除"), icon: "x") { [app] in app.remotes.forget(remote) }) }
+      if let remote { menu.addItem(ActionItem(L("Remove from List", "从列表移除"), icon: "x") { [app] in app.forget(remote) }) }
       // One that has sessions would come back by itself.
       else if app.preferences.values.projects.contains(path), !app.store.workspaces.contains(where: { $0.workspace == path }) {
         menu.addItem(ActionItem(L("Remove from List", "从列表移除"), icon: "x") { [app] in

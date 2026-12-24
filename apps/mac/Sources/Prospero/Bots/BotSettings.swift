@@ -24,7 +24,7 @@ struct BotSettings: View {
     VStack(alignment: .leading, spacing: 0) {
       Section(L("Who it is", "身份")) {
         SettingRow(title: L("Name", "名称")) {
-          HStack(spacing: 8) { SignField(sign: edit(\.avatar)); Field(name: L("Bot name", "Bot 名称"), text: edit(\.name), invalid: draft.name.trimmingCharacters(in: .whitespaces).isEmpty, limit: 80).frame(width: 240) }
+          HStack(spacing: 8) { SignField(app: room.app, sign: edit(\.avatar)); Field(name: L("Bot name", "Bot 名称"), text: edit(\.name), invalid: draft.name.trimmingCharacters(in: .whitespaces).isEmpty, limit: 80).frame(width: 240) }
         }
         SettingRow(title: L("Description", "简介")) { Field(name: L("Description", "简介"), text: edit(\.description), limit: 300).frame(width: 380) }
         Row {
@@ -111,11 +111,14 @@ struct BotSettings: View {
 
 /// A sign for the Bot.
 private struct SignField: View {
+  let app: AppModel
   @Binding var sign: String
   static let signs = ["⚡", "🤖", "🔍", "🛠️", "📊", "💬", "🧠", "🚀"]
   var body: some View {
     Menu {
       ForEach(Self.signs, id: \.self) { item in Button(item) { sign = item } }
+      Divider()
+      Button(L("Other…", "其他…")) { app.ask(L("An emoji or up to eight letters", "输入一个表情或最多 8 个字符"), value: sign, limit: 8, in: NSApp.keyWindow) { sign = $0 } }
     } label: { Image(nsImage: Icon.sign(sign, 18)).frame(width: 32, height: 32).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.secondary))).contentShape(Rectangle()) }
       .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(L("Sign", "头像"))
   }
@@ -296,7 +299,7 @@ private struct NewBotForm: View {
           Button("\(item.sign) \(item.name)") { draft.avatar = item.sign; draft.name = item.name; draft.description = item.about; draft.systemPrompt = item.words; draft.allowCrossWorkspace = item.shares }.buttonStyle(PillStyle())
         }
       }
-      FormField(L("Name", "名称")) { HStack(spacing: 8) { SignField(sign: $draft.avatar); Field(name: L("Bot name", "Bot 名称"), text: $draft.name, limit: 80) } }
+      FormField(L("Name", "名称")) { HStack(spacing: 8) { SignField(app: app, sign: $draft.avatar); Field(name: L("Bot name", "Bot 名称"), text: $draft.name, limit: 80) } }
       FormField(L("Instructions", "角色设定")) { LongField(name: L("Instructions", "角色设定"), text: $draft.systemPrompt, height: 80) }
       BotRuntimeFields(runtime: runtime, custom: $custom)
       FormError(text: error)

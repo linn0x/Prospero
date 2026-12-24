@@ -19,6 +19,8 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     a.command(T("Focus Mode", "专注模式")); leave = T("Exit Focus Mode (⌥⌘F)", "退出专注模式 (⌥⌘F)"); a.offers(leave); a.until(lambda: a.prefs()["focusMode"], "focus mode is kept"); a.shot("focus")
     a.press(leave); a.until(lambda: not a.prefs()["focusMode"], "and ends"); a.ok("focus mode")
 
+    a.press(T("Settings (⌘,)", "设置 (⌘,)")); a.press(T("Appearance", "外观")); time.sleep(.4); a.run("key", a.app.pid, 125, ""); a.sees(T("Applies to every open terminal", "立即应用到所有打开的终端")); a.run("key", a.app.pid, 119, ""); a.sees("PID "); a.run("key", a.app.pid, 126, ""); time.sleep(.3); a.run("key", a.app.pid, 115, ""); a.sees(T("Open at login", "开机启动")); a.command(T("Previous Session", "返回上一个会话")); a.offers(T("Send", "发送")); a.ok("arrow keys in the settings")
+
     back = T("Previous Session", "返回上一个会话")
     a.press(T("Settings (⌘,)", "设置 (⌘,)")); a.press(T("Accounts", "账号")); a.press(T("Phones", "手机")); a.command(back); a.until(lambda: "windows" in a.prefs() and T("sign-in", "账号") in a.texts(), "the accounts again"); a.shot("back")
     a.command(back); a.command(back); a.offers(T("Send", "发送")); a.ok("settings are in the history")

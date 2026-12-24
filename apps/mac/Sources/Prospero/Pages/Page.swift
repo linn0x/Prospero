@@ -39,6 +39,7 @@ extension WindowModel {
 
 struct PageView: View {
   let model: WindowModel
+  @FocusState private var listed: Bool
 
   static func make(_ model: WindowModel) -> NSView {
     let view = NSHostingView(rootView: PageView(model: model))
@@ -53,11 +54,18 @@ struct PageView: View {
         ForEach(Page.groups.indices, id: \.self) { index in
           let group = Page.groups[index]
           if !group.0.isEmpty { Text(group.0).font(.ui(size: 11, weight: .medium)).foregroundStyle(Color(Theme.muted)).padding(EdgeInsets(top: 16, leading: 10, bottom: 4, trailing: 0)) }
-          ForEach(group.1, id: \.self) { page in PageButton(page: page, chosen: page == model.page) { model.page = page } }
+          ForEach(group.1, id: \.self) { page in PageButton(page: page, chosen: page == model.page) { model.page = page; listed = true } }
         }
         Spacer()
       }
       .padding(.vertical, 16).padding(.horizontal, 10).frame(width: 176)
+      .focusable().focusEffectDisabled().focused($listed).onAppear { listed = true }
+      .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end]) { press in
+        let all = Page.groups.flatMap(\.1)
+        guard let at = model.page.flatMap(all.firstIndex) else { return .ignored }
+        model.page = switch press.key { case .home: all[0]; case .end: all[all.count - 1]; case .upArrow, .leftArrow: all[(at + all.count - 1) % all.count]; default: all[(at + 1) % all.count] }
+        return .handled
+      }
       Rectangle().fill(Color(Theme.hairline)).frame(width: 1)
       // A new page starts at its top.
       VStack(spacing: 0) {
@@ -122,6 +130,8 @@ private struct PageButton: View {
 @MainActor @Observable
 final class Work {
   private(set) var busy: String?
+  /// The name of the request that failed.
+  private(set) var failed: String?
   var error: String?
   var notice: String?
   @ObservationIgnored private let app: AppModel
@@ -139,7 +149,7 @@ final class Work {
         let done = try await work(client)
         notice = done
         if done != nil { Task { try? await Task.sleep(for: .seconds(5)); if notice == done { notice = nil } } }
-      } catch { self.error = describe(error) }
+      } catch { self.error = describe(error); failed = name }
       busy = nil
     }
   }
@@ -167,13 +177,15 @@ extension PageHeader where Actions == EmptyView { init(title: String, about: Str
 /// Rows in a box, under a small title.
 struct Section<Content: View, Actions: View>: View {
   var title = ""
+  var icon: NSImage?
   var about = ""
   @ViewBuilder let content: Content
   @ViewBuilder let actions: Actions
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if !title.isEmpty {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 6) {
+          if let icon { Image(nsImage: icon).accessibilityHidden(true) }
           Text(title).font(.ui(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
           Spacer(minLength: 8)
           actions.frame(height: 18)
@@ -190,7 +202,7 @@ struct Section<Content: View, Actions: View>: View {
   }
 }
 extension Section where Actions == EmptyView {
-  init(_ title: String = "", about: String = "", @ViewBuilder content: () -> Content) { self.init(title: title, about: about, content: content) {} }
+  init(_ title: String = "", icon: NSImage? = nil, about: String = "", @ViewBuilder content: () -> Content) { self.init(title: title, icon: icon, about: about, content: content) {} }
 }
 
 /// Anything as one row of a section.
@@ -226,6 +238,7 @@ struct Notice: View {
   enum Kind { case error, warning, done, info }
   let kind: Kind
   let text: String
+  var retry: (() -> Void)?
   var close: (() -> Void)?
   var body: some View {
     let color = kind == .error ? Theme.red : kind == .warning ? Theme.yellow : kind == .done ? Theme.green : Theme.muted
@@ -233,6 +246,7 @@ struct Notice: View {
       Image(nsImage: Icon.image(kind == .done ? "check" : kind == .info ? "info" : "circle-alert", 14)).foregroundStyle(Color(color)).padding(.top, 1)
       Text(text).font(.ui(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
+      if let retry { Button(L("Try Again", "重试"), action: retry).buttonStyle(PillStyle(small: true)).frame(height: 16) }
       if let close { PlainIcon(icon: "x", name: L("Dismiss", "关闭提示"), size: 13, action: close).frame(height: 16) }
     }
     .padding(.horizontal, 12).padding(.vertical, 10)
@@ -244,10 +258,19 @@ struct Notice: View {
 /// The outcome of a page's last request.
 struct Outcome: View {
   let work: Work
+  /// Names of requests whose errors a row shows itself.
+  var elsewhere: [String] = []
   var body: some View {
-    if let error = work.error { Notice(kind: .error, text: error) { work.error = nil }.padding(.bottom, 12) }
+    if let error = work.error, !elsewhere.contains(work.failed ?? "") { Notice(kind: .error, text: error) { work.error = nil }.padding(.bottom, 12) }
     if let notice = work.notice { Notice(kind: .done, text: notice) { work.notice = nil }.padding(.bottom, 12) }
   }
+}
+
+/// The error of one row, in it.
+struct RowError: View {
+  let work: Work
+  let name: String
+  var body: some View { if work.failed == name, let error = work.error { Notice(kind: .error, text: error) { work.error = nil } } }
 }
 
 private struct Boxed: ViewModifier {
@@ -294,6 +317,10 @@ struct Field: View {
   var mono = false
   var invalid = false
   var limit = 2000
+  var autofocus = false
+  /// For searches: an X, and Esc, empty it.
+  var clears = false
+  var cancel: (() -> Void)?
   var commit: (() -> Void)?
   @FocusState private var focused: Bool
   var body: some View {
@@ -301,7 +328,9 @@ struct Field: View {
       if secret { SecureField(name, text: $text, prompt: Text(prompt)) } else { TextField(name, text: $text, prompt: Text(prompt)) }
     }
     .textFieldStyle(.plain).labelsHidden().font(mono ? .system(size: 13, design: .monospaced) : .ui(size: 13)).autocorrectionDisabled()
-    .focused($focused).onSubmit { commit?() }
+    .padding(.trailing, clears && !text.isEmpty ? 20 : 0)
+    .overlay(alignment: .trailing) { if clears, !text.isEmpty { PlainIcon(icon: "x", name: L("Clear Search", "清除搜索"), size: 12) { text = "" }.frame(width: 20, height: 20) } }
+    .focused($focused).onSubmit { commit?() }.onAppear { if autofocus { focused = true } }.modifier(OnEscape(action: cancel ?? (clears && !text.isEmpty ? { text = "" } : nil)))
     .onChange(of: focused) { if !focused { commit?() } }
     .onChange(of: text) { if text.count > limit { text = String(text.prefix(limit)) } }
     .padding(.horizontal, 10).frame(height: 32)
@@ -309,6 +338,12 @@ struct Field: View {
     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(invalid ? Theme.red : focused ? Theme.accent : Theme.borderStrong)))
     .accessibilityLabel(name)
   }
+}
+
+/// Leaves Esc alone where nothing is to be cancelled.
+private struct OnEscape: ViewModifier {
+  let action: (() -> Void)?
+  func body(content: Content) -> some View { if let action { content.onExitCommand(perform: action) } else { content } }
 }
 
 /// A field under its name.

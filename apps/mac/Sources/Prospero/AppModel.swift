@@ -55,7 +55,9 @@ final class AppModel {
       self?.offerUpdate()
       await self?.providers.readSources()
       // Menus tell sessions on an API from those on a subscription.
-      if self?.providers.sources?.isEmpty == false { await self?.providers.readAccounts() }
+      if self?.providers.sources?.isEmpty != false { try? await Task.sleep(for: .seconds(5)) }
+      // Usage follows by itself, so both are there when they are looked at.
+      await self?.providers.readAccounts()
     }
     watchers = [
       Watcher { [weak self] in self?.mergeTabs() },
@@ -96,6 +98,8 @@ final class AppModel {
     alert.addButton(withTitle: L("Later", "稍后")).keyEquivalent = "\u{1b}"
     alert.beginSheetModal(for: window) { [weak self] in if $0 == .alertFirstButtonReturn { self?.restartDaemon() } }
   }
+  /// Restarting it would bring the version of this app.
+  var daemonIsOutdated: Bool { store.link == .online && daemon.isOutdated }
   func restartDaemon() { Task { await daemon.restart(); if store.link != .online { store.stop(); store.start() } } }
 
   var daemonStatus: String {

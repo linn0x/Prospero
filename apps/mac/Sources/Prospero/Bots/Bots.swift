@@ -145,6 +145,8 @@ final class BotRoom {
   var tab = Tab.chat
   /// The conversation on screen; the main one if there is none.
   var session: String?
+  /// The task to point at among the others.
+  var task: String?
   var note: Note?
   private(set) var busy: String?
   /// Changed settings, and what they were changed from.

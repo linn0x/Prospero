@@ -9,6 +9,7 @@ struct SourcesPage: View {
   private enum Place: Equatable { case list, new, source(String), migrate, profile(String) }
   @State private var place = Place.list
   @State private var work: Work
+  @State private var query = ""
   init(window: WindowModel) { self.window = window; _work = State(initialValue: Work(window.app)) }
 
   private var legacy: [Account] { providers.accounts?.filter(\.isLegacyProfile) ?? [] }
@@ -29,21 +30,32 @@ struct SourcesPage: View {
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await providers.readSources() } }
   }
   private var title: String { L("Model Sources", "模型源") }
+  private func reload() { work.run("refresh") { _ in await providers.readSources(); await providers.readAccounts(); return nil } }
 
   private var list: some View {
     VStack(alignment: .leading, spacing: 0) {
       PageHeader(title: title, about: L("Providers you call through an API with your own key, paid by use.", "用自己的 API Key 调用的服务商，按量计费。")) {
+        PlainIcon(icon: "refresh-cw", name: L("Refresh model sources", "刷新模型源"), action: reload).disabled(work.busy != nil)
         if providers.sources?.isEmpty == false { Button { place = .new } label: { IconLabel(L("Add Source", "添加模型源"), "plus") }.buttonStyle(PillStyle(prominent: true)).disabled(app.store.link != .online) }
       }
-      Outcome(work: work)
+      Outcome(work: work, elsewhere: legacy.map(\.id))
       if app.store.link != .online { Notice(kind: .warning, text: L("The background service is offline.", "后台服务离线。")).padding(.bottom, 16) }
-      if let problem = providers.problem { Notice(kind: .error, text: problem).padding(.bottom, 16) }
+      if let problem = providers.problem { Notice(kind: .error, text: problem, retry: reload).padding(.bottom, 16) }
       if let sources = providers.sources {
         if sources.isEmpty {
           Empty(icon: "boxes", title: L("No model sources yet", "还没有模型源"), about: L("Enter an address and a key once, then choose the models you want.", "填一次地址和密钥，再选择要用的模型。")) {
             Button { place = .new } label: { IconLabel(L("Add Source", "添加模型源"), "plus") }.buttonStyle(PillStyle(prominent: true)).padding(.top, 6)
           }.padding(.bottom, 24)
-        } else { Section { ForEach(sources) { source in SourceRow(source: source) { place = .source(source.id) } } } }
+        } else {
+          let found = sources.filter { source in query.isEmpty || ([source.name] + source.endpoints.map(\.baseUrl)).contains { $0.localizedCaseInsensitiveContains(query) } }
+          if sources.count > 6 { Field(name: L("Search model sources", "搜索模型源"), text: $query, prompt: L("Search model sources", "搜索模型源"), limit: 200, clears: true).padding(.bottom, 10) }
+          Section {
+            if found.isEmpty { Row { Text(L("No matching sources", "没有匹配的模型源")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) } }
+            ForEach(found) { source in SourceRow(source: source) { place = .source(source.id) } }
+          }
+        }
+      } else if providers.problem == nil, app.store.link == .online {
+        HStack(spacing: 8) { ProgressView().controlSize(.small); Text(L("Reading the model sources…", "正在读取模型源…")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) }.padding(.vertical, 20)
       }
       if !legacy.isEmpty {
         Section(title: L("Older API profiles", "旧版 API 配置"), about: L("Made before there were model sources. Turning them into sources keeps their sessions.", "在有模型源之前创建的单独配置。整理后，原有会话不受影响。")) {
@@ -56,11 +68,11 @@ struct SourcesPage: View {
   private func profile(_ account: Account) -> some View {
     let busy = (account.activeSessions ?? 0) > 0
     return Row {
+      VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 3) {
           Text(account.name).font(.ui(size: 13, weight: .medium)).lineLimit(1)
           Text([account.apiProfile?.model, account.apiProfile.map { host($0.baseUrl) }, state(account)].compactMap { $0 }.joined(separator: " · ")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1).truncationMode(.middle)
-            .help([account.apiValidation?.detail, account.apiEngineValidation?.detail].compactMap { $0 }.joined(separator: "\n"))
         }
         Spacer(minLength: 0)
         if work.busy == account.id { ProgressView().controlSize(.small) }
@@ -75,14 +87,29 @@ struct SourcesPage: View {
               work.run(account.id) { try await $0.deleteAccount(account.id); await providers.readAccounts(); return L("Deleted “\(account.name)”", "已删除“\(account.name)”") }
             }
           }.disabled(busy)
-        }.disabled(work.busy != nil)
+        }.disabled(work.busy != nil || app.store.link != .online)
+      }
+      if let test = account.apiValidation { outcome(L("Connection", "连接"), test, ["runtime", "streaming", "tools"]) }
+      if let test = account.apiEngineValidation { outcome("Agent", test, ["runtime", "configuration", "streaming", "tools"]) }
+      RowError(work: work, name: account.id)
       }
     }
+  }
+  /// What a test tried, and when.
+  private func outcome(_ name: String, _ test: Account.Validation, _ parts: [String]) -> some View {
+    let names = ["runtime": L("agent", "运行环境"), "configuration": L("configuration", "配置加载"), "streaming": L("streaming", "流式响应"), "tools": L("tools", "工具调用")]
+    let checks = parts.map { part in (names[part] ?? part) + " " + (test.checks?[part] == "passed" ? "✓" : test.checks?[part] == "failed" ? "✗" : L("not tested", "未测试")) }.joined(separator: " · ")
+    let when = Date(timeIntervalSince1970: Double(test.checkedAt) / 1000).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: L("en", "zh-Hans"))))
+    let about = [[test.engine, test.cliVersion].compactMap { $0 }.joined(separator: " "), when, test.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+    return VStack(alignment: .leading, spacing: 2) {
+      Text(name + (test.passed ? L(" passed: ", "通过：") : L(" failed: ", "未通过：")) + checks).foregroundStyle(Color(test.passed ? Theme.text : Theme.red))
+      Text(about).foregroundStyle(Color(Theme.muted)).lineLimit(3).textSelection(.enabled)
+    }.font(.ui(size: 12))
   }
   private func state(_ account: Account) -> String? {
     if account.status == "signed_out" { return L("no key", "缺少密钥") }
     if account.status == "unavailable" { return L("agent not installed", "Agent 未安装") }
-    guard let last = [account.apiValidation, account.apiEngineValidation].compactMap({ $0 }).max(by: { $0.checkedAt < $1.checkedAt }) else { return nil }
+    guard let last = [account.apiValidation, account.apiEngineValidation].compactMap({ $0 }).max(by: { $0.checkedAt < $1.checkedAt }) else { return L("not tested", "未测试") }
     return last.passed ? L("test passed", "测试通过") : L("test failed", "测试未通过")
   }
   private func test(_ account: Account, engine: Bool) {
@@ -136,6 +163,7 @@ private struct SourceDetail: View {
   @State private var editing: String?
   @State private var keyName = ""
   @State private var key = ""
+  @State private var showsUses = false
   init(window: WindowModel, source: ModelSource, close: @escaping () -> Void) { self.window = window; self.source = source; self.close = close; _work = State(initialValue: Work(window.app)) }
 
   var body: some View {
@@ -196,7 +224,9 @@ private struct SourceDetail: View {
           Labeled(name: L("Name", "名称")) { Field(name: L("Key name", "密钥名称"), text: $keyName, limit: 80) }.frame(width: 180)
           Labeled(name: "API Key", hint: credential == nil ? "" : L("Leave empty to keep the current one. Open sessions keep the old key.", "留空则保留当前密钥；已打开的会话继续用旧密钥。")) { Field(name: "API Key", text: $key, secret: true, limit: 8192) }
         }
-        Buttons(save: L("Save Key", "保存密钥"), ready: !keyName.trimmingCharacters(in: .whitespaces).isEmpty && (credential != nil || !key.isEmpty), busy: work.busy != nil) { editing = nil } done: {
+        Buttons(save: L("Save Key", "保存密钥"), ready: !keyName.trimmingCharacters(in: .whitespaces).isEmpty && (credential != nil || !key.isEmpty), busy: work.busy != nil) {
+          if key.isEmpty, credential == nil || keyName == credential?.name { editing = nil } else { app.confirm(L("Discard your changes?", "放弃未保存的修改？"), "", L("Discard", "放弃修改")) { editing = nil; key = "" } }
+        } done: {
           let secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
           change(.setKey(source, id: credential?.id, name: keyName.trimmingCharacters(in: .whitespaces), key: secret.isEmpty ? nil : secret), L("Key saved", "密钥已保存")) { editing = nil; key = "" }
         }
@@ -207,7 +237,7 @@ private struct SourceDetail: View {
   private var models: some View {
     let found = source.routes.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.model.localizedCaseInsensitiveContains(query) }
     return VStack(alignment: .leading, spacing: 0) {
-      if source.routes.count > 8 { Field(name: L("Search models", "搜索模型"), text: $query, prompt: L("Search models", "搜索模型"), limit: 200).padding(.bottom, 10) }
+      if source.routes.count > 8 { Field(name: L("Search models", "搜索模型"), text: $query, prompt: L("Search models", "搜索模型"), limit: 200, clears: true).padding(.bottom, 10) }
       Section(title: L("Models", "模型")) {
         if found.isEmpty { Row { Text(source.routes.isEmpty ? L("No models yet. Read the provider’s list, or add one by hand.", "还没有模型。可以读取服务商的列表，或手动添加。") : L("No matching models", "没有匹配的模型")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) } }
         ForEach(found.prefix(shown), id: \.id) { row($0) }
@@ -250,6 +280,20 @@ private struct SourceDetail: View {
 
   @ViewBuilder private var sessions: some View {
     let bound = app.providers.accounts?.filter { $0.modelSource?.sourceId == source.id } ?? [], old = bound.filter { $0.modelSource?.legacy == true }
+    if !bound.isEmpty {
+      Button { showsUses.toggle() } label: { IconLabel(L("Connections of sessions (\(bound.count))", "会话使用的连接（\(bound.count)）"), showsUses ? "chevron-down" : "chevron-right") }
+        .buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).padding(.bottom, 12)
+      if showsUses {
+        Section(about: L("A session keeps the connection it was started with.", "会话会一直使用创建时的连接。")) {
+          ForEach(bound) { account in
+            let uses = account.modelSource
+            SettingRow(title: uses?.routeName ?? account.name, about: account.runs) {
+              Text("v\(uses?.revision ?? 0) · " + (uses?.current == true ? L("current", "当前版本") : L("earlier version", "历史版本"))).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted))
+            }
+          }
+        }
+      }
+    }
     if !old.isEmpty {
       Section(L("From older profiles", "来自旧版配置")) {
         SettingRow(title: L("\(old.count) profiles were turned into this source", "由 \(old.count) 个旧版配置整理而来"), about: old.map(\.name).joined(separator: ", ")) {
@@ -285,6 +329,10 @@ private struct ConnectionForm: View {
   @State private var key = ""
   @State private var found: [Offer]?
   @State private var chosen: Set<Offer.ID> = []
+  /// Typed in, for what no list has.
+  @State private var added: [Offer] = []
+  @State private var typed = ""
+  @State private var typedKind: APIProtocol?
   @State private var operation = UUID().uuidString
   private let before: [Draft]
   init(app: AppModel, source: ModelSource?, back: String, close: @escaping (String?) -> Void) {
@@ -293,7 +341,7 @@ private struct ConnectionForm: View {
     _work = State(initialValue: Work(app)); _name = State(initialValue: source?.name ?? ""); _drafts = State(initialValue: before)
   }
 
-  private var changed: Bool { name != source?.name ?? "" || drafts != before || !key.isEmpty }
+  private var changed: Bool { name != source?.name ?? "" || drafts != before || !key.isEmpty || !added.isEmpty }
   private var reachable: Bool { drafts.allSatisfy { ModelSource.Endpoint.accepts($0.address) } }
   private var ready: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && reachable && (source == nil ? !key.isEmpty : changed) }
 
@@ -310,10 +358,10 @@ private struct ConnectionForm: View {
           .buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).padding(.top, -12).padding(.bottom, 24)
       }
       if source == nil { discovery }
-      Buttons(save: source == nil ? L("Add", "添加") : L("Save", "保存"), ready: ready, busy: work.busy == "save", byReturn: found == nil, cancel: leave, done: save)
+      Buttons(save: source == nil ? L("Add", "添加") : L("Save", "保存"), ready: ready, busy: work.busy == "save", byReturn: source != nil, cancel: leave, done: save)
     } actions: {}
-    .onChange(of: drafts) { found = nil; chosen = [] }
-    .onChange(of: key) { found = nil; chosen = [] }
+    .onChange(of: drafts) { added.removeAll { offer in !drafts.contains { $0.kind == offer.kind } }; forget() }
+    .onChange(of: key) { forget() }
   }
 
   @ViewBuilder private func endpoint(_ draft: Binding<Draft>) -> some View {
@@ -338,14 +386,33 @@ private struct ConnectionForm: View {
     }
   }
 
+  /// Another address or key has another list; what was typed in stays.
+  private func forget() { found = nil; chosen = Set(added.map(\.id)) }
+  private var offers: [Offer]? { found == nil && added.isEmpty ? nil : added + (found ?? []).filter { offer in !added.contains { $0.id == offer.id } } }
+  private func addTyped() {
+    let id = typed.trimmingCharacters(in: .whitespaces), kind = typedKind.flatMap { kind in drafts.contains { $0.kind == kind } ? kind : nil } ?? drafts[0].kind, offer = Offer(kind: kind, model: CatalogModel(id: id))
+    guard !id.isEmpty else { return }
+    if offers?.contains(where: { $0.id == offer.id }) != true { added.append(offer) }
+    chosen.insert(offer.id)
+    typed = ""
+  }
+
   @ViewBuilder private var discovery: some View {
-    Section(title: L("Models", "模型"), about: found == nil ? L("Optional. You can also add models later.", "可选，也可以之后再添加模型。") : "") {
-      if let found { OfferList(offers: found, chosen: $chosen, taken: [], limit: 500) } else {
+    Section(title: L("Models", "模型"), about: offers == nil ? L("Optional. You can also add models later.", "可选，也可以之后再添加模型。") : "") {
+      if let offers { OfferList(offers: offers, chosen: $chosen, taken: [], limit: 500) }
+      if found == nil {
         Row {
           HStack(spacing: 10) {
             Button(L("Connect and Read Models", "连接并读取模型"), action: load).buttonStyle(PillStyle()).disabled(!reachable || key.isEmpty || work.busy != nil)
             if work.busy == "load" { ProgressView().controlSize(.small) }
           }
+        }
+      }
+      Row {
+        HStack(spacing: 8) {
+          Field(name: L("Add a model by its ID", "输入模型 ID 添加"), text: $typed, prompt: L("Or type a model ID", "或输入模型 ID"), mono: true, limit: 300).onSubmit(addTyped)
+          if drafts.count > 1 { Choice(value: Binding { typedKind ?? drafts[0].kind } set: { typedKind = $0 }, options: drafts.map { ($0.kind, $0.kind.name) }, width: 190, name: L("Protocol of the model", "模型的协议")) }
+          Button(L("Add Model", "添加模型"), action: addTyped).buttonStyle(PillStyle()).disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
         }
       }
     } actions: {}
@@ -380,7 +447,7 @@ private struct ConnectionForm: View {
         close(source.id)
         return nil
       }
-      let known = Set(providers.sources?.map(\.id) ?? []), routes = (found ?? []).filter { chosen.contains($0.id) }.map { ModelSource.Route($0.model, protocol: $0.kind, credentialId: nil) }
+      let known = Set(providers.sources?.map(\.id) ?? []), routes = (offers ?? []).filter { chosen.contains($0.id) }.map { ModelSource.Route($0.model, protocol: $0.kind, credentialId: nil) }
       let result = try await providers.change(client, .create(operation: operation, name: name, endpoints: endpoints, keyName: L("Default", "默认密钥"), key: key.trimmingCharacters(in: .whitespacesAndNewlines), routes: Array(routes.prefix(100))))
       let made = result.sources?.first { !known.contains($0.id) }
       // One request takes at most a hundred.
@@ -420,15 +487,18 @@ private struct OfferList: View {
   let limit: Int
   @State private var query = ""
   @State private var shown = 100
+  private static func short(_ tokens: Int64) -> String { tokens >= 1_000_000 ? "\(tokens / 1_000_000)M" : tokens >= 1000 ? "\(tokens / 1000)K" : "\(tokens)" }
   var body: some View {
     let found = offers.filter { $0.model.matches(query) }, free = found.filter { !taken.contains($0.id) }.map(\.id), all = !free.isEmpty && free.allSatisfy(chosen.contains)
     Row {
       HStack(spacing: 10) {
-        Field(name: L("Search the list", "搜索列表"), text: $query, prompt: L("Search \(offers.count) models", "搜索 \(offers.count) 个模型"), limit: 200)
+        Field(name: L("Search the list", "搜索列表"), text: $query, prompt: L("Search \(offers.count) models", "搜索 \(offers.count) 个模型"), limit: 200, clears: true)
         Text(L("\(chosen.count) chosen", "已选 \(chosen.count) 个")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).fixedSize()
         Button(all ? L("Choose None", "全不选") : L("Choose All", "全选")) { if all { chosen.subtract(free) } else { for id in free where chosen.count < limit { chosen.insert(id) } } }.buttonStyle(PillStyle(small: true)).disabled(free.isEmpty)
       }
     }
+    if chosen.count >= limit { Row { Text(L("A source holds at most 500 models. Search for the ones you need.", "一个模型源最多 500 个模型，请搜索后只选需要的。")).font(.ui(size: 12)).foregroundStyle(Color(Theme.yellow)) } }
+    if offers.contains(where: { $0.model.losesLimits(for: $0.kind) }) { Row { Text(L("Some models name only one token limit. Chat Completions needs both, so it is left out for them.", "部分模型只给出一个 Token 上限；Chat Completions 需要两个，因此这些模型不记录上限。")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)) } }
     if found.isEmpty { Row { Text(L("No matching models", "没有匹配的模型")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) } }
     ScrollView {
       LazyVStack(spacing: 0) {
@@ -443,7 +513,9 @@ private struct OfferList: View {
                 }.padding(.leading, 4)
               }.toggleStyle(.checkbox).disabled(has).accessibilityLabel(offer.model.id)
               Spacer(minLength: 0)
-              if let window = offer.model.modelCapabilities?.contextWindow { Tag(text: window >= 1_000_000 ? "\(window / 1_000_000)M" : "\(window / 1000)K") }
+              if let can = offer.model.modelCapabilities, can.contextWindow != nil || can.maxOutputTokens != nil {
+                Tag(text: [can.contextWindow, can.maxOutputTokens].map { $0.map(Self.short) ?? "?" }.joined(separator: " / ")).help(L("Context window / longest answer, in tokens", "上下文窗口 / 最大输出（Token）"))
+              }
               if Set(offers.map(\.kind)).count > 1 { Tag(text: offer.kind.name) }
             }
           }
@@ -521,19 +593,8 @@ private struct RouteForm: View {
         if source.credentials.count > 1 { SettingRow(title: L("Key", "密钥")) { Choice(value: $key, options: source.credentials.map { ($0.id, $0.name) }, width: 320, name: L("Key", "密钥")) } }
       }
       Section(L("What it can do", "模型能力"), about: L("Optional. Leave what you do not know.", "可选，不确定的保持“未知”。")) {
-        SettingRow(title: L("Context window", "上下文窗口")) { Field(name: L("Context window", "上下文窗口"), text: $context, prompt: "Tokens", limit: 9).frame(width: 140) }
-        SettingRow(title: L("Longest answer", "最大输出")) { Field(name: L("Longest answer", "最大输出"), text: $output, prompt: "Tokens", limit: 9).frame(width: 140) }
-        ability(L("Tools", "工具调用"), $can.tools, about: can.tools == false ? L("Agents need tools, so no session can use it.", "Agent 需要工具调用，此模型将无法用于会话。") : "")
-        ability(L("Images", "图片输入"), $can.vision)
-        ability(L("Reasoning", "推理"), $can.reasoning)
+        Abilities(can: $can, context: $context, output: $output, kind: kind)
         if can.reasoning != false, !kind.efforts.isEmpty {
-          SettingRow(title: L("Reasoning efforts", "推理强度档位")) {
-            HStack(spacing: 4) { ForEach(kind.efforts, id: \.self) { level in
-              let on = can.supportedEfforts?.contains(level) == true
-              Button(level) { let next = kind.efforts.filter { $0 == level ? !on : can.supportedEfforts?.contains($0) == true }; can.supportedEfforts = next.isEmpty ? nil : next; if !next.contains(effort) { effort = "" } }
-                .buttonStyle(PillStyle(prominent: on, small: true)).accessibilityAddTraits(on ? .isSelected : [])
-            } }
-          }
           if let levels = can.supportedEfforts { SettingRow(title: L("Default effort", "默认推理强度")) { Choice(value: $effort, options: [("", L("Not set", "不指定"))] + levels.map { ($0, $0) }, width: 140, name: L("Default effort", "默认推理强度")) } }
         }
       }
@@ -541,21 +602,11 @@ private struct RouteForm: View {
     } actions: {}
     .onChange(of: kind) { can.supportedEfforts = nil; effort = "" }
     .onChange(of: can.reasoning) { if can.reasoning == false { can.supportedEfforts = nil; effort = "" } }
-  }
-  private func ability(_ name: String, _ value: Binding<Bool?>, about: String = "") -> some View {
-    SettingRow(title: name, about: about) { Choice(value: value, options: [(nil, L("Unknown", "未知")), (true, L("Yes", "支持")), (false, L("No", "不支持"))], width: 140, name: name) }
+    .onChange(of: can.supportedEfforts) { if can.supportedEfforts?.contains(effort) != true { effort = "" } }
   }
   private func save() {
     work.run("save") { client in
-      func tokens(_ text: String) throws -> Int64? {
-        let text = text.trimmingCharacters(in: .whitespaces)
-        if text.isEmpty { return nil }
-        guard let value = Int64(text) else { throw ModelCapabilities.Problem.tokens }
-        return value
-      }
-      var can = can
-      can.contextWindow = try tokens(context); can.maxOutputTokens = try tokens(output)
-      try can.check(for: kind)
+      let can = try Abilities.read(can, context, output, for: kind)
       let model = model.trimmingCharacters(in: .whitespaces), name = name.trimmingCharacters(in: .whitespaces)
       var next = route ?? ModelSource.Route(name: name, model: model, protocol: kind, credentialId: key)
       next.name = name.isEmpty ? String(model.prefix(80)) : name; next.model = model; next.protocol = kind; next.credentialId = key
@@ -564,6 +615,45 @@ private struct RouteForm: View {
       close()
       return nil
     }
+  }
+}
+
+/// What a model can do, as far as the user knows.
+private struct Abilities: View {
+  @Binding var can: ModelCapabilities
+  @Binding var context: String
+  @Binding var output: String
+  let kind: APIProtocol
+  var body: some View {
+      SettingRow(title: L("Context window", "上下文窗口")) { Field(name: L("Context window", "上下文窗口"), text: $context, prompt: "Tokens", limit: 9).frame(width: 140) }
+      SettingRow(title: L("Longest answer", "最大输出")) { Field(name: L("Longest answer", "最大输出"), text: $output, prompt: "Tokens", limit: 9).frame(width: 140) }
+      ability(L("Tools", "工具调用"), $can.tools, about: can.tools == false ? L("Agents need tools, so no session can use it.", "Agent 需要工具调用，此模型将无法用于会话。") : "")
+      ability(L("Images", "图片输入"), $can.vision)
+      ability(L("Reasoning", "推理"), $can.reasoning)
+      if can.reasoning != false, !kind.efforts.isEmpty {
+        SettingRow(title: L("Reasoning efforts", "推理强度档位")) {
+          HStack(spacing: 4) { ForEach(kind.efforts, id: \.self) { level in
+            let on = can.supportedEfforts?.contains(level) == true
+            Button(level) { let next = kind.efforts.filter { $0 == level ? !on : can.supportedEfforts?.contains($0) == true }; can.supportedEfforts = next.isEmpty ? nil : next }
+              .buttonStyle(PillStyle(prominent: on, small: true)).accessibilityAddTraits(on ? .isSelected : [])
+          } }
+        }
+      }
+  }
+  private func ability(_ name: String, _ value: Binding<Bool?>, about: String = "") -> some View {
+    SettingRow(title: name, about: about) { Choice(value: value, options: [(nil, L("Unknown", "未知")), (true, L("Yes", "支持")), (false, L("No", "不支持"))], width: 140, name: name) }
+  }
+  static func read(_ can: ModelCapabilities, _ context: String, _ output: String, for kind: APIProtocol) throws -> ModelCapabilities {
+    func tokens(_ text: String) throws -> Int64? {
+      let text = text.trimmingCharacters(in: .whitespaces)
+      if text.isEmpty { return nil }
+      guard let value = Int64(text) else { throw ModelCapabilities.Problem.tokens }
+      return value
+    }
+    var can = can
+    can.contextWindow = try tokens(context); can.maxOutputTokens = try tokens(output)
+    try can.check(for: kind)
+    return can
   }
 }
 
@@ -578,9 +668,29 @@ private struct ProfileForm: View {
   @State private var address: String
   @State private var model: String
   @State private var key = ""
+  @State private var kind: APIProtocol
+  @State private var can: ModelCapabilities
+  @State private var context: String
+  @State private var output: String
+  @State private var models: [CatalogModel]?
   init(app: AppModel, account: Account, close: @escaping () -> Void) {
     self.app = app; self.account = account; self.close = close
+    let can = account.apiProfile?.modelCapabilities ?? ModelCapabilities()
+    _kind = State(initialValue: Self.kind(of: account)); _can = State(initialValue: can)
+    _context = State(initialValue: can.contextWindow.map(String.init) ?? ""); _output = State(initialValue: can.maxOutputTokens.map(String.init) ?? "")
     _work = State(initialValue: Work(app)); _name = State(initialValue: account.name); _address = State(initialValue: account.apiProfile?.baseUrl ?? ""); _model = State(initialValue: account.apiProfile?.model ?? "")
+  }
+  private static func kind(of account: Account) -> APIProtocol {
+    account.apiProfile?.protocol.flatMap(APIProtocol.init) ?? (account.apiProfile?.provider.hasPrefix("anthropic") == true ? .anthropic : account.agent.rawValue == "codex" ? .responses : .chat)
+  }
+  private var kinds: [APIProtocol] { APIProtocol.allCases.filter { $0 == Self.kind(of: account) || $0.agents("structured").contains(account.agent.rawValue) } }
+  /// With the key typed here, else the saved one, which only goes to the saved address.
+  private func readModels() {
+    let secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    work.run("models") { client in
+      models = try await secret.isEmpty ? client.models(of: account.id) : client.models(at: .init(protocol: kind, baseUrl: address), key: secret)
+      return nil
+    }
   }
   var body: some View {
     let locked = (account.activeSessions ?? 0) > 0
@@ -589,19 +699,36 @@ private struct ProfileForm: View {
       Section {
         SettingRow(title: L("Name", "名称")) { Field(name: L("Profile name", "配置名称"), text: $name, limit: 80).frame(width: 340) }
         SettingRow(title: L("Address", "地址")) { Field(name: L("Address", "地址"), text: $address, mono: true).frame(width: 340) }.disabled(locked)
-        SettingRow(title: L("Model", "模型")) { Field(name: L("Model", "模型"), text: $model, mono: true, limit: 300).frame(width: 340) }.disabled(locked)
+        if kinds.count > 1 { SettingRow(title: L("Protocol", "协议")) { Choice(value: $kind, options: kinds.map { ($0, $0.name) }, width: 340, name: L("Protocol", "协议")) }.disabled(locked) }
+        SettingRow(title: L("Model", "模型")) {
+          HStack(spacing: 6) {
+            Field(name: L("Model", "模型"), text: $model, mono: true, limit: 300)
+            if let models {
+              Menu { ForEach(models) { found in Button(found.name) { model = found.id; if let known = found.modelCapabilities?.usable(for: kind) { can = known; context = known.contextWindow.map(String.init) ?? ""; output = known.maxOutputTokens.map(String.init) ?? "" } } } }
+                label: { IconLabel(L("Choose", "选择"), "chevron-down") }.menuStyle(.button).buttonStyle(PillStyle()).menuIndicator(.hidden).fixedSize().accessibilityLabel(L("Models of the provider", "服务商的模型"))
+            } else {
+              Button(L("Read Models", "读取模型"), action: readModels).buttonStyle(PillStyle()).disabled(work.busy != nil || key.isEmpty && address != account.apiProfile?.baseUrl)
+            }
+          }.frame(width: 340)
+        }.disabled(locked)
         SettingRow(title: "API Key", about: L("Leave empty to keep it", "留空则不变")) { Field(name: "API Key", text: $key, secret: true, limit: 8192).frame(width: 340) }.disabled(locked)
       }
+      Section(L("What it can do", "模型能力"), about: L("Optional. Leave what you do not know.", "可选，不确定的保持“未知”。")) { Abilities(can: $can, context: $context, output: $output, kind: kind) }.disabled(locked)
       Buttons(save: L("Save", "保存"), ready: !name.trimmingCharacters(in: .whitespaces).isEmpty && ModelSource.Endpoint.accepts(address) && !model.isEmpty, busy: work.busy != nil, cancel: close) {
         work.run("save") { client in
           let secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
-          try await client.configure(profile: account.id, name: name.trimmingCharacters(in: .whitespaces), address: locked ? nil : address.trimmingCharacters(in: .whitespaces), model: locked ? nil : model.trimmingCharacters(in: .whitespaces), key: locked || secret.isEmpty ? nil : secret)
+          let can = try Abilities.read(can, context, output, for: kind), same = can == account.apiProfile?.modelCapabilities ?? ModelCapabilities()
+          try await client.configure(profile: account.id, name: name.trimmingCharacters(in: .whitespaces), address: locked ? nil : address.trimmingCharacters(in: .whitespaces), model: locked ? nil : model.trimmingCharacters(in: .whitespaces), key: locked || secret.isEmpty ? nil : secret,
+            protocol: locked || kind == Self.kind(of: account) ? nil : kind, capabilities: locked || same ? nil : can.isEmpty ? .null : .from(can))
           await app.providers.readAccounts()
           close()
           return nil
         }
       }
     } actions: {}
+    .onChange(of: kind) { can.supportedEfforts = nil; models = nil }
+    .onChange(of: can.reasoning) { if can.reasoning == false { can.supportedEfforts = nil } }
+    .onChange(of: address) { models = nil }.onChange(of: key) { models = nil }
   }
 }
 

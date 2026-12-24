@@ -17,10 +17,8 @@ struct GeneralPage: View {
     PageHeader(title: L("General", "通用"))
     Section(L("Startup", "启动")) {
       SettingRow(title: L("Open at login", "开机启动"), about: loginError ?? "") {
-        Toggle("", isOn: Binding { atLogin } set: { on in
-          do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; loginError = nil } catch { loginError = error.localizedDescription }
-          atLogin = SMAppService.mainApp.status == .enabled
-        }).toggleStyle(Switch(name: L("Open at login", "开机启动")))
+        Toggle("", isOn: Binding { atLogin } set: { login($0) }).toggleStyle(Switch(name: L("Open at login", "开机启动")))
+        if loginError != nil { Button(L("Try Again", "重试")) { login(!atLogin) }.buttonStyle(PillStyle(small: true)) }
       }
       SettingRow(title: L("Start the background service", "启动后台服务"), about: L("With Prospero, and again if it stops by itself.", "打开 Prospero 时自动启动，意外停止后也会重新启动。")) {
         Toggle("", isOn: binding(app, \.startsDaemon)).toggleStyle(Switch(name: L("Start the background service", "启动后台服务")))
@@ -34,6 +32,13 @@ struct GeneralPage: View {
         Choice(value: binding(app, \.language) { app.appearanceChanged(rebuild: true) }, options: [("zh", "中文"), ("en", "English")], width: 130, name: L("Language", "界面语言"))
       }
     }
+  }
+}
+
+private extension GeneralPage {
+  func login(_ on: Bool) {
+    do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; loginError = nil } catch { loginError = error.localizedDescription }
+    atLogin = SMAppService.mainApp.status == .enabled
   }
 }
 
@@ -99,7 +104,13 @@ struct TerminalPage: View {
           IconStep(icon: "chevron-up", name: L("Larger", "增大")) { size(1) }
         }
       }
+      sample
     }
+  }
+  private var sample: some View {
+    let size = app.preferences.values.terminalFontSize, family = app.preferences.values.terminalFont.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? "Menlo"
+    return Text("~/website $ git status\nOn branch main  0O 1lI {} => !=").font(.custom(family, fixedSize: size)).foregroundStyle(Color(white: 0.85)).lineLimit(2)
+      .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color(Theme.terminal)).accessibilityLabel(L("Terminal sample", "终端示例"))
   }
   private func size(_ step: Double) {
     app.preferences.values.terminalFontSize = min(48, max(8, app.preferences.values.terminalFontSize + step))
@@ -186,7 +197,8 @@ struct Segments<Value: Hashable>: View {
           Text(option.1).font(.ui(size: 13, weight: on ? .medium : .regular)).foregroundStyle(Color(on ? Theme.text : Theme.muted)).frame(maxWidth: .infinity).frame(height: 26)
             .background { if on { thumb } }.contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        // "Board 12" is "Board", with 12 in it.
+        .buttonStyle(.plain).accessibilityLabel(option.1.replacing(/\ \d+$/, with: "")).accessibilityValue(option.1.firstMatch(of: /\ (\d+)$/).map { String($0.1) } ?? "").accessibilityAddTraits(on ? .isSelected : [])
       }
     }
     .padding(2).background(RoundedRectangle(cornerRadius: Theme.glass ? 15 : 8, style: .continuous).fill(Color(Theme.secondary)))

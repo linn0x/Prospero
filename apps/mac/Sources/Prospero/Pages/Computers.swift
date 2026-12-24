@@ -24,8 +24,7 @@ struct ComputersPage: View {
         if !adding { Button { adding = true; error = nil } label: { IconLabel(L("Add Computer", "添加电脑"), "plus") }.buttonStyle(PillStyle(prominent: true)) }
       }
       if let problem = remotes.problem {
-        Notice(kind: .error, text: L("The keychain could not be read: ", "无法读取钥匙串：") + problem).padding(.bottom, 8)
-        Button(L("Try Again", "重试")) { remotes.load() }.buttonStyle(PillStyle()).padding(.bottom, 16)
+        Notice(kind: .error, text: L("The keychain could not be read: ", "无法读取钥匙串：") + problem, retry: { remotes.load() }).padding(.bottom, 16)
       }
       if let error { Notice(kind: .error, text: error) { self.error = nil }.padding(.bottom, 12) }
       if adding { form }
@@ -82,7 +81,7 @@ struct ComputersPage: View {
             }
             Spacer(minLength: 8)
             Button(L("Open", "打开")) { window.open(workspace) }.buttonStyle(PillStyle()).accessibilityLabel(L("Open \(app.projectName(workspace.id))", "打开 \(app.projectName(workspace.id))"))
-            PlainIcon(icon: "x", name: L("Remove \(app.projectName(workspace.id)) from the list", "从列表移除 \(app.projectName(workspace.id))")) { remotes.forget(workspace) }
+            PlainIcon(icon: "x", name: L("Remove \(app.projectName(workspace.id)) from the list", "从列表移除 \(app.projectName(workspace.id))")) { app.forget(workspace) }
           }
         }
       }
@@ -102,6 +101,12 @@ struct ComputersPage: View {
     app.confirm(L("Remove “\(host.name)”?", "移除“\(host.name)”？"), L("Its folders leave the sidebar. Nothing changes on that computer; to use it again, pair it again.", "它的文件夹会从侧栏移除，那台电脑上的内容不受影响；再次使用需要重新配对。"), L("Remove", "移除")) {
       do { try remotes.remove(host) } catch { self.error = error.localizedDescription }
     }
+  }
+}
+
+extension AppModel {
+  func forget(_ workspace: RemoteWorkspace) {
+    confirm(L("Remove “\(projectName(workspace.id))” from the list?", "从列表移除“\(projectName(workspace.id))”？"), L("Only the entry on this Mac goes. The files and sessions over there stay.", "只移除这台 Mac 上的入口，远程的文件和会话不受影响。"), L("Remove", "移除")) { [remotes] in remotes.forget(workspace) }
   }
 }
 
@@ -125,6 +130,7 @@ private struct FolderPicker: View {
         Row {
           HStack(spacing: 6) {
             PlainIcon(icon: "arrow-up", name: L("Enclosing folder", "上一级")) { if let up = place.parent ?? drives { go(up) } }.disabled(place.parent == nil && drives == nil)
+            PlainIcon(icon: "house", name: L("Home folder", "主目录")) { go(RemotePlace()) }.disabled(place == RemotePlace())
             Text(folder?.place == place ? folder?.cwd ?? "" : "…").font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.head).help(folder?.cwd ?? "")
             Spacer(minLength: 8)
             if folder?.place != place, error == nil { ProgressView().controlSize(.small) }

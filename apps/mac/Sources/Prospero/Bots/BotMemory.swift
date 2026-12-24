@@ -6,7 +6,9 @@ struct BotMemory {
   struct Card: Equatable { var id, category, content: String }
   struct File: Equatable { var key, scope: String; var label, saved, text: String; var chat: (id: String, name: String)?; var user: (id: String, name: String)?
     var isNew = false
-    var isChanged: Bool { isNew ? !text.isEmpty : text != saved }
+    /// The label it was read with.
+    var named: String?
+    var isChanged: Bool { isNew ? !text.isEmpty : text != saved || named.map { $0 != label } == true }
     static func == (a: Self, b: Self) -> Bool { a.key == b.key && a.text == b.text && a.saved == b.saved && a.label == b.label && a.isNew == b.isNew }
   }
   var shelf = false
@@ -20,10 +22,11 @@ struct BotMemory {
 struct BotMemoryPage: View {
   @Bindable var room: BotRoom
   let bot: Bot
+  private var notes: Int { bot.memoryItems.count { !$0.archived } }
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       PageHeader(title: L("Memory", "长期记忆"), about: L("\(bot.name) reads this before it answers, in every conversation.", "\(bot.name) 在每个对话里回答前都会参考这些内容。")) {
-        Segments(value: $room.memory.shelf, options: [(false, L("Notes", "条目")), (true, L("Files", "文件"))]).frame(width: 150)
+        Segments(value: $room.memory.shelf, options: [(false, L("Notes", "条目") + (notes > 0 ? " \(notes)" : "")), (true, L("Files", "文件"))]).frame(width: 170)
       }
       if room.memory.shelf { MemoryFiles(room: room, bot: bot) } else { MemoryNotes(room: room, bot: bot) }
     }
@@ -43,12 +46,13 @@ private struct MemoryNotes: View {
       HStack(spacing: 8) {
         Choice(value: $room.memory.kind, options: kinds, width: 120, name: L("Category", "类别"))
         Field(name: L("New note", "新条目"), text: $room.memory.text, prompt: L("Something to remember", "想让它记住的内容"), limit: 4000)
+        PlainIcon(icon: memory.pinned ? "pin-off" : "pin", name: memory.pinned ? L("Do Not Pin the New Note", "新条目不置顶") : L("Pin the New Note", "置顶新条目")) { room.memory.pinned.toggle() }
         Button { add() } label: { IconLabel(L("Add", "添加"), "plus") }.buttonStyle(PillStyle(prominent: true)).disabled(room.busy != nil || memory.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction)
       }
       if live.count > 4 {
         HStack(spacing: 8) {
           Choice(value: $room.memory.category, options: [("", L("All", "全部") + " \(live.count)")] + kinds.compactMap { kind in let count = live.count { $0.category == kind.0 }; return count > 0 ? (kind.0, "\(kind.1) \(count)") : nil }, width: 150, name: L("Show", "显示"))
-          Field(name: L("Search memory", "搜索记忆"), text: $room.memory.query, prompt: L("Search", "搜索"))
+          Field(name: L("Search memory", "搜索记忆"), text: $room.memory.query, prompt: L("Search", "搜索"), clears: true)
         }
       }
       if shown.isEmpty { Empty(icon: "brain", title: live.isEmpty ? L("Nothing remembered yet", "还没有记住任何内容") : L("No matching notes", "没有匹配的条目"), about: live.isEmpty ? L("It also remembers by itself what you tell it in a conversation.", "对话中提到的重要信息，它也会自动记住。") : "") }
@@ -64,7 +68,7 @@ private struct MemoryNotes: View {
   }
   private func add() {
     let text = room.memory.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    room.act("memory", "memory.item.add", ["category": .string(room.memory.kind), "content": .string(text), "scope": "global", "source": "manual"]) { [room] _ in if room.memory.text.trimmingCharacters(in: .whitespacesAndNewlines) == text { room.memory.text = "" } }
+    room.act("memory", "memory.item.add", ["category": .string(room.memory.kind), "content": .string(text), "scope": "global", "pinned": .bool(room.memory.pinned), "source": "manual"]) { [room] _ in if room.memory.text.trimmingCharacters(in: .whitespacesAndNewlines) == text { room.memory.text = "" } }
   }
   @ViewBuilder private func row(_ item: BotMemoryItem) -> some View {
     Row {
@@ -102,14 +106,24 @@ private struct MemoryFiles: View {
   @Bindable var room: BotRoom
   let bot: Bot
   @State private var adding = false
+  @State private var query = ""
+  @State private var scope = ""
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       if let file = room.memory.file { editor(file) }
       else if adding { NewFile(room: room, bot: bot) { adding = false } }
       else if let files = room.memory.files {
+        let scopes = ["global", "chat", "user", "member"].filter { kind in files.contains { $0.scope == kind } }
+        let found = files.filter { entry in (scope.isEmpty || entry.scope == scope) && (query.isEmpty || [name(entry), entry.preview, entry.key].contains { $0.localizedCaseInsensitiveContains(query) }) }
+        HStack(spacing: 8) {
+          if scopes.count > 1 { Choice(value: $scope, options: [("", L("All", "全部") + " \(files.count)")] + scopes.map { kind in (kind, "\(kind == "global" ? L("For everything", "全局") : BotWords.scope(kind)) \(files.count { $0.scope == kind })") }, width: 150, name: L("Kind of memory", "记忆范围")) }
+          if files.count > 1 { Field(name: L("Search files", "搜索文件"), text: $query, prompt: L("Search", "搜索"), limit: 200, clears: true) } else { Spacer() }
+          PlainIcon(icon: "refresh-cw", name: L("Refresh Files", "刷新文件")) { Task { await list() } }
+        }
+        if found.isEmpty { Text(L("No matching files", "没有匹配的文件")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) }
         Section {
-          ForEach(files) { entry in
+          ForEach(found) { entry in
             Row {
               Button { open(entry) } label: {
                 HStack(spacing: 10) {
@@ -137,7 +151,7 @@ private struct MemoryFiles: View {
   private func open(_ entry: BotMemoryEntry) {
     room.act("memory", "memory.entry.read", ["key": .string(entry.key)]) { [room] result in
       guard let found = result.memory else { return }
-      room.memory.file = .init(key: found.key, scope: found.scope, label: name(entry), saved: found.content, text: found.content, chat: entry.chatId.map { ($0, entry.chatName ?? "") }, user: entry.userId.map { ($0, entry.userName ?? "") })
+      room.memory.file = .init(key: found.key, scope: found.scope, label: name(entry), saved: found.content, text: found.content, chat: entry.chatId.map { ($0, entry.chatName ?? "") }, user: entry.userId.map { ($0, entry.userName ?? "") }, named: name(entry))
     }
   }
 
@@ -148,7 +162,8 @@ private struct MemoryFiles: View {
         guard file.isChanged else { room.memory.file = nil; return }
         room.app.confirm(L("Give up your changes?", "放弃修改？"), L("What you wrote in “\(file.label)” is not saved.", "「\(file.label)」中的修改还没有保存。"), L("Give Up", "放弃")) { room.memory.file = nil }
       }
-      Text(file.label).font(.ui(size: 14, weight: .medium)).lineLimit(1)
+      if file.scope == "global" { Text(file.label).font(.ui(size: 14, weight: .medium)).lineLimit(1) }
+      else { Field(name: L("Name of the file", "显示名称"), text: Binding { room.memory.file?.label ?? "" } set: { room.memory.file?.label = $0 }, limit: 120).frame(maxWidth: 260) }
       Spacer()
       if !file.isNew {
         Button(file.scope == "global" ? L("Clear…", "清空…") : L("Delete…", "删除…")) {
@@ -157,7 +172,7 @@ private struct MemoryFiles: View {
           }
         }.buttonStyle(PillStyle(small: true))
       }
-      Button(L("Save", "保存")) { save(file) }.keyboardShortcut("s").buttonStyle(PillStyle(prominent: true, small: true)).disabled(!file.isChanged || size > limit)
+      Button(L("Save", "保存")) { save(file) }.keyboardShortcut("s").buttonStyle(PillStyle(prominent: true, small: true)).disabled(!file.isChanged || size > limit || file.label.trimmingCharacters(in: .whitespaces).isEmpty)
     }.disabled(room.busy != nil)
     LongField(name: L("Memory text", "记忆内容"), text: Binding { room.memory.file?.text ?? "" } set: { room.memory.file?.text = $0 }, height: 420)
     if size > limit { FormError(text: L("Too long: 256 KB at most.", "太长了，上限 256 KB。")) }
@@ -167,6 +182,7 @@ private struct MemoryFiles: View {
       "chatId": file.chat.map { .string($0.id) }, "chatName": file.chat.flatMap { $0.name.isEmpty ? nil : .string($0.name) }, "userId": file.user.map { .string($0.id) }, "userName": file.user.flatMap { $0.name.isEmpty ? nil : .string($0.name) }], notice: L("Saved. It applies from the next message.", "已保存，下一条消息开始生效。")) { [room] _ in
       // What was typed since is not saved yet.
       room.memory.file?.saved = file.text
+      room.memory.file?.named = file.label
       room.memory.file?.isNew = false
       Task { await list() }
     }

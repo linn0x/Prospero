@@ -565,7 +565,7 @@ Reached from: file click, search result, Git row, Quick Open, chat file links (c
 Actions:
 - [x] File tabs: click, middle-click or X to close, reorder; dirty dot; "Staged"/"Diff" tag (project-tools/ProjectFileTabs.tsx:14-18) — built (ToolsPanel.swift)
 - [x] Save (button, ⌘S), "Reload file" (disabled while dirty), "Copy contents" (project-tools/FilePreview.tsx:233-244, 319-343) — built (FileView.swift)
-- [ ] Markdown Editor/Preview toggle; Side-by-side diff; Minimap; Word wrap (project-tools/FilePreview.tsx:262-309) — partly: no minimap
+- [-] Markdown Editor/Preview toggle; Side-by-side diff; Minimap; Word wrap (project-tools/FilePreview.tsx:262-309) — dropped: no minimap: the panel is a narrow column, and the interface is to be minimal; the scroller, find and Go to Line do its work
 - [x] "Back to files/results/changes"; "Toggle file tree" (project-tools/ProjectToolsPane.tsx:125-126) — built (FileView.swift)
 - [x] Disk-change banner: "Reload" / "Keep mine" (project-tools/FilePreview.tsx:349-363) — built (FileView.swift)
 - [x] "Unsaved changes" dialog on closing, renaming or trashing a dirty file: Cancel / "Discard and continue" (project-tools/ProjectToolsPane.tsx:79-87, 130) — built (FileView.swift)
@@ -681,7 +681,7 @@ Actions:
 - [x] Section headings "Official CLI subscription sign-ins" + count, "Add subscription sign-in" (accounts/AccountsPane.tsx:101,113) — built (Accounts.swift)
 States:
 - [x] Empty: "No subscription accounts match. Create an isolated CLI subscription on the right or switch to API model sources." (accounts/AccountsPane.tsx:110) — built (Accounts.swift)
-- [ ] Daemon offline: refresh error "Start the local service to manage accounts."; all mutating buttons disabled (accounts/use-account-actions.ts:27-31,66-69; accounts/AccountsPane.tsx:38) — partly: only Add is disabled; the row buttons answer with an error
+- [x] Daemon offline: refresh error "Start the local service to manage accounts."; all mutating buttons disabled (accounts/use-account-actions.ts:27-31,66-69; accounts/AccountsPane.tsx:38) — built, rows are disabled too while the service is away; "Try Again" beside the error; unverified
 - [x] Success notice auto-clears after 4 s (accounts/use-account-actions.ts:59-63) — built (Accounts.swift)
 - [x] List failure "Unable to read the account list. Retry." (accounts/use-account-actions.ts:45) — built (Accounts.swift)
 - [x] Buttons disabled globally while any action is busy, list is loading, or a dialog is open (accounts/AccountsPane.tsx:38) — built (Accounts.swift)
@@ -707,12 +707,12 @@ Actions:
 - [x] "Sign in" / "Sign out" (managed, non-API). NO confirmation for sign out (accounts/AccountCard.tsx:47) — built (Accounts.swift)
 - [x] "Delete" (managed; disabled while activeSessions > 0). Native confirm in main, Chinese only: 删除 Agent 账号, cancel is default (accounts/AccountCard.tsx:48; main/index.ts:1835-1839) — built (Accounts.swift)
 States:
-- [ ] Header: engine logo, name, protocol label or "agent · status", "N sessions", "Default" pill (accounts/AccountCard.tsx:31-33) — partly: no agent icon on the row
-- [ ] Per-card inline error by key prefix id: (accounts/AccountsPane.tsx:106; accounts/AccountCard.tsx:50); spinner on the pending test button only (accounts/AccountCard.tsx:28,42-43) — partly: errors appear at the top of the page, not at the row
+- [x] Header: engine logo, name, protocol label or "agent · status", "N sessions", "Default" pill (accounts/AccountCard.tsx:31-33) — built, the logo stands at the head of the agent's group
+- [x] Per-card inline error by key prefix id: (accounts/AccountsPane.tsx:106; accounts/AccountCard.tsx:50); spinner on the pending test button only (accounts/AccountCard.tsx:28,42-43) — built, unverified
 - [-] Model-source line "source · route · vN · Historical binding" (accounts/AccountCard.tsx:36) — unreachable today because the pane filters modelSource accounts out (accounts/AccountsPane.tsx:27) — dropped: unreachable in the old app too, as the item says
-- [ ] API status texts: "Profile needs repair", "API key missing", "Runtime unavailable", "API checks passed", "API checks failed", "Configured · unverified" (account-profile-form.ts:62-70) — partly: "unverified" and "needs repair" are not stated
-- [ ] Validation block: "API protocol", "Runtime", "Streaming", "Tool calls" each "Passed"/"Failed"/"Not tested" + detail + timestamp (accounts/ApiValidationDetails.tsx:13-21) — partly: only passed or failed, the detail in a tooltip; no separate checks or time
-- [ ] Engine block: "Agent execution passed"/"Agent execution failed"/"Agent execution unverified"; "Runtime", "Configuration", "Streaming", "Tool execution"; engine + CLI version + time + detail (accounts/ApiValidationDetails.tsx:23-30; account-profile-form.ts:37-42) — partly: only passed or failed, the detail in a tooltip; no separate checks, engine version or time
+- [x] API status texts: "Profile needs repair", "API key missing", "Runtime unavailable", "API checks passed", "API checks failed", "Configured · unverified" (account-profile-form.ts:62-70) — built, "no key", "agent not installed", "not tested", "test passed", "test failed". "Needs repair" cannot occur: the daemon sends no apiProfileError
+- [x] Validation block: "API protocol", "Runtime", "Streaming", "Tool calls" each "Passed"/"Failed"/"Not tested" + detail + timestamp (accounts/ApiValidationDetails.tsx:13-21) — built, under the row of an older profile once it was tested; unverified in this build
+- [x] Engine block: "Agent execution passed"/"Agent execution failed"/"Agent execution unverified"; "Runtime", "Configuration", "Streaming", "Tool execution"; engine + CLI version + time + detail (accounts/ApiValidationDetails.tsx:23-30; account-profile-form.ts:37-42) — built, same place, with agent, version and time; unverified
 - [-] "Model capability support": per declared capability "Applied to local configuration" / "Saved, but not applied by this engine" / "Enforcement not reported" (accounts/ApiValidationDetails.tsx:31-34); labels "Context window","Maximum output","Tool calls","Image input","Reasoning" (account-profile-form.ts:54-60) — dropped: capability application is not shown, by decision
 - [x] Cost warnings: "Both checks send small real requests and may use credits. …" or "Testing sends small requests to the configured service and may use credits. …" (accounts/ApiValidationDetails.tsx:35-37) — built (Sources.swift)
 API: accountAction types agent.account.default, agent.account.login (cols 120, rows 40), agent.account.logout, agent.account.delete, agent.account.api.test (scope "engine" optional) (accounts/use-account-actions.ts:9,98-102)
@@ -725,13 +725,13 @@ Non-obvious:
 ### Usage / quota surfaces (getUsage) — small
 Sources: accounts/UsageMeters.tsx, account-usage-cache.ts, App.tsx (DaemonAgentsCard), workspace/ContextDock.tsx
 Reached from: three places plus a prefetch:
-- [ ] 1. Account cards (accounts/AccountCard.tsx:39): "Lifetime tokens", "Credits" ("Unlimited"), latest daily bucket (accounts/UsageMeters.tsx:8-9); per window: label, "N% available", bar, "<time> reset" (accounts/UsageMeters.tsx:9-13); "Spend limit used / limit" meter (accounts/UsageMeters.tsx:13) — partly: no latest-day tokens
+- [x] 1. Account cards (accounts/AccountCard.tsx:39): "Lifetime tokens", "Credits" ("Unlimited"), latest daily bucket (accounts/UsageMeters.tsx:8-9); per window: label, "N% available", bar, "<time> reset" (accounts/UsageMeters.tsx:9-13); "Spend limit used / limit" meter (accounts/UsageMeters.tsx:13) — built, unverified (needs a real account)
 - [-] 2. Hover card on the sidebar footer "Daemon" item: "Online agents", "N active sessions", per-agent session count, first window (or spend) "% available", progress bar (App.tsx:686-759,2204-2232). Delay 180 ms, close 160 ms (App.tsx:2206-2207) — dropped: no usage card on hover
 - [x] 3. Context dock "Execution" tab, Tokens row = input + output tokens of the session via getUsage(session.id) (workspace/ContextDock.tsx:46-51,86) — built (DetailsView.swift)
-- [ ] Prefetch when daemon is running and the set of account id:status changes (App.tsx:3489-3491,3605-3607) — partly: read when Accounts opens, not ahead
+- [x] Prefetch when daemon is running and the set of account id:status changes (App.tsx:3489-3491,3605-3607) — built, five seconds after the start, and whenever the state of an account changes; unverified
 States:
-- [ ] "Usage appears after the account signs in"; "Usage is unavailable for this account" or server reason; "The account is connected, but no plan rate-limit windows were returned." (accounts/UsageMeters.tsx:6-7,13) — partly: the reason is only in a tooltip; a failed first load shows nothing
-- [ ] agy: "Uses local Antigravity subscription quota"; API accounts: "API usage is managed by the provider" (accounts/AccountCard.tsx:39) — partly: both show nothing specific, only "not available" or no usage line
+- [x] "Usage appears after the account signs in"; "Usage is unavailable for this account" or server reason; "The account is connected, but no plan rate-limit windows were returned." (accounts/UsageMeters.tsx:6-7,13) — built, the reason is said in the row; a failed read says so; for a signed-out account the row says "Not signed in" beside "Sign In"; unverified
+- [x] agy: "Uses local Antigravity subscription quota"; API accounts: "API usage is managed by the provider" (accounts/AccountCard.tsx:39) — built, agy says whose quota it uses; API connections are not among the accounts, by decision
 - [-] Hover card: "Daemon is offline", "Loading usage…", "Usage unavailable", "No agents are online.", "Start the daemon to see agents and usage here." (App.tsx:703-705,729-733,749-755) — dropped: no usage card on hover
 API: getUsage() (global), getUsage(sessionId)
 Non-obvious:
@@ -761,10 +761,10 @@ Non-obvious:
 Sources: accounts/AccountEditDialog.tsx, accounts/account-form-actions.ts, account-profile-form.ts
 Reached from: "Edit" on a managed card (accounts/AccountsPane.tsx:121)
 Actions:
-- [ ] "Display name" max 80, autofocus (accounts/AccountEditDialog.tsx:90) — partly: the field is not focused, and Esc does not cancel
-- [ ] API profiles only: "API protocol" select (needs protocols capability; disabled if locked or only one protocol for the agent) with engine hint (accounts/AccountEditDialog.tsx:92-96) — partly: the protocol of an older profile cannot be changed
+- [x] "Display name" max 80, autofocus (accounts/AccountEditDialog.tsx:90) — built, providers.py
+- [x] API profiles only: "API protocol" select (needs protocols capability; disabled if locked or only one protocol for the agent) with engine hint (accounts/AccountEditDialog.tsx:92-96) — built, unverified in this build
 - [x] "Base URL" max 2000; "API Key" password, max 8192, placeholder "Leave empty to keep the current credential" or "Re-enter when changing the connection" (accounts/AccountEditDialog.tsx:97-98) — built (Sources.swift)
-- [ ] Model catalog picker; model capability fields (accounts/AccountEditDialog.tsx:99-101) — partly: model is typed by hand; no list or capabilities for older profiles
+- [x] Model catalog picker; model capability fields (accounts/AccountEditDialog.tsx:99-101) — built, "Read Models" fills a menu; the abilities are the same fields as those of a source's model; unverified in this build
 - [x] "Cancel", "Save"/"Saving…"; Save needs name, and URL+model when an unlocked API profile, and the key on old daemons if the connection changed (accounts/AccountEditDialog.tsx:107-110) — built (Sources.swift)
 States:
 - [x] Descriptions by case: "Change the display name of this isolated CLI account." / "This is a pinned model-source binding. Only its account alias can be changed here." / "Only the display name can be changed while sessions are active." / "Leave API Key empty to retain the saved credential." / "The older daemon requires the API Key again when changing connection settings." (accounts/AccountEditDialog.tsx:81-85) — built (Sources.swift)
@@ -785,11 +785,11 @@ Actions:
 - [x] Free-text "Model" max 300 (accounts/ModelCatalogPicker.tsx:73-75) — built (Sources.swift)
 - [x] "Fetch models" / "Refresh" / "Loading" (accounts/ModelCatalogPicker.tsx:76-79); "Toggle model catalog" chevron (accounts/ModelCatalogPicker.tsx:80) — built (Sources.swift)
 - [x] "Search models" / "Search name or model ID", max 200 (accounts/ModelCatalogPicker.tsx:89) — built (Sources.swift)
-- [ ] Listbox "Provider model catalog"; click picks, closes and refocuses the text field (accounts/ModelCatalogPicker.tsx:90-92); arrows/Home/End with wraparound, Esc closes only the list (accounts/ModelCatalogPicker.tsx:85-88,93-99) — partly: a list of checkboxes on its own page, without arrow keys
+- [x] Listbox "Provider model catalog"; click picks, closes and refocuses the text field (accounts/ModelCatalogPicker.tsx:90-92); arrows/Home/End with wraparound, Esc closes only the list (accounts/ModelCatalogPicker.tsx:85-88,93-99) — built, for older profiles a menu, which has these keys by itself; for sources the checkboxes
 - [x] "Show more" +100 (accounts/ModelCatalogPicker.tsx:105) — built (Sources.swift)
 States:
 - [x] "This daemon cannot fetch model catalogs. Enter a model manually."; "Enter a service URL and API key to fetch the catalog."; "No models were returned. You can still enter a model ID."; "Unable to fetch the catalog. Retry or enter a model manually."; "No matches. You can enter a custom model ID."; "N models" (accounts/ModelCatalogPicker.tsx:64,66,82-83,103,105) — built (Sources.swift)
-- [ ] 15 mapped error codes + default with optional line/column: authentication, unsupported, network, timeout, invalid_format, empty_catalog, limit_exceeded, invalid_request, not_found, forbidden, conflict, syntax, invalid_config, storage, busy (accounts/feature-errors.ts:4-22) — partly: forbidden, invalid_request, syntax and invalid_config show the daemon's Chinese text in English too; no column
+- [x] 15 mapped error codes + default with optional line/column: authentication, unsupported, network, timeout, invalid_format, empty_catalog, limit_exceeded, invalid_request, not_found, forbidden, conflict, syntax, invalid_config, storage, busy (accounts/feature-errors.ts:4-22) — built, with line and column
 API: getAccountModels({accountId}) or ({protocol, baseUrl, apiKey}) — exactly one form allowed (shared/account-features.ts:13-16)
 Non-obvious:
 - Any change of account/protocol/URL/key discards catalog and in-flight result (accounts/ModelCatalogPicker.tsx:31-44)
@@ -806,11 +806,11 @@ Actions:
 - [x] "Independent Proxy URL", "NO_PROXY", "Custom Environment Variables (KEY=VALUE)" (only if editableKeys has proxy_url) (accounts/AdvancedConfigEditor.tsx:180-192) — built (Accounts.swift)
 - [x] Disclosure "Edit configuration source · FORMAT": raw text, max 16384, lists "Editable fields: …" and "Managed by Prospero" (accounts/AdvancedConfigEditor.tsx:193-197) — built (Accounts.swift)
 - [x] "Save configuration"/"Saving…"; "Close" (accounts/AdvancedConfigEditor.tsx:204) — built (Accounts.swift)
-- [ ] Error row "Reload" or "Reload and discard draft" (accounts/AdvancedConfigEditor.tsx:202) — partly: after a conflict one has to go back and open it again
+- [x] Error row "Reload" or "Reload and discard draft" (accounts/AdvancedConfigEditor.tsx:202) — built, "Load Them and Drop My Changes" after a conflict; unverified
 - [x] "Discard unsaved changes?" dialog: "Keep editing" / "Discard" or "Reload" (accounts/AdvancedConfigEditor.tsx:207) — built (Accounts.swift)
 States:
 - [x] "Loading configuration…", "This account does not expose any configuration documents.", "This document is a read-only preview.", "Configuration saved for new sessions." (accounts/AdvancedConfigEditor.tsx:148,150,198,203) — built (Accounts.swift)
-- [ ] "The saved effort is no longer supported by this model. …" blocks save; "No effort options are declared for this model or engine. …" (accounts/AdvancedConfigEditor.tsx:177-178) — partly: nothing blocks it beforehand; the daemon refuses on save
+- [x] "The saved effort is no longer supported by this model. …" blocks save; "No effort options are declared for this model or engine. …" (accounts/AdvancedConfigEditor.tsx:177-178) — built, unverified
 - [x] "Saved settings apply only to new sessions; existing sessions keep their configuration. Active sessions: N." (accounts/AdvancedConfigEditor.tsx:200) — built (Accounts.swift)
 - [x] Discard texts "The draft will be replaced after the latest configuration loads successfully." / "The saved account configuration will stay unchanged." (accounts/AdvancedConfigEditor.tsx:207) — built (Accounts.swift)
 API: getAccountConfig(accountId), setAccountConfig({accountId, documentId, revision, content?, defaultModel?, defaultEffort?, proxyUrl?, noProxy?, env?})
@@ -827,20 +827,20 @@ Non-obvious:
 Sources: model-sources/ModelSourcesPane.tsx, model-sources/use-model-sources.ts, model-sources/source-requests.ts, model-sources/source-state.ts, model-sources/model-sources.css
 Reached from: accounts/AccountsPane.tsx:60-61
 Actions:
-- [ ] Header "Refresh"; "Organize profiles" (only if unmigrated API profiles exist); "Add model source" (model-sources/ModelSourcesPane.tsx:134) — partly: no Refresh button; read again when the page or app comes to the front
-- [ ] Source list search "Filter model sources"/"Search sources" over name + base URLs, max 200; rows show "N models · N keys", "Disabled" (model-sources/ModelSourcesPane.tsx:140) — partly: no search over sources
+- [x] Header "Refresh"; "Organize profiles" (only if unmigrated API profiles exist); "Add model source" (model-sources/ModelSourcesPane.tsx:134) — built, "Refresh" beside "Add Source"; providers.py
+- [x] Source list search "Filter model sources"/"Search sources" over name + base URLs, max 200; rows show "N models · N keys", "Disabled" (model-sources/ModelSourcesPane.tsx:140) — built, the search appears from seven sources on; unverified
 - [x] "Edit connection"; "Disable new sessions"/"Enable"; "Delete model source" => confirm "Delete model source?" (model-sources/ModelSourcesPane.tsx:141) — built (Sources.swift)
 - [x] "Shared credentials": "Add credential" (max 32); "Edit / rotate"; remove (disabled while a route uses it) => confirm "Remove this credential?" (model-sources/ModelSourcesPane.tsx:143-144) — built (Sources.swift)
 - [x] "Models & agents": "Add model manually" (needs a credential; max 500 routes) (model-sources/ModelSourcesPane.tsx:145) — built (Sources.swift)
 - [x] "Filter configured models"/"Search model name or ID" over name + model (model-sources/ModelSourcesPane.tsx:132,146) — built (Sources.swift)
 - [x] Per route: "Default" label or "Set default"; "New session" (needs source+route enabled and tools not false); "Edit"; "Disable"/"Enable"; remove => confirm "Remove model route?" (model-sources/ModelSourcesPane.tsx:147) — built (Sources.swift)
 - [x] "Show more models" +50 (model-sources/ModelSourcesPane.tsx:149) — built (Sources.swift)
-- [ ] Disclosure "Session account bindings (N)": name, vN, "Current version"/"Historical version"; "Restore independent profiles" => confirm "Restore independent profiles?" (model-sources/ModelSourcesPane.tsx:151) — partly: bindings and their versions are not listed; undoing a migration is built
+- [x] Disclosure "Session account bindings (N)": name, vN, "Current version"/"Historical version"; "Restore independent profiles" => confirm "Restore independent profiles?" (model-sources/ModelSourcesPane.tsx:151) — built, "Connections of sessions (N)", folded; unverified
 - [x] Generic confirm dialog "Cancel"/"Confirm", stays open with error on failure (model-sources/ModelSourcesPane.tsx:158) — built (Sources.swift)
-- [ ] Error banner "Refresh and retry" (model-sources/ModelSourcesPane.tsx:136) — partly: the error has no Retry
+- [x] Error banner "Refresh and retry" (model-sources/ModelSourcesPane.tsx:136) — built, "Try Again" in the error; unverified
 States:
 - [x] Unsupported/offline: "Start or update the local daemon to manage shared sources. CLI accounts and legacy profiles are retained." (model-sources/ModelSourcesPane.tsx:135) — built (Sources.swift)
-- [ ] "Loading model sources…"; empty "Configure a service address once, then add or enable multiple models. …"; "No matching models. Add one manually or enable one from the catalog."; "Saved. Existing sessions keep their original connection version." (model-sources/ModelSourcesPane.tsx:120,138-139,148) — partly: nothing is shown while loading
+- [x] "Loading model sources…"; empty "Configure a service address once, then add or enable multiple models. …"; "No matching models. Add one manually or enable one from the catalog."; "Saved. Existing sessions keep their original connection version." (model-sources/ModelSourcesPane.tsx:120,138-139,148) — built, "Reading the model sources…"; unverified
 - [x] Phases disabled/loading_initial/ready/revalidating/stale_error/failed: cached sources stay usable on error (model-sources/use-model-sources.ts:14-57) — built (Sources.swift)
 API: modelSourceAction kinds list, models, create, update, delete, credential.set, credential.remove, routes.set, route.remove, migration.preview, migration.apply, migration.rollback; bind is used at session creation (App.tsx:2645); subscribeModelSources
 Non-obvious:
@@ -860,8 +860,8 @@ Actions:
 - [x] "Fetch models"; "Sync and enable all models" (forces upstream refresh, then enables all) (model-sources/ModelSourcesPane.tsx:62-63,50-57) — built (Sources.swift)
 - [x] "Filter catalog"/"Filter model ID or name"; checkbox per model (already enabled = checked+disabled, "Enabled"); "Show more models" +100; "Enable selected models (N)" (model-sources/ModelSourcesPane.tsx:67-73) — built (Sources.swift)
 States:
-- [ ] >500 models: "The catalog exceeds 500 models. Filter and enable a smaller selection." (model-sources/ModelSourcesPane.tsx:53); selection capped at 500 (model-sources/ModelSourcesPane.tsx:70) — partly: "Choose All" stops at the limit without saying so
-- [ ] "Some models report only one token limit. Chat Completions requires both, …"; "No matching models. You can add one manually."; "Showing N of M" (model-sources/ModelSourcesPane.tsx:66,71-72) — partly: a dropped single token limit is not mentioned
+- [x] >500 models: "The catalog exceeds 500 models. Filter and enable a smaller selection." (model-sources/ModelSourcesPane.tsx:53); selection capped at 500 (model-sources/ModelSourcesPane.tsx:70) — built, says that a source holds at most 500 models once that many are chosen; unverified
+- [x] "Some models report only one token limit. Chat Completions requires both, …"; "No matching models. You can add one manually."; "Showing N of M" (model-sources/ModelSourcesPane.tsx:66,71-72) — built, unverified
 API: modelSourceAction models (refresh?), routes.set
 Non-obvious:
 - Existing routes are only re-enabled, never overwritten; new names truncated to 80 (model-sources/source-state.ts:93-99)
@@ -882,12 +882,12 @@ Sources: model-sources/SourceDialogs.tsx (EditorFrame, SourceConnectionDialog), 
 Reached from: model-sources/ModelSourcesPane.tsx:154
 Actions:
 - [x] "Name" max 80; per endpoint "Protocol" (no duplicates; locked if a route uses it), "Base URL" max 2000, "Remove protocol endpoint", "Custom headers (optional)" one Header: Value per line max 65536; "Add protocol endpoint" (max 3) (model-sources/SourceDialogs.tsx:72-81) — built (Sources.swift)
-- [ ] Create only: "Credential name" (default "Default key"), "API Key" max 8192 (model-sources/SourceDialogs.tsx:83) — partly: the key name is not asked for ("Default"), only changeable later
-- [ ] Onboarding: "Model discovery protocol" (if >1), "Connect and load models"/"Loading models…"/"Refresh models" (model-sources/SourceOnboardingModels.tsx:67-68); "Search discovered models"/"Search model ID or name" (model-sources/SourceOnboardingModels.tsx:72); checkboxes with "Context"/"Output limit"/"Unknown" (model-sources/SourceOnboardingModels.tsx:73-78); "Manual model ID"/"Enter a model ID manually" + "Add model", Enter adds (model-sources/SourceOnboardingModels.tsx:81) — partly: no manual model ID while adding a source; the output limit is not shown
+- [-] Create only: "Credential name" (default "Default key"), "API Key" max 8192 (model-sources/SourceDialogs.tsx:83) — dropped: the first key is called "Default" and is renamed with its pencil; asking for the name of an only key is one field too many
+- [x] Onboarding: "Model discovery protocol" (if >1), "Connect and load models"/"Loading models…"/"Refresh models" (model-sources/SourceOnboardingModels.tsx:67-68); "Search discovered models"/"Search model ID or name" (model-sources/SourceOnboardingModels.tsx:72); checkboxes with "Context"/"Output limit"/"Unknown" (model-sources/SourceOnboardingModels.tsx:73-78); "Manual model ID"/"Enter a model ID manually" + "Add model", Enter adds (model-sources/SourceOnboardingModels.tsx:81) — built, providers.py (typed model ID); both limits in the tag of a model
 - [-] "Selected models and parameters" select (first = "Default"), "Make default model", "Deselect", "Display name", capability fields, "Default reasoning effort" (model-sources/SourceOnboardingModels.tsx:82-90) — dropped: chosen models are not edited one by one
 - [x] "Cancel"/"Save"; dirty close => "Discard unsaved changes?" "Keep editing"/"Discard changes"; error row "Close and reload" (model-sources/SourceDialogs.tsx:42-45) — built (Sources.swift)
 States:
-- [ ] "Selected N / 100"; "Loaded N models; showing the first 100. Search to narrow the results."; "No matches. You can add a model manually."; "Unable to load models. Retry or add a model manually."; "The catalog reported only one token limit: …"; "No models selected. You can also save the connection and add models later." (model-sources/SourceOnboardingModels.tsx:51,65,78-79,87,91) — partly: a dropped single token limit is not mentioned
+- [x] "Selected N / 100"; "Loaded N models; showing the first 100. Search to narrow the results."; "No matches. You can add a model manually."; "Unable to load models. Retry or add a model manually."; "The catalog reported only one token limit: …"; "No models selected. You can also save the connection and add models later." (model-sources/SourceOnboardingModels.tsx:51,65,78-79,87,91) — built, unverified
 - [x] Header errors: Use Header: Value on each line / Duplicate header names / Invalid or reserved headers (model-sources/source-state.ts:9-19) — built (Sources.swift)
 API: modelSourceAction create{operationId,…,routes} / update{revision,…}; getAccountModels({protocol,baseUrl,apiKey,headers?})
 Non-obvious:
@@ -902,7 +902,7 @@ Reached from: model-sources/ModelSourcesPane.tsx:155 and "+ Add key" in the sour
 Actions:
 - [x] "Add API key · <source>" / "Edit or rotate credential": "Credential name" max 80, "API Key" or "New API key (leave empty to retain)" max 8192 (model-sources/SourceDialogs.tsx:92-94) — built (Sources.swift)
 States:
-- [ ] "Saved keys are never displayed. New sessions use the rotated key; existing sessions keep their original credential." (model-sources/SourceDialogs.tsx:95); same frame (discard/errors) as above — partly: Cancel drops what was typed without asking
+- [x] "Saved keys are never displayed. New sessions use the rotated key; existing sessions keep their original credential." (model-sources/SourceDialogs.tsx:95); same frame (discard/errors) as above — built, Cancel asks when something was typed; providers.py
 API: modelSourceAction credential.set
 
 ### Model route dialog — small
@@ -970,14 +970,14 @@ Settings with NO row in this pane:
 - [x] Sidebar width/open, focus mode, shell mode, dock layout etc. are localStorage preferences owned by other sections. — built (Preferences.swift)
 
 Actions (non-setting controls):
-- [ ] Runtime summary chips: "Selected", "Default", "Rust binary" "Found"/"Missing", daemon version + 12-char build id, "A daemon update is pending until active sessions finish", "Last rollback" (settings/SettingsPane.tsx:212-220) — partly: no lasting note of a pending service update, no last rollback
-- [ ] Daemon: status dot, PID + 127.0.0.1:port, "Start"/"Starting…", "Restart", "Stop" (Stop only for a managed daemon; none asks for confirmation) (settings/SettingsPane.tsx:221-228) — partly: no PID and port
+- [x] Runtime summary chips: "Selected", "Default", "Rust binary" "Found"/"Missing", daemon version + 12-char build id, "A daemon update is pending until active sessions finish", "Last rollback" (settings/SettingsPane.tsx:212-220) — built, a lasting note on the Service page when another version runs (unverified); there is no rollback any more
+- [x] Daemon: status dot, PID + 127.0.0.1:port, "Start"/"Starting…", "Restart", "Stop" (Stop only for a managed daemon; none asks for confirmation) (settings/SettingsPane.tsx:221-228) — built, "Process" on the Service page
 - [-] "Refresh interfaces" (settings/SettingsPane.tsx:231) — dropped: listening on a network card is not offered
 - [x] Relay "Connection status" + "Refresh relay status"; "Relay service" "Enable"/"Disable" (no confirmation); "Rotate key" => native confirm in main, Chinese only (settings/SettingsPane.tsx:239-252; main/index.ts:1875-1878) — built (Mobile.swift)
-- [ ] Per-row "Retry" after an error (settings/SettingRow.tsx:26) — partly: the error is shown, without a Retry button; the change is made again
-- [ ] Live previews: conversation text (two sample lines), terminal sample using the font/size drafts (settings/SettingsPane.tsx:185-188,198) — partly: no terminal sample; font changes show in open terminals
+- [x] Per-row "Retry" after an error (settings/SettingRow.tsx:26) — built, at the only row that can fail (Open at login), beside what macOS says; unverified
+- [x] Live previews: conversation text (two sample lines), terminal sample using the font/size drafts (settings/SettingsPane.tsx:185-188,198) — built, a sample in the terminal's font and size
 States:
-- [ ] Row feedback "Working…" / "Saved" / error; saved text disappears after 2.5 s, errors persist (settings/SettingRow.tsx:23-27; settings/settings-state.ts:55-62) — partly: no "Saved" mark on rows
+- [-] Row feedback "Working…" / "Saved" / error; saved text disappears after 2.5 s, errors persist (settings/SettingRow.tsx:23-27; settings/settings-state.ts:55-62) — dropped: a change takes effect at once and can be seen; a mark for it would only add noise. Errors are said and stay
 - [x] Results: "Reset to system default", "Font family cannot be empty", "Font size must be an integer from 8 to 48", "Daemon started"/"Daemon restarted"/"Daemon stopped", "Status updated", "Relay enabled"/"Relay disabled"/"Relay key rotated", "Enter a valid wss:// relay URL without credentials or a fragment" (settings/SettingsPane.tsx:94,101,112,122,133-140) — built (Settings.swift)
 - [x] Relay states "Disabled","Connected","Connecting","Connection error","Waiting to connect" (settings/SettingsPane.tsx:15-21) — built (Mobile.swift)
 - [-] Backend select disabled if forced by PROSPERO_BACKEND, with explanatory text (settings/SettingsPane.tsx:201-202) — dropped: backend selection
@@ -1069,7 +1069,7 @@ Actions:
 - [x] Radio "This computer (default)" / "Remote computer", arrow keys/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-112) — built, one list with a heading for other computers (NewSession.swift)
 - [x] Local: "Choose local folder" => native folder panel (remote-workspaces/AddWorkspaceDialog.tsx:134,87-89; main/index.ts:1073-1078) — built (NewSession.swift)
 - [x] Remote: "Paired computer" select + "Refresh remote computers"; "Pair a remote computer" when none (remote-workspaces/AddWorkspaceDialog.tsx:114-120) — built (Computers.swift)
-- [ ] Browse: "Up","Home","Computer" (if supportsRoots); "Filter folders" max 200; click folder to descend; "Add current remote folder"; "Cancel" (remote-workspaces/AddWorkspaceDialog.tsx:122-126,134) — partly: no Home button, only Up
+- [x] Browse: "Up","Home","Computer" (if supportsRoots); "Filter folders" max 200; click folder to descend; "Add current remote folder"; "Cancel" (remote-workspaces/AddWorkspaceDialog.tsx:122-126,134) — built, unverified
 States:
 - [x] "Use a local folder and this computer’s agent environment."; "Loading…"; "No paired computers"; "Reading remote folders…"; "No matching subfolders. You can select the current folder."; "Showing 200 of N folders; type a name to filter."; "Remote files are not mounted or copied locally. …"; error + "Retry" (remote-workspaces/AddWorkspaceDialog.tsx:113,116,123-133) — built (Computers.swift)
 API: listRemoteHosts, listRemoteDirectories({hostId,path,root}), addRemoteWorkspace, chooseProject
@@ -1082,9 +1082,9 @@ Sources: remote-workspaces/RemoteWorkspaceList.tsx, remote-workspaces/use-remote
 Reached from: sidebar list below local projects (App.tsx:2173)
 Actions:
 - [x] Click opens; context menu (see section 3); "Show more remote workspaces" +40 (remote-workspaces/RemoteWorkspaceList.tsx:44-56) — built (Sidebar.swift)
-- [ ] "Rename remote workspace" dialog, max 80, Enter saves (IME-guarded); "Remove remote workspace" dialog, "Remove shortcut" (remote-workspaces/RemoteWorkspaceList.tsx:57-63) — partly: "Remove from List" does not ask first
+- [x] "Rename remote workspace" dialog, max 80, Enter saves (IME-guarded); "Remove remote workspace" dialog, "Remove shortcut" (remote-workspaces/RemoteWorkspaceList.tsx:57-63) — built, both places ask first; unverified
 States:
-- [ ] "Only remove the shortcut from this computer. Remote files and sessions are not affected." (remote-workspaces/RemoteWorkspaceList.tsx:58); load error + "Retry remote workspaces" (App.tsx:2174) — partly: no note that remote files and sessions stay
+- [x] "Only remove the shortcut from this computer. Remote files and sessions are not affected." (remote-workspaces/RemoteWorkspaceList.tsx:58); load error + "Retry remote workspaces" (App.tsx:2174) — built, in that question; unverified
 API: listRemoteWorkspaces, renameRemoteWorkspace, forgetRemoteWorkspace, subscribeRemoteWorkspaces
 Non-obvious:
 - Uses the sidebar search query over name/host/path and workspaceSort; recent = lastOpenedAt ?? createdAt (remote-workspaces/RemoteWorkspaceList.tsx:30)
@@ -1160,17 +1160,17 @@ Reached from: App.tsx:4287 (lazy) when view is "workspaces" and shell mode is "b
 Actions:
 - [x] Header "New chat" icon: only on the chat tab with the side panel closed; disabled + spinner while creating (bots/BotsModePane.tsx:359-364) — built (BotView.swift)
 - [x] Header "Settings": opens the bot editor at Identity & Persona (bots/BotsModePane.tsx:365; App.tsx:4432) — built (BotView.swift)
-- [ ] Header "Chats and tasks sidebar" toggle, chat tab only (bots/BotsModePane.tsx:368-375) — partly: the side list cannot be hidden in a wide window
+- [x] Header "Chats and tasks sidebar" toggle, chat tab only (bots/BotsModePane.tsx:368-375) — built, "Show or Hide the List", kept between launches; bots.py
 - [x] "Chat" back button on Tasks / Memory / Skills tabs (bots/BotsModePane.tsx:429-433) — built (BotView.swift)
-- [ ] Side panel "Routines" heading opens Tasks; each of up to 3 routine rows opens Tasks focused on that task (bots/BotsModePane.tsx:390-401) — partly: no next tasks beside the chat, only the Tasks tab
-- [ ] Side panel footer "Memory" (with count) and "Skills" open those tabs (bots/BotsModePane.tsx:380-385) — partly: no memory count
+- [x] Side panel "Routines" heading opens Tasks; each of up to 3 routine rows opens Tasks focused on that task (bots/BotsModePane.tsx:390-401) — built, "Next Tasks" under the list; the task is marked on the page; unverified
+- [x] Side panel footer "Memory" (with count) and "Skills" open those tabs (bots/BotsModePane.tsx:380-385) — built, the count stands beside "Notes" in Memory
 - [x] Proactive banner: "View reminder" if its thread exists and is not the active one, otherwise "View Tasks"; plus "Got it" (ack) (bots/BotsModePane.tsx:484-498) — built (BotView.swift)
 - [x] "Remembered:" banner: "View" opens Memory, "Undo" deletes the item, no confirmation (bots/BotsModePane.tsx:511-522) — built (BotView.swift)
 - [-] Hero composer: 3-line text field, "Start chat" (needs non-blank text), Enter sends, Shift+Enter newline (bots/BotsModePane.tsx:572-602) — dropped: no hero for an empty chat
 - [-] Hero: 3 starter prompt cards that send immediately; separate sets for master/sub and zh/en (bots/BotsModePane.tsx:40-62, :607-619) — dropped: no hero for an empty chat
 - [x] No-bot screen: "Create Sub-Bot" (bots/BotsModePane.tsx:258) — built (Sidebar.swift)
 States:
-- [ ] No bot: "Welcome to Prospero Bot Mode" / "Connecting to local daemon…" (bots/BotsModePane.tsx:242-264) — partly: no welcome or connecting screen; the Bots section is just missing
+- [-] No bot: "Welcome to Prospero Bot Mode" / "Connecting to local daemon…" (bots/BotsModePane.tsx:242-264) — dropped: cannot occur: the service always makes the first Bot, and an unreachable service is said in the sidebar; the Bots section, with "New Bot", stays even when it is empty
 - [x] Daemon offline or without "bots.v1": on first load the same "Connecting…" screen, with no hint to update the daemon; after a good load the old bots stay on screen (App.tsx:3722-3725; bots/use-bots.ts:33-34, :65) — built, "Bots could not be loaded" (Sidebar.swift)
 - [-] Hero when the bot has no active thread; description fallback "Always-on personal agent…"; inline error (bots/BotsModePane.tsx:549-568) — dropped: no hero for an empty chat
 - [x] Proactive banner when unreadProactiveCount > 0 and a latest notice exists (bots/BotsModePane.tsx:474) — built (BotView.swift)
@@ -1202,15 +1202,15 @@ Sources: bots/BotConversationList.tsx, bots/bot-helpers.ts, bots/bots.css
 Reached from: bots/BotsModePane.tsx:406; for the master bot with work reminders it sits inside ReminderSidebar's "Chats" tab (bots/BotsModePane.tsx:464-469)
 Actions:
 - [x] Select a thread (bots/BotConversationList.tsx:275) — built (BotView.swift)
-- [ ] "Search chats" toggles a search field and resets the query (bots/BotConversationList.tsx:163-167) — partly: the field shows from 9 chats on only
-- [ ] Search field autofocuses; Escape clears and closes; "Clear search" X (bots/BotConversationList.tsx:187-205) — partly: no Escape or clear button
+- [-] "Search chats" toggles a search field and resets the query (bots/BotConversationList.tsx:163-167) — dropped: the field is there without a click from nine chats on; fewer are seen at a glance
+- [x] Search field autofocuses; Escape clears and closes; "Clear search" X (bots/BotConversationList.tsx:187-205) — built, Esc and X empty it, as in every search of the app; it does not take the focus by itself, since it is always there; unverified
 - [x] "New chat"; disabled + spinner while creating (bots/BotConversationList.tsx:168-181) — built (BotView.swift)
-- [ ] Channel filters "All", "App", "Groups", "DMs" with counts; shown if Feishu is enabled or any Feishu thread exists (bots/BotConversationList.tsx:130, :209-234) — partly: no counts; shown only once a Feishu chat exists
+- [x] Channel filters "All", "App", "Groups", "DMs" with counts; shown if Feishu is enabled or any Feishu thread exists (bots/BotConversationList.tsx:130, :209-234) — built, unverified (Feishu)
 - [x] "Delete conversation" (not on the primary thread), confirm "Archive this side chat?"; the action is `thread.archive` (bots/BotConversationList.tsx:322-344; App.tsx:3898) — built (BotView.swift)
 States:
 - [x] No threads: "Initializing primary thread; create Side Chats anytime…"; no match: "No conversations match your filter." (bots/BotConversationList.tsx:237-245) — built (BotView.swift)
 - [x] Row: channel icon (pin primary, bell reminder, group, person, bubble), green running dot, title, unread pill, time (bots/BotConversationList.tsx:52-66, :277-291) — built (BotView.swift)
-- [ ] Feishu rows only: channel tag, last speaker, admin shield, message count (bots/BotConversationList.tsx:293-316) — partly: no channel tag, admin mark or message count
+- [x] Feishu rows only: channel tag, last speaker, admin shield, message count (bots/BotConversationList.tsx:293-316) — built, unverified (Feishu)
 - [x] Preview line; "Preparing reminder…" while a reminder thread still shows its raw task prompt (bots/BotConversationList.tsx:255-258) — built (BotView.swift)
 API: none directly
 Non-obvious (would be lost in a rewrite):
@@ -1241,10 +1241,10 @@ Actions:
 States:
 - [x] "Loading reminders…", "No work reminders yet", "No matching items" (bots/ReminderSidebar.tsx:280-290) — built (BotTodos.swift)
 - [-] "Changes could not be saved" when localStorage fails (bots/ReminderSidebar.tsx:274-278) — dropped: obsolete, no localStorage
-- [ ] Item: text, "<M/D> received" with full-date tooltip, tag "Reply" or "Mentioned" (bots/ReminderSidebar.tsx:340-346) — partly: no full-date tooltip
+- [x] Item: text, "<M/D> received" with full-date tooltip, tag "Reply" or "Mentioned" (bots/ReminderSidebar.tsx:340-346) — built, unverified
 - [x] Job labels: "Result", "Review result", "Input needed", "Failed", "Stopped", "Paused", "Queued", "In progress" (bots/ReminderSidebar.tsx:386-400) — built (BotTodos.swift)
 - [x] Item error "Check the chat and workspace before retrying." (bots/ReminderSidebar.tsx:428-435) — built (BotTodos.swift)
-- [ ] Footer "From reminders · Checked locally" (bots/ReminderSidebar.tsx:446) — remaining
+- [x] Footer "From reminders · Checked locally" (bots/ReminderSidebar.tsx:446) — built, unverified
 API: readTimeline (limit 12), readTimelineText, cancelSessionPage (bots/reminder-items.ts:80, :89; page-request.ts:10); openExternal (bots/ReminderSidebar.tsx:180); botWork `reminders`, `list`, `delegate`, `cancel` (bots/ReminderDispatch.tsx:15; bots/ReminderSidebar.tsx:105, :126, :407); onBotWorkChanged (bots/ReminderDispatch.tsx:27)
 Non-obvious (would be lost in a rewrite):
 - To-dos are not daemon data: they are parsed out of the first user message of each matching reminder thread. Port the parser exactly, including its Chinese headings and anti-injection rules (bots/reminder-items.ts:5-9, :26-63)
@@ -1270,7 +1270,7 @@ Actions:
 - [x] "Close" X (bots/ReminderDispatch.tsx:102) — built (BotTodos.swift)
 States:
 - [x] Hint: "Read-only. Results stay in chat." / "Local edits and tests. No commits or pushes." / "Select a local folder for code changes." (bots/ReminderDispatch.tsx:149-155) — built (BotTodos.swift)
-- [ ] Shows "Basic Memory · <project>" and full path or "Isolated folder" (bots/ReminderDispatch.tsx:125-126) — partly: full path shown for Code only
+- [x] Shows "Basic Memory · <project>" and full path or "Isolated folder" (bots/ReminderDispatch.tsx:125-126) — built, the folder, or that it is one of its own, above "Confirm and Run"; unverified
 - [x] Closes only on success; on success also jumps to the reminder's thread (bots/ReminderDispatch.tsx:97; bots/ReminderSidebar.tsx:128) — built (BotTodos.swift)
 API: botWork `delegate` (via the sidebar's send)
 Non-obvious (would be lost in a rewrite):
@@ -1318,7 +1318,7 @@ Sources: bots/BotQaListView.tsx, bots/bots.css; toolbar in ChatPane.tsx:1748-181
 Reached from: ChatPane.tsx:1816-1842 in bot mode, unless the view mode is "Timeline" (then the normal timeline)
 Actions:
 - [-] View picker "Messages" (default), "Q&A table", "Timeline" (ChatPane.tsx:1804-1810) — dropped: the Q&A table is part of Messages
-- [ ] "Find in chat": replaces the title with a search field; Escape or X closes and clears; hidden in Timeline and in empty chats (ChatPane.tsx:1750-1768, :1798-1803) — partly: finds in loaded messages only
+- [x] "Find in chat": replaces the title with a search field; Escape or X closes and clears; hidden in Timeline and in empty chats (ChatPane.tsx:1750-1768, :1798-1803) — built, the same find as in any conversation, which also looks through older messages; chat.py history
 - [x] "Copy" copies all answers of a turn, "Copied" for 1.5s (bots/BotQaListView.tsx:429-444, :710-722) — built, the copy button copies all answers, the icon becomes a check mark for a moment; unverified
 - [x] "Process" / "Hide" opens the reasoning and tool drawer; "Collapse" inside. Q&A table only, because Messages drops activity (bots/BotQaListView.tsx:333, :694-709, :729-738) — built (ChatTurn.swift)
 - [-] "Show earlier activity": 120 more each time (bots/BotQaListView.tsx:379, :740-749) — dropped: the Q&A table is part of Messages
@@ -1353,7 +1353,7 @@ Reached from: App.tsx:4422-4447; opened from the roster, header Settings, Skills
 Actions:
 - [x] Sections "Identity & Persona", "Agent & Model", "Feishu IM (Optional)" (state dot), "Access & Admins" (admin count) (bots/BotEditorDialog.tsx:431-452) — built (BotSettings.swift)
 - [x] Templates "Researcher", "Advisor", "Feishu Assistant", create mode only; overwrite avatar, name, description, prompt, collaboration (bots/BotEditorDialog.tsx:72-116, :517-543) — built (BotSettings.swift)
-- [ ] Avatar (max 8 chars) and 8 emoji presets (bots/BotEditorDialog.tsx:70, :550-587) — partly: the eight signs only, none of one's own
+- [x] Avatar (max 8 chars) and 8 emoji presets (bots/BotEditorDialog.tsx:70, :550-587) — built, "Other…" in the menu of signs; unverified
 - [x] Name (required), short description, system prompt (bots/BotEditorDialog.tsx:563-616) — built (BotSettings.swift)
 - [x] Switch "Multi-Bot Collaboration" (bots/BotEditorDialog.tsx:630) — built (BotSettings.swift)
 - [x] Provider "Subscription" / "Model Source" (bots/BotEditorDialog.tsx:651-665) — built (BotSettings.swift)
@@ -1389,10 +1389,10 @@ Reached from: bots/BotsModePane.tsx:627-638; via "Markdown View" on the Memory t
 Actions:
 - [x] Tabs "Memory" (entry count) and "Feishu & Access" (admin count) (bots/BotInspectorSheet.tsx:574-603) — built (BotMemory.swift)
 - [x] "Edit Bot" (persona) and "Edit Credentials" (Feishu) close this and open the editor (bots/BotInspectorSheet.tsx:604, :1030; bots/BotsModePane.tsx:634-637) — built (BotMemory.swift)
-- [ ] Search entries, "Refresh", "New" (bots/BotInspectorSheet.tsx:628-651) — partly: no search in memory files
-- [ ] Scope filters "All", "Global", "Group", "Personal", "Member" with counts (bots/BotInspectorSheet.tsx:654-678) — partly: no scope filter
+- [x] Search entries, "Refresh", "New" (bots/BotInspectorSheet.tsx:628-651) — built, bots.py
+- [x] Scope filters "All", "Global", "Group", "Personal", "Member" with counts (bots/BotInspectorSheet.tsx:654-678) — built, appears when there is more than one kind; unverified
 - [x] Select an entry; asks "Discard changes?" when switching with unsaved edits (bots/BotInspectorSheet.tsx:322-332) — built (BotMemory.swift)
-- [ ] Edit display name (not for global) and Markdown text; "Save" (bots/BotInspectorSheet.tsx:869-881, :928-939, :956-966) — partly: the name of an existing file cannot be changed
+- [x] Edit display name (not for global) and Markdown text; "Save" (bots/BotInspectorSheet.tsx:869-881, :928-939, :956-966) — built, bots.py
 - [x] "Delete", or "Reset" for global, then "Confirm delete" / "Confirm reset" (bots/BotInspectorSheet.tsx:890-927) — built (BotMemory.swift)
 - [x] New entry: scope Group / Personal / Member, label, chat ID with "Pick group..." list, group name, user Open ID, user name, "Create & edit" (bots/BotInspectorSheet.tsx:720-861) — built (BotMemory.swift)
 - [x] "Reconnect" Feishu, if enabled (bots/BotInspectorSheet.tsx:1019-1029) — built (BotSettings.swift)
@@ -1436,7 +1436,7 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotTasksPanel.tsx, protocol/bots.ts
 Reached from: bots/BotsModePane.tsx:439
 Actions:
-- [ ] "New Task"; presets "Daily Morning Brief", "Hourly Heartbeat", "Remind me in 1h" prefill the dialog (bots/BotTasksPanel.tsx:57-85, :282, :292-303) — partly: no hourly preset; presets only while there are no tasks
+- [x] "New Task"; presets "Daily Morning Brief", "Hourly Heartbeat", "Remind me in 1h" prefill the dialog (bots/BotTasksPanel.tsx:57-85, :282, :292-303) — built, "Hourly check" too; the presets stand at the head of every new task
 - [x] Per task: "Run now", "Pause" (enabled) or "Resume" (paused), "Edit", "Delete" with confirm "Delete this background task?" (bots/BotTasksPanel.tsx:249-254, :395-440) — built (BotTasks.swift)
 - [x] Dialog: name, prompt, type (Recurring Cron / Heartbeat / One-time Reminder), delivery (Primary Thread / New Side Chat) (bots/BotTasksPanel.tsx:461-500) — built (BotTasks.swift)
 - [x] One-time: "In 15m", "In 1h", "In 3h", "Tomorrow 09:00", or a date-time picker (bots/BotTasksPanel.tsx:502-530; protocol/bots.ts:84-93) — built (BotTasks.swift)
@@ -1460,7 +1460,7 @@ Non-obvious (would be lost in a rewrite):
 Sources: bots/BotMemoryPanel.tsx
 Reached from: bots/BotsModePane.tsx:441
 Actions:
-- [ ] Add: category, text, "Pin" toggle, "Save"; Enter submits (bots/BotMemoryPanel.tsx:214-257) — partly: cannot pin while adding
+- [x] Add: category, text, "Pin" toggle, "Save"; Enter submits (bots/BotMemoryPanel.tsx:214-257) — built, bots.py
 - [x] Category filters with counts; search text, scope and category (bots/BotMemoryPanel.tsx:71-83, :261-300) — built (BotMemory.swift)
 - [x] Card: "Pin" / "Unpin", "Edit" (inline category + text), "Delete (undoable)" without confirmation (bots/BotMemoryPanel.tsx:347-410) — built (BotMemory.swift)
 - [x] "Restore" for recently removed (bots/BotMemoryPanel.tsx:433-441) — built (BotMemory.swift)
@@ -1545,10 +1545,10 @@ Reached from: App.tsx:4323, only when `activeSwarmId` resolves to a listed swarm
 Actions:
 - [x] "Back to sessions" arrow -> deselects swarm (swarm/SwarmModePane.tsx:294) — built (SwarmView.swift)
 - [x] Click title -> inline edit; Enter or blur commits, Escape cancels; empty or unchanged = no-op (swarm/SwarmModePane.tsx:306, swarm/SwarmModePane.tsx:312, swarm/SwarmModePane.tsx:313, swarm/SwarmModePane.tsx:235) — built (SwarmView.swift)
-- [ ] View tabs: "Blackboard" (blackboard swarms only), "Overview", "Board" with post count (swarm/SwarmModePane.tsx:359, swarm/SwarmModePane.tsx:372, swarm/SwarmModePane.tsx:383) — partly: no post count on Board
+- [x] View tabs: "Blackboard" (blackboard swarms only), "Overview", "Board" with post count (swarm/SwarmModePane.tsx:359, swarm/SwarmModePane.tsx:372, swarm/SwarmModePane.tsx:383) — built, the count is part of the tab
 - [x] "Check Stall": non-blackboard + active only; posts to the board (`forcePost: true`) (swarm/SwarmModePane.tsx:402, swarm/SwarmModePane.tsx:193) — built (SwarmView.swift)
 - [x] "+ Worker": non-blackboard; disabled when archived (swarm/SwarmModePane.tsx:415, swarm/SwarmModePane.tsx:420) — built (SwarmView.swift)
-- [ ] Toggle member inspector (swarm/SwarmModePane.tsx:426) — partly: a member's conversation replaces the board instead of standing beside it
+- [x] Toggle member inspector (swarm/SwarmModePane.tsx:426) — built, beside the board from 1080 points on, instead of it in a narrower pane; swarm.py
 - [x] "Archive swarm": hidden once archived; NO confirmation (swarm/SwarmModePane.tsx:436) — built (SwarmView.swift)
 - [x] "Delete swarm" -> confirm dialog (swarm/SwarmModePane.tsx:448) — built (SwarmView.swift)
 - [x] Dismiss warning banner X (swarm/SwarmModePane.tsx:71) — built (SwarmView.swift)
@@ -1558,7 +1558,7 @@ States:
 - [x] Warning banner, e.g. dirty worktree preserved on kill (swarm/SwarmModePane.tsx:469) — built (SwarmView.swift)
 - [x] `actionBusy` disables stall/archive/delete (swarm/SwarmModePane.tsx:407, swarm/SwarmModePane.tsx:440, swarm/SwarmModePane.tsx:452) — built (SwarmView.swift)
 - [-] Welcome hero with "New Swarm" (swarm/SwarmModePane.tsx:207): appears unreachable, App mounts the pane only with a validated id — dropped: unreachable in the old app
-- [ ] Header pills: workspace basename (full path tooltip), working/member count (swarm/SwarmModePane.tsx:333, swarm/SwarmModePane.tsx:338) — partly: folder not shown in the head
+- [x] Header pills: workspace basename (full path tooltip), working/member count (swarm/SwarmModePane.tsx:333, swarm/SwarmModePane.tsx:338) — built, the folder's name before the counts, its path in the tooltip
 API: swarmAction kinds check_stall (swarm/SwarmModePane.tsx:194), title (swarm/SwarmModePane.tsx:239), archive (swarm/SwarmModePane.tsx:255), delete (swarm/SwarmModePane.tsx:272), model (swarm/SwarmModePane.tsx:492), kill (swarm/SwarmModePane.tsx:500), post with author "user" (swarm/SwarmModePane.tsx:542), channel op create (swarm/SwarmModePane.tsx:555), add (swarm/SwarmModePane.tsx:590), blackboard_* (swarm/SwarmModePane.tsx:520)
 Non-obvious (would be lost in a rewrite):
 - Stall banner appears only when the report says NOT stalled; when stalled, the only feedback is the board post (swarm/SwarmModePane.tsx:183).
@@ -1592,8 +1592,8 @@ Actions:
 - [x] Model chip -> switch-model dialog; disabled when killed; coordinator allowed (swarm/SwarmRoster.tsx:180) — built (SwarmView.swift)
 - [x] Kill (trash): workers only, not already killed (swarm/SwarmRoster.tsx:166) — built (SwarmView.swift)
 States:
-- [ ] "No workers yet" (swarm/SwarmRoster.tsx:294); killed = dimmed + struck through (swarm/swarm.css:431, swarm/swarm.css:528) — partly: no "No workers yet" text
-- [ ] Row badges: state dot + tooltip, "Coord" tag, red count of permissions+questions (workers only), share/branch badge with path tooltip, "any" wake badge, "#seq" last post (swarm/SwarmRoster.tsx:149, swarm/SwarmRoster.tsx:156, swarm/SwarmRoster.tsx:159, swarm/SwarmRoster.tsx:195, swarm/SwarmRoster.tsx:212, swarm/SwarmRoster.tsx:225) — partly: no worktree badge, wake mode, last post number or request count
+- [x] "No workers yet" (swarm/SwarmRoster.tsx:294); killed = dimmed + struck through (swarm/swarm.css:431, swarm/swarm.css:528) — built, unverified
+- [x] Row badges: state dot + tooltip, "Coord" tag, red count of permissions+questions (workers only), share/branch badge with path tooltip, "any" wake badge, "#seq" last post (swarm/SwarmRoster.tsx:149, swarm/SwarmRoster.tsx:156, swarm/SwarmRoster.tsx:159, swarm/SwarmRoster.tsx:195, swarm/SwarmRoster.tsx:212, swarm/SwarmRoster.tsx:225) — built, a branch sign and the number of requests; wake mode and last post in the tooltip, for less noise; unverified
 API: via props (model, kill)
 Non-obvious (would be lost in a rewrite):
 - Order: coordinator, then groups by groupName (first-seen order), then ungrouped (swarm/SwarmRoster.tsx:108, swarm/SwarmRoster.tsx:282)
@@ -1656,14 +1656,14 @@ Reached from: swarm/SwarmModePane.tsx:535; compact in swarm/SwarmDockPane.tsx:34
 Actions:
 - [x] Channel pills: "All" + each unarchived channel; bar shown only if more than one channel (swarm/SwarmBoard.tsx:426, swarm/SwarmBoard.tsx:441, swarm/SwarmBoard.tsx:453) — built (SwarmView.swift)
 - [x] "+ Channel" in the bar and "Channel" in the composer footer -> create dialog (swarm/SwarmBoard.tsx:472, swarm/SwarmBoard.tsx:657) — built (SwarmView.swift)
-- [ ] Post author click -> select member, if the author is a member (swarm/SwarmBoard.tsx:507) — remaining
-- [ ] Inline chips: @member selects member, @#channel switches channel, @all inert (swarm/SwarmBoard.tsx:159) — remaining
+- [x] Post author click -> select member, if the author is a member (swarm/SwarmBoard.tsx:507) — built, swarm.py
+- [x] Inline chips: @member selects member, @#channel switches channel, @all inert (swarm/SwarmBoard.tsx:159) — built, unverified by clicking; SwarmTests checks what becomes a link
 - [x] Attachment thumbnail -> single-image lightbox, no prev/next (swarm/SwarmBoard.tsx:544, swarm/SwarmBoard.tsx:688) — built (SwarmView.swift)
 - [x] Composer textarea; Cmd/Ctrl+Enter or "Post" sends; plain Enter = newline (swarm/SwarmBoard.tsx:384, swarm/SwarmBoard.tsx:666) — built (SwarmView.swift)
-- [ ] "Mention" button inserts "@", with a leading space if needed (swarm/SwarmBoard.tsx:637) — partly: no Mention button; typing @ works
+- [x] "Mention" button inserts "@", with a leading space if needed (swarm/SwarmBoard.tsx:637) — built, swarm.py
 - [x] @ autocomplete: Up/Down wrap, Enter/Tab accept, Escape dismiss, mouse-down accept (swarm/SwarmBoard.tsx:356, swarm/SwarmBoard.tsx:578) — built (SwarmPane.swift)
 States:
-- [ ] Empty "No posts in #x yet. Mention @member to wake an agent." (swarm/SwarmBoard.tsx:485) — remaining
+- [x] Empty "No posts in #x yet. Mention @member to wake an agent." (swarm/SwarmBoard.tsx:485) — built, unverified
 - [x] Sending: textarea + button disabled, spinner (swarm/SwarmBoard.tsx:611, swarm/SwarmBoard.tsx:668); inline post error (swarm/SwarmBoard.tsx:625) — built (SwarmView.swift)
 - [x] Composer is not disabled for archived/completed swarms (no status check in file) — built (SwarmView.swift)
 API: via props (post, channel create); readSwarmScreenshot
@@ -1695,10 +1695,10 @@ Non-obvious (would be lost in a rewrite):
 Sources: swarm/SwarmBlackboard.tsx, swarm/swarm.css
 Reached from: swarm/SwarmModePane.tsx:511; compact in swarm/SwarmDockPane.tsx:319
 Actions:
-- [ ] View switch "Graph" / "List"; default graph, list when compact (swarm/SwarmBlackboard.tsx:263, swarm/SwarmBlackboard.tsx:348, swarm/SwarmBlackboard.tsx:358) — partly: graph only, no list
+- [x] View switch "Graph" / "List"; default graph, list when compact (swarm/SwarmBlackboard.tsx:263, swarm/SwarmBlackboard.tsx:348, swarm/SwarmBlackboard.tsx:358) — built, swarm.py
 - [x] "Pause" / "Resume" (swarm/SwarmBlackboard.tsx:372) — built (SwarmView.swift)
 - [x] "Reason": disabled while a reason run is active (swarm/SwarmBlackboard.tsx:397) — built (SwarmView.swift)
-- [ ] "Complete" toggles an inline form: summary, "Cancel", "Mark Complete"; cites all facts (swarm/SwarmBlackboard.tsx:413, swarm/SwarmBlackboard.tsx:441, swarm/SwarmBlackboard.tsx:469) — partly: finishes from one chosen fact, no summary of one's own
+- [x] "Complete" toggles an inline form: summary, "Cancel", "Mark Complete"; cites all facts (swarm/SwarmBlackboard.tsx:413, swarm/SwarmBlackboard.tsx:441, swarm/SwarmBlackboard.tsx:469) — built, "Finish the Search…"; unverified
 - [x] Click node/card -> side inspector; X closes (swarm/SwarmBlackboard.tsx:545, swarm/SwarmBlackboard.tsx:570, swarm/SwarmBlackboard.tsx:606, swarm/SwarmBlackboard.tsx:639, swarm/SwarmBlackboard.tsx:684) — built (SwarmView.swift)
 - [x] Intent: "Open Session" if it has one (swarm/SwarmBlackboard.tsx:708) — built (SwarmView.swift)
 - [x] Intent open/running: conclusion text + "Conclude"; "Steer to Conclude" (running with session); "Abandon", no confirmation (swarm/SwarmBlackboard.tsx:734, swarm/SwarmBlackboard.tsx:758, swarm/SwarmBlackboard.tsx:776) — built (SwarmView.swift)
@@ -1706,7 +1706,7 @@ Actions:
 - [x] Hint bar: Enter or "Send" (swarm/SwarmBlackboard.tsx:842) — built (SwarmView.swift)
 States:
 - [x] "Blackboard graph is not initialized yet." (swarm/SwarmBlackboard.tsx:274) — built (SwarmView.swift)
-- [ ] Status badge: Completed / Paused / Reasoning / Active (swarm/SwarmBlackboard.tsx:325); counts of facts, open/run/done intents, hints (swarm/SwarmBlackboard.tsx:334) — partly: counts facts only
+- [x] Status badge: Completed / Paused / Reasoning / Active (swarm/SwarmBlackboard.tsx:325); counts of facts, open/run/done intents, hints (swarm/SwarmBlackboard.tsx:334) — built, facts in the head, all counts in the tooltip; "Finished" for a completed one; unverified
 - [x] Archived or completed hides controls, branch form, hint bar (swarm/SwarmBlackboard.tsx:370, swarm/SwarmBlackboard.tsx:799, swarm/SwarmBlackboard.tsx:841). Intent actions are hidden only when archived, so they remain on completed swarms (swarm/SwarmBlackboard.tsx:720) — built (SwarmView.swift)
 - [x] One busy key disables all actions; no spinner (swarm/SwarmBlackboard.tsx:270) — built (SwarmView.swift)
 API: swarmAction kinds blackboard_control op pause/resume/trigger_reason (swarm/SwarmBlackboard.tsx:379, swarm/SwarmBlackboard.tsx:404), blackboard_complete (swarm/SwarmBlackboard.tsx:467), blackboard_conclude, also with forcePrompt (swarm/SwarmBlackboard.tsx:743, swarm/SwarmBlackboard.tsx:765), blackboard_abandon (swarm/SwarmBlackboard.tsx:784), blackboard_intent (swarm/SwarmBlackboard.tsx:820), blackboard_hint (swarm/SwarmBlackboard.tsx:305)
@@ -1730,7 +1730,7 @@ Actions:
 - [x] "Close inspector" (swarm/SwarmMemberInspector.tsx:135) — built (SwarmView.swift)
 - [x] Full ChatPane for the member's session (swarm/SwarmMemberInspector.tsx:148) — built (SwarmView.swift)
 States:
-- [ ] Header: dot, logo, @name, raw state, model, workspace basename (swarm/SwarmMemberInspector.tsx:99). State badge is untranslated. — partly: only name and state in the head
+- [x] Header: dot, logo, @name, raw state, model, workspace basename (swarm/SwarmMemberInspector.tsx:99). State badge is untranslated. — built, the state translated
 API: listSessions({ids:[sessionId], limit:1}) if the session is not in the snapshot (swarm/SwarmMemberInspector.tsx:47)
 Non-obvious (would be lost in a rewrite):
 - Session resolution: live snapshot -> fetched page -> synthetic structured session built from the member (working=running, killed=died, else idle) (swarm/SwarmMemberInspector.tsx:60)
@@ -1742,11 +1742,11 @@ Sources: swarm/AddWorkerDialog.tsx; shared: model-sources/SourceSelector.tsx, wo
 Reached from: swarm/SwarmModePane.tsx:582, swarm/SwarmDockPane.tsx:414
 Actions:
 - [x] "Roster Name", live "Normalized as @x" (swarm/AddWorkerDialog.tsx:260, swarm/AddWorkerDialog.tsx:267) — built (SwarmForms.swift)
-- [ ] "Workspace Mode": inherit / share / branch, default inherit (swarm/AddWorkerDialog.tsx:278) — partly: "share" is missing
+- [-] "Workspace Mode": inherit / share / branch, default inherit (swarm/AddWorkerDialog.tsx:278) — dropped: "share" does exactly what "branch" does in the daemon (service.rs, one match arm); two names for one thing would mislead
 - [x] "Brief" required (swarm/AddWorkerDialog.tsx:299) — built (SwarmForms.swift)
 - [x] "Fork from member (optional)": non-killed members, default "Fresh session" (swarm/AddWorkerDialog.tsx:317) — built (SwarmForms.swift)
-- [ ] "Sharding": single / copies n (2–16, clamped) / tasks one per line (swarm/AddWorkerDialog.tsx:340, swarm/AddWorkerDialog.tsx:172, swarm/AddWorkerDialog.tsx:370) — partly: at most 8 copies instead of 16; separate task lists dropped by decision
-- [ ] "Subscribe Channels" toggle pills, main preselected (swarm/AddWorkerDialog.tsx:386) — partly: one extra channel only
+- [x] "Sharding": single / copies n (2–16, clamped) / tasks one per line (swarm/AddWorkerDialog.tsx:340, swarm/AddWorkerDialog.tsx:172, swarm/AddWorkerDialog.tsx:370) — built, up to 16 copies; separate task lists dropped by decision; unverified
+- [x] "Subscribe Channels" toggle pills, main preselected (swarm/AddWorkerDialog.tsx:386) — built, every channel besides #main, which the daemon always adds; unverified
 - [x] "Use Model Source" switch: SourceSelector vs account + model + effort + custom model (swarm/AddWorkerDialog.tsx:414, swarm/AddWorkerDialog.tsx:464) — built (Runtime.swift)
 - [x] Agent: Codex, Claude Code, Antigravity (AGY), DeepSeek Harness, Pi, OpenCode (swarm/AddWorkerDialog.tsx:43); "Account" shown if any exist (swarm/AddWorkerDialog.tsx:445) — built (SwarmForms.swift)
 - [x] "Cancel" / "Add Worker" (swarm/AddWorkerDialog.tsx:507, swarm/AddWorkerDialog.tsx:510) — built (SwarmForms.swift)
@@ -1772,7 +1772,7 @@ Actions:
 - [x] "Goal" required (swarm/NewSwarmDialog.tsx:292); "Title (optional)" (swarm/NewSwarmDialog.tsx:344) — built (SwarmForms.swift)
 - [x] "Workspace" list + "Custom workspace path…" text field; no folder picker (swarm/NewSwarmDialog.tsx:355, swarm/NewSwarmDialog.tsx:373) — built (SwarmForms.swift)
 - [x] Runtime box ("Coordinator Runtime" / "Reason Runtime"): model source switch, agent, account, model/effort (swarm/NewSwarmDialog.tsx:391, swarm/NewSwarmDialog.tsx:447) — built (SwarmForms.swift)
-- [ ] Collaborative: "Auto Stall Monitor" (default on), initial coordinator prompt (swarm/NewSwarmDialog.tsx:534, swarm/NewSwarmDialog.tsx:552) — partly: no first prompt for the coordinator
+- [x] Collaborative: "Auto Stall Monitor" (default on), initial coordinator prompt (swarm/NewSwarmDialog.tsx:534, swarm/NewSwarmDialog.tsx:552) — built, "First instruction"; unverified
 - [x] Blackboard: Origin, one initial Hint, "Bootstrap" (default on), "Max Concurrency" 1–6 (default 3), Explore agent ("Same as Reason"), Explore model (swarm/NewSwarmDialog.tsx:305, swarm/NewSwarmDialog.tsx:569, swarm/NewSwarmDialog.tsx:583, swarm/NewSwarmDialog.tsx:600, swarm/NewSwarmDialog.tsx:620) — built (SwarmForms.swift)
 - [x] "Cancel" / "Launch Swarm" (swarm/NewSwarmDialog.tsx:640, swarm/NewSwarmDialog.tsx:643) — built (SwarmForms.swift)
 States:
@@ -1980,10 +1980,10 @@ Menus:
 ### Accounts, settings, remote
 
 Keyboard:
-- [ ] Settings tabs: Up/Down/Left/Right wrap, Home, End (settings/SettingsNav.tsx:21-27; settings/settings-state.ts:13-20) — remaining
+- [x] Settings tabs: Up/Down/Left/Right wrap, Home, End (settings/SettingsNav.tsx:21-27; settings/settings-state.ts:13-20) — built, shell.py
 - [x] Interface font: Enter saves (settings/SettingsPane.tsx:176); terminal font and size: Enter blurs and saves, IME-safe (settings/SettingsPane.tsx:193,196) — built (Settings.swift)
-- [ ] Model catalog: Esc closes list; Up/Down/Home/End move (accounts/ModelCatalogPicker.tsx:85-88,93-99) — partly: the default model of an account is a plain text field, without the catalog list
-- [ ] Onboarding: Enter in search is swallowed; Enter in manual ID adds the model (model-sources/SourceOnboardingModels.tsx:72,81) — partly: manual ID works; Return in the list's search is not swallowed
+- [x] Model catalog: Esc closes list; Up/Down/Home/End move (accounts/ModelCatalogPicker.tsx:85-88,93-99) — built, see 788
+- [x] Onboarding: Enter in search is swallowed; Enter in manual ID adds the model (model-sources/SourceOnboardingModels.tsx:72,81) — built, Return in the search does nothing; Return in the ID field adds; unverified
 - [x] Workspace location: Left/Right/Home/End (remote-workspaces/AddWorkspaceDialog.tsx:104-110) — built, one list instead of two buttons (NewSession.swift)
 - [x] Remote shell tabs: Left/Right/Home/End (remote-workspaces/RemoteWorkspacePane.tsx:120-126) — built (MainMenu.swift)
 - [x] Remote workspace rename: Enter, IME-safe (remote-workspaces/RemoteWorkspaceList.tsx:59) — built (AppModel.swift)

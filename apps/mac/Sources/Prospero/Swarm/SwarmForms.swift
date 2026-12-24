@@ -34,6 +34,7 @@ private struct NewSwarmForm: View {
   @State private var title = ""
   @State private var origin = ""
   @State private var hint = ""
+  @State private var prompt = ""
   @State private var bootstrap = true
   @State private var watched = true
   @State private var separate = false
@@ -72,6 +73,7 @@ private struct NewSwarmForm: View {
         }
         if separate { AgentField(runtime: explorer, title: L("Explorer", "探索 Agent")); RuntimeFields(runtime: explorer) }
       } else {
+        FormField(L("First instruction", "第一条指示")) { Field(name: L("First instruction", "第一条指示"), text: $prompt, prompt: L("Optional, for the coordinator", "可不填，发给协调者"), limit: 8000) }
         Check(name: L("Watch for a standstill and nudge the members", "监测停滞并自动提醒成员"), on: $watched)
       }
       FormError(text: error)
@@ -85,7 +87,7 @@ private struct NewSwarmForm: View {
         guard let client = app.store.client else { throw URLError(.cannotConnectToHost) }
         let action: SwarmAction = blackboard
           ? .createBlackboard(goal: goal, title: title, workspace: project, runtime.runtime, origin: origin, hint: hint, bootstrap: bootstrap, concurrency: parallel, explorer: separate ? explorer.runtime : nil)
-          : .create(goal: goal, title: title, workspace: project, runtime.runtime, prompt: "", monitored: watched)
+          : .create(goal: goal, title: title, workspace: project, runtime.runtime, prompt: prompt, monitored: watched)
         let result = try await client.swarm(action)
         await app.swarms.read()
         if let id = result.swarm?.swarm.id {
@@ -107,7 +109,7 @@ private struct MemberForm: View {
   @State private var folder = "inherit"
   @State private var fork = ""
   @State private var copies = 1
-  @State private var channel = "main"
+  @State private var joined: Set<String> = []
   @State private var busy = false
   @State private var error: String?
   init(room: SwarmRoom, close: @escaping () -> Void) { self.room = room; self.close = close; _runtime = State(initialValue: RuntimeChoice(room.app, onlyDefaultKey: true)) }
@@ -135,9 +137,16 @@ private struct MemberForm: View {
         FormField(L("Start from", "继承对话")) { Choice(value: $fork, options: [("", L("Nothing", "不继承"))] + members.filter { !$0.isKilled }.map { ($0.name, $0.name) }, name: L("Start from", "继承对话")) }
       }
       HStack(spacing: 20) {
-        if channels.count > 1 { FormField(L("Channel", "频道")) { Choice(value: $channel, options: channels.map { ($0.name, "#" + $0.name) }, name: L("Channel", "频道")) }.frame(maxWidth: 270) }
-        Stepper(value: $copies, in: 1...8) { Text(copies == 1 ? L("One member", "1 名成员") : L("\(copies) members with this task", "\(copies) 名成员做同一任务")).font(.ui(size: 13)) }
+        Stepper(value: $copies, in: 1...16) { Text(copies == 1 ? L("One member", "1 名成员") : L("\(copies) members with this task", "\(copies) 名成员做同一任务")).font(.ui(size: 13)) }
         Spacer()
+      }
+      if channels.count > 1 {
+        FormField(L("Channels it reads besides #main", "除 #main 外订阅的频道")) {
+          ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 6) { ForEach(channels.filter { $0.name != "main" }) { channel in
+            let on = joined.contains(channel.name)
+            Button("#" + channel.name) { if on { joined.remove(channel.name) } else { joined.insert(channel.name) } }.buttonStyle(PillStyle(prominent: on, small: true)).accessibilityAddTraits(on ? .isSelected : [])
+          } } }
+        }
       }
       FormError(text: error)
     } extra: {}
@@ -147,7 +156,7 @@ private struct MemberForm: View {
     busy = true; error = nil
     Task {
       do {
-        let result = try await room.perform(.add(name: clean, brief: trimmed(brief), runtime.runtime, folder: folder, fork: fork.isEmpty ? nil : fork, copies: copies, tasks: [], channels: channel == "main" ? [] : ["main", channel]))
+        let result = try await room.perform(.add(name: clean, brief: trimmed(brief), runtime.runtime, folder: folder, fork: fork.isEmpty ? nil : fork, copies: copies, tasks: [], channels: joined.isEmpty ? [] : ["main"] + joined.sorted()))
         room.note = result.warning.map { .init(kind: .warning, text: $0) }
         close()
       } catch { self.error = describe(error); busy = false }

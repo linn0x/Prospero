@@ -74,7 +74,7 @@ struct BotTodoList: View {
   var body: some View {
     let words = query.trimmingCharacters(in: .whitespaces), rows = todos.rows.filter { words.isEmpty || $0.text.localizedCaseInsensitiveContains(words) }
     VStack(spacing: 8) {
-      if todos.rows.count > 8 || !query.isEmpty { Field(name: L("Search to-dos", "搜索待办"), text: $query, prompt: L("Search", "搜索")).padding(.horizontal, 10) }
+      if todos.rows.count > 8 || !query.isEmpty { Field(name: L("Search to-dos", "搜索待办"), text: $query, prompt: L("Search", "搜索"), clears: true).padding(.horizontal, 10) }
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 2) {
           if todos.failed { Notice(kind: .warning, text: L("Some reminders could not be read. Trying again…", "部分提醒读取失败，正在重试…")).padding(.bottom, 6) }
@@ -93,6 +93,7 @@ struct BotTodoList: View {
             }
           }
           if rows.isEmpty { Text(!todos.loaded ? L("Reading the reminders…", "正在读取提醒…") : todos.rows.isEmpty ? L("No to-dos yet", "还没有待办") : L("No matching to-dos", "没有匹配的待办")).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).frame(maxWidth: .infinity).padding(.top, 24) }
+          if !todos.rows.isEmpty { Text(L("From reminders, sorted out on this Mac", "来自提醒，在本机整理")).font(.ui(size: 11)).foregroundStyle(Color(Theme.muted)).padding(.horizontal, 6).padding(.top, 10) }
         }.padding(.horizontal, 8).padding(.bottom, 12)
       }
     }
@@ -122,7 +123,7 @@ private struct TodoRow: View {
         Text(item.text).font(.ui(size: 13)).strikethrough(done).foregroundStyle(Color(done ? Theme.muted : Theme.text)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         HStack(spacing: 8) {
           if item.kind == .reply || item.kind == .mention { Text(item.kind == .reply ? L("Reply", "待回复") : L("Mentioned", "提到我")) }
-          Text(BotWords.ago(item.createdAt))
+          Text(BotWords.ago(item.createdAt)).help(L("Received ", "收到于 ") + Date(timeIntervalSince1970: Double(item.createdAt) / 1000).formatted(Date.FormatStyle(date: .long, time: .shortened, locale: Locale(identifier: L("en", "zh-Hans")))))
           Spacer(minLength: 0)
           if let url = item.url.flatMap(URL.init) { Button(L("Source", "原文")) { if !NSWorkspace.shared.open(url) { todos.problem = (item.id, L("The link could not be opened.", "无法打开链接。")) } }.buttonStyle(.plain).foregroundStyle(Color(Theme.accent)) }
           if group == .unclear { Button(L("Mine", "归我")) { todos.claim(item) }.buttonStyle(.plain).foregroundStyle(Color(Theme.accent)) }
@@ -208,6 +209,7 @@ private struct HandOver: View {
       LongField(name: L("Instructions", "要求"), text: Binding { words } set: { room.todos.form?.words[form.mode] = String($0.prefix(2000)) }, height: 84)
       Text(form.mode == "code" ? target?.workspace.isEmpty == false ? L("Edits and tests only in \(target!.workspace). Nothing is committed or pushed.", "只在 \(target!.workspace) 中修改和测试，不提交、不推送。") : L("Choose a folder for code changes.", "改代码需要选择一个文件夹。") : L("Read only. The result stays in the chat.", "只读，结果留在对话里。"))
         .font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).fixedSize(horizontal: false, vertical: true)
+      if form.mode != "code", let target { Text(target.workspace.isEmpty ? L("Works in a folder of its own.", "在独立的临时文件夹中进行。") : target.workspace).font(.ui(size: 11)).foregroundStyle(Color(Theme.muted)).lineLimit(1).truncationMode(.middle).help(target.workspace) }
       HStack(spacing: 6) {
         Button(L("Confirm and Run", "确认并执行")) { go(target!) }.buttonStyle(PillStyle(prominent: true, small: true)).disabled(!ready || room.busy != nil)
         Button(L("Cancel", "取消")) { room.todos.form = nil }.buttonStyle(PillStyle(small: true))

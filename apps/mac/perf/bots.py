@@ -28,7 +28,7 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     assert "[Bot]" not in a.texts() and tabs() == ["bot:master"], "workers are not shown"; assert "workspace" not in a.texts().split("\n"), "their folder is no project"; a.ok("requests")
 
     a.press(T("New Chat", "新对话")); a.until(lambda: len(master()["threads"]) == 2, "a second chat"); a.offers(T("Main Chat", "主对话")); say("side words"); a.sees("side words", seconds=20); a.shot("threads")
-    a.press(T("Main Chat", "主对话")); a.sees("one two"); side = next(t for t in master()["threads"] if not t["isPrimary"])
+    a.press(T("Show or Hide the List", "显示或隐藏列表")); a.until(lambda: T("Main Chat", "主对话") not in a.buttons(), "no list"); a.press(T("Show or Hide the List", "显示或隐藏列表")); a.press(T("Main Chat", "主对话")); a.sees("one two"); side = next(t for t in master()["threads"] if not t["isPrimary"])
     a.press(f"!{side['title']}|" + T("Archive", "归档")); a.press(T("Archive", "归档")); a.until(lambda: len(master()["threads"]) == 1, "archived"); a.ok("chats")
 
     tab("Tasks", "任务"); a.offers(T("Morning brief", "每日晨报")); a.shot("tasks-empty"); a.press(T("Morning brief", "每日晨报")); a.offers(T("Create", "创建")); a.shot("task-form"); a.press(T("Create", "创建"))
@@ -38,11 +38,12 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     a.press(T("Run Now", "立即执行") + " Brief"); a.until(lambda: master()["tasks"][0].get("lastRunAt"), "it ran", 30); a.shot("tasks")
     a.press(T("Delete", "删除") + " Brief"); a.press(T("Delete", "删除")); a.until(lambda: master()["tasks"] == [], "deleted"); a.ok("tasks")
 
-    tab("Memory", "记忆"); a.fill(T("New note", "新条目"), "Likes short answers", enter=False); a.press(T("Add", "添加")); a.sees("Likes short answers"); note = lambda: master()["memoryItems"][0]
+    tab("Memory", "记忆"); a.press(T("Pin the New Note", "置顶新条目")); a.fill(T("New note", "新条目"), "Is pinned", enter=False); a.press(T("Add", "添加")); a.until(lambda: master()["memoryItems"][0]["pinned"], "pinned at once"); bot(a, kind="memory.item.delete", botId="master", itemId=master()["memoryItems"][0]["id"]); a.offers(T("Restore ", "恢复 ") + "Is pinned"); a.press(T("Do Not Pin the New Note", "新条目不置顶"))
+    a.fill(T("New note", "新条目"), "Likes short answers", enter=False); a.press(T("Add", "添加")); a.sees("Likes short answers"); note = lambda: next(n for n in master()["memoryItems"] if n["content"].startswith("Likes"))
     a.press(T("Edit ", "编辑 ") + "Likes short answers"); a.press(f":{T('Note', '条目内容')}=Likes long answers"); a.press(T("Save", "保存")); a.sees("Likes long answers"); a.press(T("Pin ", "置顶 ") + "Likes long answers"); a.until(lambda: note()["pinned"], "pinned"); a.shot("memory")
     a.press(T("Remove ", "移除 ") + "Likes long answers"); a.press(T("Restore ", "恢复 ") + "Likes long answers"); a.until(lambda: not note()["archived"], "restored"); a.ok("notes")
     a.press(T("Files", "文件")); a.press(T("For everything", "全局记忆")); a.press(f":{T('Memory text', '记忆内容')}=# Rules\n- be kind"); a.shot("memory-file"); a.press(T("All Files", "返回文件列表")); a.press(T("Cancel", "取消"))
-    a.press(T("Save", "保存")); a.until(lambda: "be kind" in bot(a, kind="memory.entry.read", botId="master", key="global")["memory"]["content"], "written"); a.press(T("All Files", "返回文件列表")); a.offers(T("For everything", "全局记忆")); a.ok("files")
+    a.press(T("Save", "保存")); a.until(lambda: "be kind" in bot(a, kind="memory.entry.read", botId="master", key="global")["memory"]["content"], "written"); a.press(T("All Files", "返回文件列表")); bot(a, kind="memory.entry.write", botId="master", key="user:ou_1", content="Speaks French", label="Marie", userId="ou_1", userName="Marie"); a.press(T("Refresh Files", "刷新文件")); a.press("Marie"); a.fill(T("Name of the file", "显示名称"), "Marie C", enter=False); a.press(T("Save", "保存")); a.until(lambda: any(m["label"] == "Marie C" for m in bot(a, kind="memory.list", botId="master")["memories"]), "another name"); a.press(T("All Files", "返回文件列表")); a.fill(T("Search files", "搜索文件"), "french", enter=False); a.offers("Marie C"); a.until(lambda: T("For everything", "全局记忆") not in a.buttons().split("\n"), "a filtered list"); a.shot("memory-files"); a.ok("files")
 
     tab("Settings", "设置"); a.press(f":{T('Instructions', '角色设定')}=Be brief."); a.offers(T("Discard", "放弃")); a.shot("settings")
     # Another device changes something else meanwhile.

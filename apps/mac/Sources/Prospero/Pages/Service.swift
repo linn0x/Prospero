@@ -7,6 +7,7 @@ struct ServicePage: View {
   @State private var health: DaemonHealth?
   @State private var log = ""
   @State private var problem: String?
+  @State private var outdated = false
 
   var body: some View {
     let online = app.store.link == .online
@@ -19,8 +20,12 @@ struct ServicePage: View {
           Button(online ? L("Restart", "重启") : L("Start", "启动")) { if online { app.restartDaemon() } else { app.startDaemon() } }.buttonStyle(PillStyle(prominent: !online))
         }.disabled(app.daemonState == .starting)
       }
+      if online, outdated { Row { Notice(kind: .warning, text: L("Another version of the service is running. Restart it to update; a conversation that is answering is interrupted.", "正在运行的是另一个版本的服务。重启后会更新，正在回答的对话会被打断。")) } }
       if online, let health {
         SettingRow(title: L("Version", "版本")) { Text("\(health.daemonVersion) (\(String(health.buildId.prefix(12))))").font(.system(size: 12, design: .monospaced)).foregroundStyle(Color(Theme.muted)).textSelection(.enabled) }
+        if let address = app.endpoint() {
+          SettingRow(title: L("Process", "进程")) { Text((address.pid.map { "PID \($0) · " } ?? "") + (address.baseUrl.components(separatedBy: "://").last ?? "")).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color(Theme.muted)).textSelection(.enabled) }
+        }
         let able = Set(health.capabilities ?? []), lacks = [("terminal.pty", L("terminals", "终端")), ("session.timeline", L("conversations", "对话")), ("relay.host.v1", L("relay", "中继"))].filter { !able.contains($0.0) }.map(\.1)
         if !lacks.isEmpty { Row { Notice(kind: .warning, text: L("This version has no support for: ", "此版本不支持：") + lacks.joined(separator: "、") + L(". Update the service.", "。请更新后台服务。")) } }
       }
@@ -29,6 +34,7 @@ struct ServicePage: View {
       while !Task.isCancelled {
         let next = app.daemonLog()
         if next != log { log = next }
+        outdated = app.daemonIsOutdated
         if let client = app.store.client { health = try? await client.health() }
         try? await Task.sleep(for: .seconds(2))
       }

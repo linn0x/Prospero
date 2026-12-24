@@ -79,14 +79,17 @@ struct MemberTalk: NSViewRepresentable {
 struct PostText: NSViewRepresentable {
   let text: String
   let folder: String
+  /// For links that lead somewhere in the page.
+  var follow: (String) -> Bool = { _ in false }
   final class Frame: NSView, LinkOpener {
     let list = BlockList(.trace)
-    var folder = "", text = ""
+    var folder = "", text = "", follow: (String) -> Bool = { _ in false }
     override var isFlipped: Bool { true }
     override init(frame: NSRect) { super.init(frame: frame); addSubview(list) }
     required init?(coder: NSCoder) { fatalError("not used") }
     override func layout() { super.layout(); list.frame = NSRect(x: 0, y: 0, width: bounds.width, height: list.fit(bounds.width)) }
     func openLink(_ link: String) {
+      if follow(link) { return }
       if let url = ChatLink.url(link) { NSWorkspace.shared.open(url) }
       else if let file = ChatLink.file(link, in: folder) {
         (window?.windowController as? WindowController)?.openFile(String(file.path.dropFirst(URL(fileURLWithPath: folder).resolvingSymlinksInPath().path.count + 1)), line: ChatLink.line(link))
@@ -96,6 +99,7 @@ struct PostText: NSViewRepresentable {
   func makeNSView(context: Context) -> Frame { Frame(frame: .zero) }
   func updateNSView(_ view: Frame, context: Context) {
     view.folder = folder
+    view.follow = follow
     guard view.text != text else { return }
     view.text = text
     view.list.show(Markdown(text).blocks)
@@ -141,6 +145,7 @@ struct PostField: NSViewRepresentable {
       DispatchQueue.main.async { [weak self] in self?.owner?.mention(now) }
     }
     func complete(with name: String) {
+      if name == "@" { let text = before; return insertText((text.isEmpty || text.last?.isWhitespace == true ? "" : " ") + "@", replacementRange: selectedRange()) }
       guard let typed = SwarmText.mention(in: before) else { return }
       let caret = selectedRange().location, count = (typed as NSString).length
       insertText(name + " ", replacementRange: NSRange(location: caret - count, length: count))

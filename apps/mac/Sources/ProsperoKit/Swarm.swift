@@ -247,6 +247,28 @@ public enum SwarmText {
   /// The daemon names the sessions of a swarm so. Known before the swarm itself is.
   public static func isMember(_ title: String) -> Bool { title.hasPrefix("[Swarm] ") || title.hasPrefix("[Blackboard] ") }
 
+  /// Members and channels that a post names become links, outside code.
+  public static func linked(_ text: String, in detail: SwarmDetail) -> String {
+    let known = Set(detail.members.map { $0.name.lowercased() } + detail.channels.map { "#" + $0.name.lowercased() })
+    var fenced = false
+    return text.components(separatedBy: "\n").map { line in
+      if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { fenced.toggle(); return line }
+      if fenced || !line.contains("@") { return line }
+      return line.components(separatedBy: "`").enumerated().map { index, part in
+        index % 2 == 1 ? part : part.replacing(/(^|[\s(,;:，。、（])@(#?[A-Za-z0-9_-]+)/) { found in
+          known.contains(found.2.lowercased()) ? "\(found.1)[@\(found.2)](\(scheme)\(found.2.hasPrefix("#") ? "channel" : "member")/\(found.2.drop { $0 == "#" }))" : String(found.0)
+        }
+      }.joined(separator: "`")
+    }.joined(separator: "\n")
+  }
+  private static let scheme = "prospero-swarm:"
+  /// Whom such a link means.
+  public static func target(of link: String) -> (isChannel: Bool, name: String)? {
+    guard link.hasPrefix(scheme) else { return nil }
+    let parts = link.dropFirst(scheme.count).split(separator: "/")
+    return parts.count == 2 ? (parts[0] == "channel", String(parts[1])) : nil
+  }
+
   /// The mention being typed at the end of a text, without its "@".
   public static func mention(in text: String) -> String? {
     guard let at = text.lastIndex(of: "@"), at == text.startIndex || text[text.index(before: at)].isWhitespace else { return nil }

@@ -8,6 +8,7 @@ final class Providers {
   private(set) var accounts: [Account]?
   private(set) var sources: [ModelSource]?
   private(set) var usage: [Usage]?
+  private(set) var usageFailed = false
   private(set) var problem: String?
   @ObservationIgnored private var usedAt = Date.distantPast
   @ObservationIgnored private var asking = false
@@ -22,8 +23,10 @@ final class Providers {
     guard let client = app.store.client else { return }
     do {
       let found = try await client.accounts()
+      let state = { (all: [Account]?) in Set((all ?? []).filter(\.isSubscription).map { $0.id + $0.status }) }, moved = state(found) != state(accounts)
       if found != accounts { accounts = found }
       problem = nil
+      if moved { Task { await readUsage(now: true) } }
     } catch { if !Task.isCancelled { problem = describe(error) } }
   }
   func readSources() async {
@@ -34,7 +37,7 @@ final class Providers {
   func readUsage(now: Bool = false) async {
     guard let client = app.store.client, !asking, now || Date().timeIntervalSince(usedAt) > 60 else { return }
     asking = true
-    if let found = try? await client.usage() { usage = found; usedAt = Date() }
+    if let found = try? await client.usage() { usage = found; usedAt = Date(); usageFailed = false } else { usageFailed = true }
     asking = false
   }
 
@@ -68,12 +71,17 @@ func describe(_ error: any Error) -> String {
     case "conflict": L("It was changed somewhere else. The latest version is loaded; try again.", "内容已在别处修改，现已载入最新版本，请重试。")
     case "in_use": L("Sessions use this, so it cannot be removed. You can turn it off instead.", "已有会话在用它，不能删除；可以改为停用。")
     case "not_found": L("It no longer exists.", "它已经不存在了。")
+    case "invalid_request": L("Check the address and the other values.", "请检查地址和其他填写的内容。")
+    case "forbidden": L("These settings cannot be edited.", "这份配置不允许编辑。")
+    case "syntax": L("The text is not valid. Correct it and save again.", "配置语法有误，请修正后再保存。")
+    case "invalid_config": L("It contains a field or value that is not supported.", "包含不支持的字段或值。")
     case "busy": L("The background service is busy. Try again in a moment.", "后台服务繁忙，请稍后重试。")
     case "storage": L("The background service could not read or save it.", "后台服务读取或保存失败。")
     case "no_session": L("Signing in did not start. Try again.", "没有打开登录终端，请重试。")
     default: error.message
     }
-    return error.line.map { L("Line \($0): ", "第 \($0) 行：") + text } ?? text
+    guard let line = error.line else { return text }
+    return (error.column.map { L("Line \(line), column \($0): ", "第 \(line) 行第 \($0) 列：") } ?? L("Line \(line): ", "第 \(line) 行：")) + text
   case let error as ModelCapabilities.Problem:
     return switch error {
     case .tokens: L("Token limits are whole numbers from 1 to 100,000,000.", "Token 上限须为 1 到 100,000,000 的整数。")
