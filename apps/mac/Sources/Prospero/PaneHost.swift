@@ -334,6 +334,8 @@ final class PaneHost: NSView {
 
   /// Gives the keyboard to the focused pane, unless a dialog or field has it.
   func takeFocus() {
+    // A page covers the panes.
+    guard model.page == nil else { return }
     guard let window, let view = focusedView, window.firstResponder !== view, window.attachedSheet == nil else { taken = model.current; return }
     // So do the tools: a file being edited keeps the keyboard until another pane is chosen.
     let inTools = (window.firstResponder as? NSView)?.enclosing(ToolsPanel.self) != nil

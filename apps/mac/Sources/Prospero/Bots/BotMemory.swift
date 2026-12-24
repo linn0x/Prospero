@@ -9,7 +9,7 @@ struct BotMemory {
     /// The label it was read with.
     var named: String?
     var isChanged: Bool { isNew ? !text.isEmpty : text != saved || named.map { $0 != label } == true }
-    static func == (a: Self, b: Self) -> Bool { a.key == b.key && a.text == b.text && a.saved == b.saved && a.label == b.label && a.isNew == b.isNew }
+    static func == (a: Self, b: Self) -> Bool { a.key == b.key && a.text == b.text && a.saved == b.saved && a.label == b.label && a.named == b.named && a.isNew == b.isNew }
   }
   var shelf = false
   var category = "", query = "", text = "", kind = "preference"
