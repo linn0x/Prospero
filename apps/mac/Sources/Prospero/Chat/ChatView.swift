@@ -378,7 +378,8 @@ final class ChatView: NSView, LinkOpener {
 
   /// Turns far from the screen keep their old height until there is time.
   private func arrange(near anchor: String?) {
-    let (x, width) = column, seen = scroll.contentView.bounds.height + 600
+    let (x, width) = column, height = scroll.contentView.bounds.height
+    if width != arranged { arranged = width; turned = CACurrentMediaTime() }
     let center = anchor.flatMap { id in turns.firstIndex { $0.turn.id == id } } ?? turns.count - 1
     func measure(_ index: Int) -> CGFloat {
       let item = turns[index], height = item.view.fit(width)
@@ -386,9 +387,10 @@ final class ChatView: NSView, LinkOpener {
       heights[item.turn.id] = (width, height)
       return height
     }
-    var room = seen
+    // What the user reads begins at the anchor, or ends at the last turn. The rest can wait for the end of a resize.
+    var room = anchor == nil ? height + 300 : 300
     for index in stride(from: center, through: 0, by: -1) where room > 0 { room -= measure(index) }
-    room = seen
+    room = height + 300
     for index in stride(from: center + 1, to: turns.count, by: 1) where room > 0 { room -= measure(index) }
     var y: CGFloat = 28
     tops = []
@@ -404,13 +406,22 @@ final class ChatView: NSView, LinkOpener {
     if late { refine() }
   }
 
-  /// Measures the other turns a few milliseconds at a time.
+  /// The width of the last arrangement, and since when.
+  private var arranged: CGFloat = 0, turned = 0.0
+  /// Something on screen still has the shape of another width.
+  private var isStale: Bool {
+    let clip = scroll.contentView.bounds, width = column.width
+    return turns.contains { $0.view.frame.intersects(clip) && heights[$0.turn.id]?.width != width }
+  }
+
+  /// Measures the other turns a few milliseconds at a time, but not between the frames of a resize.
   private func refine() {
     guard !refining else { return }
     refining = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
       guard let self else { return }
       refining = false
+      if CACurrentMediaTime() - turned < 0.12, !isStale { return refine() }
       let width = column.width, end = CACurrentMediaTime() + 0.006
       keepingPlace {
         for item in turns.reversed() where heights[item.turn.id]?.width != width {
