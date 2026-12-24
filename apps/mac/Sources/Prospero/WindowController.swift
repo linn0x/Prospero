@@ -469,7 +469,8 @@ final class ContentView: NSView {
       let view = PageView.make(model)
       pageView = view
       addSubview(view)
-      window?.makeFirstResponder(self)
+      // The arrow keys go through the list of pages.
+      window?.makeFirstResponder(view)
     } else if !page, let view = pageView {
       pageView = nil
       view.removeFromSuperview()
