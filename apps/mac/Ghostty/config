@@ -37,5 +37,15 @@ keybind = clear
 keybind = super+c=copy_to_clipboard
 keybind = super+v=paste_from_clipboard
 keybind = super+a=select_all
+keybind = shift+insert=paste_from_clipboard
+# What these keys do in other text of this Mac, as the line editor of a shell knows it.
+keybind = super+left=text:\x01
+keybind = super+up=text:\x01
+keybind = super+right=text:\x05
+keybind = super+down=text:\x05
+keybind = super+backspace=text:\x15
+keybind = super+delete=text:\x0b
+keybind = alt+left=esc:b
+keybind = alt+right=esc:f
 keybind = shift+enter=csi:13;2u
 keybind = shift+numpad_enter=csi:13;2u
