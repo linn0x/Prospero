@@ -9,7 +9,7 @@ theme, language = (sys.argv[1:] + ["dark", "zh"][len(sys.argv) - 1:])[:2]
 fake = pathlib.Path(__file__).with_name("fake-claude.py")
 with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO_CLAUDE_BIN": str(fake)}) as a:
     T = a.T; use_claude(a); master = lambda: next(b for b in bot(a, kind="list")["bots"] if b["id"] == "master"); name = master()["name"]
-    tabs = lambda: [t["focused"] for g in a.prefs()["windows"][0]["groups"].values() for t in g["tabs"]]
+    tabs = lambda: [t["focused"] for g in (a.prefs().get("windows") or [{"groups": {}}])[0]["groups"].values() for t in g["tabs"]]
     chat = bot(a, kind="thread.ensure_primary", botId="master")["sessionId"]
     jobs = lambda parent=chat: a.call(f"/v1/bots/work?parent={parent}")["jobs"]
     def say(text): a.fill(T("Message", "消息"), text)

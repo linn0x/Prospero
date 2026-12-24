@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Swarms: a team with its board, members and pictures, and a blackboard.
 Isolated, with a fake agent. swarm.py [dark|light] [zh|en]"""
-import json, subprocess, sys, pathlib
+import json, subprocess, sys, pathlib, time
 from ui import App
 theme, language = (sys.argv[1:] + ["dark", "zh"][len(sys.argv) - 1:])[:2]
 fake = pathlib.Path(__file__).with_name("fake-claude.py")

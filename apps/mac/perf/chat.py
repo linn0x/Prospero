@@ -71,6 +71,10 @@ try:
     time.sleep(1); key(18, "c"); until(lambda: T("Say what", "说说你想") in texts(), "the empty conversation")
     say("please guide me through the login fix"); until(lambda: "redirectAfterLogin" in texts() and T("Turn complete", "本轮完成") in texts(), "an answer"); until(idle, "idle")
     assert "session.save(); // 先保存" in texts() and "外部地址" in texts(), "code and table are on screen"; ok("message and answer"); shot("chat")
+    latest = T("Jump to Latest", "回到最新"); buttons = lambda: run("press", app.pid, "-").stdout
+    paste("line\n" * 9); time.sleep(.5); assert latest not in buttons(), "a taller field leaves the end in view"; key(0, "c"); key(51); time.sleep(.5); assert latest not in buttons(), "and so does a shorter one"; ok("the end stays in view")
+    # A picture alone on the clipboard can be pasted, whatever the user's own clipboard holds.
+    run("board", board); key(9, "c"); picture = T("Pasted picture.png", "粘贴的图片.png"); until(lambda: picture in buttons(), "the picture"); assert press(T("Remove ", "移除 ") + picture) or press(picture); until(lambda: picture not in buttons(), "the picture is gone"); ok("paste a picture")
     button = T("Work", "查看过程") + "  3"; assert press(button), "work button"; until(lambda: "12 passed" in texts(), "the work unfolds"); up(); shot("chat-process")
     assert press("+问题出在"); key(8, "c"); copied = run("board", board, "-").stdout
     assert "问题出在 redirectAfterLogin()：" in copied and not any(c in copied for c in "\u2009\u200a\u2028"), repr(copied[:300]); ok("copied text has nothing invisible in it"); key(119)

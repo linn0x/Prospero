@@ -69,6 +69,10 @@ final class Composer: NSView {
     override func scrollPageDown(_ sender: Any?) { composer?.owner?.page(1) }
     override func scrollToBeginningOfDocument(_ sender: Any?) { composer?.owner?.page(-.infinity) }
     override func scrollToEndOfDocument(_ sender: Any?) { composer?.owner?.jump() }
+    /// A text view would refuse a picture: it takes only what it can show itself.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+      item.action == #selector(paste(_:)) ? isEditable && NSPasteboard.shared.types?.isEmpty == false : super.validateUserInterfaceItem(item)
+    }
     override func paste(_ sender: Any?) {
       let board = NSPasteboard.shared
       if composer?.take(from: board) == true { return }
