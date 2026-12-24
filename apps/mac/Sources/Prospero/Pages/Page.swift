@@ -56,7 +56,7 @@ struct PageList: View {
       ForEach(Page.groups.indices, id: \.self) { index in
         let group = Page.groups[index]
         if !group.0.isEmpty { Text(group.0).font(.ui(size: 11, weight: .medium)).foregroundStyle(Color(Theme.muted)).padding(EdgeInsets(top: 16, leading: 8, bottom: 4, trailing: 0)) }
-        ForEach(group.1, id: \.self) { page in PageButton(title: page.title, icon: page.icon, chosen: page == model.page) { model.page = page; listed = true } }
+        ForEach(group.1, id: \.self) { page in PageButton(title: page.title, icon: page.icon, chosen: page == model.page, onPage: !back) { model.page = page; listed = true } }
       }
       Spacer(minLength: 0)
     }
@@ -124,6 +124,8 @@ struct PageView: View {
 private struct PageButton: View {
   let title, icon: String
   let chosen: Bool
+  /// White does not show on a page.
+  var onPage = false
   let action: () -> Void
   @State private var hovering = false
   var body: some View {
@@ -135,7 +137,7 @@ private struct PageButton: View {
       }
       .foregroundStyle(Color(Theme.text))
       .padding(.horizontal, 8).frame(height: 30)
-      .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(chosen ? Theme.pill : hovering ? Theme.hover : .clear)))
+      .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(chosen ? onPage ? Theme.strong : Theme.pill : hovering ? Theme.hover : .clear)))
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain).onHover { hovering = $0 }

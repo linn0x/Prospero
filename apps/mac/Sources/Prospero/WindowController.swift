@@ -336,8 +336,7 @@ final class RootView: Surface {
   static let rail: CGFloat = 88
   private let model: WindowModel
   private let canvas = Canvas()
-  private let calm = CAShapeLayer()
-  /// The desktop, blurred by the window server.
+  /// The desktop, blurred by the window server, under the sidebar only: every frame has to blend it.
   private let desktop = Theme.glass ? NSVisualEffectView() : nil
   let sidebar: Sidebar
   let content: ContentView
@@ -358,25 +357,42 @@ final class RootView: Surface {
       desktop.material = .hudWindow
       desktop.blendingMode = .behindWindow
       desktop.state = .active
+      desktop.maskImage = Self.card
+    }
+    addSubview(canvas)
+    if let desktop {
       addSubview(desktop)
       #if BENCH
       // A capture of one window leaves out what is behind it; this stands in for it.
       if let path = ProcessInfo.processInfo.environment["PROSPERO_BACKDROP"], let image = NSImage(contentsOfFile: path) {
         desktop.blendingMode = .withinWindow
-        let paper = NSView(frame: bounds)
+        let paper = NSView()
         paper.wantsLayer = true
         paper.layer?.contents = image
         paper.layer?.contentsGravity = .resizeAspectFill
-        paper.autoresizingMask = [.width, .height]
+        paper.layer?.cornerRadius = 16
+        paper.layer?.masksToBounds = true
         addSubview(paper, positioned: .below, relativeTo: desktop)
+        self.paper = paper
       }
       #endif
     }
-    [canvas, sidebar.view, content, handle].forEach(addSubview)
-    calm.fillRule = .evenOdd
-    calm.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    canvas.over = calm
+    [sidebar.view, content, handle].forEach(addSubview)
   }
+  #if BENCH
+  private var paper: NSView?
+  #endif
+  /// The round shape of the sidebar, in any size.
+  private static let card: NSImage = {
+    let image = NSImage(size: NSSize(width: 33, height: 33), flipped: false) { rect in
+      NSColor.black.setFill()
+      NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16).fill()
+      return true
+    }
+    image.capInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+    image.resizingMode = .stretch
+    return image
+  }()
   required init?(coder: NSCoder) { fatalError("not used") }
 
   private var width: CGFloat {
@@ -393,13 +409,14 @@ final class RootView: Surface {
     super.layout()
     let width = width
     canvas.frame = bounds
-    // All but the sidebar.
-    let path = CGMutablePath()
-    path.addRect(bounds)
-    if width > 0 { path.addPath(CGPath(roundedRect: CGRect(x: 8, y: 8, width: width - 8, height: max(33, bounds.height - 16)), cornerWidth: 16, cornerHeight: 16, transform: nil)) }
-    calm.frame = bounds
-    calm.path = path
-    desktop?.frame = bounds
+    if let desktop {
+      desktop.isHidden = width == 0
+      desktop.frame = NSRect(x: 8, y: 8, width: max(0, width - 8), height: max(0, bounds.height - 16))
+      #if BENCH
+      paper?.isHidden = width == 0
+      paper?.frame = desktop.frame
+      #endif
+    }
     scrim?.frame = bounds
     sidebar.view.isHidden = model.focusMode
     if width > 0 { sidebar.view.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height) }

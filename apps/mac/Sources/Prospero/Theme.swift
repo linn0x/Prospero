@@ -15,13 +15,12 @@ enum Theme {
       else { sidebar = canvas.blended(withFraction: sidebar.alphaComponent, of: sidebar.withAlphaComponent(1)) ?? canvas }
       glow = glow.map { $0.withAlphaComponent(0) }
     }
-    /// The desktop shines through, blurred. Text keeps enough behind it to be read. White glass is nearly white:
-    /// more of the desktop in it looks like dirt, and grey on it like more of that.
+    /// The desktop shines through the sidebar, blurred: a hint of its colour. White glass is nearly white: more of the
+    /// desktop in it looks like dirt, but on pure white the chosen row would not show. What is read lies on a solid colour.
     mutating func thin() {
-      // The desktop gives the sidebar a hint of its colour, not its colour. White, the chosen row would not show on it.
-      sidebar = canvas.withAlphaComponent(isLight ? 0.75 : 0.5)
-      canvas = isLight ? (canvas.blended(withFraction: 0.6, of: .white) ?? canvas).withAlphaComponent(0.92) : canvas.withAlphaComponent(0.68)
-      if isLight { glow = glow.map { $0.withAlphaComponent($0.alphaComponent * 0.35) } }
+      sidebar = canvas.withAlphaComponent(isLight ? 0.94 : 0.82)
+      canvas = (isLight ? canvas.blended(withFraction: 0.85, of: .white) : canvas.blended(withFraction: 0.5, of: surface)) ?? canvas
+      glow = glow.map { $0.withAlphaComponent($0.alphaComponent * (isLight ? 0.15 : 0.35)) }
       muted = muted.blended(withFraction: 0.3, of: text) ?? muted
       surface = surface.withAlphaComponent(isLight ? 0.68 : 0.60)
       for path in [\Colors.secondary, \.strong, \.sunken] { self[keyPath: path] = text.withAlphaComponent((path == \.strong ? 0.11 : path == \.secondary ? 0.075 : 0.05) * (isLight ? 0.6 : 1)) }
@@ -54,8 +53,6 @@ enum Theme {
   /// Behind everything.
   static var canvas: NSColor { color { $0.canvas } }
   static var sidebar: NSColor { color { $0.sidebar } }
-  /// Over the canvas wherever something is read: only the sidebar and what floats are see-through.
-  static var calm: NSColor { color { $0.isLight ? NSColor.white.withAlphaComponent(0.62) : ($0.canvas.blended(withFraction: 0.5, of: $0.surface) ?? $0.canvas).withAlphaComponent(0.86) } }
   /// Pages other than a terminal.
   static var content: NSColor { color { $0.surface } }
   static var raised: NSColor { color { $0.raised } }
@@ -239,8 +236,6 @@ final class Canvas: Surface {
   private let lights = [CAGradientLayer(), CAGradientLayer()]
   private static let places = [(CGPoint(x: 0.18, y: 0.08), CGPoint(x: 0.93, y: 0.73)), (CGPoint(x: 0.85, y: 0.9), CGPoint(x: 1.45, y: 1.5))]
 
-  /// Lies on the lights, if they are to shine through.
-  var over: CAShapeLayer? { didSet { if let over, Theme.glass { layer?.addSublayer(over); needsDisplay = true } } }
   init() {
     super.init(Theme.canvas)
     for (light, place) in zip(lights, Self.places) {
@@ -259,7 +254,6 @@ final class Canvas: Surface {
       let color = Theme.glow(index).usingColorSpace(.sRGB) ?? .clear
       light.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
     }
-    over?.fillColor = Theme.calm.cgColor
   }
   override func layout() { super.layout(); lights.forEach { $0.frame = bounds } }
   override var mouseDownCanMoveWindow: Bool { true }
