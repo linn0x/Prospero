@@ -315,7 +315,11 @@ final class PaneHost: NSView {
       guard let pane = panes[id] else { continue }
       pane.focused = wanted.count < 2 || id == tab?.focused
       if pane.isHidden { pane.isHidden = false }
-      if let terminal = (pane as? SessionPane)?.terminal, !terminal.isOpen { terminal.open() }
+      if let terminal = (pane as? SessionPane)?.terminal, !terminal.isOpen {
+        // It attaches in its own size, not in the one it was made with.
+        pane.layoutSubtreeIfNeeded()
+        terminal.open()
+      }
     }
     if changed {
       switching += 1

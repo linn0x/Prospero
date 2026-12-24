@@ -38,7 +38,7 @@ def say(text): paste(text); key(36)
 done = []
 def ok(name): done.append(name); print("ok  ", name, flush=True)
 project = work / "website"; project.mkdir(); (work / "desktop").mkdir()
-(work / "desktop/native.json").write_text(json.dumps({"theme": theme, "language": language, "projects": [str(project)]}))
+(work / "desktop/native.json").write_text(json.dumps({"theme": theme, "language": language, "projects": [str(project)], "glass": "GLASS" not in os.environ or os.environ["GLASS"] != "0"}))
 def launch():
     return subprocess.Popen([str(mac / ".build/bench/ProsperoDev.app/Contents/MacOS/Prospero"), "-NSWindow Frame main", "120 100 1180 760 0 0 1470 923"], stdout=open(work / "app.log", "a"), stderr=subprocess.STDOUT,
         env=dict(os.environ, PROSPERO_RUST_HOME=str(work), PROSPERO_QUIET="1", PROSPERO_APP_DAEMON=binary, PROSPERO_PASTEBOARD=board, PROSPERO_CLAUDE_BIN=str(here / "fake-claude.py")))
