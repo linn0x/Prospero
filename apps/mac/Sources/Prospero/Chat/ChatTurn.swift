@@ -556,7 +556,7 @@ private final class ChangesView: Block {
   func show(_ diffs: [FileDiff], _ workspace: String) {
     guard diffs != rows.map(\.diff) else { return }
     for row in rows { row.button.removeFromSuperview(); row.count.removeFromSuperview(); row.box?.removeFromSuperview(); row.open.removeFromSuperview() }
-    title.stringValue = L("\(diffs.count) files changed", "更改了 \(diffs.count) 个文件")
+    title.stringValue = L("\(diffs.count.of("file")) changed", "更改了 \(diffs.count) 个文件")
     rows = diffs.map { diff in
       let name = diff.path.hasPrefix(workspace + "/") ? String(diff.path.dropFirst(workspace.count + 1)) : diff.path
       let button = IconButton("chevron-right", name, title: name, size: 13, font: .monospacedSystemFont(ofSize: 13, weight: .regular), tint: Theme.text) { [weak self] in self?.toggle(diff) }

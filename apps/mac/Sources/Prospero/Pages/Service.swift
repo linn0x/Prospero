@@ -14,7 +14,7 @@ struct ServicePage: View {
     PageHeader(title: L("Service", "后台服务"), about: L("Keeps your sessions running, also while Prospero is closed.", "保存和运行会话，关闭窗口后也继续工作。"))
     if let problem { Notice(kind: .error, text: problem) { self.problem = nil }.padding(.bottom, 16) }
     Section(about: L("Terminals keep running while the service restarts.", "重启服务时，正在运行的终端不会中断。")) {
-      SettingRow(title: app.daemonStatus, about: app.daemonProblem ?? (online ? health.map { L("\($0.activeRuntimeSessions) running sessions", "\($0.activeRuntimeSessions) 个运行中的会话") } ?? "" : "")) {
+      SettingRow(title: app.daemonStatus, about: app.daemonProblem ?? (online ? health.map { L("\($0.activeRuntimeSessions.of("running session"))", "\($0.activeRuntimeSessions) 个运行中的会话") } ?? "" : "")) {
         HStack(spacing: 8) {
           if online, app.ownsDaemon { Button(L("Stop", "停止")) { app.stopDaemon() }.buttonStyle(PillStyle()) }
           Button(online ? L("Restart", "重启") : L("Start", "启动")) { if online { app.restartDaemon() } else { app.startDaemon() } }.buttonStyle(PillStyle(prominent: !online))

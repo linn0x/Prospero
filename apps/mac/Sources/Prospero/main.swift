@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let files = app?.unsavedFiles ?? []
     if files.isEmpty { return .terminateNow }
     let alert = NSAlert()
-    alert.messageText = L("\(files.count) files have unsaved changes", "有 \(files.count) 个文件尚未保存")
+    alert.messageText = L("Unsaved changes in \(files.count.of("file"))", "有 \(files.count) 个文件尚未保存")
     alert.informativeText = files.prefix(8).map(\.path).joined(separator: "\n") + (files.count > 8 ? "\n…" : "")
     alert.addButton(withTitle: L("Save All and Quit", "全部保存并退出"))
     alert.addButton(withTitle: L("Cancel", "取消"))

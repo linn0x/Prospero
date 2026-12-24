@@ -3,6 +3,10 @@ import Observation
 
 /// Picks the text for the user's language. English and Chinese ship today.
 func L(_ english: String, _ chinese: String) -> String { Language.chinese ? chinese : english }
+extension Int {
+  /// "1 session", "2 sessions".
+  func of(_ noun: String) -> String { "\(self) \(noun)\(self == 1 ? "" : "s")" }
+}
 
 enum Language {
   /// Set before the first window is made; a change rebuilds the windows.

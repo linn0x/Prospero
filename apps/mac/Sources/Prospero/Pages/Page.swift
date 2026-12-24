@@ -238,8 +238,9 @@ struct Notice: View {
   enum Kind { case error, warning, done, info }
   let kind: Kind
   let text: String
-  var retry: (() -> Void)?
+  // First, so that a closure after the call is this one.
   var close: (() -> Void)?
+  var retry: (() -> Void)?
   var body: some View {
     let color = kind == .error ? Theme.red : kind == .warning ? Theme.yellow : kind == .done ? Theme.green : Theme.muted
     HStack(alignment: .top, spacing: 8) {

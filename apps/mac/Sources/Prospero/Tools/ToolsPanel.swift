@@ -547,7 +547,7 @@ private final class SearchList: ToolList {
     matchCase.chosen = query.matchCase
     wholeWord.chosen = query.wholeWord
     let files = Set(found?.matches.map(\.path) ?? []).count
-    summary.stringValue = tools.searching ? L("Searching…", "正在搜索…") : found.map { L("\($0.matches.count) results in \(files) files", "\($0.matches.count) 条结果 · \(files) 个文件") } ?? L("Skips dependencies, build outputs and binary files", "自动忽略依赖、构建产物和二进制文件")
+    summary.stringValue = tools.searching ? L("Searching…", "正在搜索…") : found.map { L("\($0.matches.count.of("result")) in \(files.of("file"))", "\($0.matches.count) 条结果 · \(files) 个文件") } ?? L("Skips dependencies, build outputs and binary files", "自动忽略依赖、构建产物和二进制文件")
     let note = tools.searchError ?? (found == nil ? (tools.searching ? "" : L("Search text files throughout this project. Select a result to jump to its line.", "搜索当前项目的所有文本文件，点击结果跳转到对应行。"))
       : found!.matches.isEmpty ? L("No matches. Try another query or adjust the search options.", "没有匹配结果。试试其他关键词，或调整搜索选项。") : nil)
     if found == shown, note == shownNote, !rows.isEmpty { return }

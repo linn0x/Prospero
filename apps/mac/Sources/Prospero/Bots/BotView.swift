@@ -211,7 +211,7 @@ private struct BotThreadRow: View {
             Text(title).font(.ui(size: 13, weight: chosen || thread.unreadCount > 0 ? .medium : .regular)).lineLimit(1)
             if !thread.isDesktop {
               HStack(spacing: 4) {
-                Text(thread.isGroup ? L("Group", "群聊") : L("Direct", "私聊")); Text("· " + L("\(thread.messageCount) messages", "\(thread.messageCount) 条消息"))
+                Text(thread.isGroup ? L("Group", "群聊") : L("Direct", "私聊")); Text("· " + L("\(thread.messageCount.of("message"))", "\(thread.messageCount) 条消息"))
                 if admin { Image(nsImage: Icon.image("shield-check", 11)).help(L("From an admin", "来自管理员")) }
               }.font(.ui(size: 11)).foregroundStyle(Color(Theme.muted))
             }

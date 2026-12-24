@@ -115,14 +115,14 @@ private struct SwarmHeader: View {
   private func about(_ swarm: SwarmSummary) -> String {
     guard let board = detail.blackboard else { return swarm.workspace }
     func count(_ status: String) -> Int { board.intents.count { $0.status == status } }
-    return swarm.workspace + "\n" + L("\(board.facts.count) facts, \(count("open")) open, \(count("running")) running, \(count("concluded")) done, \(board.hints.count) hints", "\(board.facts.count) 条事实，\(count("open")) 个待探索，\(count("running")) 个探索中，\(count("concluded")) 个已完成，\(board.hints.count) 条提示")
+    return swarm.workspace + "\n" + L("\(board.facts.count.of("fact")), \(count("open")) open, \(count("running")) running, \(count("concluded")) done, \(board.hints.count) hints", "\(board.facts.count) 条事实，\(count("open")) 个待探索，\(count("running")) 个探索中，\(count("concluded")) 个已完成，\(board.hints.count) 条提示")
   }
   private func status(_ swarm: SwarmSummary) -> String {
     if swarm.status == "completed" { return L("Finished", "已完成") }
     guard swarm.isActive else { return L("Archived", "已归档") }
     if let board = detail.blackboard {
       let running = board.intents.count { $0.status == "running" }
-      return (board.config.paused ? L("Paused", "已暂停") : board.activeReason != nil ? L("Thinking about what is next", "正在推理下一步") : running > 0 ? L("Exploring", "探索中") : L("Idle", "空闲")) + " · " + L("\(board.facts.count) facts", "\(board.facts.count) 条事实")
+      return (board.config.paused ? L("Paused", "已暂停") : board.activeReason != nil ? L("Thinking about what is next", "正在推理下一步") : running > 0 ? L("Exploring", "探索中") : L("Idle", "空闲")) + " · " + L("\(board.facts.count.of("fact"))", "\(board.facts.count) 条事实")
     }
     return L("\(swarm.memberCount) \(swarm.memberCount == 1 ? "member" : "members") · \(swarm.workingCount) working", "\(swarm.memberCount) 名成员 · \(swarm.workingCount) 名工作中")
   }

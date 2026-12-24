@@ -107,7 +107,7 @@ struct AccountsPage: View {
     case "signed_in": L("Signed in", "已登录"); case "signed_out": L("Not signed in", "未登录")
     case "unavailable": L("Not installed", "未安装"); default: L("Its state is unknown", "状态未知")
     }
-    let sessions = account.activeSessions.flatMap { $0 > 0 ? L("\($0) active sessions", "\($0) 个活动会话") : nil }
+    let sessions = account.activeSessions.flatMap { $0 > 0 ? L("\($0.of("active session"))", "\($0) 个活动会话") : nil }
     return ([state, sessions] + [account.status == "unavailable" ? nil : account.detail]).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
@@ -155,9 +155,9 @@ private struct UsageMeters: View {
         let facts = [usage.creditsUnlimited == true ? L("Unlimited credits", "Credits 无限") : usage.creditsBalance.map { "Credits \($0)" }, usage.lifetimeTokens.map { L("\($0.formatted()) tokens so far", "累计 \($0.formatted()) Tokens") }].compactMap { $0 }
         if let day = usage.dailyUsage?.last { note("\(day.date): " + L("\(day.tokens.formatted()) tokens", "\(day.tokens.formatted()) Tokens")) }
         if !facts.isEmpty { note(facts.joined(separator: " · ")) }
-        if usage.windows.isEmpty, usage.spendRemainingPercent == nil { note(usage.reason ?? L("The agent reports no limits.", "没有返回套餐额度信息。")) }
+        if usage.windows.isEmpty, usage.spendRemainingPercent == nil { note(usage.reason.map(said) ?? L("The agent reports no limits.", "没有返回套餐额度信息。")) }
       }
-    } else if let reason = usage?.reason, !reason.isEmpty { note(reason).help(reason) }
+    } else if let reason = usage?.reason, !reason.isEmpty { note(said(reason)).help(said(reason)) }
     else if loaded { note(agent == "agy" ? L("Uses the quota of Antigravity on this Mac.", "使用本机 Antigravity 的订阅额度。") : L("Usage is not available for this account.", "这个账号暂无可读取的额度。")) }
     else if failed { note(L("Usage could not be read.", "额度读取失败。")) }
   }
@@ -209,7 +209,7 @@ private struct AccountSettings: View {
 
   var body: some View {
     SubPage(title: account.isNative ? Session.agentNames[account.agent.rawValue] ?? account.name : account.name, back: L("Accounts", "账号"),
-      about: L("Applies to new sessions only.", "只影响之后新建的会话。") + (config.map { $0.activeSessions > 0 ? L(" \($0.activeSessions) sessions are open and keep their settings.", " \($0.activeSessions) 个打开的会话保持原样。") : "" } ?? ""), close: leave) {
+      about: L("Applies to new sessions only.", "只影响之后新建的会话。") + (config.map { $0.activeSessions > 0 ? L(" Nothing changes for \($0.activeSessions.of("open session")).", " \($0.activeSessions) 个打开的会话保持原样。") : "" } ?? ""), close: leave) {
       Outcome(work: work)
       if stale {
         Notice(kind: .warning, text: L("These settings were changed somewhere else, so yours were not saved.", "配置已在别处修改，当前改动没有保存。")).padding(.bottom, 8)
@@ -274,4 +274,10 @@ struct TextArea: View {
       .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(Theme.borderStrong))).accessibilityLabel(name)
       .onChange(of: text) { if text.count > 16384 { text = String(text.prefix(16384)) } }
   }
+}
+
+/// The service gives its reasons in Chinese.
+private func said(_ reason: String) -> String {
+  guard !Language.chinese, reason.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) else { return reason }
+  return "The limits could not be read. Check that the agent is signed in, then refresh."
 }

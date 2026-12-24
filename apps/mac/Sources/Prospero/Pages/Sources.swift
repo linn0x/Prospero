@@ -116,7 +116,9 @@ struct SourcesPage: View {
     work.run(account.id) { client in
       let result = try await client.test(profile: account.id, engine: engine)
       await providers.readAccounts()
-      guard let result, result.passed else { throw FeatureError(code: "", message: L("The test failed. ", "测试未通过。") + (result?.detail ?? "")) }
+      guard let result else { throw FeatureError(code: "", message: L("The test failed.", "测试未通过。")) }
+      // The row says what failed.
+      if !result.passed { return nil }
       return engine ? L("The agent works with “\(account.name)”", "Agent 可以使用“\(account.name)”") : L("“\(account.name)” answers", "“\(account.name)”连接正常")
     }
   }
@@ -137,7 +139,7 @@ private struct SourceRow: View {
             Text(Set(source.endpoints.map { host($0.baseUrl) }).sorted().joined(separator: ", ")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).lineLimit(1)
           }
           Spacer(minLength: 0)
-          Text(L("\(source.routes.count { $0.enabled }) models", "\(source.routes.count { $0.enabled }) 个模型") + (source.credentials.count > 1 ? L(" · \(source.credentials.count) keys", " · \(source.credentials.count) 个密钥") : "")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted))
+          Text(L("\((source.routes.count { $0.enabled }).of("model"))", "\(source.routes.count { $0.enabled }) 个模型") + (source.credentials.count > 1 ? L(" · \(source.credentials.count.of("key"))", " · \(source.credentials.count) 个密钥") : "")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted))
           Image(nsImage: Icon.image("chevron-right", 14)).foregroundStyle(Color(Theme.muted))
         }
       }
@@ -204,7 +206,7 @@ private struct SourceDetail: View {
       ForEach(source.credentials) { credential in
         if editing == credential.id { keyForm(credential) } else {
           let uses = source.routes.count { $0.credentialId == credential.id }
-          SettingRow(title: credential.name, about: uses == 0 ? L("Not used", "未使用") : L("Used by \(uses) models", "\(uses) 个模型使用")) {
+          SettingRow(title: credential.name, about: uses == 0 ? L("Not used", "未使用") : L("Used by \(uses.of("model"))", "\(uses) 个模型使用")) {
             HStack(spacing: 2) {
               PlainIcon(icon: "pencil", name: L("Change key ", "修改密钥 ") + credential.name) { keyName = credential.name; key = ""; editing = credential.id }
               PlainIcon(icon: "trash-2", name: L("Remove key ", "移除密钥 ") + credential.name) {
@@ -296,7 +298,7 @@ private struct SourceDetail: View {
     }
     if !old.isEmpty {
       Section(L("From older profiles", "来自旧版配置")) {
-        SettingRow(title: L("\(old.count) profiles were turned into this source", "由 \(old.count) 个旧版配置整理而来"), about: old.map(\.name).joined(separator: ", ")) {
+        SettingRow(title: L("Made from \(old.count.of("older profile"))", "由 \(old.count) 个旧版配置整理而来"), about: old.map(\.name).joined(separator: ", ")) {
           Button(L("Undo…", "恢复…")) {
             app.confirm(L("Make them separate profiles again?", "恢复为独立配置？"), old.map(\.name).joined(separator: ", "), L("Restore", "恢复")) {
               work.run("restore") { client in try await app.providers.change(client, .restore(old.map(\.id))); await app.providers.readAccounts(); return L("Restored", "已恢复为独立配置") }
@@ -492,7 +494,7 @@ private struct OfferList: View {
     let found = offers.filter { $0.model.matches(query) }, free = found.filter { !taken.contains($0.id) }.map(\.id), all = !free.isEmpty && free.allSatisfy(chosen.contains)
     Row {
       HStack(spacing: 10) {
-        Field(name: L("Search the list", "搜索列表"), text: $query, prompt: L("Search \(offers.count) models", "搜索 \(offers.count) 个模型"), limit: 200, clears: true)
+        Field(name: L("Search the list", "搜索列表"), text: $query, prompt: L("Search \(offers.count.of("model"))", "搜索 \(offers.count) 个模型"), limit: 200, clears: true)
         Text(L("\(chosen.count) chosen", "已选 \(chosen.count) 个")).font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).fixedSize()
         Button(all ? L("Choose None", "全不选") : L("Choose All", "全选")) { if all { chosen.subtract(free) } else { for id in free where chosen.count < limit { chosen.insert(id) } } }.buttonStyle(PillStyle(small: true)).disabled(free.isEmpty)
       }
@@ -745,7 +747,7 @@ private struct MigrationPage: View {
   var body: some View {
     SubPage(title: L("Turn into Sources", "整理为模型源"), back: L("Model Sources", "模型源"), about: L("Profiles with the same address become one source. It can be undone.", "地址相同的配置会合并为一个模型源，之后可以恢复。"), close: close) {
       Outcome(work: work)
-      if skipped > 0 { Notice(kind: .warning, text: L("\(skipped) profiles are left out because their key is missing.", "有 \(skipped) 个配置缺少可用密钥，已跳过。")).padding(.bottom, 12) }
+      if skipped > 0 { Notice(kind: .warning, text: L("Left out for want of a key: \(skipped.of("profile")).", "有 \(skipped) 个配置缺少可用密钥，已跳过。")).padding(.bottom, 12) }
       if let groups {
         if groups.isEmpty { Empty(icon: "check", title: L("Nothing left to do", "已全部整理")) }
         ForEach(groups) { group($0) }
@@ -765,7 +767,7 @@ private struct MigrationPage: View {
   private func group(_ group: SourceMigration) -> some View {
     let name = names[group.id] ?? group.name, target = app.providers.sources?.first { $0.id == targets[group.id] }
     return Section(host(group.baseUrl), about: group.accounts.map(\.name).joined(separator: ", ")) {
-      SettingRow(title: L("\(group.accounts.count) profiles, \(group.credentialCount) keys", "\(group.accounts.count) 个配置，\(group.credentialCount) 个密钥"), about: group.protocol.name) {
+      SettingRow(title: L("\(group.accounts.count.of("profile")), \(group.credentialCount.of("key"))", "\(group.accounts.count) 个配置，\(group.credentialCount) 个密钥"), about: group.protocol.name) {
         Choice(value: Binding { targets[group.id] ?? "" } set: { targets[group.id] = $0 }, options: [("", L("New source", "新建模型源"))] + (app.providers.sources ?? []).filter { fits($0, group) }.map { ($0.id, L("Into ", "并入 ") + $0.name) }, width: 220, name: L("Where to", "整理到"))
       }
       if target == nil { SettingRow(title: L("Name", "名称")) { Field(name: L("Name of the new source", "新模型源名称"), text: Binding { name } set: { names[group.id] = $0 }, limit: 80).frame(width: 220) } }

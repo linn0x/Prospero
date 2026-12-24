@@ -221,7 +221,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
 
   private func showEntries(at row: Int = 0) {
     let found = entries.count { !$0.stays }
-    count.stringValue = L("\(found) results", "\(found) 项结果")
+    count.stringValue = L("\(found.of("result"))", "\(found) 项结果")
     table.reloadData()
     if entries.indices.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false); table.scrollRowToVisible(row) }
   }
