@@ -422,6 +422,9 @@ final class ChatView: NSView, LinkOpener {
       guard let self else { return }
       refining = false
       if CACurrentMediaTime() - turned < 0.12, !isStale { return refine() }
+      #if BENCH
+      refined += 1
+      #endif
       let width = column.width, end = CACurrentMediaTime() + 0.006
       keepingPlace {
         for item in turns.reversed() where heights[item.turn.id]?.width != width {
@@ -481,6 +484,8 @@ final class ChatView: NSView, LinkOpener {
 
   #if BENCH
   private lazy var bench = ChatBench(self, scroll)
+  /// How often turns were measured apart from a frame.
+  var refined = 0
   func startBench() { bench.start() }
   #endif
 

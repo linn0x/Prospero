@@ -9,11 +9,11 @@ final class ChatBench: NSObject {
   init(_ view: ChatView, _ scroll: NSScrollView) { self.view = view; self.scroll = scroll }
 
   private func run(_ name: String, _ step: @escaping (Int) -> Bool, then: @escaping () -> Void) {
-    gaps = []; work = []; last = 0; count = 0
+    gaps = []; work = []; last = 0; count = 0; view.refined = 0
     self.step = step
     self.then = { [self] in
       let sorted = gaps.sorted(), busy = work.sorted()
-      print(String(format: "[bench] %@ frames %d late %d worst %.0f ms, work median %.1f worst %.1f ms", name, sorted.count, sorted.filter { $0 > 25 }.count, sorted.last ?? 0, busy[busy.count / 2], busy.last ?? 0))
+      print(String(format: "[bench] %@ frames %d late %d worst %.0f ms, work median %.1f worst %.1f ms, refined %d", name, sorted.count, sorted.filter { $0 > 25 }.count, sorted.last ?? 0, busy[busy.count / 2], busy.last ?? 0, view.refined))
       fflush(stdout)
       then()
     }

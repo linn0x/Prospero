@@ -742,7 +742,12 @@ final class TurnView: Block {
   private var turn: Turn?
   private var isOpen: Bool { chosen ?? !(turn?.completed ?? true) }
 
-  override init(frame: NSRect) { super.init(frame: frame); [process, rail, status].forEach(addSubview) }
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    // All turns move on every frame of a resize, and nobody listens.
+    postsFrameChangedNotifications = false
+    [process, rail, status].forEach(addSubview)
+  }
   required init?(coder: NSCoder) { fatalError("not used") }
 
   func show(_ turn: Turn, _ store: TimelineStore, workspace: String, _ voices: Voices) {
