@@ -236,12 +236,14 @@ final class TabItem: NSView {
     needsLayout = true
   }
 
-  /// 10 + icon 15 + 6 + name + 6 + dot 7 + 4 + close 18 + 6
-  var wantedWidth: CGFloat { min(196, ceil(title.intrinsicContentSize.width) + (dot.isHidden ? 59 : 72)) }
+  /// 10 + icon 15 + 6 + name + 12, and 13 for a dot
+  var wantedWidth: CGFloat { min(196, ceil(title.intrinsicContentSize.width) + (dot.isHidden ? 45 : 58)) }
 
   private func refresh() {
     title.textColor = selected || hovering ? Theme.text : Theme.muted
+    // It takes the place of the icon under the pointer. Who does not point can still press that of the tab in front.
     close.isHidden = !(selected && !alone || hovering)
+    close.alphaValue = hovering ? 1 : 0
     needsDisplay = true
   }
 
@@ -259,15 +261,15 @@ final class TabItem: NSView {
       Theme.hover.setFill()
       NSBezierPath(roundedRect: bounds, xRadius: Theme.glass ? 14 : 7, yRadius: Theme.glass ? 14 : 7).fill()
     }
-    icon?.drawTemplate(in: NSRect(x: 10, y: 6.5, width: 15, height: 15), selected || hovering ? Theme.text : Theme.muted)
+    if !hovering { icon?.drawTemplate(in: NSRect(x: 10, y: 6.5, width: 15, height: 15), selected ? Theme.text : Theme.muted) }
   }
 
   override func layout() {
     super.layout()
-    let height = title.intrinsicContentSize.height, end = bounds.width - (dot.isHidden ? 28 : 41)
+    let height = title.intrinsicContentSize.height, end = bounds.width - (dot.isHidden ? 12 : 25)
     title.frame = NSRect(x: 29, y: ((bounds.height - height) / 2).rounded(), width: max(0, end - 29 + 2), height: height)
-    dot.frame = NSRect(x: bounds.width - 35, y: bounds.midY - 3.5, width: 7, height: 7)
-    close.frame = NSRect(x: bounds.width - 24, y: bounds.midY - 9, width: 18, height: 18)
+    dot.frame = NSRect(x: bounds.width - 19, y: bounds.midY - 3.5, width: 7, height: 7)
+    close.frame = NSRect(x: 8.5, y: bounds.midY - 9, width: 18, height: 18)
   }
 
   override func mouseEntered(with event: NSEvent) { hovering = true }

@@ -140,17 +140,16 @@ struct RuntimeFields: View {
     VStack(alignment: .leading, spacing: 20) {
       if runtime.takesAPI || runtime.choosesModel || runtime.accounts.count > 1 {
         VStack(alignment: .leading, spacing: 14) {
-          if runtime.takesAPI || runtime.manage != nil { HStack { if runtime.takesAPI { Segments(value: $runtime.usesAPI, options: [(false, L("Subscription", "订阅账号")), (true, L("API", "API 模型源"))]) }
-            Spacer(minLength: 0)
-            if let manage = runtime.manage {
-              Button(runtime.usesAPI ? L("Set Up Sources…", "管理模型源…") : L("Set Up Accounts…", "管理账号…")) { manage(runtime.usesAPI ? .sources : .accounts) }
-                .buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).help(L("What you chose here is kept", "这里已选的内容会保留"))
-            }
-          } }
+          if runtime.takesAPI { Segments(value: $runtime.usesAPI, options: [(false, L("Subscription", "订阅账号")), (true, L("API", "API 模型源"))]).frame(maxWidth: .infinity, alignment: .leading) }
           if runtime.usesAPI { api } else { subscription }
         }
-        .padding(14).background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.content).opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(Theme.border)))
+        // In the line of the first label, or of the choice above it.
+        .overlay(alignment: .topTrailing) {
+          if let manage = runtime.manage {
+            Button(runtime.usesAPI ? L("Set Up Sources…", "管理模型源…") : L("Set Up Accounts…", "管理账号…")) { manage(runtime.usesAPI ? .sources : .accounts) }
+              .buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).help(L("What you chose here is kept", "这里已选的内容会保留"))
+          }
+        }
       }
       if !runtime.usesAPI, !runtime.accounts.isEmpty, !runtime.accounts.contains(where: \.usable) {
         Text(L("\(name) is not installed or not signed in on this Mac.", "这台 Mac 上没有安装或没有登录 \(name)。"))
@@ -273,5 +272,5 @@ struct SheetBack: View {
     }
     func updateNSView(_ view: Glass, context: Context) {}
   }
-  var body: some View { if Theme.glass { ZStack { Blur(); Color(Theme.popover).opacity(0.5) } } else { Color(Theme.popover) } }
+  var body: some View { if Theme.glass { ZStack { Blur(); Color(Theme.popover).opacity(0.86) } } else { Color(Theme.popover) } }
 }

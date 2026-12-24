@@ -14,7 +14,7 @@ final class ChatView: NSView, LinkOpener {
   private let talk: BotTalk?
   private let scroll = NSScrollView(), list = List(), notice = NSTextField(labelWithString: "")
   private let nav = Nav()
-  private lazy var latest = PillButton(L("Jump to Latest", "回到最新"), .primary, radius: 6) { [weak self] in self?.jump() }
+  private lazy var latest = PillButton(L("Jump to Latest", "回到最新"), .float, icon: "arrow-down") { [weak self] in self?.jump() }
   private var turns: [(turn: Turn, view: TurnView)] = [], views: [String: TurnView] = [:], tops: [CGFloat] = []
   private var heights: [String: (width: CGFloat, height: CGFloat)] = [:]
   private var watcher: Watcher?

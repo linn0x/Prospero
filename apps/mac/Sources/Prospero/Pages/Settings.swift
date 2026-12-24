@@ -233,7 +233,7 @@ struct Choice<Value: Hashable>: View {
       }
       .foregroundStyle(Color(Theme.text)).padding(.leading, 10).padding(.trailing, 8)
       .frame(width: width, height: 30).frame(maxWidth: width == nil ? .infinity : nil)
-      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.borderStrong).opacity(0.3)))
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.content).opacity(0.7)))
       .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(Theme.borderStrong)))
       .contentShape(Rectangle())
     }

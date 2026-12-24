@@ -37,9 +37,42 @@ extension WindowModel {
   func show(_ page: Page) { focusMode = false; self.page = page }
 }
 
+/// The pages, in the sidebar in place of the sessions; beside the page while the sidebar is a strip.
+struct PageList: View {
+  let model: WindowModel
+  var back = true
+  @FocusState private var listed: Bool
+
+  static func make(_ model: WindowModel) -> NSView {
+    let view = NSHostingView(rootView: PageList(model: model))
+    view.sizingOptions = []
+    view.safeAreaRegions = []
+    return view
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      if back { PageButton(title: L("Back", "返回"), icon: "chevron-left", chosen: false) { model.page = nil }.padding(.bottom, 8) }
+      ForEach(Page.groups.indices, id: \.self) { index in
+        let group = Page.groups[index]
+        if !group.0.isEmpty { Text(group.0).font(.ui(size: 11, weight: .medium)).foregroundStyle(Color(Theme.muted)).padding(EdgeInsets(top: 16, leading: 8, bottom: 4, trailing: 0)) }
+        ForEach(group.1, id: \.self) { page in PageButton(title: page.title, icon: page.icon, chosen: page == model.page) { model.page = page; listed = true } }
+      }
+      Spacer(minLength: 0)
+    }
+    .foregroundStyle(Color(Theme.text))
+    .focusable().focusEffectDisabled().focused($listed).onAppear { listed = true }
+    .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end]) { press in
+      let all = Page.groups.flatMap(\.1)
+      guard let at = model.page.flatMap(all.firstIndex) else { return .ignored }
+      model.page = switch press.key { case .home: all[0]; case .end: all[all.count - 1]; case .upArrow, .leftArrow: all[(at + all.count - 1) % all.count]; default: all[(at + 1) % all.count] }
+      return .handled
+    }
+  }
+}
+
 struct PageView: View {
   let model: WindowModel
-  @FocusState private var listed: Bool
 
   static func make(_ model: WindowModel) -> NSView {
     let view = NSHostingView(rootView: PageView(model: model))
@@ -50,23 +83,7 @@ struct PageView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 2) {
-        ForEach(Page.groups.indices, id: \.self) { index in
-          let group = Page.groups[index]
-          if !group.0.isEmpty { Text(group.0).font(.ui(size: 11, weight: .medium)).foregroundStyle(Color(Theme.muted)).padding(EdgeInsets(top: 16, leading: 10, bottom: 4, trailing: 0)) }
-          ForEach(group.1, id: \.self) { page in PageButton(page: page, chosen: page == model.page) { model.page = page; listed = true } }
-        }
-        Spacer()
-      }
-      .padding(.vertical, 16).padding(.horizontal, 10).frame(width: 176)
-      .focusable().focusEffectDisabled().focused($listed).onAppear { listed = true }
-      .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end]) { press in
-        let all = Page.groups.flatMap(\.1)
-        guard let at = model.page.flatMap(all.firstIndex) else { return .ignored }
-        model.page = switch press.key { case .home: all[0]; case .end: all[all.count - 1]; case .upArrow, .leftArrow: all[(at + all.count - 1) % all.count]; default: all[(at + 1) % all.count] }
-        return .handled
-      }
-      Rectangle().fill(Color(Theme.hairline)).frame(width: 1)
+      if model.rail { PageList(model: model, back: false).padding(.vertical, 16).padding(.horizontal, 10).frame(width: 176) }
       // A new page starts at its top.
       VStack(spacing: 0) {
       if model.app.draft != nil {
@@ -105,20 +122,20 @@ struct PageView: View {
 }
 
 private struct PageButton: View {
-  let page: Page
+  let title, icon: String
   let chosen: Bool
   let action: () -> Void
   @State private var hovering = false
   var body: some View {
     Button(action: action) {
       HStack(spacing: 8) {
-        Image(nsImage: Icon.image(page.icon, 15))
-        Text(page.title).font(.ui(size: 13, weight: chosen ? .medium : .regular)).lineLimit(1)
+        Image(nsImage: Icon.image(icon, 15)).opacity(chosen ? 1 : 0.8)
+        Text(title).font(.ui(size: 13)).lineLimit(1)
         Spacer(minLength: 0)
       }
-      .foregroundStyle(Color(chosen || hovering ? Theme.text : Theme.muted))
-      .padding(.horizontal, 10).frame(height: 30)
-      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(chosen ? Theme.strong : hovering ? Theme.hover : .clear)))
+      .foregroundStyle(Color(Theme.text))
+      .padding(.horizontal, 8).frame(height: 30)
+      .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(chosen ? Theme.pill : hovering ? Theme.hover : .clear)))
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain).onHover { hovering = $0 }

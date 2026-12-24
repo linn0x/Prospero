@@ -3,7 +3,8 @@ import ProsperoKit
 
 /// A filled button with a word on it.
 final class PillButton: NSButton {
-  enum Look { case primary, danger, plain }
+  /// `quiet` has no box until it is chosen; `float` lies over other things.
+  enum Look { case primary, danger, plain, quiet, float }
   private let run: () -> Void, look: Look, icon: NSImage?
   var chosen = false { didSet { needsDisplay = true } }
   /// Shows that a menu opens.
@@ -27,7 +28,7 @@ final class PillButton: NSButton {
   @objc private func fire() { run() }
   override var title: String { didSet { needsDisplay = true } }
   private var words: NSAttributedString {
-    let color = switch look { case .primary: Theme.onAccent; case .danger: Theme.red; case .plain: Theme.text }
+    let color = switch look { case .primary: Theme.onAccent; case .danger: Theme.red; default: Theme.text }
     return NSAttributedString(string: title, attributes: [.font: font!, .foregroundColor: color])
   }
   var wantedWidth: CGFloat { ceil(words.size().width) + 22 + (icon == nil ? 0 : 22) + (opens ? 18 : 0) }
@@ -38,6 +39,11 @@ final class PillButton: NSButton {
     switch look {
     case .primary: Theme.accent.setFill(); path.fill()
     case .danger: Theme.red.withAlphaComponent(0.2).setFill(); path.fill()
+    case .quiet:
+      if chosen || isHighlighted { Theme.strong.setFill(); path.fill() }
+    case .float:
+      Theme.popover.setFill(); path.fill()
+      Theme.borderStrong.setStroke(); path.stroke()
     case .plain:
       (chosen ? Theme.accentSoft : Theme.field).setFill(); path.fill()
       (chosen ? Theme.accent.withAlphaComponent(0.55) : Theme.border).setStroke(); path.stroke()
@@ -81,7 +87,8 @@ private final class IconMark: NSView {
 }
 
 private final class UserMessage: Block {
-  private let avatar = IconMark("user-round", 16, circle: true), name = label(L("You", "你"), 12, Theme.muted)
+  /// Only who else speaks, or that this came later, is said.
+  private let name = label("", 12, Theme.muted)
   private let bubble = Bubble()
   private let text: RichText
   private var chips: [NSView] = []
@@ -105,17 +112,17 @@ private final class UserMessage: Block {
     style.color = Theme.onBubble
     text = RichText(style)
     super.init(frame: frame)
-    [avatar, name, bubble].forEach(addSubview)
+    [name, bubble].forEach(addSubview)
     bubble.addSubview(text)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
   func show(_ content: String, _ attachments: [TimelineRecord.Attachment], _ voices: TurnView.Voices, more: Bool) {
     defer {
-      if more { name.stringValue += L(" · follow-up", " · 补充") }
+      if more { name.stringValue += (name.stringValue.isEmpty ? "" : " · ") + L("Follow-up", "补充") }
       if attachments.isEmpty, text.texts.allSatisfy({ $0.string.allSatisfy(\.isWhitespace) }) { text.show(L("*(Empty message)*", "*（空消息）*")) }
     }
-    name.stringValue = L("You", "你")
+    name.stringValue = ""
     // Notes that the daemon adds for the agent are not the user's words.
     let said = BotText.said(content)
     if voices.agent != nil, said.channel != nil {
@@ -131,7 +138,7 @@ private final class UserMessage: Block {
   }
 
   override func arrange(_ width: CGFloat) -> CGFloat {
-    let most = min(680, width - 40) - 26
+    let most = min(680, width * 0.85) - 26
     var inner = text.fit(most), wide = most
     if let natural = text.naturalWidth, natural < most { wide = max(20, natural + 1); inner = text.fit(wide) }
     text.isHidden = inner == 0
@@ -140,18 +147,19 @@ private final class UserMessage: Block {
     text.frame = NSRect(x: 13, y: 9, width: wide, height: inner)
     for case let chip as IconButton in chips { chip.frame = NSRect(x: 8, y: y, width: min(most, chip.wantedWidth), height: 26); y += 28 }
     let height = y + 9
-    avatar.frame = NSRect(x: width - 32, y: 0, width: 32, height: 32)
+    let top: CGFloat = name.stringValue.isEmpty ? 0 : 22
     name.alignment = .right
-    name.frame = NSRect(x: width - 292, y: 0, width: 240, height: 16)
-    bubble.frame = NSRect(x: width - 40 - wide - 26, y: 26, width: wide + 26, height: height)
+    name.isHidden = top == 0
+    name.frame = NSRect(x: width - 252, y: 0, width: 240, height: 16)
+    bubble.frame = NSRect(x: width - wide - 26, y: top, width: wide + 26, height: height)
     bubble.needsDisplay = true
-    return 26 + height
+    return top + height
   }
   override var texts: [ChatTextView] { text.texts }
 }
 
 private final class AgentMessage: Block {
-  private let avatar = IconMark("bot", 16, circle: true), name = label("Agent", 12, Theme.muted), text = RichText(.answer)
+  private let name = label("", 12, Theme.muted), text = RichText(.answer)
   private var content = ""
   private lazy var copier: IconButton = IconButton("copy", L("Copy Message", "复制消息"), size: 13) { [weak self] in
     guard let self else { return }
@@ -161,17 +169,17 @@ private final class AgentMessage: Block {
     window.map { NSAccessibility.post(element: $0, notification: .announcementRequested, userInfo: [.announcement: L("Copied", "已复制"), .priority: NSAccessibilityPriorityLevel.medium.rawValue]) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.copier.icon = Icon.image("copy", 13); self?.copier.toolTip = L("Copy Message", "复制消息") }
   }
-  override init(frame: NSRect) { super.init(frame: frame); [avatar, name, text, copier].forEach(addSubview) }
+  override init(frame: NSRect) { super.init(frame: frame); [name, text, copier].forEach(addSubview) }
   required init?(coder: NSCoder) { fatalError("not used") }
   /// `all` is what the button copies, when that is more than this text.
   func show(_ content: String, _ voices: TurnView.Voices, all: String? = nil) { self.content = all ?? content; if let agent = voices.agent { name.stringValue = agent }; text.show(content) }
   override func arrange(_ width: CGFloat) -> CGFloat {
-    let height = text.fit(width - 42), called = min(ceil(name.intrinsicContentSize.width) + 4, width - 80)
-    avatar.frame = NSRect(x: 0, y: 0, width: 32, height: 32)
-    name.frame = NSRect(x: 40, y: 0, width: called, height: 16)
-    copier.frame = NSRect(x: 40 + called, y: -4, width: 24, height: 24)
-    text.frame = NSRect(x: 41, y: 27, width: width - 42, height: height)
-    return max(32, 27 + height)
+    let height = text.fit(width), top: CGFloat = name.stringValue.isEmpty ? 0 : 22
+    name.isHidden = top == 0
+    name.frame = NSRect(x: 0, y: 0, width: width, height: 16)
+    text.frame = NSRect(x: 0, y: top, width: width, height: height)
+    copier.frame = NSRect(x: -5, y: top + height + 6, width: 24, height: 24)
+    return top + height + 30
   }
   override var texts: [ChatTextView] { text.texts }
 }
@@ -847,15 +855,15 @@ final class TurnView: Block {
       y += height + gap
     }
     users.forEach { place($0) }
-    if !process.isHidden { process.frame = NSRect(x: 0, y: y, width: process.wantedWidth, height: 28); y += 28 + (trace.isEmpty ? 22 : 16) }
+    if !process.isHidden { process.frame = NSRect(x: -11, y: y, width: process.wantedWidth, height: 28); y += 28 + (trace.isEmpty ? 22 : 16) }
     rail.isHidden = trace.isEmpty
     if !trace.isEmpty {
       let top = y
       for (index, view) in trace.enumerated() {
-        dots[index].frame = NSRect(x: 9, y: y + 7, width: 7, height: 7)
-        place(view, x: 33, gap: 18)
+        dots[index].frame = NSRect(x: 4, y: y + 7, width: 7, height: 7)
+        place(view, x: 23, gap: 18)
       }
-      rail.frame = NSRect(x: 12, y: top - 8, width: 1, height: y - top - 6)
+      rail.frame = NSRect(x: 7, y: top - 8, width: 1, height: y - top - 6)
       y += 4
     }
     outcomes.forEach { place($0) }

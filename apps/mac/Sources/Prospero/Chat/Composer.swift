@@ -13,10 +13,10 @@ final class Composer: NSView {
   private let scroll = NSScrollView(), hint = NSTextField(labelWithString: ""), note = NSTextField(labelWithString: "")
   let field = Field()
   private var pictures: [ChatAttachment] = [], chips: [IconButton] = [], rows: [(item: QueuedMessage, view: QueueRow)] = []
-  private lazy var model: PillButton = PillButton(L("Model", "模型"), .plain, radius: 7) { [weak self] in self?.owner?.chooseModel(from: self!.model) }
+  private lazy var model: PillButton = PillButton(L("Model", "模型"), .quiet, radius: 7) { [weak self] in self?.owner?.chooseModel(from: self!.model) }
   private lazy var options: IconButton = IconButton(nil, L("Options", "选项"), font: .ui(ofSize: 13)) { [weak self] in self?.owner?.chooseOptions(from: self!.options) }
-  private lazy var queue = PillButton(L("Queue", "排队"), .plain, radius: 7) { [weak self] in self?.steers = false }
-  private lazy var steer = PillButton(L("Steer", "引导"), .plain, radius: 7) { [weak self] in self?.steers = true }
+  private lazy var queue = PillButton(L("Queue", "排队"), .quiet, radius: 7) { [weak self] in self?.steers = false }
+  private lazy var steer = PillButton(L("Steer", "引导"), .quiet, radius: 7) { [weak self] in self?.steers = true }
   private lazy var attach = IconButton("paperclip", L("Attach pictures", "添加图片"), title: L("Attach", "附件"), font: .ui(ofSize: 13)) { [weak self] in self?.choosePictures() }
   private lazy var send = PillButton(L("Send", "发送"), .primary, icon: "send") { [weak self] in self?.submit() }
   weak var owner: ChatView?

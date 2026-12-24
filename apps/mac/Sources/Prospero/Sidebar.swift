@@ -16,6 +16,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   private let outline = SidebarOutline()
   private let search = NSTextField()
   private var frame: SidebarFrame { view as! SidebarFrame }
+  var pages: NSView? { frame.pages }
   private var roots: [Node] = []
   private var nodes: [String: Node] = [:]
   private var shape: [String] = []
@@ -74,7 +75,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       add: IconButton("folder-plus", L("Add Workspace", "新增工作区")) { [weak self] in if let self { app.chooseProject(in: view.window) } },
       more: IconButton("ellipsis", L("Workspace Actions", "工作区更多操作")) { [weak self] in self?.showMore() },
       daemon: IconButton(nil, "Daemon", title: "Daemon", font: .ui(ofSize: 12), radius: 8) { [weak self] in self?.daemonClicked() },
-      settings: IconButton("settings", L("Settings (⌘,)", "设置 (⌘,)"), title: L("Settings", "设置"), size: 16, font: .ui(ofSize: 13), radius: 8, tint: ink) { [weak self] in self?.controller?.showSettings(nil) })
+      settings: IconButton("settings", L("Settings (⌘,)", "设置 (⌘,)"), title: L("Settings", "设置"), size: 16, font: .ui(ofSize: 13), radius: 8, tint: ink) { [weak self] in if let self { if model.page == nil { controller?.showSettings(nil) } else { model.page = nil } } })
   }
 
   private func showMore() {
@@ -184,7 +185,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     }
     markSelection()
     let link = app.store.link, starting = link != .online && (app.daemonState == .starting || link == .connecting)
-    frame.update(rail: model.rail, settings: model.page != nil, daemon: link == .online ? Theme.green : starting ? Theme.yellow : Theme.red,
+    frame.update(rail: model.rail, settings: model.page != nil, pages: { [model] in PageList.make(model) }, daemon: link == .online ? Theme.green : starting ? Theme.yellow : Theme.red,
       online: link == .online, status: app.daemonStatus, problem: app.daemonProblem)
   }
 
@@ -476,6 +477,8 @@ final class SidebarFrame: NSView {
   let more: IconButton
   private let dot = Surface(Theme.red, radius: 3.5), halo = Surface(Theme.red.withAlphaComponent(0.12), radius: 6.5)
   private var rail = false
+  /// The pages of the settings, while they are open.
+  private(set) var pages: NSView?
   /// The search field is there only while it is used.
   var searching = false { didSet { if searching != oldValue { update() } } }
 
@@ -493,9 +496,11 @@ final class SidebarFrame: NSView {
   override var isFlipped: Bool { true }
   override var mouseDownCanMoveWindow: Bool { true }
 
-  func update(rail: Bool, settings open: Bool, daemon color: NSColor, online: Bool, status: String, problem: String?) {
+  func update(rail: Bool, settings open: Bool, pages make: () -> NSView, daemon color: NSColor, online: Bool, status: String, problem: String?) {
     self.rail = rail
     settings.chosen = open
+    if open, !rail, pages == nil { let list = make(); pages = list; addSubview(list); window?.makeFirstResponder(list) }
+    else if !open || rail, let list = pages { list.removeFromSuperview(); pages = nil }
     // A service that runs is only a dot; anything else says what is wrong.
     daemon.label = rail || online ? "" : "     " + status
     daemon.leftAligned = !daemon.label.isEmpty
@@ -506,8 +511,9 @@ final class SidebarFrame: NSView {
     update()
   }
   private func update() {
-    for item in [scroll, add, more, find] as [NSView] { item.isHidden = rail }
-    for item in [pill, glass, search] as [NSView] { item.isHidden = rail || !searching }
+    for item in [scroll, add, more, find] as [NSView] { item.isHidden = rail || pages != nil }
+    for item in [pill, glass, search] as [NSView] { item.isHidden = rail || pages != nil || !searching }
+    new.isHidden = pages != nil
     find.chosen = searching
     new.showsLabel = !rail
     new.leftAligned = !rail
@@ -538,6 +544,7 @@ final class SidebarFrame: NSView {
       search.frame = NSRect(x: 45, y: 91, width: width - 27 - 28 - 10, height: 16)
       scroll.frame = NSRect(x: 9, y: 86 + top, width: width - 11, height: max(0, height - 46 - 86 - top))
       let foot = height - 42
+      pages?.frame = NSRect(x: 17, y: 46, width: width - 27, height: max(0, foot - 46 - 8))
       more.frame = NSRect(x: width - 38, y: foot, width: 28, height: 28)
       add.frame = NSRect(x: width - 68, y: foot, width: 28, height: 28)
       settings.frame = NSRect(x: 15, y: foot, width: 28, height: 28)
@@ -601,7 +608,8 @@ final class StatusDot: Surface {
   private var was: Mark?
   func forget() { was = nil }
   func show(_ mark: Mark, breathes: Bool = false) {
-    isHidden = mark == .none
+    // Rest, and a terminal that merely exists, are not news.
+    isHidden = [.none, .idle, .running].contains(mark)
     fill = mark.color
     // Three beats when a session begins to wait; nothing on screen moves for longer than that.
     if [.approval, .input].contains(mark), was != mark, was != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -693,7 +701,7 @@ final class SidebarRow: NSTableCellView {
     title.stringValue = text
     detail.stringValue = more
     toolTip = tip
-    title.font = .ui(ofSize: style == .project ? 14 : 12, weight: style == .header || unread ? .medium : .regular)
+    title.font = .ui(ofSize: style == .header ? 11 : 13, weight: style == .header || unread ? .medium : .regular)
     title.textColor = [.header, .note, .more, .action].contains(style) ? Theme.muted : Theme.text
     dot.show(mark)
     setAccessibilityLabel([text, more, mark.spoken, unread ? L("unread", "未读") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
@@ -714,23 +722,20 @@ final class SidebarRow: NSTableCellView {
   override func mouseExited(with event: NSEvent) { hovering = false }
   override func prepareForReuse() { super.prepareForReuse(); hovering = false; dot.forget() }
 
-  /// The part of the row that is a button. Sessions of a workspace hang on a line.
+  /// Sessions stand under the name of their workspace.
+  private var lead: CGFloat { style == .nested || style == .more ? 23 : 0 }
   private var box: NSRect {
-    let tall = style == .project ? bounds.height : 26, left: CGFloat = style == .nested || style == .more ? 33 : 8
+    let tall: CGFloat = 28, left: CGFloat = 8
     return NSRect(x: left, y: (bounds.height - tall) / 2, width: max(0, bounds.width - left - 8), height: tall)
   }
 
   override func draw(_ rect: NSRect) {
-    if style == .nested || style == .more {
-      Theme.border.setFill()
-      NSRect(x: 23, y: 0, width: 1, height: bounds.height).fill()
-    }
     guard style != .header, style != .note else { return }
     if selected { box.fillPill(radius: 10) }
     else if hovering { Theme.hover.setFill(); NSBezierPath(roundedRect: box, xRadius: 10, yRadius: 10).fill() }
     if let icon {
       let size = icon.size
-      icon.drawTemplate(in: NSRect(x: box.minX + 8, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height), selected || style == .project ? Theme.text : Theme.muted, style == .project ? 0.72 : 1)
+      icon.drawTemplate(in: NSRect(x: box.minX + 8 + lead, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height), selected || style == .project ? Theme.text : Theme.muted, style == .project ? 0.72 : 1)
     }
     if pinned { drawPin() }
   }
@@ -743,7 +748,7 @@ final class SidebarRow: NSTableCellView {
   override func layout() {
     super.layout()
     let box = box, middle = bounds.midY
-    let left = box.minX + (icon == nil ? (style == .more ? 8 : 8) : 31.5)
+    let left = box.minX + 8 + lead + (icon == nil ? 0 : 23)
     let wanted = detail.stringValue.isEmpty ? 0 : min(ceil(detail.intrinsicContentSize.width) + 4, box.width * 0.4)
     let end = box.maxX - 8
     dot.frame = NSRect(x: end - 7, y: middle - 3.5, width: 7, height: 7)

@@ -18,7 +18,8 @@ enum Theme {
     mutating func thin() {
       canvas = isLight ? (canvas.blended(withFraction: 0.6, of: .white) ?? canvas).withAlphaComponent(0.92) : canvas.withAlphaComponent(0.68)
       if isLight { glow = glow.map { $0.withAlphaComponent($0.alphaComponent * 0.35) } }
-      sidebar = .clear
+      // The desktop gives the sidebar a hint of its colour, not its colour.
+      sidebar = isLight ? NSColor.white.withAlphaComponent(0.35) : canvas.withAlphaComponent(0.5)
       muted = muted.blended(withFraction: 0.3, of: text) ?? muted
       surface = surface.withAlphaComponent(isLight ? 0.68 : 0.60)
       for path in [\Colors.secondary, \.strong, \.sunken] { self[keyPath: path] = text.withAlphaComponent((path == \.strong ? 0.11 : path == \.secondary ? 0.075 : 0.05) * (isLight ? 0.6 : 1)) }
@@ -51,6 +52,8 @@ enum Theme {
   /// Behind everything.
   static var canvas: NSColor { color { $0.canvas } }
   static var sidebar: NSColor { color { $0.sidebar } }
+  /// Over the canvas wherever something is read: only the sidebar and what floats are see-through.
+  static let calm = color(hex(0xffffff, 0.62), hex(0x111319, 0.86))
   /// Pages other than a terminal.
   static var content: NSColor { color { $0.surface } }
   static var raised: NSColor { color { $0.raised } }
@@ -79,12 +82,14 @@ enum Theme {
   static var panel: NSColor { glass ? whitePanel : field }
   private static let whitePanel = color(hex(0xffffff, 0.55), hex(0xeceef3, 0.05))
   static let hover = color(hex(0x141820, 0.07), hex(0xeceef3, 0.08))
-  static let scrim = color(hex(0x141820, 0.32), hex(0x050810, 0.65))
+  static let scrim = color(hex(0x141820, 0.18), hex(0x050810, 0.5))
   static let green = color(hex(0x16794c), hex(0x5fd19a))
   /// Conversations.
   static var bubble: NSColor { color { $0.accent.withAlphaComponent($0.isLight ? 0.09 : 0.13) } }
   static var onBubble: NSColor { color { $0.text.blended(withFraction: $0.isLight ? 0.2 : 0.12, of: $0.accent) ?? $0.text } }
-  static var composer: NSColor { glass ? .clear : color { $0.isLight ? $0.surface : $0.surface.blended(withFraction: 0.62, of: $0.raised) ?? $0.surface } }
+  static var composer: NSColor { glass ? glassComposer : color { $0.isLight ? $0.surface : $0.surface.blended(withFraction: 0.62, of: $0.raised) ?? $0.surface } }
+  /// Text that scrolls beneath is a shimmer, not a smudge.
+  private static let glassComposer = color(hex(0xffffff, 0.72), hex(0x23262e, 0.78))
   static let block = color(hex(0x141820, 0.04), hex(0xeceef3, 0.04))
   static let codeKeyword = color(hex(0x8450b0), hex(0xd4a4fa))
   static let codeString = color(hex(0x297646), hex(0x98cf9e))
@@ -232,6 +237,8 @@ final class Canvas: Surface {
   private let lights = [CAGradientLayer(), CAGradientLayer()]
   private static let places = [(CGPoint(x: 0.18, y: 0.08), CGPoint(x: 0.93, y: 0.73)), (CGPoint(x: 0.85, y: 0.9), CGPoint(x: 1.45, y: 1.5))]
 
+  /// Lies on the lights, if they are to shine through.
+  var over: CAShapeLayer? { didSet { if let over, Theme.glass { layer?.addSublayer(over); needsDisplay = true } } }
   init() {
     super.init(Theme.canvas)
     for (light, place) in zip(lights, Self.places) {
@@ -250,6 +257,7 @@ final class Canvas: Surface {
       let color = Theme.glow(index).usingColorSpace(.sRGB) ?? .clear
       light.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
     }
+    over?.fillColor = Theme.calm.cgColor
   }
   override func layout() { super.layout(); lights.forEach { $0.frame = bounds } }
   override var mouseDownCanMoveWindow: Bool { true }

@@ -287,6 +287,7 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func showSettings(_ sender: Any?) { if model.page == nil { model.show(.general) } }
   @objc func showPage(_ sender: NSMenuItem) { model.show(Page.allCases[sender.tag]) }
   @objc func searchSessions(_ sender: Any?) {
+    model.page = nil
     model.setSidebar(shown: true)
     update()
     sidebar.focusSearch()
@@ -335,6 +336,7 @@ final class RootView: Surface {
   static let rail: CGFloat = 88
   private let model: WindowModel
   private let canvas = Canvas()
+  private let calm = CAShapeLayer()
   /// The desktop, blurred by the window server.
   private let desktop = Theme.glass ? NSVisualEffectView() : nil
   let sidebar: Sidebar
@@ -371,6 +373,9 @@ final class RootView: Surface {
       #endif
     }
     [canvas, sidebar.view, content, handle].forEach(addSubview)
+    calm.fillRule = .evenOdd
+    calm.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    canvas.over = calm
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -388,6 +393,12 @@ final class RootView: Surface {
     super.layout()
     let width = width
     canvas.frame = bounds
+    // All but the sidebar.
+    let path = CGMutablePath()
+    path.addRect(bounds)
+    if width > 0 { path.addPath(CGPath(roundedRect: CGRect(x: 8, y: 8, width: width - 8, height: max(33, bounds.height - 16)), cornerWidth: 16, cornerHeight: 16, transform: nil)) }
+    calm.frame = bounds
+    calm.path = path
     desktop?.frame = bounds
     scrim?.frame = bounds
     sidebar.view.isHidden = model.focusMode
@@ -469,8 +480,8 @@ final class ContentView: NSView {
       let view = PageView.make(model)
       pageView = view
       addSubview(view)
-      // The arrow keys go through the list of pages.
-      window?.makeFirstResponder(view)
+      // The arrow keys go through the list of pages, wherever it is.
+      window?.makeFirstResponder(model.rail ? view : (superview as? RootView)?.sidebar.pages ?? view)
     } else if !page, let view = pageView {
       pageView = nil
       view.removeFromSuperview()
