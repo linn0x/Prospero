@@ -10,7 +10,9 @@ enum Theme {
     var glow: [NSColor]
     var isLight: Bool { text.brightnessComponent < 0.5 }
     mutating func flatten() {
-      sidebar = canvas.blended(withFraction: sidebar.alphaComponent, of: sidebar.withAlphaComponent(1)) ?? canvas
+      // As with glass: what is read is the lightest, and the chosen row shows on the sidebar.
+      if isLight { sidebar = canvas; canvas = canvas.blended(withFraction: 0.7, of: .white) ?? canvas }
+      else { sidebar = canvas.blended(withFraction: sidebar.alphaComponent, of: sidebar.withAlphaComponent(1)) ?? canvas }
       glow = glow.map { $0.withAlphaComponent(0) }
     }
     /// The desktop shines through, blurred. Text keeps enough behind it to be read. White glass is nearly white:
@@ -53,7 +55,7 @@ enum Theme {
   static var canvas: NSColor { color { $0.canvas } }
   static var sidebar: NSColor { color { $0.sidebar } }
   /// Over the canvas wherever something is read: only the sidebar and what floats are see-through.
-  static let calm = color(hex(0xffffff, 0.62), hex(0x111319, 0.86))
+  static var calm: NSColor { color { $0.isLight ? NSColor.white.withAlphaComponent(0.62) : ($0.canvas.blended(withFraction: 0.5, of: $0.surface) ?? $0.canvas).withAlphaComponent(0.86) } }
   /// Pages other than a terminal.
   static var content: NSColor { color { $0.surface } }
   static var raised: NSColor { color { $0.raised } }
@@ -89,7 +91,7 @@ enum Theme {
   static var onBubble: NSColor { color { $0.text.blended(withFraction: $0.isLight ? 0.2 : 0.12, of: $0.accent) ?? $0.text } }
   static var composer: NSColor { glass ? glassComposer : color { $0.isLight ? $0.surface : $0.surface.blended(withFraction: 0.62, of: $0.raised) ?? $0.surface } }
   /// Text that scrolls beneath is a shimmer, not a smudge.
-  private static let glassComposer = color(hex(0xffffff, 0.72), hex(0x23262e, 0.78))
+  private static var glassComposer: NSColor { color { $0.raised.withAlphaComponent($0.isLight ? 0.72 : 0.78) } }
   static let block = color(hex(0x141820, 0.04), hex(0xeceef3, 0.04))
   static let codeKeyword = color(hex(0x8450b0), hex(0xd4a4fa))
   static let codeString = color(hex(0x297646), hex(0x98cf9e))

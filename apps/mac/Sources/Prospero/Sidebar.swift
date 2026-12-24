@@ -565,9 +565,10 @@ final class SidebarFrame: NSView {
 
 /// What a session is doing, as a dot.
 enum Mark: Equatable {
-  case none, idle, running, working, completed, failed, approval, input
+  /// `completed` waits to be read; `ended` is only over.
+  case none, idle, ended, running, working, completed, failed, approval, input
   /// The one that stands for a tab with several panes.
-  static let order: [Mark] = [.approval, .input, .failed, .working, .running, .completed, .idle]
+  static let order: [Mark] = [.approval, .input, .failed, .working, .running, .completed, .ended, .idle]
 
   init(_ session: Session, unread: Bool = false) {
     self = switch session.status {
@@ -577,15 +578,15 @@ enum Mark: Equatable {
     case .waitingInput: .input
     case .starting: .working
     case .running: session.busySince != nil ? .working : .running
-    case .completed: .completed
+    case .completed: .ended
     default: .idle
     }
   }
   /// Whether a dot says so.
-  var isNews: Bool { ![.none, .idle, .running].contains(self) }
+  var isNews: Bool { ![.none, .idle, .ended, .running].contains(self) }
   var color: NSColor {
     switch self {
-    case .none, .idle: Theme.muted
+    case .none, .idle, .ended: Theme.muted
     case .running, .working, .completed: Theme.green
     case .failed: Theme.red
     case .approval, .input: Theme.accent
@@ -596,7 +597,7 @@ enum Mark: Equatable {
     case .none: ""
     case .idle: L("Idle", "空闲")
     case .running, .working: L("Running", "运行中")
-    case .completed: L("Completed", "已完成")
+    case .completed, .ended: L("Completed", "已完成")
     case .failed: L("Stopped", "已终止")
     case .approval: L("Needs approval", "需要授权")
     case .input: L("Needs input", "需要输入")

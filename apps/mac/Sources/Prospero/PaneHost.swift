@@ -22,7 +22,7 @@ class Pane: NSView {
     loading = words
   }
   func endLoading() { loading?.removeFromSuperview(); loading = nil }
-  var focused = true { didSet { shade.isHidden = focused; shade.fill = layer?.backgroundColor == nil ? Shade.veil : Shade.dark } }
+  var focused = true { didSet { shade.isHidden = focused; shade.fill = layer?.backgroundColor == Theme.terminal.cgColor ? Shade.dark : Shade.veil } }
   /// What gets the keyboard when this pane does.
   var focusTarget: NSView? { nil }
 

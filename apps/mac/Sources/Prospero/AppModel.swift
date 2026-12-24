@@ -562,7 +562,12 @@ final class WindowModel {
   /// buttons, in place of its title. This much room is theirs.
   var headRoom: CGFloat = 0
   var hasHead: Bool { !focusMode && !rail && page == nil && layout.group.tabs.count == 1 && layout.tab?.tree.sessions.count == 1 && current.map { app.swarms.pane($0) != nil || app.bots.pane($0) != nil } == true }
-  var focusMode = false { didSet { if focusMode != oldValue { app.preferences.values.focusMode = focusMode } } }
+  var focusMode = false { didSet {
+    guard focusMode != oldValue else { return }
+    // It hides the sidebar, and with it the way out of the settings.
+    if focusMode { page = nil }
+    app.preferences.values.focusMode = focusMode
+  } }
   /// The window is too narrow for the whole sidebar.
   var narrow = false { didSet { widened = false } }
   /// The user opened the sidebar in a narrow window.
