@@ -103,6 +103,8 @@ public struct Bot: Decodable, Hashable, Identifiable, Sendable {
   public var recentMemoryEvents: [BotMemoryEvent]
   public var unreadProactiveCount: Int
   public var latestProactiveNotice: BotNotice?
+  /// What its tasks said lately; an older computer does not send them.
+  public var notices: [BotNotice]?
 
   public var isMaster: Bool { kind == "master" }
   public var primary: BotThread? { threads.first(where: \.isPrimary) }

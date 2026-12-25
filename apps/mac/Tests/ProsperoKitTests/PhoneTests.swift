@@ -203,3 +203,18 @@ private func until(_ what: String, seconds: Double = 15, seen: @MainActor () -> 
   computer.connect()
   try await until("back") { computer.isOnline && computer.queued == 0 }
 }
+
+@Test func speechInTwoLanguages() {
+  func token(_ text: String, _ start: Double, _ confidence: Double, _ duration: Double = 0.3) -> Speech.Token { Speech.Token(text: text, start: start, duration: duration, confidence: confidence) }
+  // Chinese hears the Chinese well and the English badly; English the other way round.
+  let chinese = [token("帮我", 0, 0.95), token("跑", 0.3, 0.93), token("优尼特", 0.6, 0.35), token("泰斯特", 0.9, 0.3), token("然后", 1.3, 0.96), token("提交", 1.6, 0.94)]
+  let english = [token("bomb", 0, 0.2), token("wall", 0.3, 0.2), token("unit", 0.6, 0.9), token("test", 0.9, 0.92), token("run", 1.3, 0.3), token("teacher", 1.6, 0.25)]
+  #expect(Speech.merge(chinese: chinese, english: english) == "帮我跑 unit test 然后提交")
+  #expect(Speech.merge(chinese: [], english: [token("fix", 0, 0.9), token("the", 0.3, 0.9), token("type script", 0.6, 0.9), token("errors", 0.9, 0.9), token(".", 1.2, 0.9)]) == "fix the TypeScript errors.")
+  #expect(Speech.merge(chinese: [token("你好", 0, 0.9), token("，", 0.3, 0.9), token("世界", 0.4, 0.9)], english: []) == "你好，世界")
+  #expect(Speech.merge(chinese: [], english: []) == "")
+  #expect(Speech.append("继续", to: "") == "继续")
+  #expect(Speech.append("run it", to: "then") == "then run it")
+  #expect(Speech.append("。好", to: "行") == "行。好")
+  #expect(Speech.append("  ", to: "行") == "行")
+}

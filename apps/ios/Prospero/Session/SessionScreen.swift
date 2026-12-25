@@ -6,6 +6,8 @@ struct SessionScreen: View {
   var computer: Computer
   var sid: String
   var agent: String?
+  /// Held somewhere else, such as Feishu: nothing is sent from here.
+  var readOnly = false
   @Environment(AppModel.self) private var model
   @State private var feed: ChatFeed?
   @State private var sub = ChatLog()
@@ -155,6 +157,8 @@ struct SessionScreen: View {
   @ViewBuilder private func bottom(_ session: WireSession?) -> some View {
     if let agent {
       if subagent?.canMessage == true { Composer(computer: computer, sid: sid, session: session, plain: true) { text, _, _ in computer.tell(sid, subagent: agent, text) } }
+    } else if readOnly {
+      Text("此对话仅供查看，请在飞书中回复。").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 12)
     } else if let session {
       if session.isArchived {
         Button { act { try await computer.resume(sid) } } label: { Label("已归档 · 点按继续对话", systemImage: "arrow.uturn.backward").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(.vertical, 6) }

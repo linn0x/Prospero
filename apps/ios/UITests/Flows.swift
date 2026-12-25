@@ -22,9 +22,19 @@ final class Flows: XCTestCase {
     if !found.waitForExistence(timeout: seconds) { shot("failed-\(line)"); XCTFail("did not see \(text)", file: file, line: line) }
   }
   @MainActor private func tap(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
-    let found = app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+    let found = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", label, label + ",")).firstMatch
     if !found.waitForExistence(timeout: 10) { shot("failed-\(line)"); XCTFail("no button \(label)", file: file, line: line); return }
     found.tap()
+  }
+  @MainActor private func tapHolding(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+    let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    if !found.waitForExistence(timeout: 10) { shot("failed-\(line)"); XCTFail("no button with \(text)", file: file, line: line); return }
+    found.tap()
+  }
+  @MainActor private func fill(_ placeholder: String, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
+    let found = app.descendants(matching: .any).matching(NSPredicate(format: "(elementType == 49 OR elementType == 52) AND (placeholderValue == %@ OR label == %@)", placeholder, placeholder)).firstMatch
+    if !found.waitForExistence(timeout: 10) { shot("failed-\(line)"); XCTFail("no field \(placeholder)", file: file, line: line); return }
+    found.tap(); found.typeText(text)
   }
   @MainActor private func say(_ text: String) {
     let field = app.textFields["消息"].exists ? app.textFields["消息"] : app.textViews["消息"]
@@ -33,14 +43,20 @@ final class Flows: XCTestCase {
     tap(app.buttons["排队发送"].exists ? "排队发送" : "发送")
   }
 
-  @MainActor func testConversation() {
-    sees("Studio"); shot("01-home")
+  /// A new session in the example project.
+  @MainActor private func begin(pictures: Bool = false) {
+    sees("Studio"); if pictures { shot("01-home") }
     tap("新建会话")
     let workspace = app.descendants(matching: .any)["workspace"]; XCTAssert(workspace.waitForExistence(timeout: 10)); workspace.tap(); tap("浏览电脑上的文件夹…")
-    tap("projects"); tap("webshop"); shot("02-folders"); tap("选择此文件夹")
-    sees("webshop"); shot("03-new-session")
+    tap("projects"); tap("webshop"); if pictures { shot("02-folders") }; tap("选择此文件夹")
+    sees("webshop"); if pictures { shot("03-new-session") }
     tap("创建")
-    sees("说点什么开始吧", 30); shot("04-session-empty")
+    sees("说点什么开始吧", 30)
+  }
+  @MainActor private func back() { app.navigationBars.buttons.firstMatch.tap() }
+
+  @MainActor func testConversation() {
+    begin(pictures: true); shot("04-session-empty")
     say("guide")
     sees("登录跳转已修复", 30); sees("旧链接仍然可用", 20); shot("05-answer")
     say("approve")
@@ -66,5 +82,53 @@ final class Flows: XCTestCase {
     tap("更多"); tap("复制全部")
     app.navigationBars.buttons.firstMatch.tap()
     sees("运行中"); shot("11-terminals")
+  }
+
+  @MainActor func testFilesAndChanges() {
+    begin()
+    tap("更多"); tap("文件")
+    sees("README.md"); shot("20-files")
+    tap("README.md"); sees("Webshop", 15); shot("21-preview")
+    tap("更多"); tap("看源码"); shot("22-source")
+    tap("更多"); tap("编辑")
+    let text = app.textViews.firstMatch; XCTAssert(text.waitForExistence(timeout: 5)); text.tap(); text.typeText("edited ")
+    shot("23-editing"); tap("保存"); sleep(2)
+    back(); back()
+    tap("更多"); tap("改动")
+    sees("未暂存"); shot("24-changes")
+    tap("全部暂存"); sees("已暂存")
+    let message = app.textFields["提交说明"].exists ? app.textFields["提交说明"] : app.textViews["提交说明"]
+    XCTAssert(message.waitForExistence(timeout: 5)); message.tap(); message.typeText("try it")
+    shot("25-staged"); tap("提交"); sees("工作区是干净的", 20); shot("26-clean")
+  }
+
+  @MainActor func testComputerAndSettings() {
+    sees("Studio")
+    tap("更多"); tap("这台电脑"); sees("连接方式"); shot("30-computer")
+    back()
+    tap("更多"); tap("设置"); sees("主题"); shot("31-settings")
+    tap("运行中"); sees("恢复默认"); shot("32-replies")
+  }
+
+  @MainActor func testOtherAreas() {
+    sees("Studio")
+    tap("更多"); tap("账号与模型源"); sleep(4); shot("40-accounts")
+    back()
+    app.tabBars.buttons["助理"].tap(); sleep(4); shot("41-bots")
+    app.tabBars.buttons["编排"].tap(); sleep(4); shot("42-runs")
+  }
+
+  @MainActor func testBot() {
+    sees("Studio")
+    app.tabBars.buttons["助理"].tap()
+    tapHolding("Prospero Bot"); sleep(6); shot("50-bot-chat")
+    say("guide"); sleep(8); shot("51-bot-answer")
+  }
+  @MainActor func testOrchestration() {
+    sees("Studio")
+    app.tabBars.buttons["编排"].tap()
+    tap("新建编排"); sleep(1)
+    fill("这次编排要达成什么", "ship the cart"); fill("任务标题", "tests"); fill("交付要求与验收条件", "guide")
+    shot("60-run-editor"); tap("创建"); sleep(5); shot("61-run")
   }
 }

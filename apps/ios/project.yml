@@ -58,6 +58,7 @@ targets:
         NSPhotoLibraryUsageDescription: 用于把截图或照片作为附件发给 agent。
         NSSpeechRecognitionUsageDescription: Prospero 使用设备端语音识别把口述内容填入聊天草稿，不会自动发送。
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        NSBonjourServices: [_prospero._tcp]
   ProsperoUITests:
     type: bundle.ui-testing
     platform: iOS

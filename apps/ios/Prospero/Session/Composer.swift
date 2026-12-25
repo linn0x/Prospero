@@ -46,7 +46,7 @@ struct Composer: View {
           .accessibilityLabel("消息")
         if trimmed.isEmpty, pictures.isEmpty {
           if busy { round("stop.fill", "停止", .red) { Haptics.medium(); computer.interrupt(sid) } }
-          else if !plain { VoiceButton { spoken in text += (text.isEmpty ? "" : " ") + spoken } }
+          else if !plain { VoiceButton { spoken in text = Speech.append(spoken, to: text) } }
         } else {
           round("arrow.up", busy ? "排队发送" : "发送", .accent) { deliver(busy ? "queue" : nil) }
             .contextMenu { if busy { Button("立即引导当前这一轮", systemImage: "arrow.turn.down.right") { deliver("steer") } } }
@@ -185,10 +185,4 @@ struct FilePicker: View {
     }
     .task(id: path) { entries = nil; problem = nil; do { entries = try await computer.files(sid, path) } catch { problem = Words.error(error) } }
   }
-}
-
-/// Hold to speak. Written in Voice.swift; until then it is not shown.
-struct VoiceButton: View {
-  var spoken: (String) -> Void
-  var body: some View { EmptyView() }
 }

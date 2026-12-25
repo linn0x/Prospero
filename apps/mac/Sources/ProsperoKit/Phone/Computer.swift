@@ -376,11 +376,19 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     let result: BotResult = try await asked("bot.action", ["action": .object(action)], answer: ["bot.result"], seconds: kind == "list" ? 15 : 60)
     guard result.ok else { throw result.error ?? FeatureError(code: "", message: "") }
     if let all = result.bots { bots = all }
+    else if let one = result.bot, let place = bots?.firstIndex(where: { $0.id == one.id }) { bots?[place] = one }
     return result
   }
   /// Any orchestration request; `type` without the "orchestration." before it.
   public func orchestrate(_ type: String, _ fields: [String: JSON?] = [:], answer: Set<String> = ["orchestration.snapshot"], seconds: Double = 30) async throws -> JSON {
     try await asked("orchestration." + type, fields, answer: answer, seconds: seconds)
+  }
+  /// The snapshot after an orchestration request. The daemon's answer names no
+  /// question, so it is told by its type; a refusal arrives as an error.
+  @discardableResult public func orchestrating(_ type: String = "snapshot", _ fields: [String: JSON?] = [:], seconds: Double = 30) async throws -> JSON? {
+    let reply: JSON = try await ask("orchestration." + type, fields, answer: ["orchestration.snapshot"], byTypeAlone: true, seconds: seconds)
+    if let snapshot = reply["snapshot"] { orchestration = snapshot }
+    return reply["snapshot"]
   }
 
   // MARK: Folders, files, Git
