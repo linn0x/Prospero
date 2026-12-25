@@ -84,8 +84,8 @@ struct Column<Root: View>: View {
             let rest = Binding(get: { Array(path.wrappedValue.dropFirst()) }, set: { path.wrappedValue = Array(path.wrappedValue.prefix(1)) + $0 })
             NavigationStack(path: rest) {
               Group {
-                if let first = path.wrappedValue.first { Destination(route: first) } else { Empty(title: "选择一项", symbol: "sidebar.left") }
-              }.navigationDestination(for: Route.self) { Destination(route: $0) }
+                if let first = path.wrappedValue.first { Destination(route: first, fills: false) } else { Empty(title: "选择一项", symbol: "sidebar.left") }
+              }.navigationDestination(for: Route.self) { Destination(route: $0, fills: false) }
             }.id(path.wrappedValue.first)
           }
         } else { stack(path) }
@@ -100,10 +100,11 @@ struct Column<Root: View>: View {
 
 struct Destination: View {
   var route: Route
+  /// Beside the list the tabs stay; alone on the screen the page takes their place.
+  var fills = true
   @Environment(AppModel.self) private var model
   var body: some View {
-    // A page fills the screen; the tabs come back with the list.
-    page.toolbar(.hidden, for: .tabBar)
+    page.toolbar(fills ? .hidden : .automatic, for: .tabBar)
   }
   @ViewBuilder private var page: some View {
     switch route {

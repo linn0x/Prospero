@@ -4,12 +4,16 @@ import XCTest
 /// code and a folder for pictures come from the environment.
 final class Flows: XCTestCase {
   private var app: XCUIApplication!
+  nonisolated(unsafe) private static var used = 0
   private let shots = ProcessInfo.processInfo.environment["SHOTS"] ?? NSTemporaryDirectory()
 
   @MainActor override func setUp() async throws {
     continueAfterFailure = false
     app = XCUIApplication()
-    let code = ProcessInfo.processInfo.environment["PAIR"] ?? ""
+    // A pairing code works once, and every test starts as a new phone.
+    let codes = (ProcessInfo.processInfo.environment["PAIR"] ?? "").split(separator: " ")
+    let code = codes.isEmpty ? "" : String(codes[Self.used % codes.count])
+    Self.used += 1
     app.launchArguments = ["--fresh", "--pair=\(code)"] + (ProcessInfo.processInfo.environment["THEME"].map { ["--theme=\($0)"] } ?? [])
     app.launch()
   }
@@ -47,7 +51,7 @@ final class Flows: XCTestCase {
   @MainActor private func begin(pictures: Bool = false) {
     sees("Studio"); if pictures { shot("01-home") }
     tap("新建会话")
-    let workspace = app.descendants(matching: .any)["workspace"]; XCTAssert(workspace.waitForExistence(timeout: 10)); workspace.tap(); tap("浏览电脑上的文件夹…")
+    let workspace = app.descendants(matching: .any).matching(identifier: "workspace").firstMatch; XCTAssert(workspace.waitForExistence(timeout: 10)); workspace.tap(); tap("浏览电脑上的文件夹…")
     tap("projects"); tap("webshop"); if pictures { shot("02-folders") }; tap("选择此文件夹")
     sees("webshop"); if pictures { shot("03-new-session") }
     tap("创建")
@@ -127,7 +131,7 @@ final class Flows: XCTestCase {
   @MainActor func testOrchestration() {
     sees("Studio")
     app.tabBars.buttons["编排"].tap()
-    tap("新建编排"); sleep(1)
+    (app.buttons["新建编排"].firstMatch.exists ? app.buttons["新建编排"].firstMatch : app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS %@", "新建")).firstMatch).tap(); sleep(1)
     fill("这次编排要达成什么", "ship the cart"); fill("任务标题", "tests"); fill("交付要求与验收条件", "guide")
     shot("60-run-editor"); tap("创建"); sleep(5); shot("61-run")
   }

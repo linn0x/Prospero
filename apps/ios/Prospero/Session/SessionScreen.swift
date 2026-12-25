@@ -56,7 +56,7 @@ struct SessionScreen: View {
     }
     .navigationTitle(subagent?.name ?? session?.title ?? "会话").navigationBarTitleDisplayMode(.inline)
     .toolbar { if agent == nil, let session { ToolbarItem(placement: .topBarTrailing) { menu(session) } } }
-    .searchable(text: $search, isPresented: $searching, placement: .navigationBarDrawer, prompt: "在对话里搜索")
+    .modifier(Searching(text: $search, on: $searching))
     .sheet(item: $sheet) { which in
       switch which {
       case .agent: AgentSheet(computer: computer, sid: sid)
@@ -357,5 +357,15 @@ struct SizeSheet: View {
       Text("回答会像这样显示。The quick brown fox.").font(.system(size: model.settings.chatSize))
       HStack { Image(systemName: "textformat.size.smaller"); Slider(value: $model.settings.chatSize, in: 12...22, step: 1) { Text("文字大小") }; Image(systemName: "textformat.size.larger") }
     }.padding(24).presentationDetents([.height(220)])
+  }
+}
+
+/// On a wide screen a search field would always show, so it is there only while searching.
+private struct Searching: ViewModifier {
+  @Binding var text: String
+  @Binding var on: Bool
+  @Environment(\.horizontalSizeClass) private var size
+  func body(content: Content) -> some View {
+    if size == .regular, !on { content } else { content.searchable(text: $text, isPresented: $on, placement: .navigationBarDrawer, prompt: "在对话里搜索") }
   }
 }
