@@ -347,7 +347,7 @@ final class ChatView: NSView, LinkOpener {
   }
   func resized() { follows = false; keepingPlace { for item in turns where item.view.superview != nil { heights[item.turn.id] = nil } } }
 
-  private var column: (x: CGFloat, width: CGFloat) {
+  var column: (x: CGFloat, width: CGFloat) {
     let gutter = min(64, max(28, bounds.width * 0.05)), width = max(120, min(840, bounds.width - 2 * gutter)).rounded(.down)
     return (((bounds.width - width) / 2).rounded(.down), width)
   }

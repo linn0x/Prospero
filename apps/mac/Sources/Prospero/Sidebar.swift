@@ -17,7 +17,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   private let search = NSTextField()
   private var frame: SidebarFrame { view as! SidebarFrame }
   var pages: NSView? { frame.pages }
-  func pose(open: CGFloat, full: CGFloat) { frame.pose(open: open, full: full) }
+  func pose(open: CGFloat, full: CGFloat, top: CGFloat) { frame.pose(open: open, full: full, top: top) }
   private var roots: [Node] = []
   private var nodes: [String: Node] = [:]
   private var shape: [String] = []
@@ -480,16 +480,15 @@ final class SidebarFrame: NSView {
   private var rail = false
   /// From 0, only the buttons, to 1. `full` is the width when it is open: the
   /// list keeps it on the way, so its names are not cut anew on every frame.
-  private var open: CGFloat = 1, full: CGFloat = 0
+  private var open: CGFloat = 1, full: CGFloat = 0, top: CGFloat = 8
   private let drawer = Drawer()
   private final class Drawer: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { true }
   }
-  static func top(_ open: CGFloat) -> CGFloat { ContentView.insets.top + (8 - ContentView.insets.top) * open }
-  func pose(open: CGFloat, full: CGFloat) {
-    guard open != self.open || full != self.full else { return }
-    self.open = open; self.full = full
+  func pose(open: CGFloat, full: CGFloat, top: CGFloat) {
+    guard open != self.open || full != self.full || top != self.top else { return }
+    self.open = open; self.full = full; self.top = top
     update()
   }
   /// The pages of the settings, while they are open.
@@ -548,7 +547,6 @@ final class SidebarFrame: NSView {
   override func layout() {
     super.layout()
     let width = bounds.width, height = bounds.height
-    let top = Self.top(open)
     card.frame = NSRect(x: 8, y: top, width: width - 8, height: height - top - 8)
     pane?.frame = card.frame
     func between(_ closed: NSRect, _ opened: NSRect) -> NSRect {
@@ -557,8 +555,8 @@ final class SidebarFrame: NSView {
     }
     let foot = height - 42, column = (8 + RootView.rail) / 2 - 14
     func button(_ y: CGFloat) -> NSRect { NSRect(x: column, y: y, width: 28, height: 28) }
-    toggle.frame = between(button(48), NSRect(x: width - 38, y: 6, width: 28, height: 28))
-    new.frame = between(button(80), NSRect(x: 17, y: 46, width: max(28, width - 27), height: 32))
+    toggle.frame = between(button(top + 8), NSRect(x: width - 38, y: 6, width: 28, height: 28))
+    new.frame = between(button(top + 40), NSRect(x: 17, y: 46, width: max(28, width - 27), height: 32))
     settings.frame = between(button(height - 44), NSRect(x: 15, y: foot, width: 28, height: 28))
     let room = max(28, width - 68 - 47 - 4)
     daemon.frame = between(button(height - 76), NSRect(x: 47, y: foot, width: daemon.label.isEmpty ? 28 : min(room, daemon.wantedWidth), height: 28))

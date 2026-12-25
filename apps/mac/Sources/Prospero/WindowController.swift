@@ -105,7 +105,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     let width = window?.frame.width ?? 0
     if width <= 1080, !model.narrow { model.narrow = true } else if width >= 1320, model.narrow { model.narrow = false }
   }
-  func windowDidExitFullScreen(_ notification: Notification) { (window as? MainWindow)?.placeButtons() }
+  func windowDidExitFullScreen(_ notification: Notification) { (window as? MainWindow)?.placeButtons(); root.refit() }
+  func windowDidEnterFullScreen(_ notification: Notification) { root.refit() }
   func windowWillClose(_ notification: Notification) {
     palette?.close()
     watcher?.stop()
@@ -401,17 +402,21 @@ final class RootView: Surface {
 
   // MARK: Sliding
 
-  /// The sidebar on its way between its two widths. The rest has its final
-  /// size at once, so terminals and conversations are laid out once; layers
-  /// carry it from where it was.
-  private struct Slide { var from: CGFloat, open: CGFloat, start: Double? }
+  /// The sidebar on its way between its two widths, or out of the window for
+  /// the focus mode. The rest has its final size at once, so terminals and
+  /// conversations are laid out once; layers carry it from where it was.
+  private struct Slide { var from: CGFloat, open: CGFloat, away: CGFloat, span: ClosedRange<CGFloat>, start: Double? }
   private var sliding: Slide?, link: CADisplayLink?
   /// What the layout goes by. AppKit lays a view out as soon as a model that
   /// its layout has read changes, and then there is no place left to start from.
-  private var rail = false { didSet { content.rail = rail } }
-  private var isNew = true, wasFocused = false
-  /// How far it is open, and how wide it is drawn.
-  private var open: CGFloat = 1, shown: CGFloat = 0
+  private struct Shape: Equatable {
+    var rail = false, focused = false, tools = false
+  }
+  private var shape = Shape() { didSet { content.rail = shape.rail } }
+  /// Other sessions or a page: they come at once, with all that is around them.
+  private var scene: (tab: UUID?, page: Bool)?
+  /// How far it is open, how wide it is drawn, and how much of it is outside.
+  private var open: CGFloat = 1, shown: CGFloat = 0, away: CGFloat = 0
   #if BENCH
   /// Slow, to take pictures on the way; and how late its frames were.
   private static let time = 0.24 * (ProcessInfo.processInfo.environment["PROSPERO_SLOW"].flatMap(Double.init) ?? 1)
@@ -423,35 +428,52 @@ final class RootView: Surface {
 
   /// Call before the change is laid out, and what it returns after that.
   func slide() -> (() -> Void)? {
-    let next = model.rail, focused = model.focusMode, moves = !isNew && next != rail && !wasFocused
-    defer { if rail != next { rail = next; needsLayout = true }; isNew = false; wasFocused = focused }
-    if focused { stop(); return nil }
-    guard moves, let window, window.isVisible, !window.inLiveResize,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
+    let next = Shape(rail: model.rail, focused: model.focusMode, tools: model.showsTools)
+    let place = (tab: model.layout.tab?.id, page: model.page != nil)
+    defer { if shape != next { shape = next; needsLayout = true }; scene = place }
+    guard shape != next || scene.map({ $0 != place }) != false else { return nil }
+    guard let scene, scene == place, let window, window.isVisible, !window.inLiveResize,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { stop(); return nil }
     #if BENCH
     began = CACurrentMediaTime()
     #endif
-    let before = content.movers.map { ($0.view, $0.anchor + Self.drift($0.view)) }
-    sliding = Slide(from: shown, open: open, start: nil)
-    content.host.isLoose = true
+    let before = content.movers.map { ($0.view, Self.drift($0.view).map { [at = $0.at] in at + $0 } ?? $0.goal) }
+    let hidden = content.bars.filter(\.isHidden)
+    var span = content.span
+    if let sliding, let start = sliding.start {
+      let left = 1 - Self.curve((CACurrentMediaTime() - start) / Self.time), was = sliding.span
+      span = span.lowerBound + (was.lowerBound - span.lowerBound) * left ... span.upperBound + (was.upperBound - span.upperBound) * left
+    }
+    sliding = Slide(from: shown, open: open, away: away, span: span, start: nil)
+    content.isSliding = true
     return { [weak self] in
       guard let self else { return }
       window.layoutIfNeeded()
       let start = CACurrentMediaTime()
       sliding?.start = start
-      let after = content.movers
+      let after = content.movers, left = (0...24).map { 1 - CGFloat(Self.curve(Double($0) / 24)) }, edge = content.span.lowerBound
+      content.host.reveal(from: span.lowerBound - edge ... span.upperBound - edge, start: start, time: Self.time, left)
       #if BENCH
       gaps = [(start - began) * 1000]; last = start
       #endif
-      for (view, old) in before {
-        view.layer?.removeAnimation(forKey: Self.key)
-        guard let new = after.first(where: { $0.view === view }), abs(old - new.anchor) > 0.5 else { continue }
+      before.forEach { $0.0.layer?.removeAnimation(forKey: Self.key) }
+      for bar in hidden where !bar.isHidden {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.duration = Self.time
+        bar.layer?.add(fade, forKey: "fade")
+      }
+      for new in after {
+        // Tools shown for the first time come from the edge of the window.
+        let view = new.view
+        guard let old = before.first(where: { $0.0 === view })?.1 ?? (view === content.panel ? bounds.width : nil), abs(old - new.goal) > 0.5 else { continue }
         let move = CAKeyframeAnimation(keyPath: "position.x")
-        move.values = (0...24).map { (old - new.anchor) * (1 - Self.curve(Double($0) / 24)) }
+        move.values = left.map { new.goal - new.at + (old - new.goal) * $0 }
         move.isAdditive = true
         move.duration = Self.time
         move.beginTime = view.layer?.convertTime(start, from: nil) ?? 0
-        move.fillMode = .backwards
+        move.fillMode = .both
+        move.isRemovedOnCompletion = false
         view.layer?.add(move, forKey: Self.key)
       }
       if link == nil { link = displayLink(target: self, selector: #selector(tick)); link?.add(to: .main, forMode: .common) }
@@ -460,13 +482,14 @@ final class RootView: Surface {
     }
   }
   private static let key = "slide"
-  private static func drift(_ view: NSView) -> CGFloat {
-    guard let layer = view.layer, layer.animation(forKey: key) != nil, let seen = layer.presentation() else { return 0 }
+  private static func drift(_ view: NSView) -> CGFloat? {
+    guard let layer = view.layer, layer.animation(forKey: key) != nil, let seen = layer.presentation() else { return nil }
     return seen.position.x - layer.position.x
   }
   private func stop() {
     link?.invalidate(); link = nil
-    content.host.isLoose = false
+    content.isSliding = false
+    content.movers.forEach { $0.view.layer?.removeAnimation(forKey: Self.key) }
     if sliding != nil { sliding = nil; needsLayout = true }
   }
   @objc private func tick(_ link: CADisplayLink) {
@@ -479,42 +502,46 @@ final class RootView: Surface {
   }
 
   private var width: CGFloat {
-    if model.focusMode { return 0 }
-    return rail ? Self.rail : full
+    shape.rail ? Self.rail : full
   }
   private var full: CGFloat {
     return min(max(200, model.app.preferences.values.sidebarWidth), 420, max(200, bounds.width - 480)).rounded()
   }
   func update() {
     // Without animation the terminal is resized once, not on every frame.
-    if content.frame.minX != width || sidebar.view.isHidden != model.focusMode { needsLayout = true }
-    handle.isHidden = model.focusMode
+    if content.frame.minX != (shape.focused ? 0 : width) { needsLayout = true }
+    handle.isHidden = shape.focused
   }
+  /// Without traffic lights the strip may begin at the top.
+  func refit() { needsLayout = true; content.needsLayout = true }
   override func layout() {
     super.layout()
     let final = width
-    open = rail ? 0 : 1
+    open = shape.rail ? 0 : 1
     shown = final
+    away = shape.focused ? 1 : 0
     if let sliding {
       let done = sliding.start.map { Self.curve(((link?.targetTimestamp ?? $0) - $0) / Self.time) } ?? 0
       open = sliding.open + (open - sliding.open) * done
       shown = sliding.from + (final - sliding.from) * done
+      away = sliding.away + (away - sliding.away) * done
     }
-    let width = shown, top = SidebarFrame.top(open)
-    sidebar.pose(open: open, full: full)
+    let width = shown, left = -(width * away).rounded(), high = content.hasLights ? ContentView.insets.top : 8, top = high + (8 - high) * open
+    sidebar.pose(open: open, full: full, top: top)
     canvas.frame = bounds
     if let desktop {
-      desktop.isHidden = width == 0
-      desktop.frame = NSRect(x: 8, y: isFlipped ? top : 8, width: max(0, width - 8), height: max(0, bounds.height - top - 8))
+      desktop.isHidden = away == 1
+      desktop.frame = NSRect(x: 8 + left, y: isFlipped ? top : 8, width: max(0, width - 8), height: max(0, bounds.height - top - 8))
       #if BENCH
-      paper?.isHidden = width == 0
+      paper?.isHidden = away == 1
       paper?.frame = desktop.frame
       #endif
     }
     scrim?.frame = bounds
-    sidebar.view.isHidden = model.focusMode
-    if width > 0 { sidebar.view.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height) }
-    content.frame = NSRect(x: final, y: 0, width: bounds.width - final, height: bounds.height)
+    sidebar.view.isHidden = away == 1
+    sidebar.view.frame = NSRect(x: left, y: 0, width: width, height: bounds.height)
+    let start = shape.focused ? 0 : final
+    content.frame = NSRect(x: start, y: 0, width: bounds.width - start, height: bounds.height)
     handle.frame = NSRect(x: width - 6, y: isFlipped ? top + 1 : 9, width: 8, height: max(0, bounds.height - top - 10))
   }
 }
@@ -580,14 +607,30 @@ final class ContentView: NSView {
   override var acceptsFirstResponder: Bool { true }
   override var mouseDownCanMoveWindow: Bool { true }
 
-  /// What moves when the sidebar changes, each with the point that the eye
-  /// follows: the start of a terminal's lines, the middle of a conversation.
-  var movers: [(view: NSView, anchor: CGFloat)] {
-    var all: [(view: NSView, anchor: CGFloat)] = []
+  private var showsTools = false
+  /// Panes reach outside for a moment, and closed tools are still seen.
+  var isSliding = false { didSet { if !isSliding { host.settle(); panel?.isHidden = !showsTools } } }
+  /// Where the panes are, from left to right in the window.
+  var span: ClosedRange<CGFloat> { let left = frame.minX + host.frame.minX; return left...left + host.frame.width }
+  var bars: [NSView] { [tabs, tools] }
+  var hasLights: Bool {
+    #if BENCH
+    if ProcessInfo.processInfo.environment["PROSPERO_FULL"] != nil { return false }
+    #endif
+    return window?.styleMask.contains(.fullScreen) != true
+  }
+
+  /// What moves when the sidebar or the tools change, each with the point that the eye
+  /// follows: where its lines start. `goal` is where that belongs. Closed
+  /// tools belong outside but stay where they are: AppKit empties views that
+  /// are out of sight, and they are still seen on their way.
+  var movers: [(view: NSView, at: CGFloat, goal: CGFloat)] {
+    var all: [(view: NSView, at: CGFloat)] = []
     if !tabs.isHidden { all.append((tabs, frame.minX + tabs.frame.minX)) }
     if !empty.isHidden { all.append((empty, frame.minX + empty.frame.midX)) }
     if !host.isHidden { all += host.movers.map { ($0.view, frame.minX + host.frame.minX + $0.anchor) } }
-    return all
+    let tools = panel.map { (view: $0 as NSView, at: frame.minX + $0.frame.minX, goal: showsTools ? frame.minX + $0.frame.minX : frame.maxX) }
+    return all.map { ($0.view, $0.at, $0.at) } + (tools.map { [$0] } ?? [])
   }
 
   func update() {
@@ -620,10 +663,11 @@ final class ContentView: NSView {
       addSubview(view, positioned: .below, relativeTo: request)
     }
     if let panel {
-      if shown, panel.isHidden { model.tools?.refresh() }
-      let closing = !shown && !panel.isHidden
+      if shown, !showsTools { model.tools?.refresh() }
+      let closing = !shown && showsTools
+      showsTools = shown
       if closing, let held = window?.firstResponder as? NSView, held.isDescendant(of: panel) { window?.makeFirstResponder(nil) }
-      panel.isHidden = !shown
+      panel.isHidden = !shown && !isSliding
       // What is typed next belongs to the session, unless a field outside the tools has the keyboard.
       if closing, window?.firstResponder === window { host.takeFocus() }
       if shown { panel.update() }
@@ -637,18 +681,19 @@ final class ContentView: NSView {
     super.layout()
     let inner = Self.insets
     let page = pageView != nil, top: CGFloat = page && !rail ? 8 : inner.top
-    let space = max(0, bounds.width - 16), shown = panel?.isHidden == false
+    let space = max(0, bounds.width - 16), shown = showsTools
     let fit = ToolsDock.width(model.toolsWide ? ToolsDock.most : model.app.preferences.values.toolsWidth, in: space)
     let aside = shown && !fit.over ? fit.width + ToolsDock.gap : 0, edge = bounds.width - 8 - aside
     if let panel {
-      panel.frame = NSRect(x: bounds.width - 8 - fit.width, y: inner.top, width: fit.width, height: max(0, bounds.height - inner.top - 8))
-      handle.frame = NSRect(x: panel.frame.minX - 8, y: inner.top, width: 8, height: panel.frame.height)
+      let seen = NSRect(x: bounds.width - 8 - fit.width, y: inner.top, width: fit.width, height: max(0, bounds.height - inner.top - 8))
+      panel.frame = seen
+      handle.frame = NSRect(x: seen.minX - 8, y: inner.top, width: 8, height: seen.height)
       handle.isHidden = !shown || fit.over
       if model.toolsOver != fit.over { DispatchQueue.main.async { [model] in model.toolsOver = fit.over } }
     }
     let wide = tools.wantedWidth
     tools.frame = NSRect(x: bounds.width - 8 - wide, y: 4, width: wide, height: 32)
-    let first = rail ? Self.lights : 8
+    let first = rail && hasLights ? Self.lights : 8
     tabs.frame = NSRect(x: first, y: 4, width: max(0, bounds.width - 8 - first - wide - 6), height: 32)
     let over: CGFloat = model.hasHead ? 0 : inner.top
     // What the buttons at the right take from a head that is in the row of the title.

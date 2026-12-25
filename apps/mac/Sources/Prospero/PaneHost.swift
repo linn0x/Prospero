@@ -367,10 +367,48 @@ final class PaneHost: NSView {
   func closeAll() { panes.keys.forEach(drop) }
 
   override func layout() { super.layout(); place() }
-  /// Panes that slide reach outside for a moment.
-  var isLoose = false { didSet { layer?.masksToBounds = !isLoose } }
+  /// The panes have their final size while the space for them still changes:
+  /// what is seen of them grows or shrinks with it, round at its corners, and
+  /// a terminal that is not that wide yet, or no longer, goes on in its colour.
+  private let apron = CALayer()
+  func reveal(from old: ClosedRange<CGFloat>, start: Double, time: Double, _ left: [CGFloat]) {
+    guard let layer else { return }
+    let seen = CALayer(), now = bounds
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    seen.backgroundColor = .black
+    seen.cornerRadius = layer.cornerRadius
+    seen.cornerCurve = .continuous
+    seen.frame = now
+    let last = panes.values.filter { !$0.isHidden && $0.superview === self }.max { $0.frame.maxX < $1.frame.maxX } as? SessionPane
+    apron.backgroundColor = last?.terminal == nil ? nil : last?.layer?.backgroundColor
+    apron.zPosition = -1
+    apron.frame = CGRect(x: min(0, old.lowerBound), y: 0, width: max(now.width, old.upperBound) - min(0, old.lowerBound), height: now.height)
+    layer.addSublayer(apron)
+    layer.masksToBounds = false
+    layer.mask = seen
+    for (key, off) in [("position.x", (old.lowerBound + old.upperBound) / 2 - now.midX), ("bounds.size.width", old.upperBound - old.lowerBound - now.width)] {
+      let move = CAKeyframeAnimation(keyPath: key)
+      move.values = left.map { off * $0 }
+      move.isAdditive = true
+      move.duration = time
+      move.beginTime = layer.convertTime(start, from: nil)
+      move.fillMode = .both
+      seen.add(move, forKey: key)
+    }
+    CATransaction.commit()
+  }
+  func settle() {
+    guard layer?.mask != nil else { return }
+    layer?.mask = nil
+    layer?.masksToBounds = true
+    apron.removeFromSuperlayer()
+  }
   var movers: [(view: NSView, anchor: CGFloat)] {
-    panes.values.filter { !$0.isHidden && $0.superview === self }.map { ($0, ($0 as? SessionPane)?.terminal != nil ? $0.frame.minX : $0.frame.midX) }
+    panes.values.filter { !$0.isHidden && $0.superview === self }.map { pane in
+      let session = pane as? SessionPane
+      return (pane, session?.chat.map { pane.frame.minX + $0.column.x } ?? (session?.terminal != nil ? pane.frame.minX : pane.frame.midX))
+    }
       + dividers.map { ($0, $0.frame.minX) }
   }
 
