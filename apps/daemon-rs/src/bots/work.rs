@@ -27,6 +27,7 @@ use crate::protocol::{
 };
 
 const PARALLEL: usize = 5;
+const REMINDER_IDLE_MS: i64 = 60 * 60 * 1000;
 const MAX_QUEUED: usize = 100;
 const MAX_PROMPT: usize = 60_000;
 const MAX_RESULT: usize = 128_000;
@@ -261,7 +262,7 @@ impl WorkQueue {
 }
 
 /// `⏰ 工作提醒 · <12 hex>`: only these chats carry to-dos.
-fn is_reminder(thread: &BotThread) -> bool {
+pub(super) fn is_reminder(thread: &BotThread) -> bool {
     thread.last_proactive_at.is_some()
         && thread
             .title
@@ -349,6 +350,51 @@ fn safe_folder(path: &str, daemon: &Path) -> bool {
 }
 
 impl BotsSupervisor {
+    /// Keep the thread, unread badge and timeline: the Mac builds its to-dos
+    /// from them. Only retire the single-turn runtime. master_chat resumes it
+    /// on demand when someone asks about a reminder or delegates a to-do.
+    pub(super) async fn archive_idle_reminders(&self, timestamp: i64) {
+        let cutoff = timestamp.saturating_sub(REMINDER_IDLE_MS);
+        // Serialize with main-chat rotation and accepting a new job. Do not
+        // hold the state or work queue mutex during a call to the runtime.
+        let lock = self.thread_create_lock(MASTER_BOT_ID).await;
+        let Ok(_guard) = lock.try_lock() else { return };
+        let candidates: Vec<_> = {
+            let state = self.0.state.lock().await;
+            let Some(file) = state.threads.get(MASTER_BOT_ID) else {
+                return;
+            };
+            file.threads
+                .iter()
+                .filter(|t| {
+                    t.channel == BotThreadChannel::Desktop
+                        && !t.is_primary
+                        && t.message_count == 0
+                        && t.updated_at <= cutoff
+                        && is_reminder(t)
+                })
+                .map(|t| t.session_id.clone())
+                .collect()
+        };
+        if candidates.is_empty() {
+            return;
+        }
+        let parents: HashSet<_> = {
+            let live = self.0.work.live.lock().await;
+            let Some(file) = live.file.as_ref() else {
+                return;
+            };
+            file.jobs.iter().map(|s| s.job.parent.clone()).collect()
+        };
+        for id in candidates {
+            if !parents.contains(&id)
+                && let Err(error) = self.0.agents.archive_idle_reminder(&id, cutoff).await
+            {
+                eprintln!("failed to archive idle reminder {id}: {error}");
+            }
+        }
+    }
+
     pub fn work_changes(&self) -> watch::Receiver<u64> {
         self.0.work.changes.subscribe()
     }
@@ -510,6 +556,8 @@ impl BotsSupervisor {
         attachments: Vec<AttachmentInput>,
         dispatch: Option<Dispatch>,
     ) -> Result<()> {
+        let lock = self.thread_create_lock(MASTER_BOT_ID).await;
+        let _guard = lock.lock().await;
         let head = self.master_chat(parent, dispatch.as_ref()).await?;
         let work = &self.0.work;
         let mut live = work.live.lock().await;

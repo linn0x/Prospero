@@ -182,6 +182,8 @@ impl BotsSupervisor {
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut reminders = tokio::time::interval(std::time::Duration::from_secs(300));
+            reminders.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
                     _ = ticker.tick() => {
@@ -189,6 +191,12 @@ impl BotsSupervisor {
                             break;
                         }
                         supervisor.tick_due_tasks().await;
+                    }
+                    _ = reminders.tick() => {
+                        if *stop_rx.borrow() {
+                            break;
+                        }
+                        supervisor.archive_idle_reminders(now()).await;
                     }
                     changed = stop_rx.changed() => {
                         if changed.is_err() || *stop_rx.borrow() {
@@ -1157,7 +1165,7 @@ impl BotsSupervisor {
 
         let mut desktop_candidates: Vec<BotThread> = candidate_threads
             .into_iter()
-            .filter(|t| t.channel == BotThreadChannel::Desktop)
+            .filter(|t| t.channel == BotThreadChannel::Desktop && !work::is_reminder(t))
             .collect();
         // Former primary threads first, so switching back to a harness resumes its main chat.
         desktop_candidates.sort_by_key(|b| {

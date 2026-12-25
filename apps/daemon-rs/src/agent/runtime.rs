@@ -6269,6 +6269,38 @@ impl Agents {
         Ok(())
     }
 
+    /// Unlike an explicit close, never interrupt a turn or discard queued input.
+    pub(crate) async fn archive_idle_reminder(&self, id: &str, cutoff: i64) -> Result<()> {
+        let Some(entry) = self.0.entries.lock().await.get(id).cloned() else {
+            return Ok(());
+        };
+        let Ok(_drain) = entry.draining.try_lock() else {
+            return Ok(());
+        };
+        let Ok(handle) = entry.handle.try_lock() else {
+            return Ok(());
+        };
+        if handle.is_some() || entry.execution_unknown.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let sid = id.to_owned();
+        if self
+            .0
+            .database
+            .call(move |store| store.archive_idle_reminder(&sid, cutoff))
+            .await?
+        {
+            // A sender may already have cloned the old entry and be waiting
+            // for this handle. It must not start a turn after a later resume.
+            entry.execution_unknown.store(true, Ordering::Release);
+            entry.permit.lock().await.take();
+            self.remove_entry(id).await;
+            self.0.execution_environment.lock().await.remove(id);
+            self.publish();
+        }
+        Ok(())
+    }
+
     pub async fn archive(&self, id: &str) -> Result<SessionHead> {
         let sid = id.to_owned();
         self.0

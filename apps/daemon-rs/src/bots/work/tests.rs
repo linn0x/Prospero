@@ -208,3 +208,63 @@ async fn a_restart_puts_every_state_in_order() {
     agents.shutdown().await.unwrap();
     db.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn idle_reminder_keeps_its_unread_thread_and_resumes_on_demand() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::worker::Database::open(fs::canonicalize(dir.path()).unwrap())
+        .await
+        .unwrap();
+    let agents = crate::agent::Agents::new(db.clone());
+    let bots = BotsSupervisor::new(db.clone(), agents.clone());
+    bots.0.work.live.lock().await.file = Some(WorkFile::default());
+    let (thread, _) = bots
+        .create_thread(
+            MASTER_BOT_ID,
+            Some("⏰ 工作提醒 · 012345abcdef"),
+            BotThreadChannel::Desktop,
+            None,
+        )
+        .await
+        .unwrap();
+    let id = thread.session_id.clone();
+    db.call(move |store| {
+        let (turn, _) = store.begin_agent_turn(&id)?;
+        store.set_agent_native_id(&id, turn, "reminder-native")?;
+        store.finish_agent_turn_status(&id, SessionStatus::Idle)
+    })
+    .await
+    .unwrap();
+    let original = {
+        let mut state = bots.0.state.lock().await;
+        let t = &mut state.threads.get_mut(MASTER_BOT_ID).unwrap().threads[0];
+        t.last_proactive_at = Some(now());
+        t.unread_count = 1;
+        t.clone()
+    };
+    let later = now() + REMINDER_IDLE_MS + 1;
+    bots.archive_idle_reminders(now()).await;
+    assert_eq!(agents.count(), 1);
+    let mut task = job(WorkState::Queued, None);
+    task.job.parent = thread.session_id.clone();
+    bots.0.work.live.lock().await.file = Some(WorkFile { jobs: vec![task] });
+    bots.archive_idle_reminders(later).await;
+    assert_eq!(agents.count(), 1);
+    bots.0.work.live.lock().await.file = Some(WorkFile::default());
+    bots.archive_idle_reminders(later).await;
+    bots.archive_idle_reminders(later).await;
+    assert_eq!(agents.count(), 0);
+    assert_eq!(bots.list_public().await[0].threads, vec![original]);
+    let archived = bots.worker_head(&thread.session_id).await.unwrap();
+    assert_eq!(archived.lifecycle, SessionLifecycle::Archived);
+    assert_eq!(archived.status, SessionStatus::Completed);
+    let resumed = bots.master_chat(&thread.session_id, None).await.unwrap();
+    assert_eq!(resumed.lifecycle, SessionLifecycle::Active);
+    assert_eq!(
+        resumed.native_session.unwrap().native_id.as_deref(),
+        Some("reminder-native")
+    );
+    assert_eq!(agents.count(), 1);
+    agents.shutdown().await.unwrap();
+    db.shutdown().await.unwrap();
+}

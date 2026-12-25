@@ -1984,6 +1984,46 @@ impl Store {
         Ok(pending.len())
     }
 
+    pub(crate) fn archive_idle_reminder(&mut self, id: &str, cutoff: i64) -> Result<bool> {
+        let head = self.session(id)?;
+        let run = self.agent_run(id)?;
+        if head.lifecycle != SessionLifecycle::Active
+            || head.status != SessionStatus::Idle
+            || head.updated_at > cutoff
+            || !run.active
+            || run.turn != 1
+            || self.agent_execution_unknown(id)?
+            || !self.message_queue(id)?.is_empty()
+        {
+            return Ok(false);
+        }
+        let pending: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM timeline_records WHERE session_id=?1
+             AND json_extract(body,'$.kind') IN ('permission_request','question')
+             AND coalesce(json_extract(body,'$.resolved'),0)=0)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if pending {
+            return Ok(false);
+        }
+        let native = head.native_session.map(|mut native| {
+            native.native_id = run.native_id.or(native.native_id);
+            native.state = "archived".into();
+            native
+        });
+        self.update_session_with_native(id, UpdateSession {
+            revision: head.revision, title: None, lifecycle: Some(SessionLifecycle::Archived),
+            status: Some(SessionStatus::Completed),
+        }, native, |tx| {
+            if tx.execute("UPDATE agent_runs SET active=0 WHERE session_id=?1 AND active=1 AND turn=1 AND execution_unknown=0", [id])? != 1 {
+                return Err(Error::Conflict);
+            }
+            Ok(())
+        })?;
+        Ok(true)
+    }
+
     pub fn archive_agent_session(&mut self, id: &str, failed: bool) -> Result<SessionHead> {
         self.archive_agent_session_inner(id, failed, false)
     }
@@ -3831,6 +3871,36 @@ mod tests {
         assert_ne!(reclaimed.claim_id, first.claim_id);
         assert_eq!(reclaimed.children, vec![(child.clone(), 1)]);
         assert!(store.message_queue(&parent).unwrap().is_empty());
+    }
+
+    #[test]
+    fn idle_reminder_preserves_busy_queued_and_followed_up_sessions() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        let id = active_child_session(&mut store, "reminder");
+        store.begin_agent_turn(&id).unwrap();
+        store
+            .finish_agent_turn_status(&id, SessionStatus::Running)
+            .unwrap();
+        assert!(!store.archive_idle_reminder(&id, i64::MAX).unwrap());
+        store
+            .finish_agent_turn_status(&id, SessionStatus::Idle)
+            .unwrap();
+        let row = QueuedRow {
+            id: "follow-up".into(),
+            kind: "queue".into(),
+            text: "more".into(),
+            created_at: crate::database::now(),
+            attachments: vec![],
+            cross_model_claim_id: None,
+        };
+        store.enqueue_message(&id, &row, false).unwrap();
+        assert!(!store.archive_idle_reminder(&id, i64::MAX).unwrap());
+        assert_eq!(store.message_queue(&id).unwrap().len(), 1);
+        store.remove_message(&id, &row.id).unwrap();
+        store.begin_agent_turn(&id).unwrap();
+        assert!(!store.archive_idle_reminder(&id, i64::MAX).unwrap());
+        assert!(store.agent_run(&id).unwrap().active);
     }
 
     #[test]
