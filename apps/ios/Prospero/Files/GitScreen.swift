@@ -1,7 +1,8 @@
 import ProsperoKit
 import SwiftUI
 
-/// What changed in the project, and committing it.
+/// What changed in the project: the branch, the changed files with what is staged first,
+/// the difference of the chosen one under them, and the commit row at the bottom.
 struct GitScreen: View {
   var computer: Computer
   var sid: String
@@ -11,124 +12,162 @@ struct GitScreen: View {
   @State private var message = ""
   @State private var busy = false
   @State private var shown: Shown?
+  @State private var patch: String?
   @State private var discarding: WireGitFile?
   @State private var failure: Failure?
+  @FocusState private var typing: Bool
 
-  private struct Shown: Identifiable { var file: WireGitFile; var staged: Bool; var id: String { file.path + (staged ? "+" : "-") } }
+  private struct Shown: Hashable { var path: String; var staged: Bool }
+  private struct Row: Identifiable { var file: WireGitFile; var staged: Bool; var id: String { (staged ? "s:" : "w:") + file.path } }
+
+  private var rows: [Row] {
+    let files = state?.files ?? []
+    return files.filter(\.isStaged).map { Row(file: $0, staged: true) } + files.filter(\.isUnstaged).map { Row(file: $0, staged: false) }
+  }
+  private var isRepo: Bool { state.map { $0.branch != nil || !$0.files.isEmpty } ?? true }
 
   var body: some View {
-    let staged = state?.files.filter(\.isStaged) ?? [], unstaged = state?.files.filter(\.isUnstaged) ?? []
-    List {
-      if let state, state.branch != nil || !state.files.isEmpty {
-        Section {
-          HStack {
-            Label(state.branch ?? "没有分支", systemImage: "arrow.triangle.branch")
-            Spacer()
-            if state.ahead > 0 { Text("↑\(state.ahead)") }
-            if state.behind > 0 { Text("↓\(state.behind)") }
-          }.foregroundStyle(.secondary).font(.subheadline)
+    let rows = rows, staged = rows.contains { $0.staged }
+    GeometryReader { space in
+      VStack(spacing: 0) {
+        if let state, isRepo {
+          HStack(spacing: 10) {
+            Text(state.branch ?? "(无分支)").font(.system(size: 14)).foregroundStyle(Theme.accent).lineLimit(1)
+            if state.ahead > 0 || state.behind > 0 { Text("↑\(state.ahead) ↓\(state.behind)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.warn) }
+            Spacer(minLength: 0)
+            Text("\(rows.count) 处改动").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+          }
+          .padding(.horizontal, Theme.Space.lg).padding(.vertical, 10)
+          .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
         }
-        if !staged.isEmpty {
-          Section("已暂存") { ForEach(staged) { row($0, staged: true) } }
-        }
-        if !unstaged.isEmpty {
-          Section {
-            ForEach(unstaged) { row($0, staged: false) }
-          } header: {
-            HStack { Text("未暂存"); Spacer(); Button("全部暂存") { act { try await computer.stage(sid, unstaged.map(\.path), undo: false) } }.font(.footnote).textCase(nil) }
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            if !isRepo { note("这个会话的目录不是 git 仓库。") }
+            else if state == nil, let problem { note(problem) }
+            else if state == nil { ProgressView().tint(Theme.accent).padding(28).frame(maxWidth: .infinity) }
+            else if rows.isEmpty { note("工作区干净,没有改动。") }
+            ForEach(rows) { row($0) }
           }
         }
-        if state.files.isEmpty { ContentUnavailableView("工作区是干净的", systemImage: "checkmark.circle").listRowBackground(Color.clear) }
-      } else if state != nil {
-        ContentUnavailableView("不是 Git 仓库", systemImage: "arrow.triangle.branch", description: Text("这个文件夹没有版本记录。")).listRowBackground(Color.clear)
-      } else if let problem {
-        ContentUnavailableView("读不到改动", systemImage: "exclamationmark.triangle", description: Text(problem)).listRowBackground(Color.clear)
-      } else { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
-    }
-    .navigationTitle("改动").navigationBarTitleDisplayMode(.inline)
-    .safeAreaInset(edge: .bottom) {
-      if !staged.isEmpty {
-        HStack(spacing: 8) {
-          TextField("提交说明", text: $message, axis: .vertical).lineLimit(1...4).padding(.horizontal, 14).padding(.vertical, 10).glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
-          Button("提交") { commit() }.buttonStyle(.glassProminent).disabled(busy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.padding(.horizontal, 12).padding(.vertical, 8)
+        .refreshable { await load() }
+        .scrollDismissesKeyboard(.interactively)
+        if let shown {
+          // As tall as the difference is, up to half of the page.
+          let rows = patch.map { $0.split(separator: "\n", omittingEmptySubsequences: false).count { !$0.hasPrefix("+++") && !$0.hasPrefix("---") && !$0.hasPrefix("diff ") && !$0.hasPrefix("index ") } } ?? 2
+          diff(shown).frame(height: min(space.size.height * 0.5, 36 + 32 + Double(max(1, rows)) * 17.5 + 6))
+        }
+        if isRepo { commitBar(staged) }
       }
     }
-    .refreshable { await load() }
+    .background(Theme.bg)
+    .navigationTitle(state?.branch ?? "源代码管理").navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button { Task { await load() } } label: { Sym("arrow.clockwise", 18).foregroundStyle(Theme.accent) }.accessibilityLabel("刷新")
+      }
+    }
     .task { await load() }
-    .sheet(item: $shown) { DiffSheet(computer: computer, sid: sid, file: $0.file, staged: $0.staged) { model.push(.preview(host: computer.id, sid: sid, path: $0, line: nil)) } }
-    .confirmationDialog("丢弃“\(discarding.map { ProjectPath.name($0.path) } ?? "")”的改动？", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }), titleVisibility: .visible) {
-      Button("丢弃改动", role: .destructive) { if let discarding { act { try await computer.discard(sid, discarding.path) } } }
-    } message: { Text(discarding?.untracked == true ? "这个新文件会被删除，无法撤销。" : "文件会回到上次提交的样子，无法撤销。") }
+    .task(id: shown) {
+      patch = nil
+      guard let shown else { return }
+      do { patch = try await computer.diff(sid, shown.path, staged: shown.staged) } catch { if !Task.isCancelled { patch = ""; failure = Failure(text: "读取 diff 失败：\(Words.error(error))") } }
+    }
+    .sheet(item: $discarding) { file in
+      DangerSheet(title: "丢弃「\(file.path)」的改动?", message: "工作区的修改会恢复成上次提交的样子。不可撤销。", action: "丢弃") {
+        discarding = nil
+        act("丢弃失败") { try await computer.discard(sid, file.path); model.say("已丢弃 \(ProjectPath.name(file.path)) 的改动") }
+      }
+    }
     .failure($failure)
   }
 
-  private func row(_ file: WireGitFile, staged: Bool) -> some View {
-    let letter = file.untracked ? "U" : (staged ? file.index : file.worktree).trimmingCharacters(in: .whitespaces)
-    let color: Color = switch letter { case "U", "A": .green; case "D": .red; case "R": .purple; default: .orange }
-    return Button { shown = Shown(file: file, staged: staged) } label: {
-      HStack(spacing: 10) {
-        Text(letter.isEmpty ? "M" : letter).font(.caption.weight(.bold).monospaced()).foregroundStyle(color).frame(width: 18)
-        VStack(alignment: .leading, spacing: 1) {
-          Text(ProjectPath.name(file.path)).lineLimit(1)
-          let folder = ProjectPath.parent(file.path)
-          if !folder.isEmpty { Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head) }
+  private func note(_ text: String) -> some View {
+    Text(text).font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).padding(28).frame(maxWidth: .infinity)
+  }
+
+  private func row(_ row: Row) -> some View {
+    let file = row.file, on = shown == Shown(path: file.path, staged: row.staged)
+    let letter = file.untracked ? "新" : (row.staged ? file.index : file.worktree).trimmingCharacters(in: .whitespaces)
+    var actions = [row.staged
+      ? SwipeAction(id: "unstage", label: "取消暂存", symbol: "arrow.clockwise", color: Theme.surfaceRaised, foreground: Theme.text) { act("取消暂存失败") { try await computer.stage(sid, [file.path], undo: true) } }
+      : SwipeAction(id: "stage", label: "暂存", symbol: "checkmark.circle.fill", color: Theme.accent) { act("暂存失败") { try await computer.stage(sid, [file.path], undo: false) } }]
+    if !row.staged, !file.untracked { actions.append(SwipeAction(id: "drop", label: "丢弃", symbol: "trash", color: Theme.danger) { discarding = file }) }
+    return SwipeRow(actions: actions) {
+      Button { shown = on ? nil : Shown(path: file.path, staged: row.staged) } label: {
+        HStack(spacing: 10) {
+          Text(letter.isEmpty ? "M" : letter).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.onAccent)
+            .frame(width: 22).padding(.vertical, 2).background(row.staged ? Theme.success : Theme.warn, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+          Text(file.path).font(.system(size: 13)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
         }
-        Spacer()
-      }.contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .swipeActions(edge: .trailing) {
-      if staged {
-        Button("取消暂存", systemImage: "minus.circle") { act { try await computer.stage(sid, [file.path], undo: true) } }.tint(.orange)
-      } else {
-        Button("丢弃", systemImage: "arrow.uturn.backward", role: .destructive) { Haptics.warning(); discarding = file }.tint(.red)
-        Button("暂存", systemImage: "plus.circle") { act { try await computer.stage(sid, [file.path], undo: false) } }.tint(.green)
+        .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.md)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
       }
+      .buttonStyle(PressRow(fill: on ? Theme.accentBg : Theme.bg))
+      .accessibilityLabel("\(file.path)，\(row.staged ? "已暂存" : "未暂存")")
     }
   }
 
-  private func load() async {
-    do { state = try await computer.git(sid); problem = nil } catch { if state == nil { problem = Words.error(error) } }
+  private func diff(_ shown: Shown) -> some View {
+    VStack(spacing: 0) {
+      Rectangle().fill(Theme.border).frame(height: Theme.hairline)
+      HStack {
+        Text(shown.path).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
+        Button("关闭") { self.shown = nil }.font(.system(size: 13)).foregroundStyle(Theme.accent).buttonStyle(PressFade())
+      }.padding(.horizontal, 14).padding(.vertical, 8)
+      if let patch {
+        if patch.isEmpty { Text("没有可显示的差异。").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(20).frame(maxWidth: .infinity) }
+        else {
+          ScrollView { view(patch, of: shown.path) }
+        }
+      } else { ProgressView().tint(Theme.accent).padding(20).frame(maxWidth: .infinity) }
+    }
+    .background(Theme.surface)
   }
-  private func act(_ work: @escaping @MainActor () async throws -> Void) {
-    Task { do { try await work(); Haptics.light() } catch { failure = Failure(text: Words.error(error)) }; await load() }
+
+  private func view(_ patch: String, of path: String) -> DiffView {
+    var view = DiffView(patch: patch, limit: .max)
+    let lines = patch.split(separator: "\n", omittingEmptySubsequences: false)
+    view.name = ProjectPath.name(path)
+    view.additions = lines.count { $0.hasPrefix("+") && !$0.hasPrefix("+++") }
+    view.deletions = lines.count { $0.hasPrefix("-") && !$0.hasPrefix("---") }
+    return view
+  }
+
+  private func commitBar(_ staged: Bool) -> some View {
+    let ready = staged && !busy && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return HStack(alignment: .bottom, spacing: 8) {
+      TextField("", text: $message, prompt: Text(staged ? "提交信息" : "先暂存一些改动").foregroundStyle(Theme.textFaint), axis: .vertical)
+        .font(.system(size: 14)).foregroundStyle(Theme.text).lineLimit(1...4).focused($typing).disabled(!staged)
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      if typing {
+        Button { typing = false } label: { Sym("chevron.down", 17, .semibold).foregroundStyle(Theme.textDim).frame(width: 40, height: 40).background(Theme.surfaceRaised, in: Circle()) }
+          .buttonStyle(PressFade(to: 0.7)).accessibilityLabel("收起键盘")
+      }
+      Button { commit() } label: {
+        Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text("提交").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
+          .padding(.horizontal, 18).padding(.vertical, 11).background(ready ? Theme.accent : Theme.pressed, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      }.buttonStyle(PressFade(to: 0.7)).disabled(!ready)
+    }
+    .padding(10)
+    .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+    .background(Theme.bg)
+  }
+
+  private func load() async {
+    do { state = try await computer.git(sid); problem = nil } catch { if state == nil { problem = "读取失败：\(Words.error(error))" } }
+    if let shown, !rows.contains(where: { $0.file.path == shown.path && $0.staged == shown.staged }) { self.shown = nil }
+  }
+  private func act(_ failed: String, _ work: @escaping @MainActor () async throws -> Void) {
+    Task { do { try await work(); Haptics.light() } catch { failure = Failure(text: "\(failed)：\(Words.error(error))") }; await load() }
   }
   private func commit() {
     busy = true
     let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
     Task {
       defer { busy = false }
-      do { try await computer.commit(sid, text); message = ""; Haptics.success(); model.say("已提交") } catch { failure = Failure(text: Words.error(error)) }
+      do { try await computer.commit(sid, text); message = ""; typing = false; Haptics.success(); model.say("已提交 \(text.split(separator: "\n").first.map(String.init) ?? "")") } catch { failure = Failure(text: "提交失败：\(Words.error(error))") }
       await load()
     }
-  }
-}
-
-private struct DiffSheet: View {
-  var computer: Computer
-  var sid: String
-  var file: WireGitFile
-  var staged: Bool
-  var open: (String) -> Void
-  @Environment(\.dismiss) private var dismiss
-  @State private var patch: String?
-  @State private var problem: String?
-
-  var body: some View {
-    NavigationStack {
-      ScrollView {
-        if let patch, !patch.isEmpty { DiffView(patch: patch, limit: .max).padding(.vertical, 8) }
-        else if patch != nil { ContentUnavailableView(file.untracked ? "新文件" : "没有可显示的差异", systemImage: "doc.badge.plus").padding(.top, 60) }
-        else if let problem { ContentUnavailableView("读不到差异", systemImage: "exclamationmark.triangle", description: Text(problem)).padding(.top, 60) }
-        else { ProgressView().padding(.top, 80) }
-      }
-      .navigationTitle(ProjectPath.name(file.path)).navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
-        ToolbarItem(placement: .primaryAction) { Button("打开文件", systemImage: "doc.text") { dismiss(); open(file.path) } }
-      }
-    }
-    .task { do { patch = try await computer.diff(sid, file.path, staged: staged) } catch { problem = Words.error(error) } }
   }
 }

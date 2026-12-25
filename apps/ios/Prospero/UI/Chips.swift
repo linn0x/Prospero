@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// A choice shown whole: every option is a capsule, the chosen one is filled. They wrap onto as many lines as they need.
+/// A choice shown whole, as the old app's chips: every option is a capsule, the chosen one is tinted and bold.
+/// They wrap onto as many lines as they need. On a page give `fill: Theme.surface`; inside a card the default shows.
 struct Chips<Value: Hashable, Label: View>: View {
   var options: [Value]
   @Binding var selection: Value
   /// Nil when every option can be chosen.
   var disabled: ((Value) -> Bool)?
+  var fill = Theme.surfaceRaised
   @ViewBuilder var label: (Value) -> Label
 
   var body: some View {
@@ -17,10 +19,10 @@ struct Chips<Value: Hashable, Label: View>: View {
           Haptics.select()
           withAnimation(.snappy(duration: 0.18)) { selection = option }
         } label: {
-          label(option).font(.subheadline.weight(on ? .semibold : .regular)).lineLimit(1)
-            .padding(.horizontal, 13).padding(.vertical, 7)
-            .foregroundStyle(on ? AnyShapeStyle(Color.accent) : AnyShapeStyle(.primary))
-            .background(on ? AnyShapeStyle(Color.accent.opacity(0.16)) : AnyShapeStyle(Color(.tertiarySystemFill)), in: .capsule)
+          label(option).font(.system(size: 13, weight: on ? .semibold : .regular)).lineLimit(1)
+            .padding(.horizontal, Theme.Space.md).padding(.vertical, 7).frame(minHeight: 32)
+            .foregroundStyle(on ? Theme.text : Theme.textDim)
+            .background(on ? Theme.accentDim : fill, in: .capsule)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain).disabled(off).opacity(off ? 0.4 : 1)
@@ -32,8 +34,8 @@ struct Chips<Value: Hashable, Label: View>: View {
 }
 
 extension Chips where Label == Text {
-  init(_ options: [Value], selection: Binding<Value>, disabled: ((Value) -> Bool)? = nil, title: @escaping (Value) -> String) {
-    self.init(options: options, selection: selection, disabled: disabled) { Text(title($0)) }
+  init(_ options: [Value], selection: Binding<Value>, disabled: ((Value) -> Bool)? = nil, fill: Color = Theme.surfaceRaised, title: @escaping (Value) -> String) {
+    self.init(options: options, selection: selection, disabled: disabled, fill: fill) { Text(title($0)) }
   }
 }
 
@@ -43,11 +45,11 @@ struct ChipRow<Content: View>: View {
   var note = ""
   @ViewBuilder var content: Content
   var body: some View {
-    VStack(alignment: .leading, spacing: 9) {
+    VStack(alignment: .leading, spacing: Theme.Space.sm) {
       HStack(alignment: .firstTextBaseline) {
-        Text(title).font(.subheadline).foregroundStyle(.secondary)
+        Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.textDim)
         Spacer()
-        if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.tertiary).lineLimit(1) }
+        if !note.isEmpty { Text(note).font(Theme.meta).foregroundStyle(Theme.textFaint).lineLimit(1) }
       }
       content
     }

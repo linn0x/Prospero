@@ -1,44 +1,60 @@
 import ProsperoKit
 import SwiftUI
 
-/// The conversation with an assistant: one of its threads, shown as the session it is.
+/// An assistant: its conversation, and behind the name at the top its profile, tasks and memory.
+/// As in the old app these are pages of one screen; the conversation stays alive under them.
 struct BotChatScreen: View {
   var computer: Computer
   var bot: String
   var thread: String?
+  @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
   @State private var pick: Pick?
-  @State private var sheet: Shown?
-  @State private var failure: Failure?
+  @State private var tab = Tab.chat
+  @State private var sheet: BotSheetRoute?
+  @State private var tasks = BotTasksPage.Route.list
   @State private var problem: String?
+  /// The model chosen for this conversation, once the list of models was asked for.
+  @State private var modelId: String?
+  @State private var bannerBusy = false
 
   enum Pick: Equatable { case main, thread(String) }
-  struct Shown: Identifiable { var id = UUID(); var path: [BotPage] }
+  enum Tab { case chat, profile, tasks, memory }
 
   private var live: Bot? { computer.bots?.first { $0.id == bot } }
+  private var desk: BotDesk { BotDesk(computer: computer, id: bot, model: model) }
   private func current(_ bot: Bot) -> BotThread? {
     let id: String? = switch pick { case .main: nil; case .thread(let id): id; case nil: thread }
     return id.flatMap { id in bot.threads.first { $0.id == id } } ?? bot.primary
   }
 
   var body: some View {
-    Group {
+    ZStack {
+      Theme.bg.ignoresSafeArea()
       if let bot = live {
-        if let thread = current(bot) { chat(bot, thread) }
-        else if let problem {
-          ContentUnavailableView { Label("未能建立主对话流，请重试", systemImage: "exclamationmark.bubble") } description: { Text(problem) } actions: {
-            Button("重试") { self.problem = nil; Task { await ensure() } }.buttonStyle(.glassProminent)
-          }
-        } else { ProgressView().navigationTitle(bot.name) }
-      } else if let problem { Empty(title: "加载失败", symbol: "exclamationmark.triangle", text: problem) }
-      else if computer.bots == nil { ProgressView() }
-      else { Empty(title: "这个助理已不存在", symbol: "sparkles") }
+        let thread = current(bot)
+        chat(bot, thread).accessibilityHidden(tab != .chat).allowsHitTesting(tab == .chat)
+        if tab != .chat { page(bot, thread).background(Theme.bg).transition(.move(edge: .trailing)).zIndex(1) }
+      } else if let problem {
+        BotCenter { Text(problem).botEmptyTitle(); Button { dismiss() } label: { BotPrimaryLabel(text: "返回") }.buttonStyle(PressFade(to: 0.72)) }
+      } else if computer.bots == nil { BotCenter { ProgressView().tint(BotTheme.accent); Text("正在加载个人智能体…").botEmptySub() } }
+      else { BotCenter { Text("这个助理已不存在").botEmptyTitle(); Button { dismiss() } label: { BotPrimaryLabel(text: "返回") }.buttonStyle(PressFade(to: 0.72)) } }
     }
-    .navigationBarTitleDisplayMode(.inline)
-    .sheet(item: $sheet) { shown in
-      BotProfileSheet(computer: computer, bot: bot, path: shown.path, thread: live.flatMap(current)) { pick = $0.map(Pick.thread) ?? .main }
+    .toolbar(.hidden, for: .navigationBar)
+    .background { if tab == .chat { BotSwipeBack() } }
+    .sheet(item: $sheet) { route in
+      BotSheet(desk: desk, route: route, thread: live.flatMap(current), modelId: $modelId) { id in pick = id.map(Pick.thread) ?? .main; go(.chat) } selectBot: { id in
+        if id != bot { model.open(.bot(host: computer.id, bot: id, thread: nil)) } else { go(.chat) }
+      }
     }
-    .failure($failure)
     .task(id: live.map { $0.primary == nil }) { await ensure() }
+    .onChange(of: bot) { pick = nil; tab = .chat; modelId = nil }
+  }
+
+  private func go(_ next: Tab) {
+    guard next != tab else { return }
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    withAnimation(.snappy(duration: 0.26)) { tab = next }
   }
 
   /// The list never makes a conversation; the main one is made when it is first looked at.
@@ -46,219 +62,291 @@ struct BotChatScreen: View {
     do {
       if computer.bots == nil { try await computer.bot("list") }
       if let bot = live, bot.primary == nil { try await computer.bot("thread.ensure_primary", ["botId": .string(bot.id)]) }
-    } catch { problem = Words.error(error) }
+      problem = nil
+    } catch { problem = Words.error(error); if live != nil { model.say(Words.error(error)) } }
   }
 
-  private func chat(_ bot: Bot, _ thread: BotThread) -> some View {
-    SessionScreen(computer: computer, sid: thread.sessionId, agent: nil, readOnly: !thread.isDesktop).id(thread.sessionId)
-      .safeAreaInset(edge: .top, spacing: 0) { banners(bot, thread) }
-      .toolbar {
-        ToolbarItem(placement: .principal) {
-          Button { sheet = Shown(path: []) } label: {
-            VStack(spacing: 0) {
-              Text(bot.avatar + " " + bot.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-              Text(BotWords.title(thread)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+  // MARK: The conversation
+
+  @ViewBuilder private func chat(_ bot: Bot, _ thread: BotThread?) -> some View {
+    if let thread {
+      SessionScreen(computer: computer, sid: thread.sessionId, agent: nil, readOnly: !thread.isDesktop).id(thread.sessionId)
+        .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { topBar(bot, thread); banners(bot) } }
+        .task(id: "\(thread.id) \(thread.unreadCount > 0)") {
+          if thread.unreadCount > 0 { _ = try? await computer.bot("thread.mark_read", ["botId": .string(bot.id), "threadId": .string(thread.id)]) }
+        }
+    } else {
+      ScrollView {
+        VStack(spacing: 12) {
+          Text(bot.avatar).font(.system(size: 38))
+          Text(bot.name).font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.text)
+          Text(bot.description.isEmpty ? "有什么可以帮你？" : bot.description).font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+        }.padding(24).frame(maxWidth: .infinity)
+      }
+      .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { topBar(bot, nil); banners(bot) } }
+    }
+  }
+
+  private func topBar(_ bot: Bot, _ thread: BotThread?) -> some View {
+    let status = thread.flatMap { $0.isPrimary ? nil : $0.chatName ?? $0.reminder ?? $0.title } ?? "主对话"
+    // Under a page the bar is covered: its buttons are taken away so that they are not read aloud or found there.
+    return HStack(spacing: 0) {
+      if tab != .chat { Color.clear.frame(height: 46) } else {
+      Button { dismiss() } label: {
+        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(BotTheme.accent).frame(width: 44, height: 44).contentShape(Rectangle())
+      }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("返回对话列表")
+      Button { go(.profile) } label: {
+        HStack(spacing: 10) {
+          Text(bot.avatar).font(.system(size: 21)).frame(width: 40, height: 40).background(Theme.surface, in: Circle())
+            .overlay(alignment: .topTrailing) { if bot.unreadProactiveCount > 0 { unreadDot.offset(x: -4, y: 4) } }
+          VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+              Text(bot.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+              Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
             }
-          }.buttonStyle(.plain).accessibilityLabel("\(bot.name) 的资料：任务、记忆与设置")
-        }
-        ToolbarItem(placement: .topBarTrailing) { threads(bot, thread) }
-      }
-      .task(id: "\(thread.id) \(thread.unreadCount > 0)") {
-        if thread.unreadCount > 0 { _ = try? await computer.bot("thread.mark_read", ["botId": .string(bot.id), "threadId": .string(thread.id)]) }
-      }
-  }
-
-  private func threads(_ bot: Bot, _ thread: BotThread) -> some View {
-    Menu("历史对话", systemImage: "clock.arrow.circlepath") {
-      Button("新建对话", systemImage: "plus") {
-        act {
-          let made = try await computer.bot("thread.create", ["botId": .string(bot.id)])
-          if let id = made.thread?.id ?? live?.threads.first(where: { $0.sessionId == made.sessionId })?.id { pick = .thread(id) }
-        }
-      }
-      Picker("对话", selection: Binding(get: { thread.id }, set: { pick = .thread($0) })) {
-        ForEach(bot.conversations.prefix(12)) { Text(BotWords.title($0) + ($0.unreadCount > 0 ? "（\($0.unreadCount) 未读）" : "")).tag($0.id) }
-      }
-      Button("全部对话", systemImage: "list.bullet") { sheet = Shown(path: [.threads]) }
-    }
-  }
-
-  @ViewBuilder private func banners(_ bot: Bot, _ thread: BotThread) -> some View {
-    VStack(spacing: 0) {
-      if bot.unreadProactiveCount > 0, let news = bot.latestProactiveNotice {
-        strip("bell", BotText.taskLabel(news.title), BotText.plain(news.summary)) {
-          if news.threadId != thread.id, bot.threads.contains(where: { $0.id == news.threadId }) { Button("查看") { pick = .thread(news.threadId) } }
-          Button("知道了") { act { try await computer.bot("notices.ack", ["botId": .string(bot.id)]) } }
-        }
-      }
-      // What it remembered by itself can be taken back for ten minutes.
-      TimelineView(.periodic(from: .now, by: 30)) { time in
-        if let news = bot.remembered(at: time.date) {
-          strip("brain", "已记住：", news.summary) { Button("撤销") { act { try await computer.bot("memory.item.delete", ["botId": .string(bot.id), "itemId": .string(news.itemId)]) } } }
-        }
-      }
-    }
-  }
-  private func strip(_ symbol: String, _ title: String, _ text: String, @ViewBuilder _ buttons: () -> some View) -> some View {
-    HStack(spacing: 8) {
-      Image(systemName: symbol).foregroundStyle(.tint)
-      Text("\(Text(title).fontWeight(.medium)) \(Text(text.replacingOccurrences(of: "\n", with: " ")).foregroundStyle(.secondary))").lineLimit(2)
-      Spacer(minLength: 4)
-      buttons()
-    }
-    .font(.footnote).buttonStyle(.bordered).controlSize(.small)
-    .padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
-  }
-
-  private func act(_ work: @escaping () async throws -> Void) { Task { do { try await work() } catch { failure = Failure(text: Words.error(error)) } } }
-}
-
-enum BotPage: Hashable { case tasks, memory, threads, settings }
-
-/// Everything about an assistant but the conversation: what is due, its tasks, memory, conversations and settings.
-struct BotProfileSheet: View {
-  @State private var desk: BotDesk
-  @State private var path: [BotPage]
-  private let thread: BotThread?
-  /// Shows a thread, or the main one for nil.
-  private let select: (String?) -> Void
-  @Environment(\.dismiss) private var dismiss
-
-  init(computer: Computer, bot: String, path: [BotPage], thread: BotThread?, select: @escaping (String?) -> Void) {
-    _desk = State(initialValue: BotDesk(computer, bot)); _path = State(initialValue: path)
-    self.thread = thread; self.select = select
-  }
-
-  var body: some View {
-    NavigationStack(path: $path) {
-      Group { if let bot = desk.bot { profile(bot) } else { Empty(title: "这个助理已不存在", symbol: "sparkles") } }
-        .navigationTitle("资料").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-        .navigationDestination(for: BotPage.self) { page in
-          if let bot = desk.bot {
-            switch page {
-            case .tasks: BotTasksPage(desk: desk, bot: bot)
-            case .memory: BotMemoryPage(desk: desk, bot: bot)
-            case .threads: BotThreadsPage(desk: desk, bot: bot, current: thread?.id, open: open)
-            case .settings: BotSettingsPage(desk: desk, bot: bot, session: thread?.sessionId, open: open) { dismiss() }
-            }
+            Text(status).font(.system(size: 13)).foregroundStyle(Theme.textFaint).lineLimit(1)
           }
         }
+        .padding(.vertical, 3).padding(.trailing, 8).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+      }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("\(bot.name) 的资料：任务、记忆与设置")
+      Button { sheet = .threads } label: {
+        Image(systemName: "clock.fill").font(.system(size: 18)).foregroundStyle(Theme.text).frame(width: 44, height: 44).background(Theme.surface, in: Circle())
+      }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("历史对话")
+      }
     }
-    .failure($desk.failure)
+    .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 8).background(Theme.bg)
   }
-  private func open(_ thread: BotThread?) { select(thread.flatMap { $0.isPrimary ? nil : $0.id }); dismiss() }
+  private var unreadDot: some View {
+    Circle().fill(Theme.danger).frame(width: 6.5, height: 6.5).overlay { Circle().strokeBorder(Theme.bg, lineWidth: 1.5).padding(-1.5) }
+  }
 
-  private func profile(_ bot: Bot) -> some View {
+  @ViewBuilder private func banners(_ bot: Bot) -> some View {
+    if bot.unreadProactiveCount > 0, let news = bot.latestProactiveNotice {
+      HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("⏰ " + BotText.taskLabel(news.title)).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+          Text(BotText.plain(news.summary)).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(2)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        Button { banner { try await computer.bot("notices.ack", ["botId": .string(bot.id), "noticeId": .string(news.id)]) } } label: {
+          Text("知道了").font(.system(size: 12, weight: .semibold)).foregroundStyle(BotTheme.onAccent).padding(.horizontal, 10).padding(.vertical, 6).background(BotTheme.accent, in: Capsule())
+        }.buttonStyle(PressFade(to: 0.72)).disabled(bannerBusy)
+      }
+      .padding(.horizontal, 14).padding(.vertical, 9).background(Theme.surfaceRaised)
+      .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+    }
+    // What it remembered by itself can be taken back for ten minutes.
+    TimelineView(.periodic(from: .now, by: 60)) { time in
+      if let news = bot.remembered(at: time.date) {
+        HStack(spacing: 8) {
+          Text("🧠 已记住：" + news.summary).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+          Button { banner { try await computer.bot("memory.item.delete", ["botId": .string(bot.id), "itemId": .string(news.itemId)]) } } label: {
+            Text("撤销").font(.system(size: 12, weight: .bold)).foregroundStyle(BotTheme.accent)
+          }.buttonStyle(PressFade(to: 0.72)).disabled(bannerBusy)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 7).background(Theme.surface)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+      }
+    }
+  }
+  private func banner(_ work: @escaping () async throws -> Void) {
+    guard !bannerBusy else { return }
+    bannerBusy = true
+    Task { do { try await work() } catch { model.say(Words.error(error)) }; bannerBusy = false }
+  }
+
+  // MARK: The pages behind the name
+
+  @ViewBuilder private func page(_ bot: Bot, _ thread: BotThread?) -> some View {
+    let desk = desk
+    Group {
+      switch tab {
+      case .tasks: BotTasksPage(desk: desk, bot: bot, route: $tasks) { go(.profile) }
+      case .memory: BotMemoryPage(desk: desk, bot: bot) { go(.profile) }
+      default:
+        BotProfilePage(desk: desk, bot: bot, modelLabel: modelId ?? bot.model ?? "默认", back: { go(.chat) }, openTasks: { tasks = $0; go(.tasks) }, openMemory: { go(.memory) },
+          openSheet: { sheet = $0 }, openThread: { pick = $0.isPrimary ? .main : .thread($0.id); go(.chat) })
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    // A drag from the left edge goes back a page, as a pushed page would.
+    .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
+      guard drag.startLocation.x < 28, drag.translation.width > 70, abs(drag.translation.height) < 80 else { return }
+      if tab == .profile { go(.chat) } else if tab == .memory || tasks == .list { go(.profile) }
+    })
+  }
+}
+
+/// Everything about an assistant but the conversation: what is due, its tasks, memory, conversations and settings.
+struct BotProfilePage: View {
+  var desk: BotDesk
+  var bot: Bot
+  var modelLabel: String
+  var back: () -> Void
+  var openTasks: (BotTasksPage.Route) -> Void
+  var openMemory: () -> Void
+  var openSheet: (BotSheetRoute) -> Void
+  var openThread: (BotThread) -> Void
+
+  var body: some View {
     let now = Date(), stamp = Int64(now.timeIntervalSince1970 * 1000)
     let end = Int64((Calendar.current.dateInterval(of: .day, for: now)?.end ?? now).timeIntervalSince1970 * 1000)
-    func due(_ task: BotTask) -> Int64 { task.nextRunAt ?? task.runAt ?? stamp }
-    let reminders = bot.tasks.filter { $0.kind == "one_shot" && $0.status == "enabled" && ($0.nextRunAt ?? $0.runAt).map { $0 < end } == true }.sorted { due($0) < due($1) }
-    let news = (bot.notices ?? []).filter { !$0.read || stamp - $0.createdAt <= 48 * 3_600_000 }.sorted { $0.read != $1.read ? !$0.read : $0.createdAt > $1.createdAt }.prefix(6)
+    let reminders = bot.tasks.filter { $0.kind == "one_shot" && $0.status == "enabled" && ($0.nextRunAt ?? $0.runAt).map { $0 <= end } == true }.sorted { ($0.nextRunAt ?? $0.runAt ?? 0) < ($1.nextRunAt ?? $1.runAt ?? 0) }
+    let news = Array((bot.notices ?? []).filter { !$0.read || stamp - $0.createdAt <= 48 * 3_600_000 }.sorted { $0.read != $1.read ? !$0.read : $0.createdAt > $1.createdAt }.prefix(6))
     let waiting = bot.threads.filter { desk.computer.sessions[$0.sessionId]?.needsAttention == true }
     let routines = bot.tasks.filter { $0.kind != "one_shot" && $0.status != "completed" }
     let memories = bot.memoryItems.filter { !$0.archived }
-    return List {
-      Section {
-        HStack(spacing: 12) {
-          Text(bot.avatar).font(.largeTitle)
-          VStack(alignment: .leading, spacing: 2) {
-            Text(bot.name).font(.headline)
-            if !bot.description.isEmpty { Text(bot.description).font(.footnote).foregroundStyle(.secondary) }
-          }
-        }
-      }
-      if !reminders.isEmpty {
-        Section("提醒") {
-          ForEach(reminders) { task in
-            HStack(spacing: 12) {
-              Button { desk.act("task.update", ["taskId": .string(task.id), "input": ["status": "completed"]]) } label: { Image(systemName: "circle").font(.title3) }.accessibilityLabel("完成提醒 \(task.name)")
-              VStack(alignment: .leading, spacing: 2) {
-                Text(task.name)
-                Text(BotWords.clock(due(task)) + " · " + BotWords.next(due(task), now)).font(.footnote).foregroundStyle(.secondary)
-              }
-              Spacer(minLength: 4)
-              Button("推迟") { desk.act("task.update", ["taskId": .string(task.id), "input": ["runAt": .int(max(stamp, due(task)) + 3_600_000)]]) }.font(.footnote).accessibilityLabel("将提醒 \(task.name) 推迟 1 小时")
-            }.buttonStyle(.borderless)
-          }
-        }
-      }
-      if !news.isEmpty {
-        Section("最近更新") {
-          ForEach(Array(news)) { notice in
-            Button {
-              if !notice.read { desk.act("notices.ack", ["noticeId": .string(notice.id)]) }
-              open(bot.threads.first { $0.id == notice.threadId })
-            } label: {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(BotText.taskLabel(notice.title)).fontWeight(notice.read ? .regular : .semibold).foregroundStyle(.primary)
-                Text(BotText.plain(notice.summary)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+    let side = bot.threads.count { !$0.isPrimary }, bots = desk.computer.bots?.count ?? 1
+    ScrollView {
+      VStack(alignment: .leading, spacing: 22) {
+        Button(action: back) {
+          HStack(spacing: 3) {
+            Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold))
+            Text("对话").font(.system(size: 17))
+          }.foregroundStyle(BotTheme.accent).frame(minHeight: 44).contentShape(Rectangle().inset(by: -8))
+        }.buttonStyle(PressFade(to: 0.5)).accessibilityLabel("返回对话")
+
+        HStack(spacing: 14) {
+          Text(bot.avatar).font(.system(size: 30)).frame(width: 60, height: 60).background(Theme.surface, in: Circle())
+          VStack(alignment: .leading, spacing: 4) {
+            Text(bot.name).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
+            if !bot.description.isEmpty { Text(bot.description).font(.system(size: 15)).lineSpacing(1).foregroundStyle(Theme.textDim) }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.bottom, 4)
+
+        if !reminders.isEmpty {
+          BotGroup(title: "提醒") {
+            ForEach(Array(reminders.enumerated()), id: \.element.id) { index, task in
+              let due = task.nextRunAt ?? task.runAt ?? stamp
+              BotRow(first: index == 0, action: { openTasks(.action(task.id)) }) {
+                Button { desk.act("task.update", ["taskId": .string(task.id), "input": ["status": "completed"]]) { _ in desk.model.say("已标记完成") } } label: {
+                  Image(systemName: "circle").font(.system(size: 22)).foregroundStyle(Theme.textFaint).contentShape(Rectangle().inset(by: -10))
+                }.buttonStyle(PressFade(to: 0.5)).accessibilityLabel("完成提醒 \(task.name)")
+                VStack(alignment: .leading, spacing: 2) {
+                  BotRowTitle(text: BotText.taskLabel(task.name), lines: 2)
+                  Text(BotWords.clock(due) + " · " + BotWords.next(due, now)).font(.system(size: 15)).monospacedDigit().foregroundStyle(BotTheme.accent)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Button { desk.act("task.update", ["taskId": .string(task.id), "input": ["runAt": .int(max(stamp, due) + 3_600_000)]]) { _ in desk.model.say("已推迟 1 小时") } } label: {
+                  Text("推迟").font(.system(size: 17)).foregroundStyle(BotTheme.accent).contentShape(Rectangle().inset(by: -8))
+                }.buttonStyle(PressFade(to: 0.5)).accessibilityLabel("将提醒 \(task.name) 推迟 1 小时")
               }
             }
           }
         }
-      }
-      if !waiting.isEmpty {
-        Section("等你回应") {
-          ForEach(waiting) { thread in
-            Button { open(thread) } label: {
-              LabeledContent(BotWords.title(thread), value: desk.computer.sessions[thread.sessionId]?.needsApproval == true ? "待确认" : "待回复").foregroundStyle(.primary)
+        if !news.isEmpty {
+          BotGroup(title: "最近更新") {
+            ForEach(Array(news.enumerated()), id: \.element.id) { index, notice in
+              BotRow(first: index == 0, action: {
+                if !notice.read { desk.act("notices.ack", ["noticeId": .string(notice.id)]) }
+                if let thread = bot.threads.first(where: { $0.id == notice.threadId }) { openThread(thread) }
+              }) {
+                Circle().fill(BotTheme.accent).frame(width: 10, height: 10).padding(.horizontal, 7).opacity(notice.read ? 0 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    BotRowTitle(text: BotText.taskLabel(notice.title)).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(BotWords.dayClock(notice.createdAt)).font(.system(size: 15)).monospacedDigit().foregroundStyle(Theme.textFaint)
+                  }
+                  Text(BotText.plain(notice.summary)).font(.system(size: 15)).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                BotChevron()
+              }
             }
           }
         }
-      }
-      Section("定时安排") {
-        ForEach(routines.prefix(4)) { task in
-          Toggle(isOn: Binding(get: { task.status == "enabled" }, set: { desk.act($0 ? "task.resume" : "task.pause", ["taskId": .string(task.id)]) })) {
-            Text(BotText.taskLabel(task.name))
-            Text(BotWords.schedule(task) + (task.status == "enabled" && task.nextRunAt != nil ? " · " + BotWords.next(task.nextRunAt, now) : ""))
-          }.accessibilityLabel("\(task.name) 是否启用")
-        }
-        NavigationLink(value: BotPage.tasks) { LabeledContent(bot.tasks.isEmpty ? "添加定时安排" : "全部任务", value: bot.tasks.isEmpty ? "" : "\(bot.tasks.count)") }
-      }
-      Section("记忆") {
-        ForEach(memories.prefix(3)) { Text($0.content).font(.subheadline).lineLimit(2) }
-        NavigationLink(value: BotPage.memory) { LabeledContent("全部记忆", value: "\(memories.count)") }
-      }
-      Section {
-        NavigationLink(value: BotPage.threads) { LabeledContent("历史对话", value: "\(bot.threads.count)") }
-        NavigationLink(value: BotPage.settings) { LabeledContent("设置", value: BotWords.harness(bot)) }
-      }
-    }
-  }
-}
-
-/// The conversations of one assistant.
-struct BotThreadsPage: View {
-  var desk: BotDesk
-  var bot: Bot
-  var current: String?
-  var open: (BotThread?) -> Void
-  @State private var removing: BotThread?
-
-  var body: some View {
-    List(bot.conversations) { thread in
-      Button { open(thread) } label: {
-        HStack {
-          VStack(alignment: .leading, spacing: 3) {
-            Text(BotWords.title(thread)).foregroundStyle(.primary).lineLimit(1)
-            Text(BotWords.preview(thread).replacingOccurrences(of: "\n", with: " ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+        if !waiting.isEmpty {
+          BotGroup(title: "等你回应") {
+            ForEach(Array(waiting.enumerated()), id: \.element.id) { index, thread in
+              BotRow(first: index == 0, action: { openThread(thread) }) {
+                BotTile(symbol: "bubble.left.and.text.bubble.right")
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    BotRowTitle(text: BotWords.title(thread)).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(desk.computer.sessions[thread.sessionId]?.needsApproval == true ? "待确认" : "待回复").font(.system(size: 15)).foregroundStyle(Theme.textFaint)
+                  }
+                  Text(BotWords.preview(thread).replacingOccurrences(of: "\n", with: " ")).font(.system(size: 15)).foregroundStyle(Theme.textDim).lineLimit(1)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                BotChevron()
+              }
+            }
           }
-          Spacer(minLength: 4)
-          if thread.id == current { Image(systemName: "checkmark").foregroundStyle(.tint) }
-        }.contentShape(Rectangle())
+        }
+
+        BotGroup(title: "定时安排") {
+          ForEach(Array(routines.prefix(4).enumerated()), id: \.element.id) { index, task in
+            BotRow(first: index == 0, label: "定时安排：\(task.name)", action: { openTasks(.action(task.id)) }) {
+              BotTile(symbol: "clock.fill")
+              VStack(alignment: .leading, spacing: 2) {
+                BotRowTitle(text: BotText.taskLabel(task.name))
+                Text(BotWords.schedule(task) + (task.status == "enabled" && task.nextRunAt != nil ? " · " + BotWords.next(task.nextRunAt, now) : "")).font(.system(size: 15)).foregroundStyle(Theme.textDim).lineLimit(1).frame(minHeight: 20)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+              Toggle("\(task.name) 是否启用", isOn: Binding(get: { task.status == "enabled" }, set: { desk.act($0 ? "task.resume" : "task.pause", ["taskId": .string(task.id)]) })).labelsHidden().tint(Theme.success)
+            }
+          }
+          if routines.count > 4 || bot.tasks.count > routines.count {
+            BotRow(first: routines.isEmpty, action: { openTasks(.list) }) {
+              BotRowTitle(text: "管理定时安排").frame(maxWidth: .infinity, alignment: .leading)
+              BotRowValue(text: "\(bot.tasks.count)")
+              BotChevron()
+            }
+          }
+          BotRow(first: bot.tasks.isEmpty, action: { openTasks(.editor(nil)) }) { BotRowTitle(text: "添加定时安排", color: BotTheme.accent).frame(maxWidth: .infinity, alignment: .leading) }
+        }
+
+        BotGroup(title: "记忆") {
+          ForEach(Array(memories.prefix(3).enumerated()), id: \.element.id) { index, item in
+            BotRow(first: index == 0, action: openMemory) {
+              VStack(alignment: .leading, spacing: 2) {
+                BotRowTitle(text: item.content, lines: 2)
+                Text(BotWords.category(item.category)).font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minHeight: 20)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+          }
+          BotRow(first: memories.isEmpty, action: openMemory) {
+            BotRowTitle(text: memories.isEmpty ? "还没有记忆" : "全部记忆").frame(maxWidth: .infinity, alignment: .leading)
+            BotRowValue(text: memories.isEmpty ? "" : "\(memories.count)")
+            BotChevron()
+          }
+        }
+
+        BotGroup {
+          BotRow(first: true, action: { openSheet(.threads) }) {
+            BotTile(symbol: "arrow.triangle.branch")
+            BotRowTitle(text: "历史对话").frame(maxWidth: .infinity, alignment: .leading)
+            BotRowValue(text: side > 0 ? "\(side)" : "")
+            BotChevron()
+          }
+        }
+
+        BotGroup(title: "设置") {
+          BotRow(first: true, action: { openSheet(.harness) }) {
+            BotTile(symbol: "arrow.up.arrow.down")
+            BotRowTitle(text: "运行环境").layoutPriority(1)
+            Spacer(minLength: 0)
+            BotRowValue(text: BotWords.harness(bot))
+            BotChevron()
+          }
+          BotRow(first: false, action: { openSheet(.models) }) {
+            BotTile(symbol: "command")
+            BotRowTitle(text: "模型").layoutPriority(1)
+            Spacer(minLength: 0)
+            BotRowValue(text: modelLabel)
+            BotChevron()
+          }
+          BotRow(first: false, action: { openSheet(.capabilities) }) {
+            BotTile(symbol: "sparkles")
+            BotRowTitle(text: "能力与人设").frame(maxWidth: .infinity, alignment: .leading)
+            BotChevron()
+          }
+          BotRow(first: false, action: { openSheet(.bots) }) {
+            BotTile(symbol: "square.stack.3d.up")
+            BotRowTitle(text: "切换或新建助理").frame(maxWidth: .infinity, alignment: .leading)
+            BotRowValue(text: bots > 1 ? "\(bots)" : "")
+            BotChevron()
+          }
+        }
       }
-      .buttonStyle(.plain).badge(BotWords.badge(thread.unreadCount))
-      .swipeActions { if !thread.isPrimary { Button("删除", systemImage: "trash") { removing = thread }.tint(.red) } }
+      .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 44)
+      .frame(maxWidth: 760).frame(maxWidth: .infinity)
     }
-    .navigationTitle("历史对话")
-    .toolbar {
-      ToolbarItem(placement: .confirmationAction) {
-        Button("新建对话", systemImage: "plus") { desk.act("thread.create") { made in open(made.thread ?? desk.bot?.threads.first { $0.sessionId == made.sessionId }) } }.disabled(desk.busy)
-      }
-    }
-    .confirmationDialog("确定删除「\(removing.map(BotWords.title) ?? "")」吗？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-      Button("删除对话", role: .destructive) { if let removing { desk.act("thread.archive", ["threadId": .string(removing.id)]) } }
-    }
+    .scrollIndicators(.hidden)
   }
 }

@@ -12,35 +12,58 @@ struct VoiceButton: View {
   @State private var needsMicrophone = false
 
   var body: some View {
-    Image(systemName: voice.phase == .transcribing ? "ellipsis" : "mic.fill")
-      .font(.system(size: 16, weight: .semibold)).symbolEffect(.variableColor, isActive: voice.phase == .transcribing)
-      .foregroundStyle(voice.phase == .recording ? .white : .secondary)
-      .frame(width: 36, height: 36)
-      .background(voice.phase == .recording ? AnyShapeStyle(cancelling ? Color.gray : Color.red) : AnyShapeStyle(.clear), in: Circle())
-      .scaleEffect(voice.phase == .recording ? 1.15 + voice.level * 0.35 : 1).animation(.snappy(duration: 0.12), value: voice.level)
-      .contentShape(Circle())
-      .gesture(
-        LongPressGesture(minimumDuration: 0.18).sequenced(before: DragGesture(minimumDistance: 0))
-          .onChanged { value in
-            guard case .second(true, let drag) = value else { return }
-            if voice.phase == .idle { begin() }
-            let away = (drag?.translation.height ?? 0) < -64
-            if away != cancelling { cancelling = away; Haptics.select() }
-          }
-          .onEnded { _ in end() }
-      )
-      .overlay(alignment: .top) {
-        if voice.phase == .recording {
-          Text(cancelling ? "松开取消" : "松开结束，上滑取消").font(.footnote.weight(.medium)).fixedSize().padding(.horizontal, 12).padding(.vertical, 7)
-            .glassEffect(.regular, in: .capsule).offset(x: -70, y: -48).transition(.opacity)
+    let recording = voice.phase == .recording, hearing = voice.phase == .transcribing
+    ZStack {
+      if voice.phase == .starting { ProgressView().controlSize(.small).tint(Theme.textDim) }
+      else { Image(systemName: "mic.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(recording || hearing ? Theme.onAccent : Theme.textDim) }
+    }
+    .frame(width: 36, height: 36)
+    .background(recording ? Theme.danger : hearing ? Theme.accent : Theme.surfaceRaised, in: Circle())
+    .overlay(alignment: .topTrailing) {
+      Text("中EN").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.text).padding(.horizontal, 3).frame(minWidth: 24, minHeight: 16)
+        .background(Theme.surfaceRaised, in: Capsule()).overlay { Capsule().strokeBorder(Theme.border, lineWidth: Theme.hairline) }
+        .offset(x: 7, y: -5).allowsHitTesting(false)
+    }
+    .contentShape(Circle().inset(by: -6))
+    .gesture(
+      LongPressGesture(minimumDuration: 0.18).sequenced(before: DragGesture(minimumDistance: 0))
+        .onChanged { value in
+          guard case .second(true, let drag) = value else { return }
+          if voice.phase == .idle { begin() }
+          let away = (drag?.translation.height ?? 0) < -64
+          if away != cancelling { cancelling = away; Haptics.select() }
         }
+        .onEnded { _ in end() }
+    )
+    .overlay(alignment: .bottomTrailing) {
+      if voice.phase != .idle {
+        HStack(spacing: 11) {
+          if recording {
+            HStack(spacing: 3) {
+              ForEach(Array([0.35, 0.65, 1, 0.65, 0.35].enumerated()), id: \.offset) { _, weight in
+                Capsule().fill(cancelling ? Theme.danger : Theme.accent).frame(width: 3, height: 5 + voice.level * weight * 17)
+              }
+            }.frame(width: 38, height: 24).animation(.snappy(duration: 0.12), value: voice.level)
+          } else { ProgressView().controlSize(.small).tint(Theme.accent) }
+          VStack(alignment: .leading, spacing: 3) {
+            Text(voice.phase == .starting ? "正在启动中英混合离线识别…" : recording ? (cancelling ? "松开取消" : "正在聆听 · 中英混合") : "转写中")
+              .font(.system(size: 13, weight: .semibold)).foregroundStyle(cancelling ? Theme.danger : Theme.text)
+            if recording { Text("松开转写 · 上滑取消").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 13).padding(.vertical, 10).frame(width: 238).frame(minHeight: 56)
+        .background(cancelling ? Theme.dangerBg : Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(cancelling ? Theme.danger : Theme.border, lineWidth: Theme.hairline) }
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 5)
+        .offset(y: -45).transition(.opacity).allowsHitTesting(false)
       }
-      .accessibilityLabel("按住说话").accessibilityAddTraits(.isButton)
-      .alert("需要麦克风权限", isPresented: $needsMicrophone) {
-        Button("打开设置") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
-        Button("取消", role: .cancel) {}
-      } message: { Text("Prospero 只在按住按钮时录音，并且只在这台设备上转写。") }
-      .onDisappear { voice.cancel() }
+    }
+    .accessibilityLabel("中英混合语音输入").accessibilityHint("中英文可以混合说，按住录音，松开后把文字加入草稿").accessibilityAddTraits(.isButton)
+    .alert("需要麦克风权限", isPresented: $needsMicrophone) {
+      Button("打开设置") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+      Button("取消", role: .cancel) {}
+    } message: { Text("Prospero 只在按住按钮时录音，并且只在这台设备上转写。") }
+    .onDisappear { voice.cancel() }
   }
 
   private func begin() {

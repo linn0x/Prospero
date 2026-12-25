@@ -1,48 +1,125 @@
 import ProsperoKit
 import SwiftUI
 
-/// The top of every tab's list: which computer, and how it is reached.
-struct HostButton: View {
-  @Environment(AppModel.self) private var model
-  var body: some View {
-    let state = LinkState(model.computer)
-    Button { model.sheet = .hosts } label: {
-      HStack(spacing: 6) {
-        Circle().fill(state.color).frame(width: 8, height: 8)
-        Text(model.computer?.paired.host.name ?? "电脑").font(.subheadline.weight(.medium)).lineLimit(1)
-      }
+/// The words the home screen says about a session, as the old app said them.
+enum HomeWords {
+  private static let short = ["codex": "Codex", "claude": "Claude", "agy": "Antigravity", "opencode": "OpenCode", "pi": "Pi", "deepseek": "DeepSeek", "grok": "Grok", "trae": "Trae", "shell": "Terminal"]
+
+  static func status(_ session: WireSession) -> String {
+    if session.isArchived { return "已归档" }
+    switch session.status.rawValue {
+    case "starting": return "启动中"; case "running": return "运行中"; case "waiting_approval": return "需要授权"; case "waiting_input": return "需要输入"
+    case "idle": return "空闲"; case "completed": return "已完成"; case "done": return "已结束"; case "died": return "已退出"
+    default: return session.isOver ? "已结束" : "空闲"
     }
-    .accessibilityLabel("电脑：\(model.computer?.paired.host.name ?? "")，\(state.text)")
+  }
+
+  private static func agent(_ session: WireSession) -> String { short[session.agent.rawValue.lowercased()] ?? session.agent.rawValue }
+  private static func swap(_ text: String, _ pattern: String, _ with: String = "") -> String {
+    text.replacingOccurrences(of: pattern, with: with, options: [.regularExpression, .caseInsensitive])
+  }
+
+  /// The title without the folder's name and the agent's name, which the row already shows.
+  static func label(_ session: WireSession) -> String {
+    let folder = String(session.cwd.split { $0 == "/" || $0 == "\\" }.last ?? ""), fallback = agent(session)
+    let raw = (session.title.isEmpty ? session.preview ?? "" : session.title).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !raw.isEmpty else { return fallback }
+    guard !folder.isEmpty else { return raw }
+    let place = NSRegularExpression.escapedPattern(for: folder), name = session.agent.rawValue
+    let stripped = swap(swap(raw, "^\(place)$"), "\\s*[·:—-]\\s*\(place)(\\s+副本|\\s+Copy)?$", "$1").trimmingCharacters(in: .whitespaces)
+    guard !stripped.isEmpty else { return fallback }
+    for copy in ["", " 副本", " Copy"] where stripped.caseInsensitiveCompare(name + copy) == .orderedSame { return fallback + copy }
+    let bare = swap(stripped, "^\(NSRegularExpression.escapedPattern(for: name))(?:\\s+Code)?\\s*[·:—-]\\s*").trimmingCharacters(in: .whitespaces)
+    return bare.isEmpty ? stripped : bare
+  }
+
+  private static func model(_ session: WireSession) -> String {
+    let raw = (session.agentControls?.currentModel ?? session.model ?? "").trimmingCharacters(in: .whitespaces)
+    return String(raw.split(separator: "/").last ?? "")
+  }
+  private static func preview(_ session: WireSession) -> String {
+    (session.preview ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+  private static func stamp(_ time: Int64, short: Bool) -> String {
+    guard time > 0 else { return "" }
+    let date = Date(timeIntervalSince1970: Double(time) / 1000), parts = Calendar.current.dateComponents([.month, .day, .hour, .minute], from: date)
+    let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    if Calendar.current.isDateInToday(date) { return clock }
+    let day = "\(parts.month ?? 0)/\(parts.day ?? 0)"
+    return short ? day : day + " " + clock
+  }
+
+  /// "对话 · sonnet · 账号 · 摘要 · 08:27", with the workspace first when the row stands outside it.
+  static func subtitle(_ session: WireSession, workspace: String? = nil) -> String {
+    let model = model(session), preview = preview(session), generic = label(session).caseInsensitiveCompare(agent(session)) == .orderedSame
+    let parts: [String?] = [
+      workspace, session.isArchived ? "已归档" : nil, session.kind == .pty ? "TUI" : "对话", model, session.accountName?.trimmingCharacters(in: .whitespaces),
+      generic && preview.isEmpty && model.isEmpty ? "#" + session.id.prefix(4) : nil, preview, stamp(session.createdAt, short: false),
+    ]
+    return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+
+  /// One line for a pinned session: a title told apart from its siblings, and where and when.
+  static func line(_ session: WireSession, folder: String?) -> (title: String, meta: String) {
+    let label = label(session), model = model(session), preview = preview(session)
+    let generic = ["", " 副本", " Copy"].contains { label.caseInsensitiveCompare(agent(session) + $0) == .orderedSame || label.caseInsensitiveCompare(session.agent.rawValue + $0) == .orderedSame }
+    let mark = generic ? (!model.isEmpty ? model : !preview.isEmpty ? preview : "#" + session.id.prefix(4)) : ""
+    return (mark.isEmpty ? label : label + " · " + mark, [folder, stamp(session.createdAt, short: true)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+  }
+
+  static func reason(_ session: WireSession) -> String {
+    let asks = session.pendingPermissions ?? 0, questions = session.pendingQuestions ?? 0
+    if asks > 0 { return "\(asks) 项需要授权" }
+    if session.status.rawValue == "waiting_approval" { return "需要授权" }
+    if questions > 0 { return "\(questions) 项需要输入" }
+    if session.status.rawValue == "waiting_input" { return "需要输入" }
+    return "等待处理"
+  }
+
+  /// "~/…/code/app": the home as a tilde and only the last two folders.
+  static func path(_ cwd: String) -> String {
+    var parts = cwd.split(separator: "/", omittingEmptySubsequences: true).map(String.init), root = cwd.hasPrefix("/") ? "/" : ""
+    if root == "/", parts.count >= 2, ["Users", "home"].contains(parts[0]), parts[1] != "Shared" { root = "~"; parts.removeFirst(2) }
+    if parts.count > 2 { parts = ["…"] + parts.suffix(2) }
+    return parts.isEmpty ? root : root + (root.isEmpty || root.hasSuffix("/") ? "" : "/") + parts.joined(separator: "/")
   }
 }
 
-/// Shown instead of a list while the computer cannot be reached.
-struct LinkGate<Content: View>: View {
-  var computer: Computer
-  @ViewBuilder var content: Content
+/// A session in a table of the home screen: its agent, title, kind, a line about it, and its state.
+struct SessionRow: View {
+  var session: WireSession
+  var pinned = false
+  /// The workspace's name, where the row is shown outside its workspace.
+  var workspace: String?
+  var dense = true
   var body: some View {
-    switch computer.state {
-    case .online: content
-    case .failed(let problem):
-      ContentUnavailableView {
-        Label("连接失败", systemImage: "wifi.exclamationmark")
-      } description: { Text(Words.trouble(computer) ?? Words.problem(problem)) } actions: {
-        Button("重新连接") { computer.connect() }.buttonStyle(.glassProminent)
+    let busy = session.isBusy && !session.isArchived, waiting = ["waiting_approval", "waiting_input"].contains(session.status.rawValue) && !session.isArchived
+    HStack(spacing: 10) {
+      AgentMark(agent: session.agent.rawValue, size: 27)
+      VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 6) {
+          Text(HomeWords.label(session)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+          Text(session.kind == .pty ? "TUI" : "对话").font(.custom("Menlo-Bold", size: 10)).foregroundStyle(Theme.textFaint)
+            .padding(.horizontal, 5).padding(.vertical, 1).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 4)).fixedSize()
+          if pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+        }
+        Text(HomeWords.subtitle(session, workspace: workspace)).font(.system(size: 11.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      HStack(spacing: 5) {
+        StatusDot(color: Theme.status(session.status.rawValue))
+        Text(HomeWords.status(session)).font(.system(size: 11, weight: busy || waiting ? .semibold : .regular)).foregroundStyle(busy ? Theme.success : waiting ? Theme.warn : Theme.textDim)
       }
-    case .idle:
-      ContentUnavailableView { Label("未连接", systemImage: "wifi.slash") } actions: { Button("连接") { computer.connect() }.buttonStyle(.glassProminent) }
-    case .connecting, .reconnecting:
-      // What is known from before stays in view while the connection comes back.
-      if computer.info != nil { content } else {
-        VStack(spacing: 12) {
-          ProgressView(); Text("正在连接…").foregroundStyle(.secondary)
-          if let trouble = Words.trouble(computer) { Text(trouble).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-        }.padding(.horizontal, 32).frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
+      .padding(.horizontal, 7).padding(.vertical, 2.5)
+      .background(busy ? Theme.successBg : waiting ? Theme.warnBg : Theme.surfaceRaised, in: Capsule()).fixedSize()
+      Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
     }
+    .padding(.horizontal, dense ? 10 : 12).padding(.vertical, dense ? 7 : 8).frame(minHeight: dense ? 44 : 48)
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel("打开会话 \(HomeWords.label(session))，\(HomeWords.status(session))")
   }
 }
 
+/// The coding home: the workspaces of the chosen computer and the sessions in them.
 struct SessionsHome: View {
   @Environment(AppModel.self) private var model
   @State private var search = ""
@@ -50,199 +127,467 @@ struct SessionsHome: View {
   @State private var archived: [WireSession] = []
   @State private var next: String?
   @State private var loading = false
+  @State private var asked = false
   @State private var prompt: Prompt?
   @State private var picking = false
+  @State private var options = false
   @State private var failure: Failure?
   @State private var ending: WireSession?
   @State private var binding: WireSession?
+  /// A folder's path when it was opened; "collapsed:" before it when the only folder was shut.
+  @State private var expanded: Set<String> = []
+  @FocusState private var searching: Bool
 
-  enum Filter: String, CaseIterable { case all = "全部", running = "运行中", archived = "已归档" }
+  enum Filter: Hashable { case all, running, archived }
+  private enum Tab: Hashable { case sessions, terminals, orchestration, create }
+
+  private struct Project: Identifiable {
+    var path: String
+    var sessions: [WireSession] = []
+    var running = 0, pending = 0
+    var id: String { path }
+    var name: String { Words.name(path).isEmpty ? path : Words.name(path) }
+  }
 
   var body: some View {
-    Group {
-      if let computer = model.computer { LinkGate(computer: computer) { list(computer) } } else { Empty(title: "没有电脑", symbol: "desktopcomputer") }
-    }
-    .navigationTitle("会话")
-    .toolbar {
-      ToolbarItem(placement: .topBarLeading) { HostButton() }
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        menu
-        Button("新建会话", systemImage: "plus") { model.sheet = .newSession(cwd: nil) }
+    GeometryReader { space in
+      ScrollView {
+        if let computer = model.computer { page(computer, height: space.size.height) }
       }
+      .scrollDismissesKeyboard(.interactively)
+      .refreshable { model.computer?.wake(); try? await Task.sleep(for: .milliseconds(600)) }
     }
-    .searchable(text: $search, prompt: "搜索会话")
+    .background(Theme.bg)
+    .safeAreaInset(edge: .bottom, spacing: 0) { if !searching { bar } }
+    .navigationBarTitleDisplayMode(.inline)
+    .homeHeader()
     .sheet(item: $prompt) { PromptSheet(prompt: $0) }
-    .sheet(isPresented: $picking) { if let computer = model.computer { FolderPicker(computer: computer, action: "添加工作区") { cwd in model.change(computer.id) { $0.hidden.remove(cwd); if !$0.workspaces.contains(cwd) { $0.workspaces.append(cwd) } } } } }
-    .failure($failure)
+    .sheet(isPresented: $picking) { if let computer = model.computer { FolderPicker(computer: computer, title: "添加工作区", action: "添加此工作区") { add($0, computer.id) } } }
+    .sheet(isPresented: $options) { optionsSheet }
     .sheet(item: $binding) { session in
       if let computer = model.computer { NativePicker(computer: computer, sid: session.id) { _ in model.open(.terminal(host: computer.id, sid: session.id)) } }
     }
+    .failure($failure)
     .confirmationDialog("结束“\(ending?.title ?? "")”？", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible) {
       Button("结束会话", role: .destructive) { if let ending, let computer = model.computer { computer.end(ending.id) } }
     } message: { Text("正在进行的工作会停止。") }
+    .onChange(of: model.current) { archived = []; next = nil; asked = false; filter = .all; search = "" }
+    .onChange(of: filter) { _, now in if now == .archived, !asked, let computer = model.computer { more(computer) } }
   }
 
-  private var menu: some View {
-    Menu("更多", systemImage: "ellipsis") {
-      Picker("显示", selection: $filter) { ForEach(Filter.allCases, id: \.self) { Text(label($0)).tag($0) } }
-      if let host = model.current {
-        Picker("排序", selection: Binding(get: { model.prefs(host).sort }, set: { sort in model.change(host) { $0.sort = sort } })) {
-          Text("最近使用").tag(HostPrefs.Sort.recent); Text("名称").tag(HostPrefs.Sort.name)
-        }
-        Button("添加工作区", systemImage: "folder.badge.plus") { if model.computer?.isOnline == true { picking = true } else { typeWorkspace(host) } }
-        Divider()
-        Button("这台电脑", systemImage: "desktopcomputer") { model.open(.computer(host: host)) }
-        Button("账号与模型源", systemImage: "person.crop.circle") { model.open(.accounts(host: host)) }
+  private var bar: some View {
+    let shells = model.computer?.sessions.values.contains { $0.agent == .shell && !$0.isOver && !$0.isArchived } ?? false
+    return ModeTabBar<Tab>(items: [
+      .init(key: .sessions, label: "会话", symbol: "square.stack.3d.up"),
+      .init(key: .terminals, label: "终端", symbol: "terminal", dot: shells),
+      .init(key: .orchestration, label: "编排", symbol: "point.3.connected.trianglepath.dotted"),
+      .init(key: .create, label: "新建", symbol: "plus", name: "新建会话"),
+    ], active: .sessions) { key in
+      switch key {
+      case .sessions: break
+      case .terminals: model.tab = .terminals
+      case .orchestration: model.tab = .orchestration
+      case .create: model.sheet = .newSession(cwd: nil)
       }
-      Button("设置", systemImage: "gearshape") { model.sheet = .settings }
     }
   }
 
-  /// "运行中 2": how many there are, where it is known.
-  private func label(_ filter: Filter) -> String {
-    let sessions = (model.computer?.sessions.values.filter { $0.agent != .shell }) ?? []
-    switch filter {
-    case .all: return filter.rawValue
-    case .running: return "\(filter.rawValue) \(sessions.filter { !$0.isArchived && ($0.isBusy || $0.needsAttention) }.count)"
-    case .archived:
-      let count = Set(sessions.filter(\.isArchived).map(\.id)).union(archived.map(\.id)).count
-      return count > 0 ? "\(filter.rawValue) \(count)\(next != nil ? "+" : "")" : filter.rawValue
+  // MARK: What is shown
+
+  private func rank(_ session: WireSession, _ pinned: Set<String>) -> Int {
+    session.pending > 0 || ["waiting_approval", "waiting_input"].contains(session.status.rawValue) ? 4 : session.isBusy ? 2 : pinned.contains(session.id) ? 1 : 0
+  }
+  /// What needs the user first, then what is running, then what is pinned, then the newest.
+  private func sorted(_ sessions: [WireSession], _ pinned: Set<String>) -> [WireSession] {
+    sessions.sorted { (rank($0, pinned), $0.createdAt) > (rank($1, pinned), $1.createdAt) }
+  }
+  private func isLive(_ session: WireSession) -> Bool {
+    ["running", "starting", "waiting_approval", "waiting_input"].contains(session.status.rawValue) || session.pending > 0
+  }
+  private func title(_ path: String, _ prefs: HostPrefs) -> String { prefs.aliases[path] ?? (Words.name(path).isEmpty ? path : Words.name(path)) }
+
+  private func projects(_ live: [WireSession], _ prefs: HostPrefs) -> [Project] {
+    var found: [String: Project] = [:]
+    for session in live {
+      let path = RemoteWorkspace.normal(session.cwd)
+      found[path, default: Project(path: path)].sessions.append(session)
+      if ["running", "starting", "waiting_approval", "waiting_input"].contains(session.status.rawValue) { found[path]?.running += 1 }
+      found[path]?.pending += session.pending
+    }
+    for saved in prefs.workspaces where found[saved] == nil { found[saved] = Project(path: saved) }
+    func latest(_ project: Project) -> Int64 { project.sessions.map(\.createdAt).max() ?? 0 }
+    return found.values.sorted { a, b in
+      let pinA = prefs.pinned.contains(a.path), pinB = prefs.pinned.contains(b.path)
+      if pinA != pinB { return pinA }
+      if prefs.sort == .name { return title(a.path, prefs).compare(title(b.path, prefs), locale: Locale(identifier: "zh-Hans-CN")) == .orderedAscending }
+      let activeA = a.pending > 0 ? 2 : a.running > 0 ? 1 : 0, activeB = b.pending > 0 ? 2 : b.running > 0 ? 1 : 0
+      return (activeA, latest(a), b.path) > (activeB, latest(b), a.path)
     }
   }
 
-  /// Without the computer its folders cannot be walked, so the path is typed.
-  private func typeWorkspace(_ host: String) {
-    prompt = Prompt(title: "添加工作区", message: "电脑不在线，请输入文件夹的完整路径。", placeholder: "/Users/me/project", action: "添加") { text in
-      let cwd = RemoteWorkspace.normal(text)
-      guard cwd.count <= 1024, cwd.hasPrefix("/") || cwd.dropFirst().hasPrefix(":\\") else { return "请输入完整路径，例如 /Users/me/project。" }
-      model.change(host) { $0.hidden.remove(cwd); if !$0.workspaces.contains(cwd) { $0.workspaces.append(cwd) } }
+  @ViewBuilder private func page(_ computer: Computer, height: Double) -> some View {
+    let prefs = model.prefs(computer.id), pinned = prefs.pinnedSessions
+    let all = Array(computer.sessions.values)
+    let live = sorted(all.filter { !$0.isArchived }, pinned)
+    let running = live.filter(isLive)
+    let old = (all.filter(\.isArchived) + archived.filter { computer.sessions[$0.id] == nil }).sorted { $0.createdAt > $1.createdAt }
+    let inbox = live.filter { rank($0, []) == 4 }.sorted { ($0.pending, $0.createdAt, $0.id) > ($1.pending, $1.createdAt, $1.id) }
+    let groups = projects(live, prefs)
+    let query = search.trimmingCharacters(in: .whitespaces), finding = !query.isEmpty
+    LazyVStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: 14) {
+        if !computer.isOnline { banner(computer) }
+        VStack(alignment: .leading, spacing: 12) {
+          heading(computer)
+          field
+          if finding {
+            let hits = all.filter { [$0.title, $0.preview ?? "", $0.agent.rawValue, $0.status.rawValue, $0.cwd].joined(separator: " ").localizedCaseInsensitiveContains(query) }.sorted { $0.createdAt > $1.createdAt }
+            table(hits, computer, prefs, empty: "没有匹配的会话")
+          }
+        }
+        if !finding {
+          HStack(spacing: 6) {
+            chip("全部", .all)
+            chip("运行中 \(all.filter { ["running", "starting", "waiting_approval", "waiting_input"].contains($0.status.rawValue) }.count)", .running)
+            chip("已归档 \(old.count)" + (next != nil ? "+" : ""), .archived)
+          }
+          switch filter {
+          case .all:
+            if !inbox.isEmpty { inboxSection(inbox, computer, prefs) }
+            let pins = live.filter { pinned.contains($0.id) }
+            if !pins.isEmpty { pinnedSection(pins, computer, prefs) }
+            let waiting = Set(inbox.map(\.id))
+            let recent = live.filter { !waiting.contains($0.id) }.sorted { latest($0, prefs) > latest($1, prefs) }.prefix(model.settings.recentCount)
+            if !recent.isEmpty { recentStrip(Array(recent), computer, prefs) }
+          case .running: table(running, computer, prefs, empty: "当前没有运行中的会话")
+          case .archived:
+            table(old, computer, prefs, empty: loading ? "正在读取…" : "当前没有已归档会话")
+            if next != nil { Button(loading ? "正在读取…" : "显示更多归档") { more(computer) }.font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, 4).disabled(loading) }
+          }
+        }
+      }
+      .padding(.bottom, 14)
+      if !finding, filter == .all {
+        ForEach(groups) { project in
+          workspace(project, computer, prefs, alone: groups.count == 1).padding(.bottom, 10)
+        }
+        if groups.isEmpty { empty(computer).frame(minHeight: max(200, height - (computer.isOnline ? 258 : 308))) }
+      }
+    }
+    .padding(.horizontal, Theme.Space.md).padding(.top, Theme.Space.xs).padding(.bottom, Theme.Space.md)
+    .frame(maxWidth: 720).frame(maxWidth: .infinity)
+    .animation(.snappy(duration: 0.2), value: expanded)
+  }
+
+  private func latest(_ session: WireSession, _ prefs: HostPrefs) -> Double {
+    max(Double(session.createdAt), Double(session.busySince ?? 0), (prefs.opened[session.id] ?? 0) * 1000)
+  }
+
+  // MARK: Pieces
+
+  private func banner(_ computer: Computer) -> some View {
+    let state = LinkState(computer), name = computer.paired.host.name
+    let text: String = if case .failed(let problem) = computer.state { Words.trouble(computer) ?? Words.problem(problem) } else { name + " · " + (state.detail.components(separatedBy: " · ").first ?? "未连接") }
+    return HStack(spacing: 10) {
+      StatusDot(color: state.color)
+      Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+      Button("重试") { computer.connect(); computer.wake() }.font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).accessibilityLabel("重新连接")
+    }
+    .padding(.horizontal, 12).padding(.vertical, 8).card(8)
+  }
+
+  private func heading(_ computer: Computer) -> some View {
+    HStack(spacing: 0) {
+      Text("工作区").font(.system(size: 30, weight: .bold)).tracking(-0.6).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityAddTraits(.isHeader)
+      Button { addWorkspace(computer) } label: { Image(systemName: "folder.badge.plus").font(.system(size: 17)).foregroundStyle(Theme.accent).frame(width: 46, height: 46) }
+        .buttonStyle(PressRow(radius: 23)).accessibilityLabel("添加工作区")
+      Button { options = true } label: { Image(systemName: "ellipsis.circle").font(.system(size: 17)).foregroundStyle(Theme.textDim).frame(width: 46, height: 46) }
+        .buttonStyle(PressRow(radius: 23)).accessibilityLabel("工作区更多操作")
+    }.frame(minHeight: 48)
+  }
+
+  private var field: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
+      TextField("", text: $search, prompt: Text("搜索会话、状态或路径").foregroundStyle(Theme.textFaint))
+        .font(.system(size: 16)).foregroundStyle(Theme.text).tint(Theme.accent)
+        .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).focused($searching)
+        .frame(minHeight: 44).accessibilityLabel("搜索会话、状态或路径")
+      if !search.isEmpty {
+        Button { search = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(Theme.textFaint).frame(width: 28, height: 40) }
+          .buttonStyle(.plain).accessibilityLabel("清空搜索")
+      }
+    }
+    .padding(.horizontal, 12).frame(minHeight: 46)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .contentShape(Rectangle()).onTapGesture { searching = true }
+  }
+
+  private func chip(_ title: String, _ value: Filter) -> some View {
+    let on = filter == value
+    return Button { filter = value } label: {
+      Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.textDim).lineLimit(1)
+        .padding(.horizontal, 14).frame(minHeight: 44)
+    }
+    .buttonStyle(PressRow(radius: 22, fill: on ? Theme.accentBg : .clear))
+    .accessibilityAddTraits(on ? [.isSelected] : [])
+  }
+
+  private func sectionHead(_ title: String, symbol: String? = nil, badge: Int? = nil) -> some View {
+    HStack(spacing: 6) {
+      if let symbol { Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+      Text(title).font(.system(size: 13, weight: .bold)).tracking(0.3).foregroundStyle(Theme.textDim)
+      if let badge {
+        Text("\(badge)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.warn).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.warnBg, in: Capsule())
+      }
+    }.padding(.horizontal, 6).padding(.vertical, 2)
+  }
+
+  private func inboxSection(_ sessions: [WireSession], _ computer: Computer, _ prefs: HostPrefs) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      sectionHead("待处理", badge: sessions.count)
+      ForEach(sessions) { session in
+        let approval = session.status.rawValue == "waiting_approval" || (session.pendingPermissions ?? 0) > 0
+        Button { open(session, computer) } label: {
+          HStack(spacing: 8) {
+            AgentMark(agent: session.agent.rawValue, size: 25)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(HomeWords.label(session)).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+              Text(HomeWords.reason(session) + " · " + title(RemoteWorkspace.normal(session.cwd), prefs)).font(.system(size: 11, weight: .semibold)).foregroundStyle(approval ? Theme.warn : Theme.accent).lineLimit(1)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: approval ? "exclamationmark.triangle.fill" : "bubble.left.and.text.bubble.right").font(.system(size: 12)).foregroundStyle(approval ? Theme.warn : Theme.accent)
+          }
+          .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 38)
+        }
+        .buttonStyle(PressRow(radius: 8, fill: approval ? Theme.warnBg : Theme.accentBg))
+        .accessibilityLabel("打开收件箱会话 \(HomeWords.label(session))，\(HomeWords.reason(session))")
+      }
+    }.padding(.top, 4)
+  }
+
+  private func pinnedSection(_ sessions: [WireSession], _ computer: Computer, _ prefs: HostPrefs) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      sectionHead("置顶会话", symbol: "pin.fill")
+      ForEach(sessions) { session in
+        let line = HomeWords.line(session, folder: title(RemoteWorkspace.normal(session.cwd), prefs))
+        Button { open(session, computer) } label: {
+          HStack(spacing: 6) {
+            AgentGlyph(agent: session.agent.rawValue, size: 13)
+            Text(line.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if !line.meta.isEmpty { Text(line.meta).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Theme.textFaint).lineLimit(1).layoutPriority(1) }
+            StatusDot(color: Theme.status(session.status.rawValue))
+          }
+          .padding(.horizontal, 7).padding(.vertical, 4).frame(minHeight: 44)
+        }
+        .buttonStyle(PressRow(radius: 6))
+        .contextMenu { menu(session, computer, prefs) }
+        .accessibilityLabel("打开会话 \(line.title)，\(HomeWords.status(session))")
+      }
+    }.padding(.top, 4)
+  }
+
+  private func recentStrip(_ sessions: [WireSession], _ computer: Computer, _ prefs: HostPrefs) -> some View {
+    ScrollView(.horizontal) {
+      HStack(spacing: 6) {
+        Text("最近").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textFaint).padding(.trailing, 2)
+        ForEach(sessions) { session in
+          Button { open(session, computer) } label: {
+            HStack(spacing: 6) {
+              AgentMark(agent: session.agent.rawValue, size: 21.6)
+              Text(title(RemoteWorkspace.normal(session.cwd), prefs) + " · " + HomeWords.label(session)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textDim).lineLimit(1)
+              StatusDot(color: Theme.status(session.status.rawValue))
+            }
+            .padding(.horizontal, 8).frame(maxWidth: 190).frame(height: 26)
+          }
+          .buttonStyle(PressRow(radius: 7, fill: Theme.surface))
+          .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
+          .accessibilityLabel("打开最近会话 \(HomeWords.label(session))")
+        }
+      }.padding(.trailing, 8)
+    }
+    .scrollIndicators(.hidden).frame(minHeight: 28)
+  }
+
+  /// Sessions as rows of one card, a hairline between them.
+  @ViewBuilder private func table(_ sessions: [WireSession], _ computer: Computer, _ prefs: HostPrefs, empty: String) -> some View {
+    VStack(spacing: 0) {
+      if sessions.isEmpty { Text(empty).font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, 20) }
+      rows(sessions, computer, prefs, outside: true)
+    }
+    .card(10).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+
+  private func rows(_ sessions: [WireSession], _ computer: Computer, _ prefs: HostPrefs, outside: Bool) -> some View {
+    ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
+      let pinned = prefs.pinnedSessions.contains(session.id)
+      if index > 0 { Rectangle().fill(Theme.border).frame(height: Theme.hairline).padding(.leading, 38) }
+      SwipeRow(actions: [SwipeAction(id: "pin-session", label: pinned ? "取消置顶" : "置顶", symbol: pinned ? "pin.fill" : "pin", color: pinned ? Theme.surfaceRaised : Theme.accent, foreground: pinned ? Theme.text : Theme.onAccent) { pin(session, computer) }]) {
+        Button { open(session, computer) } label: {
+          SessionRow(session: session, pinned: pinned, workspace: outside ? title(RemoteWorkspace.normal(session.cwd), prefs) : nil)
+        }
+        .buttonStyle(PressRow(fill: Theme.surface))
+        .contextMenu { menu(session, computer, prefs) }
+      }
+    }
+  }
+
+  private func workspace(_ project: Project, _ computer: Computer, _ prefs: HostPrefs, alone: Bool) -> some View {
+    let host = computer.id, name = title(project.path, prefs), pinned = prefs.pinned.contains(project.path), saved = prefs.workspaces.contains(project.path)
+    let open = alone ? !expanded.contains("collapsed:" + project.path) : expanded.contains(project.path)
+    var actions = [
+      SwipeAction(id: "create-session", label: "新会话", symbol: "plus", color: Theme.text, foreground: Theme.bg) { model.sheet = .newSession(cwd: project.path) },
+      SwipeAction(id: "pin-workspace", label: pinned ? "取消置顶" : "置顶", symbol: pinned ? "pin.fill" : "pin", color: Theme.accent) { model.change(host) { if !$0.pinned.insert(project.path).inserted { $0.pinned.remove(project.path) } } },
+      SwipeAction(id: "edit-workspace", label: "编辑", symbol: "pencil", color: Theme.surfaceRaised, foreground: Theme.text) { rename(project, name, host) },
+    ]
+    if project.sessions.isEmpty, saved { actions.append(SwipeAction(id: "forget-workspace", label: "移除", symbol: "trash", color: Theme.danger) { forget(project.path, host) }) }
+    return VStack(spacing: 0) {
+      SwipeRow(actions: actions, radius: 10) {
+        HStack(spacing: 8) {
+          Button {
+            let key = alone ? "collapsed:" + project.path : project.path
+            if !expanded.insert(key).inserted { expanded.remove(key) }
+          } label: {
+            HStack(spacing: 8) {
+              Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint).frame(width: 12)
+              FolderGlyph(open: open)
+              VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                  Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                  if pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+                }
+                Text(HomeWords.path(project.path)).font(.custom("Menlo", size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+              if project.pending > 0 || project.running > 0 { StatusDot(color: project.pending > 0 ? Theme.warn : Theme.success) }
+              Text("\(project.sessions.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textFaint)
+            }
+            .padding(.leading, 10).padding(.vertical, 7).frame(minHeight: 44).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("\(name)，\(project.sessions.count) 个会话，\(project.path)").accessibilityValue(open ? "已展开" : "已折叠")
+          Button { model.sheet = .newSession(cwd: project.path) } label: {
+            Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 24, height: 24).contentShape(Rectangle().inset(by: -8))
+          }
+          .buttonStyle(PressRow(radius: 6)).padding(.trailing, 10)
+          .accessibilityLabel("在 \(name) 中新建会话")
+        }
+        .background(Theme.surface)
+      }
+      if open {
+        Rectangle().fill(Theme.border).frame(height: Theme.hairline)
+        if project.sessions.isEmpty {
+          VStack(spacing: 8) {
+            Text("此工作区暂无活跃会话").font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
+            HStack(spacing: 8) {
+              Button { model.sheet = .newSession(cwd: project.path) } label: {
+                HStack(spacing: 4) { Image(systemName: "plus").font(.system(size: 12, weight: .semibold)); Text("新建会话").font(.system(size: 12, weight: .semibold)) }
+                  .foregroundStyle(Theme.bg).padding(.horizontal, 12).frame(minHeight: 30).background(Theme.text, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              }.buttonStyle(PressFade(to: 0.82))
+              if saved {
+                Button { forget(project.path, host) } label: { Text("从列表移除").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textDim).padding(.horizontal, 12).frame(minHeight: 30) }
+                  .buttonStyle(PressRow(radius: 8, fill: Theme.surfaceRaised))
+              }
+            }
+          }.padding(14).frame(maxWidth: .infinity)
+        } else { rows(project.sessions, computer, prefs, outside: false) }
+      }
+    }
+    .card(16).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+  }
+
+  private func empty(_ computer: Computer) -> some View {
+    let name = computer.paired.host.name
+    return Group {
+      switch computer.state {
+      case .connecting, .reconnecting:
+        NoticeCard(symbol: "folder.fill", title: "正在连接 \(name)", detail: "建立连接后会自动同步工作区与会话。", action: "添加工作区") { addWorkspace(computer) }
+      case .failed(let problem):
+        NoticeCard(symbol: "exclamationmark.triangle.fill", tint: Theme.warn, title: "暂时无法读取工作区", detail: Words.trouble(computer) ?? Words.problem(problem), action: "重新连接") { computer.connect() }
+      case .idle:
+        NoticeCard(symbol: "exclamationmark.triangle.fill", tint: Theme.warn, title: "暂时无法读取工作区", detail: "连接电脑后，这里会按工作区整理全部会话。", action: "重新连接") { computer.connect() }
+      case .online:
+        NoticeCard(symbol: "folder.fill", title: "还没有工作区", detail: "添加一个电脑文件夹作为工作区，或直接新建会话。", action: "添加工作区") { addWorkspace(computer) }
+      }
+    }
+  }
+
+  private var optionsSheet: some View {
+    let computer = model.computer, prefs = computer.map { model.prefs($0.id) } ?? HostPrefs()
+    let all = computer.map { Array($0.sessions.values) } ?? []
+    let paths = projects(all.filter { !$0.isArchived }, prefs).map(\.path)
+    let old = Set(all.filter(\.isArchived).map(\.id)).union(archived.map(\.id)).count
+    let open = paths.count > 1 && paths.allSatisfy(expanded.contains)
+    return SheetScaffold(title: "工作区选项") {
+      ActionRow(label: "添加工作区", detail: "浏览电脑文件夹并加入工作区列表（无会话也会保留）", symbol: "folder.badge.plus") {
+        options = false
+        if let computer { after { addWorkspace(computer) } }
+      }
+      ActionRow(label: "已归档会话", detail: old > 0 ? "查看或继续 \(old) 个已归档会话" : "当前没有已归档会话", symbol: "archivebox") { options = false; search = ""; filter = .archived }
+      ActionRow(label: "排序方式：" + (prefs.sort == .recent ? "最近使用" : "名称"), detail: "点按切换为按" + (prefs.sort == .recent ? "名称" : "最近使用") + "排序（置顶工作区始终在前）", symbol: "arrow.up.arrow.down") {
+        if let computer { model.change(computer.id) { $0.sort = prefs.sort == .recent ? .name : .recent } }
+        options = false
+      }
+      if paths.count > 1 {
+        ActionRow(label: open ? "全部折叠" : "全部展开", detail: "展开或折叠当前所有工作区", symbol: "square.stack.3d.up") { expanded = open ? [] : Set(paths); options = false }
+      }
+    }
+  }
+
+  @ViewBuilder private func menu(_ session: WireSession, _ computer: Computer, _ prefs: HostPrefs) -> some View {
+    let pinned = prefs.pinnedSessions.contains(session.id)
+    Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") { pin(session, computer) }
+    if session.isArchived {
+      Button("继续", systemImage: "arrow.uturn.backward") { if NativePicker.needed(session, computer) { binding = session } else { act { try await computer.resume(session.id) } } }
+    } else {
+      Button("文件", systemImage: "folder") { model.open(.files(host: computer.id, sid: session.id, path: "")) }
+      if session.kind == .structured { Button("归档", systemImage: "archivebox") { Haptics.medium(); act { try await computer.archive(session.id) } } }
+      Button("结束会话", systemImage: "stop.circle", role: .destructive) { Haptics.warning(); ending = session }
+    }
+  }
+
+  // MARK: Doing
+
+  private func open(_ session: WireSession, _ computer: Computer) {
+    searching = false
+    model.opened(computer.id, session.id)
+    model.open(session.kind == .pty ? .terminal(host: computer.id, sid: session.id) : .session(host: computer.id, sid: session.id))
+  }
+  private func pin(_ session: WireSession, _ computer: Computer) {
+    model.change(computer.id) { if !$0.pinnedSessions.insert(session.id).inserted { $0.pinnedSessions.remove(session.id) } }
+  }
+  private func add(_ cwd: String, _ host: String) {
+    let path = RemoteWorkspace.normal(cwd)
+    guard !path.isEmpty else { return }
+    model.change(host) { $0.hidden.remove(path); if !$0.workspaces.contains(path) { $0.workspaces.append(path) } }
+    filter = .all
+    expanded.insert(path); expanded.remove("collapsed:" + path)
+  }
+  private func forget(_ path: String, _ host: String) { model.change(host) { $0.workspaces.removeAll { $0 == path }; $0.pinned.remove(path) } }
+
+  /// With the computer its folders are walked; without it the path is typed.
+  private func addWorkspace(_ computer: Computer) {
+    if computer.isOnline { picking = true; return }
+    prompt = Prompt(title: "添加工作区路径", message: "输入电脑上的完整文件夹路径，添加到工作区列表。", action: "添加工作区") { text in
+      guard !text.isEmpty else { return "请输入文件夹路径" }
+      add(text, computer.id)
+      return nil
+    }
+  }
+  private func rename(_ project: Project, _ name: String, _ host: String) {
+    prompt = Prompt(title: "编辑工作区名称", message: project.path + "\n\n只修改这台手机上的显示名称，清空可恢复目录原名。", text: name, action: "保存") { text in
+      guard text.count <= 60 else { return "名称不能超过 60 个字符" }
+      model.change(host) { $0.aliases[project.path] = text.isEmpty || text == project.name ? nil : text }
       return nil
     }
   }
 
-  private func matches(_ session: WireSession) -> Bool {
-    guard !search.isEmpty else { return true }
-    return [session.title, session.preview ?? "", session.agent.rawValue, SessionState(session).text, session.cwd].contains { $0.localizedCaseInsensitiveContains(search) }
-  }
-
-  @ViewBuilder private func list(_ computer: Computer) -> some View {
-    let prefs = model.prefs(computer.id)
-    let all = computer.sessions.values.filter { $0.agent != .shell && matches($0) }
-    let open = all.filter { !$0.isArchived }.sorted { rank($0, prefs) > rank($1, prefs) }
-    List {
-      if filter == .archived {
-        let rows = (all.filter(\.isArchived) + archived.filter { old in matches(old) && computer.sessions[old.id] == nil }).sorted { $0.createdAt > $1.createdAt }
-        Section {
-          ForEach(rows) { row($0, computer) }
-          if next != nil { Button(loading ? "正在加载…" : "加载更多") { more(computer) }.disabled(loading) }
-          else if rows.isEmpty { Text(loading ? "正在加载…" : "没有已归档的会话").foregroundStyle(.secondary) }
-        }
-      } else {
-        let shown = filter == .running ? open.filter { $0.isBusy || $0.needsAttention } : open
-        let waiting = shown.filter(\.needsAttention), pinned = shown.filter { prefs.pinnedSessions.contains($0.id) && !$0.needsAttention }
-        if !waiting.isEmpty { Section("待处理") { ForEach(waiting) { row($0, computer) } } }
-        if !pinned.isEmpty { Section("置顶") { ForEach(pinned) { row($0, computer) } } }
-        if search.isEmpty, filter == .all {
-          let recent = shown.filter { !$0.needsAttention && !prefs.pinnedSessions.contains($0.id) }.sorted { (prefs.opened[$0.id] ?? 0, $0.createdAt) > (prefs.opened[$1.id] ?? 0, $1.createdAt) }.prefix(model.settings.recentCount)
-          // With one folder the list below is already the recent ones.
-          if !recent.isEmpty, Set(shown.map(\.cwd)).count > 1 { Section("最近") { ForEach(Array(recent)) { row($0, computer) } } }
-          let groups = workspaces(shown, prefs)
-          ForEach(groups, id: \.cwd) { group in workspace(group, computer, prefs, among: groups.map(\.cwd)) }
-        } else {
-          let rest = shown.filter { !$0.needsAttention && !prefs.pinnedSessions.contains($0.id) }
-          if !rest.isEmpty { Section { ForEach(rest) { row($0, computer) } } }
-          if shown.isEmpty { Text(search.isEmpty ? "没有运行中的会话" : "没有找到会话").foregroundStyle(.secondary) }
-        }
-        if open.isEmpty, search.isEmpty, filter == .all, workspaces(shown, prefs).isEmpty {
-          ContentUnavailableView { Label("还没有会话", systemImage: "bubble.left.and.text.bubble.right") } description: { Text("选一个文件夹，让 agent 在里面工作。") } actions: {
-            Button("新建会话") { model.sheet = .newSession(cwd: nil) }.buttonStyle(.glassProminent)
-          }.listRowBackground(Color.clear)
-        }
-      }
-    }
-    .listStyle(.insetGrouped)
-    .refreshable { computer.wake(); try? await Task.sleep(for: .milliseconds(600)) }
-    .onChange(of: filter) { _, now in if now == .archived, archived.isEmpty { more(computer) } }
-    .onChange(of: computer.id) { archived = []; next = nil }
-    .animation(.default, value: open.map(\.id))
-  }
-
-  /// What needs the user first, then what is running, then what was used last.
-  private func rank(_ session: WireSession, _ prefs: HostPrefs) -> (Int, Double) {
-    (session.needsAttention ? 3 : session.isBusy ? 2 : prefs.pinnedSessions.contains(session.id) ? 1 : 0, max(prefs.opened[session.id] ?? 0, Double(session.createdAt) / 1000))
-  }
-
-  private struct Folder { var cwd: String; var sessions: [WireSession] }
-  private func workspaces(_ sessions: [WireSession], _ prefs: HostPrefs) -> [Folder] {
-    var found = Dictionary(grouping: sessions, by: \.cwd)
-    for cwd in prefs.workspaces where found[cwd] == nil { found[cwd] = [] }
-    func title(_ cwd: String) -> String { prefs.aliases[cwd] ?? Words.name(cwd) }
-    func latest(_ list: [WireSession]) -> Double { list.map { rank($0, prefs).1 }.max() ?? 0 }
-    return found.filter { !prefs.hidden.contains($0.key) }.map { Folder(cwd: $0.key, sessions: $0.value) }.sorted { a, b in
-      let pinA = prefs.pinned.contains(a.cwd), pinB = prefs.pinned.contains(b.cwd)
-      if pinA != pinB { return pinA }
-      return prefs.sort == .name ? title(a.cwd).localizedStandardCompare(title(b.cwd)) == .orderedAscending : latest(a.sessions) > latest(b.sessions)
-    }
-  }
-
-  private func workspace(_ group: Folder, _ computer: Computer, _ prefs: HostPrefs, among all: [String]) -> some View {
-    let host = computer.id, open = Binding(get: { !prefs.collapsed.contains(group.cwd) }, set: { yes in model.change(host) { if yes { $0.collapsed.remove(group.cwd) } else { $0.collapsed.insert(group.cwd) } } })
-    return Section(isExpanded: open) {
-      ForEach(group.sessions) { row($0, computer) }
-      if group.sessions.isEmpty { Button("在这里新建会话") { model.sheet = .newSession(cwd: group.cwd) }.font(.subheadline) }
-    } header: {
-      HStack(spacing: 6) {
-        if prefs.pinned.contains(group.cwd) { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.tint) }
-        VStack(alignment: .leading, spacing: 1) {
-          Text(prefs.aliases[group.cwd] ?? Words.name(group.cwd)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).textCase(nil)
-          Text(Words.short(group.cwd) + (group.sessions.isEmpty ? "" : " · \(group.sessions.count) 个会话")).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head).textCase(nil)
-        }
-        Spacer()
-        Menu("工作区操作", systemImage: "ellipsis") {
-          Button("新会话", systemImage: "plus") { model.sheet = .newSession(cwd: group.cwd) }
-          Button(prefs.pinned.contains(group.cwd) ? "取消置顶" : "置顶", systemImage: "pin") { model.change(host) { if !$0.pinned.insert(group.cwd).inserted { $0.pinned.remove(group.cwd) } } }
-          Button("重命名", systemImage: "pencil") {
-            prompt = Prompt(title: "工作区名称", message: "只在这台手机上显示。留空恢复原名。", placeholder: Words.name(group.cwd), text: prefs.aliases[group.cwd] ?? "") { name in
-              guard name.count <= 60 else { return "最多 60 个字。" }
-              model.change(host) { $0.aliases[group.cwd] = name.isEmpty ? nil : name }
-              return nil
-            }
-          }
-          Divider()
-          Button("全部展开", systemImage: "rectangle.expand.vertical") { model.change(host) { $0.collapsed.subtract(all) } }.disabled(prefs.collapsed.isDisjoint(with: all))
-          Button("全部收起", systemImage: "rectangle.compress.vertical") { model.change(host) { $0.collapsed.formUnion(all) } }.disabled(prefs.collapsed.isSuperset(of: all))
-          if group.sessions.isEmpty { Button("从列表移除", systemImage: "minus.circle", role: .destructive) { model.change(host) { $0.workspaces.removeAll { $0 == group.cwd }; $0.hidden.insert(group.cwd) } } }
-        }.labelStyle(.iconOnly).font(.subheadline)
-      }
-    }
-  }
-
-  private func row(_ session: WireSession, _ computer: Computer) -> some View {
-    let pinned = model.prefs(computer.id).pinnedSessions.contains(session.id)
-    return Button {
-      model.opened(computer.id, session.id)
-      model.open(session.kind == .pty ? .terminal(host: computer.id, sid: session.id) : .session(host: computer.id, sid: session.id))
-    } label: { SessionRow(session: session, pinned: pinned).contentShape(Rectangle()) }
-    .buttonStyle(.plain)
-    .swipeActions(edge: .leading) {
-      Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") { Haptics.medium(); model.change(computer.id) { if !$0.pinnedSessions.insert(session.id).inserted { $0.pinnedSessions.remove(session.id) } } }.tint(.orange)
-      if !session.isArchived { Button("文件", systemImage: "folder") { model.open(.files(host: computer.id, sid: session.id, path: "")) } }
-    }
-    .swipeActions(edge: .trailing) {
-      if session.isArchived {
-        Button("继续", systemImage: "arrow.uturn.backward") { if NativePicker.needed(session, computer) { binding = session } else { act { try await computer.resume(session.id) } } }.tint(.green)
-      } else {
-        Button("结束", systemImage: "stop.circle") { Haptics.warning(); ending = session }.tint(.red)
-        if session.kind == .structured { Button("归档", systemImage: "archivebox") { Haptics.medium(); act { try await computer.archive(session.id) } }.tint(.indigo) }
-      }
-    }
-  }
-
+  /// One sheet has to be gone before the next can come.
+  private func after(_ work: @escaping () -> Void) { Task { try? await Task.sleep(for: .milliseconds(380)); work() } }
   private func act(_ work: @escaping () async throws -> Void) { Task { do { try await work() } catch { failure = Failure(text: Words.error(error)) } } }
 
   private func more(_ computer: Computer) {
-    guard !loading else { return }
-    loading = true
+    guard !loading, computer.isOnline else { return }
+    loading = true; asked = true
     Task {
       defer { loading = false }
       do {
@@ -251,37 +596,5 @@ struct SessionsHome: View {
         next = page.next
       } catch { failure = Failure(text: Words.error(error)) }
     }
-  }
-}
-
-struct SessionRow: View {
-  var session: WireSession
-  var pinned = false
-  var body: some View {
-    let state = SessionState(session)
-    HStack(spacing: 12) {
-      AgentMark(agent: session.agent.rawValue)
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 6) {
-          Text(session.title.isEmpty ? Agents.name(session.agent.rawValue) : session.title).font(.body).foregroundStyle(.primary).lineLimit(1)
-          if session.kind == .pty { Text("TUI").font(.caption2.weight(.semibold)).padding(.horizontal, 5).padding(.vertical, 1).background(.quaternary, in: Capsule()).foregroundStyle(.secondary) }
-          if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange) }
-        }
-        Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-      }
-      Spacer(minLength: 4)
-      if session.needsAttention || session.isBusy {
-        HStack(spacing: 4) {
-          if session.isBusy, !session.needsAttention { ProgressView().controlSize(.mini) }
-          Text(session.pending > 1 ? "\(state.text) \(session.pending)" : state.text).font(.caption.weight(.medium)).foregroundStyle(state.color)
-        }
-      }
-    }
-    .padding(.vertical, 2)
-    .accessibilityElement(children: .combine)
-  }
-  private var subtitle: String {
-    if let preview = session.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty { return preview.replacingOccurrences(of: "\n", with: " ") }
-    return [Agents.name(session.agent.rawValue), session.model, Words.ago(session.createdAt)].compactMap { $0 }.joined(separator: " · ")
   }
 }

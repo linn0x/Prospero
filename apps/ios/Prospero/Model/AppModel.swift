@@ -16,6 +16,11 @@ enum Route: Hashable {
   case run(host: String, run: String)
   case bot(host: String, bot: String, thread: String?)
   case settings
+  /// The list of terminals or of runs, on top of the home screen as in the old app.
+  case home(HomeTab)
+  case pair(manual: Bool)
+  /// The form that starts a session on a computer, in a folder when one is given.
+  case create(host: String, cwd: String?)
 }
 
 enum HomeTab: String, CaseIterable, Codable { case assistant, sessions, terminals, orchestration }
@@ -30,8 +35,8 @@ struct Settings: Codable, Equatable {
   var busyReplies = Settings.defaultBusy
   var terminalSize: Double?
   var splitRatio = 0.38
-  static let defaultIdle = ["继续", "运行测试并修复失败", "总结一下刚才的改动", "提交这些改动"]
-  static let defaultBusy = ["先停一下", "换个思路", "只改必要的部分"]
+  static let defaultIdle = ["继续", "go ahead", "看起来不错", "跑一下测试", "解释一下", "总结一下", "提交这些改动"]
+  static let defaultBusy = ["等一下", "换个思路", "先别改文件"]
   var scheme: ColorScheme? { theme == .system ? nil : theme == .light ? .light : .dark }
 }
 
@@ -62,7 +67,17 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
   /// One stack of pages for each tab.
   var paths: [HomeTab: [Route]] = [:]
   var toast: Toast?
-  var sheet: Sheet?
+  /// Only the list of computers is a sheet; the old app shows the others as pages, so they are pushed.
+  var sheet: Sheet? {
+    didSet {
+      switch sheet {
+      case .pair: sheet = nil; if path.last != .pair(manual: false) { push(.pair(manual: false)) }
+      case .settings: sheet = nil; if path.last != .settings { push(.settings) }
+      case .newSession(let cwd): sheet = nil; if let current { push(.create(host: current, cwd: cwd)) }
+      default: break
+      }
+    }
+  }
   /// What a link asked of the next new-session sheet.
   @ObservationIgnored var launch: Launch?
   /// Text to put into a terminal once it is open, by session. It is typed, never run.
@@ -72,8 +87,8 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
   struct Toast: Equatable { var text: String; var id = UUID() }
   struct Launch { var browse = false; var agent, auth, account: String? }
   enum Sheet: Identifiable {
-    case pair, hosts, newSession(cwd: String?), settings
-    var id: String { switch self { case .pair: "pair"; case .hosts: "hosts"; case .newSession: "new"; case .settings: "settings" } }
+    case pair, hosts, newSession(cwd: String?), settings, more
+    var id: String { switch self { case .pair: "pair"; case .hosts: "hosts"; case .newSession: "new"; case .settings: "settings"; case .more: "more" } }
   }
 
   init(vault: any RemoteVault, defaults: UserDefaults = .standard) {
@@ -124,6 +139,10 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
     sync()
     current = paired.id
   }
+  /// After pairing the pairing page is done with, wherever it was opened from.
+  func paired() {
+    for (tab, pages) in paths { paths[tab] = pages.filter { if case .pair = $0 { false } else { true } } }
+  }
   func remove(_ id: String) {
     try? computers.remove(id)
     prefs[id] = nil
@@ -134,6 +153,17 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
   // MARK: Going places
 
   var path: [Route] { get { paths[tab] ?? [] } set { paths[tab] = newValue } }
+  /// What is on top of the coding home. Terminals and runs are pages there: their own pages follow them,
+  /// and going back from them is going back to the sessions.
+  var codePath: [Route] {
+    get { tab == .assistant || tab == .sessions ? paths[.sessions] ?? [] : [.home(tab)] + (paths[tab] ?? []) }
+    set {
+      guard tab != .assistant, tab != .sessions else { return paths[.sessions] = newValue }
+      if newValue.first == .home(tab) { paths[tab] = Array(newValue.dropFirst()) } else { paths[tab] = []; paths[.sessions] = newValue; tab = .sessions }
+    }
+  }
+  /// The mode last used that was not the assistant.
+  var codeTab: HomeTab { tab == .assistant ? .sessions : tab }
   /// From a list, where it replaces what was open.
   func open(_ route: Route) { path = [route] }
   /// From a page, on top of it.

@@ -67,7 +67,7 @@ struct AgentMark: View {
   var body: some View {
     AgentGlyph(agent: agent, size: size * 0.56)
       .frame(width: size, height: size)
-      .background(Agents.color(agent).opacity(0.13), in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+      .background(Agents.color(agent).opacity(0.133), in: RoundedRectangle(cornerRadius: min(Theme.Radius.sm, size * 0.37), style: .continuous))
   }
 }
 
@@ -173,35 +173,46 @@ enum Words {
 struct LinkState {
   var color: Color
   var text: String
+  /// One short word, for a label read aloud.
+  var badge: String
+  /// The old app's line under a computer's name: "已连接 · 直连 · 2 条线路".
+  var detail: String
   @MainActor init(_ computer: Computer?) {
-    guard let computer else { (color, text) = (.secondary, "未连接"); return }
+    guard let computer else { (color, text, badge, detail) = (Theme.textFaint, "未连接", "待连接", "未连接"); return }
+    var words: String
     switch computer.state {
     case .online(let relay):
       let slow = (computer.latency ?? 0) >= 300
-      color = slow ? .orange : .green
+      color = slow ? Theme.warn : Theme.success
       text = (relay ? "中继" : "直连") + (computer.latency.map { " · \($0) ms" } ?? "")
-    case .connecting: (color, text) = (.orange, "连接中…")
-    case .reconnecting: (color, text) = (.orange, "重新连接中…")
-    case .failed: (color, text) = (.red, "连接失败")
-    case .idle: (color, text) = (.secondary, "未连接")
+      badge = computer.latency.map { "\($0)ms" } ?? "在线"
+      words = "已连接 · " + (relay ? "中继" : "直连")
+    case .connecting: (color, text, badge, words) = (Theme.warn, "连接中…", "连接中", "连接中…")
+    case .reconnecting: (color, text, badge, words) = (Theme.warn, "重新连接中…", "重连", "重连中…")
+    case .failed: (color, text, badge, words) = (Theme.danger, "连接失败", "离线", "连接失败")
+    case .idle: (color, text, badge, words) = (Theme.textFaint, "未连接", "待连接", "未连接")
     }
+    let lines = computer.paired.host.addrs.count
+    detail = lines > 1 ? words + " · \(lines) 条线路" : words
   }
 }
 
 extension View {
   /// A list no wider than is good to read, in the middle of a wide screen.
-  func column(_ width: CGFloat) -> some View { frame(maxWidth: width).frame(maxWidth: .infinity).background(Color(.systemGroupedBackground)) }
-  /// A short word at the bottom that goes away by itself; only the latest shows.
+  func column(_ width: CGFloat) -> some View { frame(maxWidth: width).frame(maxWidth: .infinity).background(Theme.bg) }
+  /// A short word at the bottom that goes away by itself; only the latest shows. It never takes a touch.
   func toast(_ toast: Binding<AppModel.Toast?>) -> some View {
     overlay(alignment: .bottom) {
       if let shown = toast.wrappedValue {
-        Text(shown.text).font(.subheadline.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10)
-          .glassEffect(.regular, in: .capsule)
-          .padding(.bottom, 90).transition(.move(edge: .bottom).combined(with: .opacity))
-          .task(id: shown.id) { try? await Task.sleep(for: .seconds(1.4)); if toast.wrappedValue?.id == shown.id { withAnimation { toast.wrappedValue = nil } } }
-          .accessibilityAddTraits(.isStaticText)
+        Text(shown.text).font(.system(size: 13)).foregroundStyle(Theme.bg).multilineTextAlignment(.center)
+          .padding(.horizontal, 16).padding(.vertical, 9)
+          .background(Theme.text, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+          .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+          .padding(.horizontal, 24).padding(.bottom, 90).transition(.opacity)
+          .task(id: shown.id) { try? await Task.sleep(for: .seconds(1.4)); if toast.wrappedValue?.id == shown.id { withAnimation(.easeOut(duration: 0.2)) { toast.wrappedValue = nil } } }
+          .allowsHitTesting(false).accessibilityAddTraits(.isStaticText)
       }
-    }.animation(.snappy, value: toast.wrappedValue)
+    }.animation(.easeOut(duration: 0.12), value: toast.wrappedValue)
   }
 }
 
@@ -217,31 +228,49 @@ struct Prompt: Identifiable {
   var done: @MainActor (String) async -> String?
 }
 
+/// The old app's prompt: a title, a note, one bordered field, its refusal, and two buttons at the right.
+/// It comes up from the bottom so the keyboard never covers it.
 struct PromptSheet: View {
   @State var prompt: Prompt
   @State private var problem: String?
   @State private var busy = false
+  @State private var height = 190.0
   @Environment(\.dismiss) private var dismiss
   @FocusState private var focused: Bool
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TextField(prompt.placeholder, text: $prompt.text).focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).onSubmit(finish)
-        } footer: {
-          if let problem { Text(problem).foregroundStyle(.red) } else if !prompt.message.isEmpty { Text(prompt.message) }
-        }
-      }
-      .navigationTitle(prompt.title).navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) { Button(prompt.action, action: finish).disabled(busy) }
-      }
+    VStack(alignment: .leading, spacing: 0) {
+      Text(prompt.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
+      if !prompt.message.isEmpty { Text(prompt.message).font(Theme.sub).lineSpacing(2).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
+      TextField(prompt.placeholder, text: $prompt.text, prompt: Text(prompt.placeholder).foregroundStyle(Theme.textFaint))
+        .font(.system(size: 16)).foregroundStyle(Theme.text).tint(Theme.accent)
+        .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).onSubmit(finish).disabled(busy)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(problem == nil ? Theme.border : Theme.danger, lineWidth: 1) }
+        .padding(.top, 14)
+        .onChange(of: prompt.text) { problem = nil }
+      Text(problem ?? " ").font(.system(size: 12)).foregroundStyle(Theme.danger).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 10) {
+        Spacer()
+        Button("取消") { dismiss() }.font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
+        Button(action: finish) {
+          Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text(prompt.action).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
+            .padding(.horizontal, 16).frame(minWidth: 78, minHeight: 40).background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }.buttonStyle(PressFade(to: 0.72)).disabled(busy)
+      }.padding(.top, 6)
     }
-    .presentationDetents([.height(220)])
+    .padding(18)
+    .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }
+    .frame(maxHeight: .infinity, alignment: .top)
+    .presentationDetents([.height(height)])
+    .presentationDragIndicator(.hidden)
+    .presentationBackground(Theme.surface)
+    .presentationCornerRadius(Theme.Radius.lg)
+    .interactiveDismissDisabled(busy)
     .onAppear { focused = true }
   }
   private func finish() {
+    guard !busy else { return }
     busy = true
     Task {
       problem = await prompt.done(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -259,10 +288,17 @@ extension View {
   }
 }
 
-/// A line that says nothing is here, and what to do about it.
+/// A line that says nothing is here, and what to do about it: the old app's quiet icon, bold line and grey note.
 struct Empty: View {
   var title: String
   var symbol: String
   var text = ""
-  var body: some View { ContentUnavailableView(title, systemImage: symbol, description: text.isEmpty ? nil : Text(text)) }
+  var body: some View {
+    VStack(spacing: Theme.Space.sm) {
+      Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(Theme.textFaint)
+      Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+      if !text.isEmpty { Text(text).font(.system(size: 12.5)).lineSpacing(3).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: 320) }
+    }
+    .padding(Theme.Space.lg).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
+  }
 }

@@ -9,16 +9,15 @@ struct RootView: View {
   var body: some View {
     @Bindable var model = model
     Group {
-      if model.computers.list.isEmpty { Welcome() } else { Tabs() }
+      if model.computers.list.isEmpty { WelcomeHome() } else { Shell() }
     }
-    .tint(Color.accent)
+    .tint(Theme.accent)
     .preferredColorScheme(model.settings.scheme)
     .sheet(item: $model.sheet) { sheet in
       switch sheet {
-      case .pair: PairSheet()
       case .hosts: HostsSheet()
-      case .newSession(let cwd): NewSessionSheet(cwd: cwd)
-      case .settings: NavigationStack { SettingsScreen() }
+      case .more: MoreSheet()
+      default: EmptyView()
       }
     }
     .toast($model.toast)
@@ -30,11 +29,11 @@ struct RootView: View {
   /// prospero://pair?d=… pairs; prospero://host/<id> shows a computer. With
   /// `create=shell` (and `cwd`, `cmd`) a shell is started there; with
   /// `quickCreate=conversation|directory` (and `cwd`, `authMode`, `accountId`)
-  /// the new-session sheet opens, for `directory` on the folders.
+  /// the new-session page opens, for `directory` on the folders.
   private func open(_ url: URL) {
     guard url.scheme == "prospero" else { return }
     if url.host == "pair" {
-      do { try model.pair(code: url.absoluteString); model.sheet = nil; model.say("已配对") } catch { model.say(PairSheet.words(error)) }
+      do { try model.pair(code: url.absoluteString); model.sheet = nil; model.paired(); model.say("已配对") } catch { model.say(PairScreen.words(error)) }
     } else if url.host == "host", let id = url.pathComponents.dropFirst().first, let computer = model.links[id] {
       model.current = id
       let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -56,6 +55,7 @@ struct RootView: View {
         let folder = if let cwd { cwd } else { try await computer.folder(RemotePlace()).cwd }
         var new = Computer.NewSession(agent: "shell", cwd: folder)
         new.kind = .pty
+        let grid = TerminalLook.grid(size: model.settings.terminalSize); new.cols = grid.cols; new.rows = grid.rows
         let made = try await computer.create(new)
         var text = String.UnicodeScalarView()
         text.append(contentsOf: (typing ?? "").unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }.prefix(4000))
@@ -67,41 +67,41 @@ struct RootView: View {
   }
 }
 
-struct Tabs: View {
+/// The old app's shell: 助理 or 编码 at the top, and in 编码 the sessions with a floating bar under them.
+/// Terminals, runs and everything else are pages on top of the sessions.
+struct Shell: View {
   @Environment(AppModel.self) private var model
   var body: some View {
     @Bindable var model = model
-    TabView(selection: $model.tab) {
-      Tab("助理", systemImage: "sparkles", value: HomeTab.assistant) { Column(tab: .assistant) { BotsHome() } }.badge(unread)
-      Tab("会话", systemImage: "bubble.left.and.bubble.right", value: HomeTab.sessions) { Column(tab: .sessions) { SessionsHome() } }.badge(waiting)
-      Tab("终端", systemImage: "apple.terminal", value: HomeTab.terminals) { Column(tab: .terminals) { TerminalsHome() } }
-      Tab("编排", systemImage: "square.stack.3d.up", value: HomeTab.orchestration) { Column(tab: .orchestration) { RunsHome() } }
+    if model.tab == .assistant {
+      Column(path: Binding(get: { model.paths[.assistant] ?? [] }, set: { model.paths[.assistant] = $0 })) { BotsHome().homeHeader(switch: false) }
+    } else {
+      Column(path: $model.codePath) { SessionsHome() }
     }
-    .tabBarMinimizeBehavior(.onScrollDown)
   }
-  private var unread: Int { (model.computer?.bots ?? []).reduce(0) { $0 + $1.unread } }
-  private var waiting: Int { (model.computer?.sessions.values.filter(\.needsAttention).count) ?? 0 }
 }
 
 /// A list and what is chosen from it: side by side when there is room, one over the other when not.
 struct Column<Root: View>: View {
-  var tab: HomeTab
+  @Binding var path: [Route]
   @ViewBuilder var root: Root
   @Environment(AppModel.self) private var model
   @Environment(\.horizontalSizeClass) private var size
   @State private var dragStart: Double?
 
   var body: some View {
-    @Bindable var model = model
-    let path = Binding(get: { model.paths[tab] ?? [] }, set: { model.paths[tab] = $0 })
     if size == .regular {
       GeometryReader { space in
         let wide = space.size.width >= 600 && space.size.height >= 420
         if wide {
           let width = min(380, max(256, space.size.width * model.settings.splitRatio))
+          // A list of terminals or runs stays with the home column; what is opened from it goes beside.
+          let lead = path.prefix { if case .home = $0 { true } else { false } }, detail = Array(path.dropFirst(lead.count))
           HStack(spacing: 0) {
-            NavigationStack { root }.frame(width: width)
-            Rectangle().fill(.separator).frame(width: 1).overlay {
+            NavigationStack(path: Binding(get: { Array(lead) }, set: { if $0.count < lead.count { path = $0 } })) {
+              root.navigationDestination(for: Route.self) { Destination(route: $0) }
+            }.frame(width: width)
+            Rectangle().fill(Theme.border).frame(width: 1).overlay {
               Color.clear.frame(width: 16).contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 2).onChanged { drag in
                   if dragStart == nil { dragStart = width; Haptics.select() }
@@ -109,32 +109,27 @@ struct Column<Root: View>: View {
                 }.onEnded { _ in dragStart = nil })
                 .onTapGesture(count: 2) { model.settings.splitRatio = 0.38; Haptics.select() }
             }
-            let rest = Binding(get: { Array(path.wrappedValue.dropFirst()) }, set: { path.wrappedValue = Array(path.wrappedValue.prefix(1)) + $0 })
+            let rest = Binding(get: { Array(detail.dropFirst()) }, set: { path = Array(lead) + Array(detail.prefix(1)) + $0 })
             NavigationStack(path: rest) {
               Group {
-                if let first = path.wrappedValue.first { Destination(route: first, fills: false) } else { Empty(title: "选择一项", symbol: "sidebar.left") }
-              }.navigationDestination(for: Route.self) { Destination(route: $0, fills: false) }
-            }.id(path.wrappedValue.first)
+                if let first = detail.first { Destination(route: first) } else { Empty(title: "选择一项", symbol: "sidebar.left") }
+              }.navigationDestination(for: Route.self) { Destination(route: $0) }
+            }.id(detail.first)
           }
-        } else { stack(path) }
+        } else { stack }
       }
-    } else { stack(path) }
+    } else { stack }
   }
 
-  private func stack(_ path: Binding<[Route]>) -> some View {
-    NavigationStack(path: path) { root.navigationDestination(for: Route.self) { Destination(route: $0) } }
+  private var stack: some View {
+    NavigationStack(path: $path) { root.navigationDestination(for: Route.self) { Destination(route: $0) } }
   }
 }
 
 struct Destination: View {
   var route: Route
-  /// Beside the list the tabs stay; alone on the screen the page takes their place.
-  var fills = true
   @Environment(AppModel.self) private var model
   var body: some View {
-    page.toolbar(fills ? .hidden : .automatic, for: .tabBar)
-  }
-  @ViewBuilder private var page: some View {
     switch route {
     case .session(let host, let sid): on(host) { SessionScreen(computer: $0, sid: sid, agent: nil) }
     case .subagent(let host, let sid, let agent): on(host) { SessionScreen(computer: $0, sid: sid, agent: agent) }
@@ -147,6 +142,9 @@ struct Destination: View {
     case .run(let host, let run): on(host) { RunScreen(computer: $0, run: run) }
     case .bot(let host, let bot, let thread): on(host) { BotChatScreen(computer: $0, bot: bot, thread: thread) }
     case .settings: SettingsScreen()
+    case .home(let tab): if tab == .orchestration { RunsHome() } else { TerminalsHome() }
+    case .pair(let manual): PairScreen(manual: manual)
+    case .create(let host, let cwd): on(host) { NewSessionSheet(computer: $0, cwd: cwd) }
     }
   }
   @ViewBuilder private func on<Content: View>(_ host: String, @ViewBuilder _ content: (Computer) -> Content) -> some View {
@@ -154,22 +152,29 @@ struct Destination: View {
   }
 }
 
-/// Before any computer is paired.
-struct Welcome: View {
+/// Before any computer is paired: the welcome, with the settings one tap away.
+struct WelcomeHome: View {
   @Environment(AppModel.self) private var model
   var body: some View {
-    VStack(spacing: 28) {
-      Spacer()
-      Image(systemName: "desktopcomputer.and.iphone").font(.system(size: 64, weight: .light)).foregroundStyle(.tint)
-      VStack(spacing: 8) {
-        Text("连接你的电脑").font(.title.bold())
-        Text("在电脑上的 Prospero 里打开“设备”，生成配对码，然后用手机扫一下。").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+    @Bindable var model = model
+    NavigationStack(path: $model.path) {
+      GeometryReader { space in
+        ScrollView {
+          Welcome(scan: { model.push(.pair(manual: false)) }, manual: { model.push(.pair(manual: true)) })
+            .padding(.horizontal, Theme.Space.xl).padding(.vertical, Theme.Space.xl)
+            .frame(maxWidth: .infinity, minHeight: space.size.height)
+        }
       }
-      Spacer()
-      VStack(spacing: 12) {
-        Button { model.sheet = .pair } label: { Label("扫码配对", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.glassProminent)
-        Text("也可以在电脑终端运行 prospero pair 得到配对码").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+      .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
+      .background(Theme.bg)
+      .navigationTitle("Prospero").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button { model.push(.settings) } label: { Image(systemName: "gearshape.fill").font(.system(size: 13)).foregroundStyle(Theme.text) }
+            .accessibilityLabel("设置").accessibilityHint("打开应用、首页和设备连接设置")
+        }
       }
-    }.padding(28).frame(maxWidth: 480)
+      .navigationDestination(for: Route.self) { Destination(route: $0) }
+    }
   }
 }

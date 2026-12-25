@@ -1,0 +1,205 @@
+import ProsperoKit
+import SwiftUI
+
+/// The keys a phone's keyboard lacks, and a row to write a whole line in before it is sent.
+/// From the top: a notice while keys go nowhere, the input row, the letters for Ctrl and Opt, the keys,
+/// and a second row of keys once "···" is pressed.
+struct KeyBar: View {
+  var pane: Pane
+  var agent: String
+  var frozen: Bool
+  @Binding var composer: Bool
+  var typing: FocusState<Bool>.Binding
+  /// The size follows the system's.
+  var system: Bool
+  /// -1 and 1 step the size; 0 gives it back to the system.
+  var resize: (Int) -> Void
+  var find: () -> Void
+  var extract: () -> Void
+  var retry: () -> Void
+  @State private var expanded = false
+  @State private var text = ""
+  @State private var recalled = -1
+
+  var body: some View {
+    @Bindable var pane = pane
+    VStack(spacing: 0) {
+      Rectangle().fill(Theme.border).frame(height: Theme.hairline)
+      if frozen { notice }
+      if composer { input; line }
+      if pane.control || pane.option { letters; line }
+      HStack(spacing: 0) {
+        ScrollView(.horizontal) { HStack(spacing: 4) { primary }.padding(.horizontal, 8).padding(.vertical, 4) }.scrollIndicators(.hidden)
+        Button { Haptics.select(); expanded.toggle() } label: {
+          Text(pane.option ? "⌥" : expanded ? "−" : "···").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.textDim)
+            .frame(width: 40).frame(minHeight: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(PressFade(to: 0.5)).accessibilityLabel(expanded ? "收起终端工具" : "展开终端工具")
+        .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: Theme.hairline) }
+      }
+      if expanded {
+        ScrollView(.horizontal) { HStack(spacing: 4) { secondary }.padding(.horizontal, 8).padding(.vertical, 4) }.scrollIndicators(.hidden)
+      }
+    }
+    .background(Theme.bg)
+  }
+
+  private var line: some View { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+  private var bar: some View { Rectangle().fill(Theme.border).frame(width: 1, height: 18).padding(.horizontal, 2) }
+
+  private var notice: some View {
+    HStack(spacing: 8) {
+      Text("主机未连接；快捷键和粘贴已冻结，不会自动重放。").font(.system(size: 11.5)).foregroundStyle(Theme.warn).frame(maxWidth: .infinity, alignment: .leading)
+      Button("重试", action: retry).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text).buttonStyle(PressFade())
+    }
+    .padding(.horizontal, 12).frame(minHeight: 34).background(Theme.warnBg)
+  }
+
+  // MARK: The input row
+
+  private var input: some View {
+    let filled = !text.isEmpty
+    return HStack(alignment: .bottom, spacing: 5) {
+      Button { pane.raw("\u{1b}") } label: { Text("Esc").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 9).frame(minHeight: 32).card(7) }
+        .buttonStyle(PressFade(to: 0.6)).disabled(frozen)
+      if !pane.history.isEmpty {
+        Button {
+          recalled = (recalled + 1) % pane.history.count
+          text = pane.history[recalled]
+        } label: { Text("↺").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 32, height: 32).card(7) }
+          .buttonStyle(PressFade(to: 0.6)).accessibilityLabel("上一条输入")
+      }
+      TextField("", text: $text, prompt: Text(agent == "shell" ? "输入 Shell 命令（支持中文与语音）…" : "发消息给 \(Agents.name(agent))（支持中文、多行与语音）…").foregroundStyle(Theme.textFaint), axis: .vertical)
+        .font(.system(size: 13.5)).foregroundStyle(Theme.text).lineLimit(1...5)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .focused(typing)
+        .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
+        .card(7)
+        .accessibilityLabel(agent == "shell" ? "输入 Shell 命令" : "输入消息")
+      if filled {
+        Button { submit(enter: false) } label: { Text("填入").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 11).frame(minHeight: 32).card(7, fill: Theme.surfaceRaised) }
+          .buttonStyle(PressFade(to: 0.6)).disabled(frozen).accessibilityLabel("填入终端但不执行")
+      }
+      Button { submit(enter: true) } label: {
+        Text(filled ? "发送 ⏎" : "回车 ⏎").font(.system(size: 12.5, weight: filled ? .bold : .semibold)).foregroundStyle(filled ? Theme.onAccent : Theme.text)
+          .padding(.horizontal, 11).frame(minHeight: 32).card(7, fill: filled ? Theme.accent : Theme.surfaceRaised, border: filled ? Theme.accent : Theme.border)
+      }
+      .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1)
+      .accessibilityLabel(filled ? "发送到终端并执行" : "发送回车")
+    }
+    .padding(.horizontal, 8).padding(.vertical, 5)
+  }
+
+  private func submit(enter: Bool) {
+    let sent = text
+    pane.line(sent, enter: enter) { went in
+      guard went else { return }
+      if text == sent { text = "" }
+      recalled = -1
+      Haptics.light()
+    }
+  }
+
+  // MARK: Keys
+
+  private var letters: some View {
+    HStack(spacing: 0) {
+      Text(pane.control && pane.option ? "Ctrl + Opt +" : pane.control ? "Ctrl + " : "Opt + ").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.leading, 10)
+      ScrollView(.horizontal) {
+        HStack(spacing: 4) {
+          ForEach(Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), id: \.self) { letter in
+            Button { Haptics.light(); pane.key(pane.option && !pane.control ? letter.lowercased() : String(letter)) } label: {
+              Text(String(letter)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 32, height: 30)
+            }.buttonStyle(KeyStyle(fixed: true))
+          }
+        }.padding(.horizontal, 6)
+      }.scrollIndicators(.hidden)
+    }.frame(minHeight: 36)
+  }
+
+  @ViewBuilder private var primary: some View {
+    toggle(composer ? "⌨ 输入栏" : "⌨ 输入", on: composer, raised: true, label: composer ? "收起输入栏" : "打开输入栏") {
+      composer.toggle()
+      if composer { typing.wrappedValue = true } else { typing.wrappedValue = false; pane.view?.takesKeyboard = true; _ = pane.view?.becomeFirstResponder() }
+    }
+    bar
+    toggle("Ctrl", on: pane.control, label: "Ctrl 修饰键") { pane.control.toggle() }
+    if expanded { toggle("Opt ⌥", on: pane.option, label: "Option 修饰键") { pane.option.toggle() } }
+    bar
+    if !composer { key("Esc") { pane.key("\u{1b}") } }
+    key("Tab") { pane.key("\t") }
+    if let newline = Self.newline(agent) { key("↵ 换行", label: "换行不发送") { pane.raw(newline) } }
+    key("⇧Tab") { pane.raw("\u{1b}[Z") }
+    key("↑", repeats: true, label: "上") { pane.arrow("A") }
+    key("↓", repeats: true, label: "下") { pane.arrow("B") }
+    key("←", repeats: true, label: "左") { pane.arrow("D") }
+    key("→", repeats: true, label: "右") { pane.arrow("C") }
+    key("␣", label: "空格") { pane.key(" ") }
+    key("⏎", label: "回车") { pane.key("\r") }
+    if expanded {
+      key("⌫", repeats: true, label: "退格") { pane.key("\u{7f}") }
+      key("Del", repeats: true) { pane.key("\u{1b}[3~") }
+      key("Home") { pane.key("\u{1b}[H") }
+      key("End") { pane.key("\u{1b}[F") }
+      key("PgUp") { pane.key("\u{1b}[5~") }
+      key("PgDn") { pane.key("\u{1b}[6~") }
+      ForEach(["/", "-", "~", "|"], id: \.self) { sign in key(sign) { pane.key(sign) } }
+    }
+    key("^O") { pane.raw("\u{0f}") }
+    key("粘贴") { pane.paste() }
+    key("选词/链接", live: false, action: extract)
+  }
+
+  @ViewBuilder private var secondary: some View {
+    ForEach(Array("CODZLRAEWK"), id: \.self) { letter in
+      key("^\(letter)", label: "Ctrl \(letter)") { pane.raw(String(UnicodeScalar(letter.asciiValue! - 64))) }
+    }
+    bar
+    toggle("88列宽屏", on: pane.wide, label: "88 列宽屏") { pane.wide.toggle() }
+    key("复制全部", live: false) { pane.copyAll() }
+    key("查找", live: false, action: find)
+    key("A−", live: false, label: "缩小终端字号") { resize(-1) }
+    key("A+", live: false, label: "放大终端字号") { resize(1) }
+    toggle("跟随系统", on: system, label: "终端字号跟随系统") { resize(0) }
+    key("⌄ 键盘", live: false, label: "收起键盘") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+    key("↧ 底部", live: false, label: "滚动到底部") { pane.scrollToBottom() }
+  }
+
+  /// A key. Those that send to the terminal are dimmed while it takes nothing.
+  private func key(_ title: String, repeats: Bool = false, live: Bool = true, label: String? = nil, action: @escaping () -> Void) -> some View {
+    Button { Haptics.light(); action() } label: { Text(title).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.text) }
+      .buttonStyle(KeyStyle())
+      .buttonRepeatBehavior(repeats ? .enabled : .disabled)
+      .disabled(live && frozen).opacity(live && frozen ? 0.38 : 1)
+      .accessibilityLabel(label ?? title)
+  }
+  private func toggle(_ title: String, on: Bool, raised: Bool = false, label: String, action: @escaping () -> Void) -> some View {
+    Button { Haptics.select(); action() } label: { Text(title).font(.system(size: 12.5, weight: on ? .bold : .regular)).foregroundStyle(on ? Theme.accent : Theme.text) }
+      .buttonStyle(KeyStyle(fill: on ? Theme.accentBg : raised ? Theme.surfaceRaised : Theme.surface, border: on ? Theme.accent : Theme.border))
+      .accessibilityLabel(label).accessibilityAddTraits(on ? [.isSelected] : [])
+  }
+
+  /// What makes a new line in the program's own input without sending it.
+  static func newline(_ agent: String) -> String? {
+    switch agent {
+    case "claude", "shell": "\u{1b}\r"
+    case "codex", "agy", "pi", "opencode", "grok", "trae", "deepseek": "\u{1b}[13;2u"
+    default: nil
+    }
+  }
+}
+
+/// A key of the bar: a small card that darkens and shrinks a little while it is pressed.
+private struct KeyStyle: ButtonStyle {
+  var fill = Theme.surface
+  var border = Theme.border
+  var fixed = false
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .padding(.horizontal, fixed ? 0 : 9).padding(.vertical, fixed ? 0 : 5)
+      .frame(minWidth: fixed ? nil : 34, minHeight: fixed ? nil : 30)
+      .card(6, fill: configuration.isPressed ? Theme.pressed : fill, border: border)
+      .scaleEffect(configuration.isPressed ? 0.96 : 1)
+      .contentShape(Rectangle().inset(by: -3))
+  }
+}

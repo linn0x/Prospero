@@ -92,7 +92,7 @@ public struct Account: Decodable, Identifiable, Hashable, Sendable {
   public var apiProfile: Profile?
   public var modelSource: Binding?
   public var apiValidation, apiEngineValidation: Validation?
-  public var detail: String?
+  public var detail, authMethod: String?
   public var activeSessions: Int?
 
   public var usable: Bool { status != "unavailable" && status != "signed_out" }

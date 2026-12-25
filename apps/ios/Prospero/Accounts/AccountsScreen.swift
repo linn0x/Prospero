@@ -2,82 +2,122 @@ import Observation
 import ProsperoKit
 import SwiftUI
 
-/// What one computer knows about sign-ins and model sources, shared by the pages here.
+/// What one computer knows about sign-ins and model sources, and what the page is showing of it.
 @MainActor @Observable final class AccountsStore {
+  enum Page { case subscriptions, sources }
   let computer: Computer
   var accounts: [Account] = []
   var sources: [ModelSource] = []
   var usage: WireUsage?
   var loaded = false
   var problem: String?
-  /// The account or source something is being done to.
+  var notice: String?
+  /// What something is being done to; nothing else can be started meanwhile.
   var busy: String?
+  var page = Page.subscriptions
+  /// Read once a minute with the quotas, so "3 小时后重置" counts down without redrawing every second.
+  var now = Date()
+  var selected: String?
+  var migrations: [SourceMigration]?
+  var catalog: [CatalogModel] = []
+  var catalogFor: String?
+  var catalogLoading = false
   init(_ computer: Computer) { self.computer = computer }
 
   var hasSources: Bool { computer.has("model.sources.v1") }
-  var legacy: [Account] { accounts.filter(\.isLegacyProfile) }
+  var subscriptions: [Account] { accounts.subscriptions }
+  var legacy: [Account] { accounts.filter { $0.apiProfile != nil && $0.modelSource == nil } }
+  var active: ModelSource? { sources.first { $0.id == selected } ?? sources.first }
 
   func load() async {
+    guard computer.has("agent.accounts.v1") else { problem = "当前电脑端还不支持账号管理，请先升级并重启 Prospero daemon。"; loaded = true; return }
+    problem = nil
     async let used = try? computer.usage()
-    do { accounts = try await computer.account("agent.accounts.list").accounts; problem = nil } catch { problem = Words.error(error) }
-    if hasSources, let found = try? await computer.sources(.list).sources { sources = found }
-    if let used = await used { usage = used }
+    do { accounts = try await computer.account("agent.accounts.list").accounts } catch { problem = Words.error(error) }
+    if hasSources { if let found = try? await computer.sources(.list).sources { sources = found } } else { sources = [] }
+    usage = await used
+    now = Date()
     loaded = true
   }
-  func readUsage() async { if let used = try? await computer.usage() { usage = used } }
+  func readUsage() async { now = Date(); if let used = try? await computer.usage() { usage = used } }
 
-  @discardableResult func account(_ kind: String, _ body: [String: JSON?], seconds: Double = 45) async throws -> AccountResult {
-    let result = try await computer.account(kind, body, seconds: seconds)
+  /// One change to an account; what went wrong is shown on the page, as the old app did.
+  func mutate(_ id: String, _ kind: String, _ body: [String: JSON?], seconds: Double = 45, then: (@MainActor (AccountResult) -> Void)? = nil) {
+    guard busy == nil else { return }
+    busy = id; problem = nil; notice = nil
+    Task {
+      defer { busy = nil }
+      do {
+        let result = try await computer.account(kind, body, seconds: seconds)
+        accounts = result.accounts
+        then?(result)
+      } catch {
+        Haptics.warning(); problem = Words.error(error)
+        // A failed check is a refusal; what it found is kept with the account.
+        if kind == "agent.account.api.test", let next = try? await computer.account("agent.accounts.list").accounts { accounts = next }
+      }
+    }
+  }
+  @discardableResult func account(_ kind: String, _ body: [String: JSON?]) async throws -> AccountResult {
+    let result = try await computer.account(kind, body)
     accounts = result.accounts
     return result
   }
   @discardableResult func change(_ action: SourceAction) async throws -> SourceResult {
     let result = try await computer.sources(action)
     if let next = result.sources { sources = next } else if let next = try? await computer.sources(.list).sources { sources = next }
+    if result.sources == nil || result.accountId != nil, let next = try? await computer.account("agent.accounts.list").accounts { accounts = next }
     return result
   }
-}
-
-/// A question before something that cannot be undone.
-struct AccountAsk: Identifiable {
-  var id = UUID()
-  var title: String
-  var message = ""
-  var action: String
-  var run: @MainActor () -> Void
-}
-extension View {
-  func asking(_ ask: Binding<AccountAsk?>) -> some View {
-    alert(ask.wrappedValue?.title ?? "", isPresented: Binding(get: { ask.wrappedValue != nil }, set: { if !$0 { ask.wrappedValue = nil } }), presenting: ask.wrappedValue) { asked in
-      Button(asked.action, role: .destructive) { asked.run() }
-      Button("取消", role: .cancel) {}
-    } message: { Text($0.message) }
+  /// One change to a model source, with a word when it worked.
+  func source(_ key: String, _ action: SourceAction, note: String? = nil, then: (@MainActor (SourceResult) -> Void)? = nil) {
+    guard busy == nil else { return }
+    busy = key; problem = nil; notice = nil
+    Task {
+      defer { busy = nil }
+      do {
+        let result = try await change(action)
+        if let note { notice = note }
+        then?(result)
+      } catch { Haptics.warning(); problem = Words.error(error) }
+    }
   }
+  func previewMigrations() {
+    guard busy == nil else { return }
+    busy = "migration-preview"; problem = nil
+    Task {
+      defer { busy = nil }
+      do { migrations = try await computer.sources(.migrations).migrations ?? []; page = .sources } catch { problem = Words.error(error) }
+    }
+  }
+  func readCatalog(_ source: ModelSource) {
+    guard let endpoint = source.endpoints.first, let credential = source.credentials.first else { problem = "模型源缺少可用端点或凭据。"; return }
+    catalogLoading = true; problem = nil
+    Task {
+      defer { catalogLoading = false }
+      do { catalog = try await computer.sources(.models(source, endpoint.protocol, key: credential.id)).models ?? []; catalogFor = source.id } catch { problem = Words.error(error) }
+    }
+  }
+  func select(_ id: String) { selected = id; catalog = []; catalogFor = nil }
 }
 
 struct AccountsScreen: View {
   var computer: Computer
-  @Environment(AppModel.self) private var model
   @State private var store: AccountsStore?
-  @State private var page = Page.subscriptions
-  @State private var agent: String?
-  @State private var prompt: Prompt?
-  @State private var key: KeyPrompt?
+  @State private var entry: AccountEntry?
   @State private var ask: AccountAsk?
-  @State private var failure: Failure?
-  @State private var editing: Account?
-  @State private var creating = false
-  @State private var tidying = false
-
-  enum Page { case subscriptions, sources }
 
   var body: some View {
     LinkGate(computer: computer) {
-      if !computer.has("agent.accounts.v1") { Empty(title: "需要升级电脑端", symbol: "arrow.up.circle", text: "当前电脑端还不支持账号管理，请先升级并重启 Prospero。") }
-      else if let store { list(store) }
-      else { ProgressView() }
+      if let store { page(store) } else { ProgressView().tint(Theme.accent).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg) }
     }
     .navigationTitle("账号与模型源").navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button { if let store { store.loaded = false; Task { await store.load() } } } label: { Image(systemName: "arrow.clockwise").font(.system(size: 13)).foregroundStyle(Theme.accent) }
+          .accessibilityLabel("刷新账号与模型源")
+      }
+    }
     .task {
       let store = store ?? AccountsStore(computer)
       self.store = store
@@ -85,230 +125,346 @@ struct AccountsScreen: View {
       // Quotas move while the page is open.
       while !Task.isCancelled { try? await Task.sleep(for: .seconds(60)); await store.readUsage() }
     }
-    .sheet(item: $prompt) { PromptSheet(prompt: $0) }
-    .sheet(item: $key) { KeySheet(prompt: $0) }
-    .sheet(item: $editing) { account in if let store { LegacyEditor(store: store, account: account) } }
-    .sheet(isPresented: $creating) { if let store { SourceCreator(store: store) } }
-    .sheet(isPresented: $tidying) { if let store { MigrationsSheet(store: store) } }
+    .sheet(item: $entry) { AccountEntrySheet(entry: $0) }
     .asking($ask)
-    .failure($failure)
   }
 
-  private func list(_ store: AccountsStore) -> some View {
-    List {
-      Picker("管理", selection: $page) {
-        Text("订阅管理 (\(store.accounts.subscriptions.count))").tag(Page.subscriptions)
-        Text("API 模型源 (\(store.sources.count))").tag(Page.sources)
-      }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-      if let problem = store.problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-      if !store.loaded { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
-      else if page == .subscriptions { subscriptions(store) }
-      else { sources(store) }
+  private func page(_ store: AccountsStore) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
+        explainer(store)
+        if let problem = store.problem { Text(problem).lines(13, 18).foregroundStyle(Theme.danger).padding(.horizontal, Theme.Space.xs) }
+        if let notice = store.notice { Text(notice).lines(13, 18).foregroundStyle(Theme.success).padding(.horizontal, Theme.Space.xs) }
+        if !store.loaded, store.accounts.isEmpty, store.sources.isEmpty { ProgressView().tint(Theme.accent).frame(maxWidth: .infinity).padding(.vertical, Theme.Space.xl) }
+        if store.page == .subscriptions { SubscriptionsPane(store: store, entry: $entry, ask: $ask) } else { SourcesPane(store: store, entry: $entry, ask: $ask) }
+      }
+      .padding(Theme.Space.lg).padding(.bottom, 32)
+      .frame(maxWidth: 720).frame(maxWidth: .infinity)
     }
+    .background(Theme.bg)
+    .scrollDismissesKeyboard(.interactively)
     .refreshable { await store.load() }
-    .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        if page == .subscriptions {
-          Menu("筛选", systemImage: agent == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
-            Picker("筛选", selection: $agent) {
-              Text("全部订阅 (\(store.accounts.subscriptions.count))").tag(String?.none)
-              ForEach(engines(store), id: \.self) { name in Text("\(Agents.name(name)) (\(store.accounts.subscriptions.filter { $0.runs == name }.count))").tag(String?.some(name)) }
-            }
+  }
+
+  private func explainer(_ store: AccountsStore) -> some View {
+    VStack(alignment: .leading, spacing: Theme.Space.sm) {
+      Text("官方订阅登录态与 API 模型源分开管理").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+      Text("分开维护「多份官方 CLI 订阅登录态」与「第三方 / 自建共享模型源」；新建会话时可在两者间一键切换，共享同一工作区。")
+        .lines(13, 19).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 4) {
+        tab(store, .subscriptions, "订阅管理 (\(store.subscriptions.count))")
+        tab(store, .sources, "API 模型源 (\(store.sources.count))")
+      }
+      .padding(3).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).padding(.top, 4)
+      .accessibilityElement(children: .contain).accessibilityLabel("管理维度")
+    }
+    .padding(Theme.Space.lg).frame(maxWidth: .infinity, alignment: .leading).card(Theme.Radius.lg)
+  }
+
+  private func tab(_ store: AccountsStore, _ page: AccountsStore.Page, _ title: String) -> some View {
+    let on = store.page == page
+    return Button { if !on { Haptics.select(); store.page = page } } label: {
+      Text(title).font(.system(size: 13, weight: on ? .bold : .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, minHeight: 38)
+        .background(on ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : [])
+  }
+}
+
+// MARK: Subscriptions
+
+struct SubscriptionsPane: View {
+  var store: AccountsStore
+  @Binding var entry: AccountEntry?
+  @Binding var ask: AccountAsk?
+  @Environment(AppModel.self) private var model
+  @State private var filter: String?
+  @State private var showLegacy = false
+
+  var body: some View {
+    let subs = store.subscriptions, legacy = store.legacy
+    let all = showLegacy ? subs + legacy : subs
+    let shown = all.filter { filter == nil || $0.runs == filter }
+    ScrollView(.horizontal) {
+      HStack(spacing: 8) {
+        AccountPill(label: "全部订阅 (\(subs.count))", on: filter == nil) { filter = nil }
+        AccountPill(label: "Codex (\(count(subs, "codex")))", on: filter == "codex") { filter = "codex" }
+        AccountPill(label: "Claude (\(count(subs, "claude")))", on: filter == "claude") { filter = "claude" }
+        if count(subs, "agy") > 0 { AccountPill(label: "Antigravity (\(count(subs, "agy")))", on: filter == "agy") { filter = "agy" } }
+        if count(subs, "pi") > 0 { AccountPill(label: "Pi (\(count(subs, "pi")))", on: filter == "pi") { filter = "pi" } }
+        if !legacy.isEmpty { AccountPill(label: "旧版独立 API (\(legacy.count))", on: showLegacy) { showLegacy.toggle() } }
+      }.padding(.vertical, 2)
+    }.scrollIndicators(.hidden)
+
+    if !legacy.isEmpty, store.hasSources {
+      VStack(alignment: .leading, spacing: Theme.Space.sm) {
+        Text("检测到 \(legacy.count) 个旧版独立 API Profile。所有第三方 API 现已统一在「API 模型源」中管理，可一键归并。").lines(12.5, 18).foregroundStyle(Theme.warn)
+        Button { store.previewMigrations() } label: {
+          Text("前往 API 模型源整理").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6).background(Theme.surface, in: Capsule())
+        }.buttonStyle(PressFade(to: 0.72)).disabled(store.busy != nil)
+      }
+      .padding(Theme.Space.md).frame(maxWidth: .infinity, alignment: .leading)
+      .background(Theme.warnBg, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+    }
+
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Theme.Space.sm) { createTitle; Spacer(minLength: 0); createButtons }
+      VStack(alignment: .leading, spacing: Theme.Space.sm) { createTitle; createButtons }
+    }
+
+    ForEach(shown) { account in AccountCard(store: store, account: account, entry: $entry, ask: $ask).padding(.top, account.id == shown.first?.id ? 0 : -4) }
+    if shown.isEmpty { AccountNote(text: "当前筛选下没有订阅账号，可在上方创建隔离的官方 CLI 订阅登录态，或切换到「API 模型源」。") }
+
+    if store.computer.has("agent.deepseek-harness.v1") {
+      HStack(spacing: Theme.Space.sm) {
+        AgentGlyph(agent: "deepseek", size: 20)
+        Text("DeepSeek Harness").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+      }
+      VStack(alignment: .leading, spacing: 5) {
+        Text("本机 Harness").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+        HStack(spacing: 5) { StatusDot(color: Theme.success, size: 7); Text("已接入").font(Theme.meta).foregroundStyle(Theme.textDim) }
+        Text("模型与 API Key 由 DeepSeek Harness（dsh）管理").lines(11.5, 16).foregroundStyle(Theme.textFaint)
+      }
+      .padding(Theme.Space.md).frame(maxWidth: .infinity, alignment: .leading).card().padding(.top, -4)
+    }
+  }
+
+  private func count(_ accounts: [Account], _ engine: String) -> Int { accounts.filter { $0.runs == engine }.count }
+
+  private var createTitle: some View { Text("新增订阅登录态").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).fixedSize() }
+  private var createButtons: some View {
+    HStack(spacing: 6) {
+      ForEach(["codex", "claude", "pi"], id: \.self) { agent in
+        Button { create(agent) } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.accent)
+            Text(Agents.name(agent)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
           }
+          .fixedSize().padding(.horizontal, 10).padding(.vertical, 7).background(Theme.surface, in: Capsule())
+          .overlay { Capsule().strokeBorder(Theme.border, lineWidth: Theme.hairline) }
+        }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("新增 \(Agents.name(agent))")
+      }
+    }
+  }
+
+  private func create(_ agent: String) {
+    entry = AccountEntry(steps: [.init(title: "新增 \(Agents.name(agent)) 订阅登录态", message: agent == "claude" ? "创建后先生成令牌，再把令牌导入电脑端的独立安全存储。" : "创建后会得到独立环境，下一步在官方 CLI 终端完成登录。", action: "创建", check: AccountEntry.name)]) { values in
+      do { try await store.account("agent.account.create", ["agent": .string(agent), "name": .string(values[0])]); Haptics.success(); return nil } catch { return Words.error(error) }
+    }
+  }
+}
+
+/// One sign-in: what it is, how it is doing, how much of its quota is left, and what can be done to it.
+struct AccountCard: View {
+  var store: AccountsStore
+  var account: Account
+  @Binding var entry: AccountEntry?
+  @Binding var ask: AccountAsk?
+  @Environment(AppModel.self) private var model
+
+  private var computer: Computer { store.computer }
+
+  var body: some View {
+    let api = account.apiProfile != nil, busy = store.busy != nil, active = account.activeSessions ?? 0
+    VStack(alignment: .leading, spacing: Theme.Space.md) {
+      HStack(spacing: Theme.Space.sm) {
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 6) {
+            AgentGlyph(agent: account.runs, size: 17)
+            Text(account.name).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+            if account.isDefault { AccountBadge(text: "默认", color: Theme.accent, fill: Theme.accentBg) }
+            if api { AccountBadge(text: "旧版 API", color: Theme.warn, fill: Theme.warnBg) }
+          }
+          HStack(spacing: 5) {
+            StatusDot(color: Self.color(account.status), size: 7)
+            Text(api ? Self.apiStatus(account) : Self.status(account.status)).font(Theme.meta).foregroundStyle(Theme.textDim)
+            if let method = account.authMethod, !method.isEmpty { Text("· \(method)").font(Theme.meta).foregroundStyle(Theme.textDim).lineLimit(1) }
+          }
+          if !api, let detail = account.detail, !detail.isEmpty { line(detail) }
+          line(environment + (active > 0 ? " · \(active) 个活动会话" : ""))
+          if api { details }
+          AccountUsage(account: account, usage: store.usage?.accounts?.first { $0.accountId == account.id }, now: store.now)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        if store.busy == account.id { ProgressView().controlSize(.small).tint(Theme.accent) }
+      }
+      Flow(spacing: Theme.Space.sm) {
+        if api {
+          let keyed = account.status != "signed_out"
+          if computer.has("agent.api-validation.v1") { AccountAction(label: "测试 API 连接", disabled: busy || !keyed) { store.mutate(account.id, "agent.account.api.test", ["accountId": .string(account.id)], seconds: 50) } }
+          if computer.has("agent.api-engine-validation.v1") { AccountAction(label: "验证 Agent 执行", disabled: busy || !keyed) { store.mutate(account.id, "agent.account.api.test", ["accountId": .string(account.id), "scope": "engine"], seconds: 95) } }
+          AccountAction(label: active > 0 ? "结束会话后配置" : "重新配置", disabled: busy || active > 0, action: configure)
+          AccountAction(label: active > 0 ? "结束会话后换 Key" : "替换 API Key", disabled: busy || active > 0) { credential("api_key") }
+        } else {
+          let claude = account.agent.rawValue == "claude" && account.managed == true
+          AccountAction(label: claude ? "生成令牌" : account.status == "signed_in" ? "重新登录" : "登录", disabled: busy, action: logIn)
+          if claude { AccountAction(label: "导入凭据", disabled: busy, action: chooseCredential) }
         }
-        Menu("添加", systemImage: "plus") {
-          Section("新增订阅登录态") { ForEach(["codex", "claude", "pi"], id: \.self) { name in Button(Agents.name(name)) { create(store, name) } } }
-          if store.hasSources { Button("添加模型源", systemImage: "server.rack") { creating = true } }
+        if !account.isDefault { AccountAction(label: "设为默认", disabled: busy) { store.mutate(account.id, "agent.account.default", ["accountId": .string(account.id)]) } }
+        if account.managed == true { AccountAction(label: "重命名", disabled: busy, action: rename) }
+        if account.status == "signed_in" {
+          AccountAction(label: api && active > 0 ? "结束会话后移除密钥" : api ? "移除密钥" : "注销", disabled: busy || (api && active > 0), danger: true, action: signOut)
         }
+        if account.managed == true { AccountAction(label: active > 0 ? "结束会话后删除" : "删除", disabled: busy || active > 0, danger: true, action: delete) }
+      }
+    }
+    .padding(Theme.Space.md).frame(maxWidth: .infinity, alignment: .leading).card()
+  }
+
+  private func line(_ text: String, color: Color = Theme.textFaint) -> some View {
+    Text(text).lines(11.5, 16).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var environment: String {
+    if let profile = account.apiProfile { return "\(account.runs) · \(Self.label(protocolOf(account))) · \(profile.model)\n\(profile.baseUrl)" }
+    return account.managed == true ? "Prospero 独立订阅登录态" : "本机订阅环境"
+  }
+
+  @ViewBuilder private var details: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      line("API 协议 · \(Self.apiStatus(account))")
+      if let found = account.apiValidation {
+        line([("runtime", "运行环境"), ("streaming", "流式响应"), ("tools", "工具调用")].map { key, name in
+          "\(name)：\(found.checks?[key] == "passed" ? "通过" : found.checks?[key] == "failed" ? "失败" : "未测试")"
+        }.joined(separator: " · "))
+        line("\(found.detail)\n\(Date(timeIntervalSince1970: Double(found.checkedAt) / 1000).formatted(date: .numeric, time: .standard))")
+      }
+      if computer.has("agent.api-engine-validation.v1") || account.apiEngineValidation != nil {
+        let state = account.apiEngineValidation?.status
+        line(state == "passed" ? "Agent 执行验证通过" : state == "failed" ? "Agent 执行验证失败" : "Agent 执行未验证", color: state == "failed" ? Theme.danger : Theme.textFaint)
       }
     }
   }
 
-  private func engines(_ store: AccountsStore) -> [String] {
-    let found = Set(store.accounts.subscriptions.map(\.runs))
-    return Agents.all.filter { found.contains($0) || ["codex", "claude"].contains($0) }
+  static func status(_ status: String) -> String { ["signed_in": "已登录", "signed_out": "未登录", "unavailable": "CLI 未安装", "error": "状态读取失败"][status] ?? status }
+  static func color(_ status: String) -> Color {
+    switch status { case "signed_in": Theme.success; case "unavailable": Theme.warn; case "error": Theme.danger; default: Theme.textFaint }
   }
-
-  // MARK: Subscriptions
-
-  @ViewBuilder private func subscriptions(_ store: AccountsStore) -> some View {
-    let shown = store.accounts.subscriptions.filter { agent == nil || $0.runs == agent }
-    Section {
-      if shown.isEmpty { Text("当前筛选下没有订阅账号。点右上角 + 新增一个独立的订阅登录态。").foregroundStyle(.secondary) }
-      ForEach(shown) { account in
-        row(store, account) { subscriptionMenu(store, account) }
-          .swipeActions(edge: .trailing) { if account.managed == true { Button("删除", systemImage: "trash", role: .destructive) { delete(store, account) } } }
-          .swipeActions(edge: .leading) { if !account.isDefault { Button("设为默认", systemImage: "star") { setDefault(store, account) }.tint(.accent) } }
-      }
-    }
-    let old = store.legacy.filter { agent == nil || $0.runs == agent }
-    if !old.isEmpty {
-      Section {
-        ForEach(old) { account in row(store, account) { legacyMenu(store, account) } }
-        if store.hasSources { Button("整理到 API 模型源…") { tidying = true } }
-      } header: { Text("旧版独立 API") } footer: { if store.hasSources { Text("第三方 API 现在统一在「API 模型源」中管理，旧版 Profile 可以归并过去。") } }
-    }
+  static func apiStatus(_ account: Account) -> String {
+    account.status == "signed_out" ? "未配置密钥" : account.status == "unavailable" ? "运行环境不可用"
+      : account.apiValidation?.status == "passed" ? "API 检查通过" : account.apiValidation?.status == "failed" ? "API 检查失败" : "已配置 · 未验证"
   }
-
-  private func row<Actions: View>(_ store: AccountsStore, _ account: Account, @ViewBuilder actions: () -> Actions) -> some View {
-    let used = store.usage?.accounts?.first { $0.accountId == account.id }
-    return HStack(alignment: .top, spacing: 12) {
-      AgentMark(agent: account.runs)
-      VStack(alignment: .leading, spacing: 4) {
-        HStack(spacing: 6) {
-          Text(account.name).lineLimit(1)
-          if account.isDefault { Text("默认").font(.caption2.weight(.medium)).foregroundStyle(.tint) }
-        }
-        Text(summary(account, plan: used?.subscription)).font(.footnote).foregroundStyle(.secondary)
-        if let profile = account.apiProfile { Text("\(profile.model)\n\(profile.baseUrl)").font(.caption).foregroundStyle(.tertiary).lineLimit(2).truncationMode(.middle) }
-        else if let detail = account.detail, !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.tertiary).lineLimit(2) }
-        if let validation = account.apiValidation, !validation.passed, !validation.detail.isEmpty { Text(validation.detail).font(.caption).foregroundStyle(.red).lineLimit(3) }
-        ForEach(used?.windows ?? [], id: \.label) { UsageBar(window: $0) }
-      }
-      Spacer(minLength: 0)
-      if store.busy == account.id { ProgressView() } else { Menu(content: actions) { Image(systemName: "ellipsis.circle").font(.title3).frame(width: 32, height: 32) }.disabled(store.busy != nil).accessibilityLabel("操作：\(account.name)") }
-    }
+  /// The old app names the agent each protocol belongs to.
+  static func label(_ kind: APIProtocol) -> String {
+    switch kind { case .responses: "OpenAI Responses（Codex）"; case .chat: "OpenAI Chat Completions（OpenCode）"; case .anthropic: "Anthropic Messages（Claude）" }
   }
-
-  private func summary(_ account: Account, plan: String?) -> String {
-    var parts: [String] = []
-    if account.isLegacyProfile {
-      parts.append(account.status == "signed_out" ? "未配置密钥" : account.status == "unavailable" ? "运行环境不可用"
-        : account.apiValidation?.status == "passed" ? "API 检查通过" : account.apiValidation?.status == "failed" ? "API 检查失败" : "已配置 · 未验证")
-      if let engine = account.apiEngineValidation { parts.append(engine.passed ? "Agent 执行验证通过" : "Agent 执行验证失败") }
-    } else {
-      parts.append(["signed_in": "已登录", "signed_out": "未登录", "unavailable": "CLI 未安装", "error": "状态读取失败"][account.status] ?? account.status)
-      if let plan, !plan.isEmpty { parts.append(plan) }
-      parts.append(account.managed == true ? "独立登录态" : "本机环境")
-    }
-    if let active = account.activeSessions, active > 0 { parts.append("\(active) 个活动会话") }
-    return parts.joined(separator: " · ")
-  }
-
-  @ViewBuilder private func subscriptionMenu(_ store: AccountsStore, _ account: Account) -> some View {
-    let claude = account.agent.rawValue == "claude" && account.managed == true
-    Button(claude ? "生成令牌" : account.status == "signed_in" ? "重新登录" : "登录", systemImage: "terminal") { logIn(store, account) }
-    if claude {
-      Menu("导入凭据", systemImage: "key") {
-        Button("订阅账号令牌") { credential(store, account, "oauth_token") }
-        Button("Console API Key") { credential(store, account, "api_key") }
-      }
-    }
-    if !account.isDefault { Button("设为默认", systemImage: "star") { setDefault(store, account) } }
-    if account.managed == true { Button("重命名", systemImage: "pencil") { rename(store, account) } }
-    Divider()
-    if account.status == "signed_in" { Button("注销", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { signOut(store, account) } }
-    if account.managed == true { Button("删除", systemImage: "trash", role: .destructive) { delete(store, account) } }
-  }
-
-  @ViewBuilder private func legacyMenu(_ store: AccountsStore, _ account: Account) -> some View {
-    let idle = (account.activeSessions ?? 0) == 0, keyed = account.status != "signed_out"
-    if computer.has("agent.api-validation.v1") { Button("测试 API 连接", systemImage: "network") { test(store, account, engine: false) }.disabled(!keyed) }
-    if computer.has("agent.api-engine-validation.v1") { Button("验证 Agent 执行", systemImage: "checkmark.seal") { test(store, account, engine: true) }.disabled(!keyed) }
-    Button(idle ? "重新配置" : "结束会话后配置", systemImage: "slider.horizontal.3") { editing = account }.disabled(!idle)
-    Button(idle ? "替换 API Key" : "结束会话后换 Key", systemImage: "key") { credential(store, account, "api_key") }.disabled(!idle)
-    if account.managed == true { Button("重命名", systemImage: "pencil") { rename(store, account) } }
-    Divider()
-    if keyed { Button(idle ? "移除密钥" : "结束会话后移除密钥", systemImage: "key.slash", role: .destructive) { signOut(store, account) }.disabled(!idle) }
-    if account.managed == true { Button("删除", systemImage: "trash", role: .destructive) { delete(store, account) } }
+  private func protocolOf(_ account: Account) -> APIProtocol {
+    if let known = account.apiProfile?.protocol.flatMap(APIProtocol.init) { return known }
+    return account.agent.rawValue == "claude" ? .anthropic : ["opencode", "agy"].contains(account.agent.rawValue) ? .chat : .responses
   }
 
   // MARK: Actions
 
-  private func run(_ store: AccountsStore, _ id: String, _ work: @escaping @MainActor () async throws -> Void) {
-    guard store.busy == nil else { return }
-    store.busy = id
-    Task {
-      defer { store.busy = nil }
-      do { try await work() } catch { Haptics.warning(); failure = Failure(text: Words.error(error)) }
+  private func logIn() {
+    store.mutate(account.id, "agent.account.login", ["accountId": .string(account.id), "cols": 80, "rows": 24]) { result in
+      if let sid = result.sessionId { model.push(.terminal(host: computer.id, sid: sid)) } else { store.problem = "电脑端没有返回登录终端" }
     }
   }
-
-  private func create(_ store: AccountsStore, _ agent: String) {
-    prompt = Prompt(title: "新增 \(Agents.name(agent)) 订阅登录态", message: agent == "claude" ? "创建后先生成令牌，再把令牌导入电脑端的独立安全存储。" : "创建后会得到独立环境，下一步在官方 CLI 终端完成登录。", placeholder: "名称", action: "创建") { name in
-      guard !name.isEmpty else { return "请输入内容" }
-      do { try await store.account("agent.account.create", ["agent": .string(agent), "name": .string(name)]); Haptics.success(); return nil } catch { return Words.error(error) }
-    }
+  private func chooseCredential() {
+    ask = AccountAsk(title: "导入 Claude 凭据", message: "选择这个独立环境使用的认证方式。", choices: [
+      .init(label: "订阅账号令牌") { credential("oauth_token") },
+      .init(label: "Console API Key") { credential("api_key") },
+    ])
   }
-  private func rename(_ store: AccountsStore, _ account: Account) {
-    prompt = Prompt(title: "重命名账号", placeholder: "名称", text: account.name, action: "保存") { name in
-      guard !name.isEmpty else { return "请输入内容" }
-      do { try await store.account("agent.account.rename", ["accountId": .string(account.id), "name": .string(name)]); return nil } catch { return Words.error(error) }
-    }
-  }
-  private func logIn(_ store: AccountsStore, _ account: Account) {
-    run(store, account.id) {
-      let result = try await store.account("agent.account.login", ["accountId": .string(account.id), "cols": 80, "rows": 24])
-      guard let sid = result.sessionId else { throw WireFailure(message: "电脑端没有返回登录终端") }
-      model.push(.terminal(host: computer.id, sid: sid))
-    }
-  }
-  private func credential(_ store: AccountsStore, _ account: Account, _ kind: String) {
-    let title = account.apiProfile != nil ? "保存 API Key" : kind == "oauth_token" ? "导入订阅账号令牌" : "导入 Anthropic API Key"
-    let message = account.apiProfile != nil ? "粘贴此独立 API Profile 的新 Key。原有 Key 不会显示或回传。"
+  private func credential(_ kind: String) {
+    let api = account.apiProfile != nil
+    let title = api ? "保存 API Key" : kind == "oauth_token" ? "导入订阅账号令牌" : "导入 Anthropic API Key"
+    let message = api ? "粘贴此独立 API Profile 的新 Key。原有 Key 不会显示或回传。"
       : kind == "oauth_token" ? "先点“生成令牌”完成 claude setup-token，再粘贴终端最后显示的令牌。" : "粘贴该账号自己的 Anthropic Console API Key。"
-    key = KeyPrompt(title: title, message: message) { _, secret in
+    entry = AccountEntry(steps: [.init(title: title, message: message, action: "安全保存", secure: true) { value in
+      if value.isEmpty { return "请粘贴凭据" }
+      if value.count < (api ? 1 : 20) { return "凭据长度不正确" }
+      return AccountEntry.secret(value)
+    }]) { values in
       do {
-        try await store.account("agent.account.credential.set", ["accountId": .string(account.id), "credentialKind": .string(kind), "credential": .string(secret)])
-        Haptics.success(); model.say("已保存到电脑")
-        return nil
+        try await store.account("agent.account.credential.set", ["accountId": .string(account.id), "credentialKind": .string(kind), "credential": .string(values[0])])
+        Haptics.success(); return nil
       } catch { return Words.error(error) }
     }
   }
-  private func setDefault(_ store: AccountsStore, _ account: Account) {
-    run(store, account.id) { try await store.account("agent.account.default", ["accountId": .string(account.id)]); Haptics.success() }
+  private func rename() {
+    entry = AccountEntry(steps: [.init(title: "重命名账号", text: account.name, action: "保存", check: AccountEntry.name)]) { values in
+      do { try await store.account("agent.account.rename", ["accountId": .string(account.id), "name": .string(values[0])]); return nil } catch { return Words.error(error) }
+    }
   }
-  private func signOut(_ store: AccountsStore, _ account: Account) {
+  /// The address, model and key of an API profile made before there were model sources, one after the other.
+  private func configure() {
+    guard let profile = account.apiProfile else { return }
+    let kind = protocolOf(account)
+    entry = AccountEntry(steps: [
+      .init(title: "API Base URL", message: kind == .anthropic ? "输入 API 根地址，例如 https://api.anthropic.com，不要包含 /v1/messages。" : "输入 API 前缀，例如 https://gateway.example.com/v1，不要包含 \(kind == .responses ? "/responses" : "/chat/completions")。",
+        text: profile.baseUrl, action: "下一步") { $0.isEmpty ? "请输入内容" : $0.count > 2000 || AccountEntry.broken($0) ? "API 地址格式不正确" : nil },
+      .init(title: "默认模型", message: "输入该服务中要作为默认模型使用的精确模型 ID。", text: profile.model, action: "下一步") { $0.isEmpty ? "请输入内容" : $0.count > 300 || AccountEntry.broken($0) ? "模型名称格式不正确" : nil },
+      .init(title: "API Key（可选）", message: "留空会保留现有 Key；新 Key 仅写入电脑端安全存储。", action: "保存配置", secure: true) { $0.isEmpty ? nil : AccountEntry.secret($0) },
+    ]) { values in
+      do {
+        try await store.account("agent.account.api.configure", ["accountId": .string(account.id), "provider": kind == .anthropic ? "anthropic_compatible" : "openai_compatible", "protocol": .string(kind.rawValue),
+          "baseUrl": .string(values[0]), "model": .string(values[1]), "apiKey": values[2].isEmpty ? nil : .string(values[2])])
+        Haptics.success(); return nil
+      } catch { return Words.error(error) }
+    }
+  }
+  private func signOut() {
     let api = account.apiProfile != nil
     ask = AccountAsk(title: api ? "移除 API Key" : "注销账号", message: api ? "移除 \(account.name) 的 API Key？该独立配置与会话历史会保留。" : "从 \(account.name) 的独立环境注销 \(Agents.name(account.agent.rawValue))？",
-      action: api ? "移除" : "注销") { run(store, account.id) { try await store.account("agent.account.logout", ["accountId": .string(account.id)]) } }
+      action: api ? "移除" : "注销") { store.mutate(account.id, "agent.account.logout", ["accountId": .string(account.id)]) }
   }
-  private func delete(_ store: AccountsStore, _ account: Account) {
-    if let active = account.activeSessions, active > 0 { failure = Failure(text: "这个账号仍有 \(active) 个活动会话，请先结束它们。"); return }
+  private func delete() {
     ask = AccountAsk(title: "删除独立账号环境", message: "会注销 \(account.name)，并删除它的本机配置、会话历史和插件状态。工作区文件不会删除。", action: "删除") {
-      run(store, account.id) { try await store.account("agent.account.delete", ["accountId": .string(account.id)]) }
+      store.mutate(account.id, "agent.account.delete", ["accountId": .string(account.id)])
     }
   }
-  /// Sends small requests that may cost credits; the engine check also starts the agent.
-  private func test(_ store: AccountsStore, _ account: Account, engine: Bool) {
-    run(store, account.id) {
-      do {
-        let result = try await store.account("agent.account.api.test", ["accountId": .string(account.id), "scope": engine ? "engine" : nil], seconds: engine ? 95 : 50)
-        guard let found = engine ? result.engineValidation : result.validation else { return }
-        if found.passed { Haptics.success(); model.say(engine ? "Agent 执行验证通过" : "API 检查通过") }
-        else { failure = Failure(text: found.detail.isEmpty ? (engine ? "Agent 执行验证失败" : "API 检查失败") : found.detail) }
-      } catch {
-        // A failed check is a refusal; what it found is kept with the account.
-        if let next = try? await computer.account("agent.accounts.list").accounts { store.accounts = next }
-        throw error
+}
+
+/// Where the account's quota comes from, how much is left of the window that is nearest its end, and when it starts over.
+struct AccountUsage: View {
+  var account: Account
+  var usage: UsageAccount?
+  var now: Date
+
+  var body: some View {
+    let window = usage?.windows.max { $0.utilization < $1.utilization }
+    let api = account.apiProfile != nil || usage?.source == "api"
+    let left = window.map { max(0, min(100, Int((100 - $0.utilization).rounded()))) }
+    VStack(alignment: .leading, spacing: 5) {
+      Flow(spacing: Theme.Space.sm) {
+        Text(source).font(Theme.meta).foregroundStyle(Theme.accent).padding(.horizontal, 7).padding(.vertical, 3)
+          .background(Theme.accentBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        Text(left.map { "\(window?.label ?? "额度")剩余 \($0)%" } ?? (api ? "由 API 服务商计费" : usage?.reason ?? "额度暂不可用"))
+          .font(Theme.meta).monospacedDigit().foregroundStyle(left.map(Self.color) ?? Theme.textDim).padding(.vertical, 3)
       }
-    }
-  }
-
-  // MARK: Model sources
-
-  @ViewBuilder private func sources(_ store: AccountsStore) -> some View {
-    if !store.hasSources { Text("升级并重启电脑端 Prospero 后即可管理共享 API 模型源。").foregroundStyle(.secondary) }
-    else {
-      Section {
-        if store.sources.isEmpty { Text("电脑端暂无 API 模型源。同一服务地址只需配置一次，即可启用多个模型供各个 agent 共享。").foregroundStyle(.secondary) }
-        ForEach(store.sources) { source in
-          NavigationLink { SourceScreen(store: store, id: source.id) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-              Text(source.name).lineLimit(1)
-              Text("\(source.routes.filter(\.enabled).count) 个模型 · \(source.endpoints.map(\.protocol.name).joined(separator: "、"))\(source.enabled ? "" : " · 已停用")").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-            }
-          }
-          .swipeActions(edge: .trailing) {
-            Button("删除", systemImage: "trash", role: .destructive) {
-              ask = AccountAsk(title: "删除模型源", message: "删除「\(source.name)」和它保存在电脑上的 Key？已有会话不受影响。", action: "删除") { run(store, source.id) { try await store.change(.delete(source)) } }
-            }
-            Button(source.enabled ? "停用" : "启用", systemImage: source.enabled ? "pause" : "play") { run(store, source.id) { try await store.change(.update(source, enabled: !source.enabled)) } }.tint(.gray)
-          }
+      if let window, let left {
+        GeometryReader { space in
+          Capsule().fill(Self.color(left)).frame(width: space.size.width * Double(left) / 100)
         }
-        Button("添加模型源", systemImage: "plus") { creating = true }
-        if !store.legacy.isEmpty { Button("整理旧版 API…", systemImage: "tray.and.arrow.down") { tidying = true } }
+        .frame(height: 4).background(Theme.surfaceRaised, in: Capsule())
+        .accessibilityLabel("\(window.label)剩余 \(left)%")
+        if let resets = Self.until(window.resetsAt, now: now) { Text(resets).font(Theme.meta).monospacedDigit().foregroundStyle(Theme.textFaint) }
       }
     }
+    .padding(.top, 3)
+  }
+
+  private var source: String {
+    let method = account.authMethod ?? ""
+    if account.apiProfile != nil || usage?.source == "api" || method.localizedCaseInsensitiveContains("api") { return "API 模型" }
+    if let plan = usage?.subscription, !plan.isEmpty { return "\(plan) 订阅" }
+    if method.localizedCaseInsensitiveContains("chatgpt") { return "ChatGPT 订阅" }
+    return account.status == "signed_in" ? "官方订阅账号" : "来源待登录"
+  }
+  static func color(_ left: Int) -> Color { left < 15 ? Theme.danger : left < 35 ? Theme.warn : Theme.accent }
+  /// "3 小时 12 分后重置": the two largest units, as the old app wrote it.
+  static func until(_ iso: String?, now: Date) -> String? {
+    guard let iso, let date = (try? Date(iso, strategy: .iso8601)) ?? (try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) else { return nil }
+    let seconds = Int(date.timeIntervalSince(now))
+    if seconds <= 0 { return "即将重置" }
+    if seconds < 60 { return "\(seconds) 秒后重置" }
+    let days = seconds / 86400, hours = seconds % 86400 / 3600, minutes = seconds % 3600 / 60
+    var parts: [String] = []
+    if days > 0 { parts.append("\(days) 天") }
+    if hours > 0 { parts.append("\(hours) 小时") }
+    if minutes > 0, days == 0 { parts.append("\(minutes) 分") }
+    return parts.prefix(2).joined(separator: " ") + "后重置"
   }
 }

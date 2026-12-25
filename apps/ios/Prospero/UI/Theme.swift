@@ -28,6 +28,10 @@ enum Theme {
   static let warnBg = pair(0xFFF1DE, 0x33230A)
   static let dangerBg = pair(0xFFE9E7, 0x3A1512)
   static let accentBg = pair(0xEAF3FF, 0x0B2440)
+  /// The assistant mode writes in orange where coding writes in blue.
+  static let assistant = pair(0xC25E00, 0xFF9F0A)
+  static let assistantBg = pair(0xFFF4E5, 0x2B1D08)
+  static var hairline: Double { 1 / UIScreen.main.scale }
 
   enum Space { static let xs = 4.0, sm = 8.0, md = 12.0, lg = 16.0, xl = 24.0 }
   enum Radius { static let sm = 10.0, md = 14.0, lg = 22.0 }

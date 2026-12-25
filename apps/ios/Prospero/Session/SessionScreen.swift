@@ -1,7 +1,8 @@
 import ProsperoKit
 import SwiftUI
 
-/// A conversation with an agent, or with one of its subagents.
+/// A conversation with an agent, or with one of its subagents, laid out as the app before this one
+/// (`apps/mobile/src/app/host/[hostId]/session/[sid].tsx` and `components/ChatView.tsx`).
 struct SessionScreen: View {
   var computer: Computer
   var sid: String
@@ -9,105 +10,213 @@ struct SessionScreen: View {
   /// Held somewhere else, such as Feishu: nothing is sent from here.
   var readOnly = false
   @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.isPresented) private var pushed
   @State private var feed: ChatFeed?
   @State private var sub = ChatLog()
   @State private var position = ScrollPosition(edge: .bottom)
   @State private var atEnd = true
   /// Stays at the end while new text arrives, until the user scrolls away.
   @State private var following = true
-  @State private var search = ""
-  @State private var searching = false
-  @State private var sheet: Sheet?
+  /// Something arrived while the user was reading further up.
+  @State private var unread = false
+  /// Nil when the conversation is not being searched.
+  @State private var search: String?
+  @State private var sheet: SessionSheet?
   @State private var failure: Failure?
-  @State private var confirm: Confirm?
+  @State private var branching = false
   /// The quota that is nearest to its end, asked for once.
   @State private var tightest: UsageWindow?
-
-  enum Sheet: String, Identifiable { case agent, usage, size; var id: String { rawValue } }
-  enum Confirm: Identifiable { case end, archive, yolo; var id: Int { hashValue } }
+  @FocusState private var searching: Bool
 
   private var session: WireSession? { computer.sessions[sid] }
   private var subagent: SubagentInfo? { agent.flatMap { id in session?.subagents?.first { $0.id == id } } }
+  /// A bot's thread is shown inside the bot's own page, which has its header.
+  private var embedded: Bool { readOnly || computer.bots?.contains { $0.threads.contains { $0.sessionId == sid } } == true }
+  private var scale: Double { model.settings.chatSize / 15 }
+
+  /// What the agent is doing, when it is doing something or waits for the user.
+  private var working: String? {
+    if agent != nil { return subagent.flatMap { ["running", "starting", "waiting_input"].contains($0.status) ? $0.status : nil } }
+    guard let session, !session.isArchived else { return nil }
+    return ["running", "starting", "waiting_approval", "waiting_input"].contains(session.status.rawValue) ? session.status.rawValue : nil
+  }
 
   var body: some View {
-    let session = session, size = model.settings.chatSize
-    let rows = rows(session), sending = agent == nil && search.isEmpty ? feed?.sending ?? [] : []
+    let session = session, rows = rows(session), sending = agent == nil && search == nil ? feed?.sending ?? [] : []
+    let root = session?.cwd, codex = session?.agent == .codex, working = working
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 14) {
-        ForEach(rows) { row in ChatRowView(row: row, size: size, actions: actions, live: row.id == rows.last?.id && session?.isBusy == true, root: session?.agent == .codex ? session?.cwd : nil) }
-        ForEach(sending) { SendingBubble(message: $0, online: computer.isOnline, size: size) }
-        if agent == nil, let session, session.isBusy { Working(since: session.busySince) { Haptics.medium(); computer.interrupt(sid) } }
+      LazyVStack(alignment: .leading, spacing: 16) {
+        ForEach(rows) { row in ChatRowView(row: row, actions: actions, live: false, root: root, codex: codex).equatable() }
+        ForEach(sending) { SendingBubble(message: $0, online: computer.isOnline) }
+        if let session, let working { WorkingLine(agent: session.agent.rawValue, status: working, stop: agent == nil ? { Haptics.medium(); computer.interrupt(sid) } : nil).padding(.top, -6) }
       }
-      .padding(.horizontal, 16).padding(.vertical, 12)
+      .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, working == nil ? 36 : 20)
       .frame(maxWidth: 880).frame(maxWidth: .infinity)
+      .environment(\.chatScale, scale)
     }
+    .background(Theme.bg)
     .scrollPosition($position)
     .defaultScrollAnchor(.bottom)
     .scrollDismissesKeyboard(.interactively)
-    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 80 } action: { _, now in atEnd = now; if now { following = true } }
+    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 80 } action: { _, now in atEnd = now; if now { following = true; unread = false } }
     .onScrollPhaseChange { _, phase in if phase == .interacting || phase == .decelerating { following = atEnd } }
-    .onChange(of: stamp(rows) &+ sending.count) { if following { position.scrollTo(edge: .bottom) } }
-    .overlay { overlay(rows.isEmpty && sending.isEmpty) }
+    .onChange(of: stamp(rows) &+ sending.count) { if following { position.scrollTo(edge: .bottom) } else { unread = true } }
+    .overlay { empty(rows.isEmpty && sending.isEmpty && working == nil) }
     .overlay(alignment: .bottom) {
-      if !atEnd, !following { Button { following = true; withAnimation { position.scrollTo(edge: .bottom) } } label: { Label("查看新内容", systemImage: "arrow.down").font(.footnote.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 8) }
-        .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule).padding(.bottom, 8).transition(.opacity) }
+      if unread, !atEnd {
+        Button { following = true; unread = false; withAnimation { position.scrollTo(edge: .bottom) } } label: {
+          Text("查看新内容 ↓").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.bg).padding(.horizontal, 15).padding(.vertical, 8)
+            .background(Theme.text, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).shadow(color: .black.opacity(0.32), radius: 4, y: 3)
+        }.buttonStyle(.plain).padding(.bottom, 14).transition(.opacity).accessibilityLabel("跳到最新内容")
+      }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) { bottom(session) }
+    .safeAreaInset(edge: .top, spacing: 0) { top(session) }
     .environment(\.loadPicture) { path in
       guard let content = try? await computer.read(sid, path), !content.truncated, content.size <= 6 << 20 else { return nil }
-      return UIImage(data: content.data)
+      return await Self.decode(content.data)
     }
     .navigationTitle(subagent?.name ?? session?.title ?? "会话").navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .principal) {
-        VStack(spacing: 1) {
-          Text(subagent?.name ?? session?.title ?? "会话").font(.headline).lineLimit(1)
-          if let line = line(session) { Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-        }.accessibilityElement(children: .combine)
-      }
-      if agent == nil, let session { ToolbarItem(placement: .topBarTrailing) { menu(session) } }
-    }
-    .modifier(Searching(text: $search, on: $searching))
-    .sheet(item: $sheet) { which in
-      switch which {
-      case .agent: AgentSheet(computer: computer, sid: sid)
-      case .usage: UsageSheet(computer: computer, sid: sid)
-      case .size: SizeSheet()
-      }
-    }
-    .confirmationDialog(confirm == .end ? "结束这个会话？" : confirm == .yolo ? "YOLO 模式" : "停止并归档？", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible, presenting: confirm) { which in
-      switch which {
-      case .end: Button("结束会话", role: .destructive) { computer.end(sid) }
-      case .archive: Button("停止并归档", role: .destructive) { act { try await computer.archive(sid) } }
-      case .yolo: Button("不再询问，直接执行", role: .destructive) { computer.setPolicy(sid, "yolo") }
-      }
-    } message: { which in
-      Text(which == .end ? "正在进行的工作会停止。" : which == .yolo ? "agent 会不经询问地执行命令和改文件。只在你信任这个文件夹里的内容时使用。" : "对话会保留，可以随时继续。")
-    }
+    .toolbar(embedded ? .automatic : .hidden, for: .navigationBar)
+    .background { if !embedded { SwipeBack() } }
+    .sheet(item: $sheet) { which in sheets(which) }
     .failure($failure)
     .onAppear { if feed == nil { feed = computer.open(sid) }; model.opened(computer.id, sid) }
     .onDisappear { if let feed { computer.close(feed) }; feed = nil }
     .task(id: agent) { await follow() }
     .task(id: computer.isOnline) {
       guard agent == nil, tightest == nil, computer.isOnline, let usage = try? await computer.usage(sid) else { return }
-      tightest = usage.windows?.max { Self.used($0) < Self.used($1) }
+      tightest = usage.windows?.max { $0.utilization < $1.utilization }
     }
   }
 
-  private static func used(_ window: UsageWindow) -> Double { window.utilization > 1 ? window.utilization : window.utilization * 100 }
-
-  /// Under the title: how it is doing, what waits for the user, and a quota that is nearly used up.
-  private func line(_ session: WireSession?) -> String? {
-    guard let session else { return nil }
-    if agent != nil {
-      guard let status = subagent?.status else { return nil }
-      return "子代理 · " + (["starting": "启动中", "running": "工作中", "waiting_input": "待回答", "idle": "可对话", "completed": "已完成", "failed": "失败", "stopped": "已停止"][status] ?? status)
-    }
-    var parts = [SessionState(session).text]
-    if session.pending > 0 { parts.append("\(session.pending) 项待处理") }
-    if let tightest, Self.used(tightest) >= 80 { parts.append("\(tightest.label) \(Int(Self.used(tightest).rounded()))%") }
-    return parts.joined(separator: " · ")
+  /// Decoded away from the main thread, so that a large picture does not stop the scrolling.
+  private static func decode(_ data: Data) async -> UIImage? {
+    await Task.detached(priority: .userInitiated) { UIImage(data: data)?.preparingForDisplay() }.value
   }
+
+  // MARK: Above the conversation
+
+  @ViewBuilder private func top(_ session: WireSession?) -> some View {
+    VStack(spacing: 0) {
+      if !embedded { header(session) }
+      if !computer.isOnline { reconnect }
+      if agent == nil, let subagents = session?.subagents, !subagents.isEmpty { rail(subagents) }
+      if search != nil { searchBar }
+      if let session, session.isArchived, !readOnly {
+        Button { sheet = .lifecycle(archive: false) } label: {
+          Text("已归档 · 查看历史不会运行任务 · 点击继续对话").font(.system(size: 14)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        }.buttonStyle(PressRow(fill: Theme.surface))
+      }
+    }
+  }
+
+  private func header(_ session: WireSession?) -> some View {
+    let others = agent == nil ? switchable : []
+    return HStack(spacing: 8) {
+      if pushed {
+        Button { dismiss() } label: { Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -10)) }
+          .buttonStyle(HeaderPress()).accessibilityLabel("返回项目会话列表")
+      }
+      Button { sheet = .switcher } label: {
+        VStack(alignment: .leading, spacing: 1) {
+          HStack(spacing: 5) {
+            Text(subagent?.name ?? session?.title ?? "会话").font(.system(size: 13.5, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
+            if others.count > 1 { Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
+          }
+          if let session {
+            HStack(spacing: 4) {
+              Circle().fill(dot(session)).frame(width: 5, height: 5)
+              HeaderLine(session: session, subagent: subagent, tightest: tightest)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+      }
+      .buttonStyle(PressFade()).disabled(others.count <= 1)
+      .accessibilityLabel(others.count > 1 ? "当前会话 \(session?.title ?? "")，切换到其他会话" : subagent?.name ?? session?.title ?? "会话")
+      if agent == nil {
+        HStack(spacing: 2) {
+          icon("folder.fill", "浏览项目文件") { model.push(.files(host: computer.id, sid: sid, path: "")) }
+          icon("arrow.triangle.branch", "查看项目改动") { model.push(.git(host: computer.id, sid: sid)) }
+          icon("ellipsis.circle", "更多会话操作") { sheet = .menu }
+        }
+      } else {
+        icon("ellipsis.circle", "更多会话操作") { sheet = .menu }
+      }
+    }
+    .padding(.horizontal, 10).frame(minHeight: 40)
+    .background(Theme.surface, ignoresSafeAreaEdges: .top)
+    .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+  }
+
+  private func icon(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+    Button(action: action) { Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(Theme.textDim).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -8)) }
+      .buttonStyle(HeaderPress()).accessibilityLabel(label)
+  }
+
+  private func dot(_ session: WireSession) -> Color {
+    if let subagent { return subagent.status == "running" || subagent.status == "starting" ? Theme.accent : subagent.status == "failed" ? Theme.danger : Theme.textDim }
+    return ["idle", "done"].contains(session.status.rawValue) ? Theme.textDim : Theme.status(session.status.rawValue)
+  }
+
+  /// The other conversations of this computer, newest first.
+  private var switchable: [WireSession] {
+    computer.sessions.values.filter { !$0.isArchived && $0.kind == .structured }.sorted { $0.createdAt > $1.createdAt }
+  }
+
+  private var reconnect: some View {
+    HStack(spacing: 12) {
+      HStack(spacing: 8) {
+        Circle().fill(Theme.warn).frame(width: 7, height: 7)
+        Text({ if case .failed(let problem) = computer.state { "连接失败 · " + Words.problem(problem) } else { "连接已中断 · 正在自动恢复" } }())
+          .font(.system(size: 12)).lineSpacing(1).foregroundStyle(Theme.warn).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      Button("重试") { computer.connect() }.buttonStyle(PressFade()).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+    }
+    .padding(.horizontal, 12).padding(.vertical, 8).background(Theme.warnBg)
+  }
+
+  private func rail(_ subagents: [SubagentInfo]) -> some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(subagents) { child in
+          let active = child.status == "running" || child.status == "starting"
+          Button { model.push(.subagent(host: computer.id, sid: sid, agent: child.id)) } label: {
+            HStack(spacing: 6) {
+              Circle().fill(active ? Theme.accent : Theme.textFaint).frame(width: 7, height: 7)
+              Text(child.name).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+              Text(SubagentWords.short(child.status)).font(.system(size: 9.5)).foregroundStyle(active ? Theme.accent : Theme.textFaint)
+            }
+            .padding(.horizontal, 10).frame(minHeight: 30).frame(maxWidth: 220)
+            .background(active ? Theme.accentBg : Theme.surface, in: Capsule())
+            .overlay { Capsule().strokeBorder(active ? Theme.accent : Theme.border, lineWidth: Theme.hairline) }
+          }
+          .buttonStyle(PressFade(to: 0.68)).accessibilityLabel("查看子 Agent \(child.name) 的过程")
+        }
+      }.padding(.horizontal, 12).padding(.vertical, 8)
+    }
+    .background(Theme.bg)
+    .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+  }
+
+  private var searchBar: some View {
+    HStack(spacing: 9) {
+      Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(Theme.textFaint)
+      TextField("", text: Binding(get: { search ?? "" }, set: { search = $0 }), prompt: Text("在本会话中搜索…").foregroundStyle(Theme.textFaint))
+        .font(.system(size: 14)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).focused($searching)
+        .padding(.horizontal, 11).padding(.vertical, 7).frame(minHeight: 36).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      Button { search = nil } label: { Text("取消").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.accent).frame(minWidth: 44, minHeight: 44) }
+        .buttonStyle(PressFade()).accessibilityLabel("关闭消息搜索")
+    }
+    .padding(.horizontal, 12).padding(.vertical, 8)
+    .background(Theme.surface)
+    .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+    .onAppear { searching = true }
+  }
+
+  // MARK: The conversation
 
   /// Changes whenever the conversation grows.
   private func stamp(_ rows: [ChatLog.Row]) -> Int {
@@ -121,37 +230,39 @@ struct SessionScreen: View {
   private func rows(_ session: WireSession?) -> [ChatLog.Row] {
     let byTurn = session?.agent == .codex
     let all = agent == nil ? feed?.log.rows(byTurn: byTurn) ?? [] : sub.items.isEmpty ? feed?.log.rows(agent: agent, byTurn: byTurn) ?? [] : sub.allRows(byTurn: byTurn)
-    guard !search.isEmpty else { return all }
-    return all.filter { row in
-      switch row {
-      case .item(let item): Self.text(item).localizedCaseInsensitiveContains(search)
-      case .group(_, let items, _, _): items.contains { Self.text($0).localizedCaseInsensitiveContains(search) }
-      }
-    }
+    guard let query = search?.trimmingCharacters(in: .whitespaces), !query.isEmpty else { return all }
+    // Each step on its own: what is looked for may sit inside a folded group.
+    return all.flatMap { row -> [ChatLog.Item] in switch row { case .item(let item): [item]; case .group(_, let items, _, _): items } }
+      .filter { Self.text($0).localizedCaseInsensitiveContains(query) }.map(ChatLog.Row.item)
   }
   private static func text(_ item: ChatLog.Item) -> String {
     switch item.body {
     case .user(let text, _): text
     case .assistant(let reply): reply.text + reply.reasoning
-    case .tool(let tool): tool.tool + tool.input + (tool.result ?? "")
-    case .permission(let it): it.action + it.summary
-    case .question(let it): it.questions.map(\.question).joined()
-    case .subagent(let it): it.name + (it.preview ?? "")
-    case .trajectory(let it): it.title
-    case .changes(_, let files): files.map(\.path).joined()
+    case .tool(let tool): tool.tool + " " + tool.input + " " + (tool.result ?? "")
+    case .permission(let it): it.action + " " + it.resources.joined(separator: " ")
+    case .question(let it): it.questions.map(\.question).joined(separator: " ")
+    case .subagent(let it): [it.name, it.role ?? "", it.task ?? "", it.preview ?? ""].joined(separator: " ")
+    case .trajectory(let it): it.title + " " + (it.detail ?? "")
+    case .changes(_, let files): files.map(\.path).joined(separator: " ")
     case .error(let text): text
     case .turnEnd: ""
     }
   }
 
-  /// Why nothing is shown: still connecting, cannot connect, or nothing arrived yet.
-  @ViewBuilder private func overlay(_ empty: Bool) -> some View {
+  /// Why nothing is shown: still connecting, cannot connect, or nothing was said yet.
+  @ViewBuilder private func empty(_ empty: Bool) -> some View {
     if empty {
-      if !search.isEmpty { Empty(title: "没有找到", symbol: "magnifyingglass") }
-      else if case .failed(let problem) = computer.state { ContentUnavailableView { Label("连接失败", systemImage: "wifi.exclamationmark") } description: { Text(Words.problem(problem)) } actions: { Button("重新连接") { computer.connect() } } }
-      else if !computer.isOnline { VStack(spacing: 10) { ProgressView(); Text("正在连接电脑…").font(.footnote).foregroundStyle(.secondary) } }
-      else if feed?.loaded != true { ProgressView() }
-      else if session?.isBusy != true { Empty(title: "说点什么开始吧", symbol: "text.bubble") }
+      if feed?.loaded != true, search == nil {
+        if computer.isOnline { ProgressView().tint(Theme.accent) }
+      } else {
+        VStack(spacing: 8) {
+          Image(systemName: search != nil ? "magnifyingglass" : "bubble.left.and.text.bubble.right").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
+            .frame(width: 48, height: 48).background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.bottom, 4)
+          Text(search != nil ? "没有找到消息" : "准备好了").font(.system(size: 16, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text)
+          Text(search != nil ? "换个关键词试试" : "直接描述需求，或点击左下角 ＋ 使用快捷指令").font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+        }.padding(.horizontal, 16).containerRelativeFrame(.vertical, alignment: .center) { height, _ in height * 0.47 }.frame(maxHeight: .infinity, alignment: .bottom)
+      }
     }
   }
 
@@ -172,7 +283,12 @@ struct SessionScreen: View {
       let last = feed?.log.items.last { if case .user = $0.body { true } else { false } }
       if case .user(let text, _)? = last?.body { computer.send(sid, text) }
     }
-    actions.picture = { message, attachment in (try? await computer.picture(sid, message: message, attachment: attachment)).flatMap { UIImage(data: $0) } }
+    actions.picture = { message, attachment in
+      guard let data = try? await computer.picture(sid, message: message, attachment: attachment) else { return nil }
+      return await Self.decode(data)
+    }
+    actions.copy = { text, what in UIPasteboard.general.string = text; Haptics.success(); model.say("已复制\(what)") }
+    actions.select = { sheet = .select($0) }
     return actions
   }
 
@@ -189,217 +305,215 @@ struct SessionScreen: View {
     }
   }
 
+  // MARK: Under the conversation
+
   @ViewBuilder private func bottom(_ session: WireSession?) -> some View {
     if let agent {
-      if subagent?.canMessage == true { Composer(computer: computer, sid: sid, session: session, plain: true) { text, _, _ in computer.tell(sid, subagent: agent, text) } }
-    } else if readOnly {
-      Text("此对话仅供查看，请在飞书中回复。").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 12)
-    } else if let session {
-      if session.isArchived {
-        Button { act { try await computer.resume(sid) } } label: { Label("已归档 · 点按继续对话", systemImage: "arrow.uturn.backward").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(.vertical, 6) }
-          .buttonStyle(.glass).padding(.horizontal, 16).padding(.vertical, 8)
-      } else {
-        Composer(computer: computer, sid: sid, session: session, plain: false) { text, pictures, delivery in
-          if handled(text) { return }
-          computer.send(sid, text, pictures: pictures, delivery: delivery)
-          following = true
-          withAnimation { position.scrollTo(edge: .bottom) }
-        } settings: { sheet = .agent }
+      if subagent?.canMessage == true {
+        Composer(computer: computer, sid: sid, session: session, subagent: subagent?.name ?? "子 Agent", busy: working != nil) { text, _, _ in computer.tell(sid, subagent: agent, text) }
       }
+    } else if readOnly {
+      Text("此对话仅供查看，请在飞书中回复。").font(.system(size: 13)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity).padding(.vertical, 12).background(Theme.bg)
+    } else if let session {
+      Composer(computer: computer, sid: sid, session: session, busy: working != nil) { text, pictures, delivery in
+        if handled(text, pictures) { return }
+        computer.send(sid, text, pictures: pictures, delivery: delivery)
+        following = true
+        withAnimation { position.scrollTo(edge: .bottom) }
+      } settings: { sheet = .agent } policy: { sheet = .policy }
     }
   }
 
   /// Commands the app answers itself.
-  private func handled(_ text: String) -> Bool {
+  private func handled(_ text: String, _ pictures: [Computer.Picture]) -> Bool {
+    guard pictures.isEmpty else { return false }
     switch text.trimmingCharacters(in: .whitespaces) {
     case "/compact": act { try await computer.compact(sid) }; model.say("正在压缩上下文"); return true
-    case "/model", "/plan": sheet = .agent; return true
+    case "/model": sheet = .agent; return true
+    case "/plan": act { let done = try await computer.setMode(sid, "plan"); model.say(done.ok ? "已切换到 Plan 模式" : done.message ?? "没有成功") }; return true
     default: return false
     }
   }
 
   private func act(_ work: @escaping () async throws -> Void) { Task { do { try await work() } catch { failure = Failure(text: Words.error(error)) } } }
 
-  private func menu(_ session: WireSession) -> some View {
-    let host = computer.id, pinned = model.prefs(host).pinnedSessions.contains(sid)
-    return Menu("更多", systemImage: "ellipsis") {
-      Section(SessionState(session).text + (session.accountName.map { " · " + $0 } ?? "")) {
-        Button(pinned ? "取消置顶" : "置顶", systemImage: "pin") { model.change(host) { if !$0.pinnedSessions.insert(sid).inserted { $0.pinnedSessions.remove(sid) } } }
-        Button("搜索", systemImage: "magnifyingglass") { searching = true }
-        Button("文字大小", systemImage: "textformat.size") { sheet = .size }
+  // MARK: Sheets
+
+  @ViewBuilder private func sheets(_ which: SessionSheet) -> some View {
+    switch which {
+    case .menu: menu
+    case .agent: AgentSheet(computer: computer, sid: sid)
+    case .usage: UsageSheet(computer: computer, sid: sid)
+    case .policy:
+      SheetScaffold(title: "审批策略") {
+        SheetNote(text: "决定哪些操作需要你点头。")
+        ActionRow(label: "逐条批准", detail: "文件修改、命令和联网操作均请求确认", symbol: "checkmark.circle.fill") { computer.setPolicy(sid, "strict"); sheet = nil }
+        ActionRow(label: "半自动", detail: "只读操作自动放行，其余操作请求确认", symbol: "command") { computer.setPolicy(sid, "standard"); sheet = nil }
+        ActionRow(label: "YOLO", detail: "全部操作自动批准", symbol: "exclamationmark.triangle.fill", destructive: true) { sheet = .yolo }
       }
-      Section {
-        Button("模型与模式", systemImage: "slider.horizontal.3") { sheet = .agent }
-        Button("用量与限流", systemImage: "gauge.with.dots.needle.33percent") { sheet = .usage }
-        Picker("审批策略", systemImage: "hand.raised", selection: Binding(get: { session.approvalPolicy ?? "standard" }, set: { if $0 == "yolo" { confirm = .yolo } else { computer.setPolicy(sid, $0) } })) {
-          Text("严格").tag("strict"); Text("标准").tag("standard"); Text("YOLO").tag("yolo")
-        }.pickerStyle(.menu)
-        if computer.has("sessions.fork.v1") || computer.has("session.fork.v1") { Button("创建会话分支", systemImage: "arrow.triangle.branch") { act { let made = try await computer.fork(sid); model.open(.session(host: host, sid: made.id)) } } }
+    case .yolo:
+      SheetScaffold(title: "确认开启 YOLO") {
+        SheetNote(text: "Agent 修改文件、执行命令和联网都不再询问；Codex 沙箱也会切到完整访问。操作仍会记录在聊天里。")
+        ActionRow(label: "我明白，开启 YOLO", detail: "立即应用到当前会话", symbol: "exclamationmark.triangle.fill", destructive: true) { computer.setPolicy(sid, "yolo"); sheet = nil }
       }
-      Section {
-        Button("文件", systemImage: "folder") { model.push(.files(host: host, sid: sid, path: "")) }
-        Button("改动", systemImage: "plusminus") { model.push(.git(host: host, sid: sid)) }
-        if let subagents = session.subagents, !subagents.isEmpty {
-          Menu("子代理", systemImage: "person.2") {
-            ForEach(subagents) { one in Button(one.name, systemImage: one.isLive ? "circle.dotted" : one.status == "failed" ? "xmark.circle" : "checkmark.circle") { model.push(.subagent(host: host, sid: sid, agent: one.id)) } }
+    case .kill:
+      SheetScaffold(title: "结束会话") {
+        SheetNote(text: "电脑端会话进程会被终止，未完成的工作可能丢失。")
+        ActionRow(label: "结束电脑端会话", detail: "此操作无法撤销", symbol: "trash", destructive: true) { sheet = nil; computer.end(sid); dismiss() }
+      }
+    case .switcher: SessionSwitcher(sessions: switchable, current: sid) { next in sheet = nil; if !model.path.isEmpty { model.path[model.path.count - 1] = .session(host: computer.id, sid: next) } }
+    case .lifecycle(let archive):
+      LifecycleSheet(computer: computer, sid: sid, archive: archive) { sheet = nil; if archive { dismiss() } }
+    case .select(let text): SelectionSheet(source: text, size: model.settings.chatSize) { text, what in UIPasteboard.general.string = text; Haptics.success(); model.say("已复制\(what)"); sheet = nil }
+    }
+  }
+
+  private var menu: some View {
+    let host = computer.id, pinned = model.prefs(host).pinnedSessions.contains(sid), session = session
+    let forks = computer.has("sessions.fork.v1") || computer.has("session.fork.v1")
+    @Bindable var model = model
+    return SheetScaffold(title: session?.title.isEmpty == false ? session?.title ?? "会话" : "会话") {
+      if agent == nil {
+        ActionRow(label: pinned ? "取消置顶会话" : "置顶会话", detail: "固定在首页与工作区侧栏顶部，方便快速切回", symbol: pinned ? "pin.fill" : "pin") {
+          model.change(host) { if !$0.pinnedSessions.insert(sid).inserted { $0.pinnedSessions.remove(sid) } }
+          sheet = nil
+        }
+      }
+      ActionRow(label: search == nil ? "搜索会话内容" : "关闭搜索", detail: "在当前对话历史中查找关键词", symbol: "magnifyingglass") { sheet = nil; search = search == nil ? "" : nil }
+      if agent == nil, let session, ["claude", "codex", "pi"].contains(session.agent.rawValue) {
+        ActionRow(label: branching ? "正在创建分支…" : "创建会话分支", detail: forks ? "复制当前对话历史，在独立会话继续" : "需要更新电脑端才能使用会话分支", symbol: "doc.on.doc", disabled: branching || !computer.isOnline || !forks) {
+          branching = true
+          Task {
+            defer { branching = false }
+            do { let made = try await computer.fork(sid); sheet = nil; model.open(.session(host: host, sid: made.id)) } catch { sheet = nil; failure = Failure(text: Words.error(error)) }
           }
         }
-        Button("工作区终端", systemImage: "terminal") {
-          act {
+      }
+      FontControl(value: $model.settings.chatSize)
+      if agent == nil, let session {
+        if session.agentControls != nil {
+          ActionRow(label: session.agent.rawValue == "deepseek" ? "模型与推理强度" : "模型与 Plan 模式", detail: session.agent.rawValue == "deepseek" ? "切换当前会话的模型和推理强度" : "切换当前会话的模型、推理强度和工作模式", symbol: "command") { sheet = .agent }
+        }
+      }
+      if let session {
+        ActionRow(label: tightest.map { "用量与限流 · \($0.label) \(Int($0.utilization.rounded()))%" } ?? "用量与限流", detail: "查看套餐窗口、剩余额度和重置时间", symbol: "arrow.clockwise") { sheet = .usage }
+        ActionRow(label: "审批策略 · \(Policy.label(session.approvalPolicy ?? "standard"))", detail: "决定哪些操作需要你确认", symbol: "checkmark.circle.fill") { sheet = .policy }
+        ActionRow(label: "浏览项目文件", detail: "查看工作区目录结构与文件内容", symbol: "folder.fill") { sheet = nil; model.push(.files(host: host, sid: sid, path: "")) }
+        ActionRow(label: "查看项目改动", detail: "查看 Git 分支、工作树状态与代码改动", symbol: "arrow.triangle.branch") { sheet = nil; model.push(.git(host: host, sid: sid)) }
+        let shell = computer.sessions.values.first { $0.kind == .pty && $0.agent.rawValue == "shell" && $0.cwd == session.cwd && !$0.isOver && !$0.isArchived }
+        ActionRow(label: shell == nil ? "打开工作区终端" : "切换到工作区终端", detail: shell == nil ? "在当前项目目录启动或管理 Shell 终端" : "进入当前项目正在运行的 Shell 终端", symbol: "terminal") {
+          sheet = nil
+          if let shell { return model.push(.terminal(host: host, sid: shell.id)) }
+          Task {
             var new = Computer.NewSession(agent: "shell", cwd: session.cwd)
             new.kind = .pty
-            let made = try await computer.create(new)
-            model.push(.terminal(host: host, sid: made.id))
+            let grid = TerminalLook.grid(size: model.settings.terminalSize); new.cols = grid.cols; new.rows = grid.rows
+            do { let made = try await computer.create(new); model.push(.terminal(host: host, sid: made.id)) } catch { failure = Failure(text: Words.terminal(error)) }
           }
         }
-      }
-      Section {
-        if session.isArchived { Button("继续对话", systemImage: "arrow.uturn.backward") { act { try await computer.resume(sid) } } }
-        else { Button("停止并归档", systemImage: "archivebox") { confirm = .archive } }
-        Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirm = .end }
-      }
-    }
-  }
-}
-
-/// Says that the agent is at work, for how long, and stops it.
-private struct Working: View {
-  var since: Int64?
-  var stop: () -> Void
-  var body: some View {
-    HStack(spacing: 8) {
-      ProgressView().controlSize(.small)
-      TimelineView(.periodic(from: .now, by: 1)) { now in
-        Text(since.map { "正在工作 · " + Words.lasted(since: $0, now: now.date) } ?? "正在工作…").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-      }
-      Spacer()
-      Button("停止", systemImage: "stop.fill", action: stop).font(.footnote.weight(.medium)).buttonStyle(.bordered).controlSize(.small).tint(.red)
-    }
-  }
-}
-
-/// The model, how hard it thinks, and the mode, between two turns.
-struct AgentSheet: View {
-  var computer: Computer
-  var sid: String
-  @Environment(\.dismiss) private var dismiss
-  @State private var models: Computer.Models?
-  @State private var modes: Computer.Modes?
-  @State private var busy = false
-  @State private var note: String?
-
-  var body: some View {
-    let controls = computer.sessions[sid]?.agentControls
-    NavigationStack {
-      Form {
-        if let modes, !modes.modes.isEmpty {
-          Section("模式") {
-            Chips(modes.modes.map(\.id), selection: Binding(get: { modes.currentMode ?? controls?.currentMode ?? "" }, set: { mode in run { let done = try await computer.setMode(sid, mode); self.modes?.currentMode = done.currentMode ?? mode; return done } })) { id in modes.modes.first { $0.id == id }?.label ?? id }
-          }
+        if agent == nil {
+          ActionRow(label: session.isArchived ? "继续对话" : "停止并归档", detail: session.isArchived ? "恢复原生对话上下文" : "停止执行、释放资源并保留历史", symbol: "archivebox") { sheet = .lifecycle(archive: !session.isArchived) }
+          ActionRow(label: "结束会话", detail: "终止电脑端会话进程", symbol: "trash", destructive: true) { sheet = .kill }
         }
-        if let models, !models.models.isEmpty {
-          let current = models.currentModel ?? controls?.currentModel ?? ""
-          Section("模型") {
-            Chips(models.models.map(\.id), selection: Binding(get: { current }, set: { model in run { let done = try await computer.setModel(sid, model, effort: nil); self.models?.currentModel = done.currentModel ?? model; self.models?.currentEffort = done.currentEffort; return done } })) { id in models.models.first { $0.id == id }?.label ?? id }
-          }
-          let efforts = models.models.first { $0.id == current }?.supportedEfforts ?? []
-          if !efforts.isEmpty {
-            Section("强度") {
-              Chips(efforts, selection: Binding(get: { models.currentEffort ?? controls?.currentEffort ?? "" }, set: { effort in run { let done = try await computer.setModel(sid, current, effort: effort); self.models?.currentEffort = done.currentEffort ?? effort; return done } })) { $0 }
-            }
-          }
-        }
-        if controls?.compact != false { Section { Button("压缩当前上下文") { run { try await computer.compact(sid) } } } footer: { Text("把之前的对话整理成摘要，给后面的工作腾出空间。") } }
-        if models == nil, modes == nil { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
-        if let note { Section { Text(note).font(.footnote).foregroundStyle(.secondary) } }
       }
-      .disabled(busy)
-      .navigationTitle("模型与模式").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-    }
-    .presentationDetents([.medium, .large])
-    .task {
-      async let a = try? computer.models(sid), b = try? computer.modes(sid)
-      (models, modes) = await (a ?? Computer.Models(), b ?? Computer.Modes())
-    }
-  }
-
-  private func run(_ work: @escaping () async throws -> Computer.Controlled) {
-    busy = true
-    Task {
-      defer { busy = false }
-      do { let done = try await work(); note = done.ok ? done.message : (done.message ?? "没有成功"); if done.ok { Haptics.success() } }
-      catch RemoteProblem.closed { note = "已记下，下一轮开始时生效。" }
-      catch { note = Words.error(error) }
     }
   }
 }
 
-struct UsageSheet: View {
-  var computer: Computer
-  var sid: String?
-  @Environment(\.dismiss) private var dismiss
-  @State private var usage: WireUsage?
-  @State private var problem: String?
+/// A button of the header: a soft square appears behind it while it is pressed.
+private struct HeaderPress: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.background(configuration.isPressed ? Theme.pressed : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+  }
+}
+
+/// Under the title: who it is, how it is doing and for how long, what waits for the user, and a quota that is nearly used up.
+/// Only this line is drawn again each second, not the page.
+private struct HeaderLine: View {
+  var session: WireSession
+  var subagent: SubagentInfo?
+  var tightest: UsageWindow?
+
+  private static let states = ["starting": "启动中", "running": "运行中", "waiting_approval": "待审批", "waiting_input": "待回答", "idle": "空闲就绪", "completed": "运行完毕", "done": "会话结束", "died": "已退出"]
+
   var body: some View {
-    NavigationStack {
-      List {
-        if let usage {
-          if let session = computer.sessions[sid ?? ""], let totals = session.totals {
-            Section("这个会话") {
-              LabeledContent("输入", value: Words.tokens(totals.inputTokens)); LabeledContent("输出", value: Words.tokens(totals.outputTokens))
-              if totals.costUsd > 0 { LabeledContent("费用", value: String(format: "$%.4f", totals.costUsd)) }
-            }
-          }
-          if let plan = usage.subscription { Section { LabeledContent("订阅", value: plan) } }
-          if let windows = usage.windows, !windows.isEmpty { Section("限额") { ForEach(windows, id: \.label) { UsageBar(window: $0) } } }
-          ForEach(usage.accounts ?? [], id: \.self) { account in
-            Section(Agents.name(account.agent.rawValue) + (account.accountName.map { " · " + $0 } ?? "")) {
-              if account.windows.isEmpty { Text(account.reason ?? "没有限额信息").foregroundStyle(.secondary) }
-              ForEach(account.windows, id: \.label) { UsageBar(window: $0) }
-            }
-          }
-          if !usage.available, usage.accounts?.isEmpty != false { Text(usage.reason ?? "这个 agent 不提供用量信息。").foregroundStyle(.secondary) }
-        } else if let problem { Text(problem).foregroundStyle(.red) } else { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
+    let status = session.status.rawValue, timed = subagent == nil && !session.isArchived && ["running", "starting", "waiting_approval"].contains(status) ? session.busySince : nil
+    if let timed { TimelineView(.periodic(from: .now, by: 1)) { now in line(Self.elapsed(since: timed, now: now.date)) } } else { line("") }
+  }
+
+  private func line(_ elapsed: String) -> some View {
+    let status = session.status.rawValue
+    var parts = [session.agent.rawValue]
+    if let subagent { parts += ["子 Agent", SubagentWords.short(subagent.status)] }
+    else {
+      if let account = session.accountName, !account.isEmpty { parts.append(account) }
+      parts.append((session.isArchived ? "已归档" : Self.states[status] ?? status) + (elapsed.isEmpty ? "" : " " + elapsed))
+      if session.pending > 0 { parts.append("\(session.pending) 项待处理") }
+      if let tightest, tightest.utilization >= 80 { parts.append("\(tightest.label) \(Int(tightest.utilization.rounded()))%") }
+    }
+    return Text(parts.joined(separator: " · ")).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Theme.textDim).lineLimit(1)
+  }
+
+  private static func elapsed(since: Int64, now: Date) -> String {
+    let seconds = max(0, Int(now.timeIntervalSince1970 - Double(since) / 1000)), minutes = seconds / 60
+    return seconds < 60 ? "\(seconds)s" : minutes < 60 ? "\(minutes)m \(seconds % 60)s" : "\(minutes / 60)h \(minutes % 60)m"
+  }
+}
+
+/// At the end of the conversation: who is at work or waits for the user, and the way to stop it.
+private struct WorkingLine: View {
+  var agent: String
+  var status: String
+  var stop: (() -> Void)?
+
+  private static let names = ["claude": "Claude", "codex": "Codex", "deepseek": "DeepSeek Harness", "opencode": "OpenCode", "pi": "Pi", "agy": "Antigravity", "grok": "Grok", "trae": "Trae", "shell": "Shell"]
+
+  var body: some View {
+    let name = Self.names[agent] ?? "Agent", waiting = status == "waiting_approval" || status == "waiting_input", tint = Agents.color(agent)
+    let label = status == "waiting_input" ? "\(name) 等待你的回答" : status == "waiting_approval" ? "\(name) 等待你的批准" : status == "starting" ? "正在启动 \(name)" : "\(name) 正在工作"
+    HStack(spacing: 7) {
+      AgentGlyph(agent: agent, size: 14).frame(width: 25, height: 25)
+        .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
+      if !waiting { ProgressView().tint(tint) }
+      Text(label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(waiting ? Theme.warn : tint).lineLimit(1).layoutPriority(1)
+      Text(waiting ? "处理后自动继续" : "可继续排队或引导").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).frame(maxWidth: .infinity, alignment: .trailing)
+      if let stop {
+        Button(action: stop) {
+          HStack(spacing: 4) {
+            Image(systemName: "stop.circle").font(.system(size: 13)).foregroundStyle(Theme.danger)
+            Text("停止").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.danger)
+          }.padding(.horizontal, 7).padding(.vertical, 5).background(Theme.dangerBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous)).contentShape(Rectangle().inset(by: -8))
+        }.buttonStyle(PressFade(to: 0.68)).accessibilityLabel("停止 \(name) 当前任务")
       }
-      .navigationTitle("用量与限流").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
     }
-    .presentationDetents([.medium, .large])
-    .task { do { usage = try await computer.usage(sid) } catch { problem = Words.error(error) } }
+    .padding(.horizontal, 2).padding(.top, 10).frame(minHeight: 42)
+    .accessibilityElement(children: .contain)
   }
 }
 
-struct UsageBar: View {
-  var window: UsageWindow
-  var body: some View {
-    let used = window.utilization > 1 ? window.utilization / 100 : window.utilization
-    VStack(alignment: .leading, spacing: 5) {
-      HStack { Text(window.label); Spacer(); Text("\(Int((used * 100).rounded()))%").monospacedDigit().foregroundStyle(used >= 0.8 ? .orange : .secondary) }.font(.subheadline)
-      ProgressView(value: min(1, max(0, used))).tint(used >= 0.9 ? .red : used >= 0.8 ? .orange : .accent)
-      if let resets = window.resetsAt { Text("重置：" + resets).font(.caption2).foregroundStyle(.tertiary) }
-    }.padding(.vertical, 2)
-  }
-}
+/// The system turns off the swipe from the left edge when its navigation bar is hidden. This turns it on again
+/// while the page is shown, and gives the gesture back as it was afterwards.
+private struct SwipeBack: UIViewControllerRepresentable {
+  func makeUIViewController(context: Context) -> Holder { Holder() }
+  func updateUIViewController(_ controller: Holder, context: Context) {}
 
-struct SizeSheet: View {
-  @Environment(AppModel.self) private var model
-  var body: some View {
-    @Bindable var model = model
-    VStack(alignment: .leading, spacing: 18) {
-      Text("对话文字大小").font(.headline)
-      Text("回答会像这样显示。The quick brown fox.").font(.system(size: model.settings.chatSize))
-      HStack { Image(systemName: "textformat.size.smaller"); Slider(value: $model.settings.chatSize, in: 12...22, step: 1) { Text("文字大小") }; Image(systemName: "textformat.size.larger") }
-    }.padding(24).presentationDetents([.height(220)])
-  }
-}
+  final class Holder: UIViewController {
+    private weak var gesture: UIGestureRecognizer?
+    private weak var owner: (any UIGestureRecognizerDelegate)?
 
-/// On a wide screen a search field would always show, so it is there only while searching.
-private struct Searching: ViewModifier {
-  @Binding var text: String
-  @Binding var on: Bool
-  @Environment(\.horizontalSizeClass) private var size
-  func body(content: Content) -> some View {
-    if size == .regular, !on { content } else { content.searchable(text: $text, isPresented: $on, placement: .navigationBarDrawer, prompt: "在对话里搜索") }
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      guard let found = navigationController?.interactivePopGestureRecognizer, gesture == nil else { return }
+      gesture = found
+      owner = found.delegate
+      found.delegate = nil
+      found.isEnabled = true
+    }
+    override func viewWillDisappear(_ animated: Bool) {
+      super.viewWillDisappear(animated)
+      if let gesture, gesture.delegate == nil { gesture.delegate = owner }
+      gesture = nil
+    }
   }
 }

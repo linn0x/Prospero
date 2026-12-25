@@ -1,237 +1,197 @@
 import ProsperoKit
 import SwiftUI
 
-/// Asks for a secret. It goes to the computer and is never shown again.
-struct KeyPrompt: Identifiable {
+/// A question with one or more answers, as the old app's alerts.
+struct AccountAsk: Identifiable {
+  struct Choice: Identifiable { var id = UUID(); var label: String; var destructive = false; var run: @MainActor () -> Void }
   var id = UUID()
   var title: String
   var message = ""
-  /// When set, the secret is also given a name, and this is the suggestion.
-  var name: String?
-  var action = "安全保存"
-  /// Returns what is wrong, or nil when it was taken.
-  var done: @MainActor (_ name: String, _ secret: String) async -> String?
+  var choices: [Choice]
+  init(title: String, message: String = "", choices: [Choice]) { self.title = title; self.message = message; self.choices = choices }
+  /// Before something that cannot be undone.
+  init(title: String, message: String = "", action: String, run: @escaping @MainActor () -> Void) {
+    self.init(title: title, message: message, choices: [.init(label: action, destructive: true, run: run)])
+  }
 }
-
-enum Secrets {
-  /// What the computer would refuse, without sending it.
-  static func problem(_ secret: String) -> String? {
-    if secret.isEmpty { return "请粘贴凭据" }
-    if secret.count > 8192 || secret.contains(where: { $0.isNewline || $0 == "\0" }) { return "凭据格式不正确" }
-    return nil
+extension View {
+  func asking(_ ask: Binding<AccountAsk?>) -> some View {
+    alert(ask.wrappedValue?.title ?? "", isPresented: Binding(get: { ask.wrappedValue != nil }, set: { if !$0 { ask.wrappedValue = nil } }), presenting: ask.wrappedValue) { asked in
+      ForEach(asked.choices) { choice in Button(choice.label, role: choice.destructive ? .destructive : nil) { choice.run() } }
+      Button("取消", role: .cancel) {}
+    } message: { Text($0.message) }
   }
 }
 
-struct KeySheet: View {
-  var prompt: KeyPrompt
-  @State private var name = ""
-  @State private var secret = ""
-  @State private var problem: String?
+/// One or several things to type, one after the other in the same sheet: a name, an address, then a key.
+struct AccountEntry: Identifiable {
+  struct Step {
+    var title: String
+    var message = ""
+    var text = ""
+    var action = "确定"
+    /// A key is typed hidden and never shown again.
+    var secure = false
+    /// What is wrong with the trimmed text, or nil.
+    var check: (String) -> String? = { _ in nil }
+  }
+  var id = UUID()
+  var steps: [Step]
+  /// Gets every step's trimmed text; returns what went wrong, or nil when it was taken.
+  var done: @MainActor ([String]) async -> String?
+
+  static func broken(_ text: String) -> Bool { text.contains { $0.isNewline || $0 == "\0" } }
+  static func name(_ text: String) -> String? { text.isEmpty ? "请输入内容" : text.count > 80 ? "名称不能超过 80 个字符" : nil }
+  static func secret(_ text: String) -> String? { text.isEmpty ? "请粘贴凭据" : text.count > 8192 || broken(text) ? "凭据格式不正确" : nil }
+}
+
+/// The old app's prompt, kept through its steps: a title, a note, one bordered field, its refusal, two buttons at the right.
+/// It comes up from the bottom so the keyboard never covers it.
+struct AccountEntrySheet: View {
+  var entry: AccountEntry
+  @State private var index = 0
+  @State private var values: [String] = []
+  @State private var text = ""
+  @State private var touched = false
+  /// What is already written is selected, so that typing replaces it.
+  @State private var selection: TextSelection?
+  @State private var failed: String?
   @State private var busy = false
+  @State private var height = 200.0
   @Environment(\.dismiss) private var dismiss
   @FocusState private var focused: Bool
 
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          if prompt.name != nil { TextField("名称", text: $name).autocorrectionDisabled() }
-          SecureField("粘贴到这里", text: $secret).focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).onSubmit(finish)
-        } footer: {
-          if let problem { Text(problem).foregroundStyle(.red) } else if !prompt.message.isEmpty { Text(prompt.message) }
-        }
+    let step = entry.steps[index], wrong = step.check(text.trimmingCharacters(in: .whitespacesAndNewlines)), shown = failed ?? (touched ? wrong : nil)
+    VStack(alignment: .leading, spacing: 0) {
+      Text(step.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
+      if !step.message.isEmpty { Text(step.message).font(Theme.sub).lineSpacing(2).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
+      Group {
+        if step.secure { SecureField("", text: $text) } else { TextField("", text: $text, selection: $selection).keyboardType(step.text.hasPrefix("http") ? .URL : .default) }
       }
-      .navigationTitle(prompt.title).navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) { if busy { ProgressView() } else { Button(prompt.action, action: finish) } }
-      }
+      .font(.system(size: 16)).foregroundStyle(Theme.text).tint(Theme.accent)
+      .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).onSubmit(finish).disabled(busy)
+      .padding(.horizontal, 12).padding(.vertical, 10)
+      .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(shown == nil ? Theme.border : Theme.danger, lineWidth: 1) }
+      .padding(.top, 14)
+      .accessibilityLabel(step.title)
+      .onChange(of: text) { touched = true; failed = nil }
+      Text(shown ?? " ").font(.system(size: 12)).foregroundStyle(Theme.danger).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 10) {
+        Spacer()
+        Button("取消") { dismiss() }.font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
+        Button(action: finish) {
+          Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text(step.action).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
+            .padding(.horizontal, 16).frame(minWidth: 78, minHeight: 40).background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }.buttonStyle(PressFade(to: 0.72)).disabled(busy || wrong != nil).opacity(busy || wrong != nil ? 0.42 : 1)
+      }.padding(.top, 6)
     }
-    .presentationDetents([.height(prompt.name == nil ? 240 : 290)])
-    .onAppear { name = prompt.name ?? ""; focused = true }
+    .padding(18)
+    .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }
+    .frame(maxHeight: .infinity, alignment: .top)
+    .presentationDetents([.height(height)])
+    .presentationDragIndicator(.hidden)
+    .presentationBackground(Theme.surface)
+    .presentationCornerRadius(Theme.Radius.lg)
+    .interactiveDismissDisabled(busy)
+    .onAppear { text = entry.steps[0].text; touched = false; focused = true; selectAll() }
   }
+
+  private func selectAll() { selection = text.isEmpty ? nil : TextSelection(range: text.startIndex..<text.endIndex) }
 
   private func finish() {
-    let value = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let wrong = Secrets.problem(value) { problem = wrong; return }
+    let step = entry.steps[index], value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    touched = true; failed = nil
+    guard !busy, step.check(value) == nil else { return }
+    if index + 1 < entry.steps.count {
+      values.append(value)
+      index += 1
+      text = entry.steps[index].text
+      touched = false
+      // A hidden field is another field: it takes the keyboard over once it is on screen.
+      Task { try? await Task.sleep(for: .milliseconds(60)); focused = true; touched = false; selectAll() }
+      return
+    }
     busy = true
     Task {
-      problem = await prompt.done(name.trimmingCharacters(in: .whitespaces), value)
+      failed = await entry.done(values + [value])
       busy = false
-      if problem == nil { secret = ""; dismiss() }
+      if failed == nil { text = ""; dismiss() }
     }
   }
 }
 
-/// A new model source: a name, an address and its first key. Models are added afterwards.
-struct SourceCreator: View {
-  var store: AccountsStore
-  @Environment(AppModel.self) private var model
-  @Environment(\.dismiss) private var dismiss
-  @State private var name = ""
-  @State private var kind = APIProtocol.responses
-  @State private var address = APIProtocol.responses.address
-  @State private var secret = ""
-  @State private var problem: String?
-  @State private var busy = false
-  // The same for every try, so that a repeated request makes one source.
-  @State private var operation = UUID().uuidString.lowercased()
+// MARK: Small parts of the page
 
+/// A capsule that narrows a list; the chosen one is inverted.
+struct AccountPill: View {
+  var label: String
+  var on: Bool
+  var action: () -> Void
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TextField("名称，例如 OpenRouter", text: $name).autocorrectionDisabled()
-          Picker("接口协议", selection: $kind) { ForEach(APIProtocol.allCases, id: \.self) { Text($0.name).tag($0) } }
-          TextField("API 地址", text: $address).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-        } footer: {
-          Text(kind == .anthropic ? "输入 API 根地址，例如 https://api.anthropic.com，不要包含 /v1/messages。" : "输入 API 前缀，例如 https://gateway.example.com/v1。")
-        }
-        Section {
-          SecureField("API Key", text: $secret).autocorrectionDisabled().textInputAutocapitalization(.never)
-        } footer: {
-          if let problem { Text(problem).foregroundStyle(.red) } else { Text("API Key 经配对加密通道写入电脑安全存储，之后不会再显示。") }
-        }
-      }
-      .navigationTitle("添加模型源").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) { if busy { ProgressView() } else { Button("创建", action: create) } }
-      }
-      // The suggested address follows the protocol until the user writes their own.
-      .onChange(of: kind) { old, new in if address.isEmpty || address == old.address { address = new.address } }
+    Button { Haptics.select(); action() } label: {
+      Text(label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(on ? Theme.bg : Theme.textDim).lineLimit(1)
+        .padding(.horizontal, 13).padding(.vertical, 6).frame(minHeight: 34)
+        .background(on ? Theme.text : Theme.surface, in: Capsule())
+        .overlay { Capsule().strokeBorder(on ? Theme.text : Theme.border, lineWidth: Theme.hairline) }
+        .contentShape(Capsule())
     }
-    .presentationDetents([.medium, .large])
-  }
-
-  private func create() {
-    let name = name.trimmingCharacters(in: .whitespaces), address = address.trimmingCharacters(in: .whitespaces), value = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty, name.count <= 80 else { problem = "名称需要 1 到 80 个字符"; return }
-    guard ModelSource.Endpoint.accepts(address) else { problem = "请输入完整的 http(s):// API 地址"; return }
-    if let wrong = Secrets.problem(value) { problem = wrong; return }
-    busy = true
-    Task {
-      defer { busy = false }
-      do {
-        try await store.change(.create(operation: operation, name: name, endpoints: [.init(protocol: kind, baseUrl: address)], keyName: "默认 Key", key: value, routes: []))
-        secret = ""
-        Haptics.success(); model.say("已添加，接着添加模型")
-        dismiss()
-      } catch { problem = Words.error(error) }
-    }
+    .buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : [])
   }
 }
 
-/// The address, model and key of an API profile made before there were model sources.
-struct LegacyEditor: View {
-  var store: AccountsStore
-  var account: Account
-  @Environment(AppModel.self) private var model
-  @Environment(\.dismiss) private var dismiss
-  @State private var address = ""
-  @State private var name = ""
-  @State private var secret = ""
-  @State private var problem: String?
-  @State private var busy = false
-
-  private var kind: APIProtocol {
-    if let known = account.apiProfile?.protocol.flatMap(APIProtocol.init) { return known }
-    return account.agent.rawValue == "claude" ? .anthropic : ["opencode", "agy"].contains(account.agent.rawValue) ? .chat : .responses
-  }
-
+/// A small grey button under a card; red words when it takes something away.
+struct AccountAction: View {
+  var label: String
+  var disabled = false
+  var danger = false
+  var action: () -> Void
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          LabeledContent("接口协议", value: kind.name)
-          TextField("API 地址", text: $address).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-          TextField("默认模型 ID", text: $name).autocorrectionDisabled().textInputAutocapitalization(.never)
-        }
-        Section {
-          SecureField("API Key（可选）", text: $secret).autocorrectionDisabled().textInputAutocapitalization(.never)
-        } footer: {
-          if let problem { Text(problem).foregroundStyle(.red) } else { Text("留空会保留现有 Key；新 Key 仅写入电脑端安全存储。") }
-        }
-      }
-      .navigationTitle(account.name).navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) { if busy { ProgressView() } else { Button("保存", action: save) } }
-      }
+    Button(action: action) {
+      Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(danger ? Theme.danger : Theme.textDim).lineLimit(1)
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        .contentShape(Rectangle().inset(by: -4))
     }
-    .presentationDetents([.medium, .large])
-    .onAppear { address = account.apiProfile?.baseUrl ?? ""; name = account.apiProfile?.model ?? "" }
-  }
-
-  private func save() {
-    let address = address.trimmingCharacters(in: .whitespaces), name = name.trimmingCharacters(in: .whitespaces), value = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard ModelSource.Endpoint.accepts(address) else { problem = "请输入完整的 http(s):// API 地址"; return }
-    guard !name.isEmpty, name.count <= 300 else { problem = "模型 ID 格式不正确"; return }
-    if !value.isEmpty, let wrong = Secrets.problem(value) { problem = wrong; return }
-    busy = true
-    Task {
-      defer { busy = false }
-      do {
-        try await store.account("agent.account.api.configure", ["accountId": .string(account.id), "provider": kind == .anthropic ? "anthropic_compatible" : "openai_compatible", "protocol": .string(kind.rawValue),
-          "baseUrl": .string(address), "model": .string(name), "apiKey": value.isEmpty ? nil : .string(value)])
-        secret = ""
-        Haptics.success(); model.say("配置已保存")
-        dismiss()
-      } catch { problem = Words.error(error) }
-    }
+    .buttonStyle(PressFade(to: 0.72)).disabled(disabled).opacity(disabled ? 0.45 : 1)
   }
 }
 
-/// Old API profiles with the same address, each group to become one model source.
-struct MigrationsSheet: View {
-  var store: AccountsStore
-  @Environment(AppModel.self) private var model
-  @Environment(\.dismiss) private var dismiss
-  @State private var groups: [SourceMigration]?
-  @State private var skipped = 0
-  @State private var problem: String?
-  @State private var busy: String?
-
+struct AccountBadge: View {
+  var text: String
+  var color: Color
+  var fill: Color
   var body: some View {
-    NavigationStack {
-      List {
-        if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-        if let groups {
-          Section {
-            if groups.isEmpty { Text("没有可以归并的旧版 API Profile。").foregroundStyle(.secondary) }
-            ForEach(groups) { group in
-              HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                  Text("\(group.name) · \(group.protocol.name)").lineLimit(1)
-                  Text("\(group.baseUrl) · \(group.accounts.count) 个 Profile").font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer()
-                if busy == group.id { ProgressView() } else { Button("归并") { merge(group) }.buttonStyle(.glass).disabled(busy != nil) }
-              }
-            }
-          } footer: { if skipped > 0 { Text("有 \(skipped) 个 Profile 无法归并（配置不完整或正在使用）。") } }
-        } else if problem == nil { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
-      }
-      .navigationTitle("整理旧版 API").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-    }
-    .presentationDetents([.medium, .large])
-    .task {
-      do { let found = try await store.computer.sources(.migrations); groups = found.migrations ?? []; skipped = found.skippedAccounts ?? 0 } catch { problem = Words.error(error) }
-    }
+    Text(text).font(.system(size: 10, weight: .bold)).foregroundStyle(color).lineLimit(1).fixedSize()
+      .padding(.horizontal, 6).padding(.vertical, 2).background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
   }
+}
 
-  private func merge(_ group: SourceMigration) {
-    busy = group.id; problem = nil
-    Task {
-      defer { busy = nil }
-      do {
-        // Into a source of the same name when there is one, as a new one otherwise.
-        try await store.change(.migrate(group, name: group.name, into: nil))
-        if let next = try? await store.computer.account("agent.accounts.list").accounts { store.accounts = next }
-        groups?.removeAll { $0.id == group.id }
-        Haptics.success(); model.say("已归并至模型源「\(group.name)」")
-      } catch { problem = Words.error(error) }
-    }
+/// A card that only says why nothing is listed.
+struct AccountNote: View {
+  var text: String
+  var body: some View {
+    Text(text).lines(13, 19).foregroundStyle(Theme.textDim)
+      .padding(Theme.Space.lg).frame(maxWidth: .infinity, alignment: .leading).card()
+  }
+}
+
+/// Blue words that do something, at the right of a heading.
+struct AccountLink: View {
+  var text: String
+  var disabled = false
+  var action: () -> Void
+  var body: some View {
+    Button(action: action) { Text(text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.accent).contentShape(Rectangle().inset(by: -8)) }
+      .buttonStyle(PressFade(to: 0.6)).disabled(disabled)
+  }
+}
+
+extension Text {
+  /// The old app gave every line of a paragraph a fixed height, the first and the last too.
+  func lines(_ size: Double, _ height: Double) -> some View {
+    let extra = max(0, height - size * 1.193)
+    return font(.system(size: size)).lineSpacing(extra).padding(.vertical, extra / 2)
   }
 }
