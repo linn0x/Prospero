@@ -34,3 +34,10 @@ condition = "AND"
 regexTarget = "secret"
 regexes = ['''^prospero\.splitPaneRatio\.v1$''']
 paths = ['''^apps/mobile/src/lib/split-pane-preferences\.ts$''']
+
+[[allowlists]]
+description = "Made-up keys and pairing tokens in the tests of the Mac app"
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^(0123456789abcdef|sk-test-0123456789abcdefghij|sk-wrong-0123456789)$''']
+paths = ['''^apps/mac/(Tests/ProsperoKitTests/RemoteTests\.swift|perf/providers\.py)$''']

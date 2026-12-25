@@ -10364,6 +10364,7 @@ mod tests {
         .await
         .unwrap();
         let mut times = std::collections::HashSet::new();
+        let started = tokio::time::Instant::now();
         for _ in 0..40 {
             api.publish();
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -10371,7 +10372,13 @@ mod tests {
                 serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             times.insert(status["builtAt"].as_i64().unwrap());
         }
-        assert!(times.len() <= 6, "burst wrote too often: {}", times.len());
+        // One write in 100 ms, however long a slow machine takes for the burst.
+        let most = started.elapsed().as_millis() as usize / 100 + 4;
+        assert!(
+            times.len() <= most,
+            "burst wrote too often: {} of {most}",
+            times.len()
+        );
         let before = *times.iter().max().unwrap();
         tokio::time::sleep(Duration::from_millis(1100)).await;
         let status: serde_json::Value =

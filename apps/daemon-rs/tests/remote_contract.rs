@@ -1055,9 +1055,15 @@ async fn encrypted_ws_handshake_authenticates_and_routes_ping() {
     ))
     .await
     .unwrap();
-    let metadata = match ws.next().await.unwrap().unwrap() {
-        Message::Text(text) => open(&cipher, &mut recv_count, &text),
-        other => panic!("unexpected session metadata frame: {other:?}"),
+    // The run above has a worker of its own, whose state may come in between.
+    let metadata = loop {
+        let frame = match ws.next().await.unwrap().unwrap() {
+            Message::Text(text) => open(&cipher, &mut recv_count, &text),
+            other => panic!("unexpected session metadata frame: {other:?}"),
+        };
+        if frame["type"] != "session.state" || frame["session"]["id"] == seeded.id {
+            break frame;
+        }
     };
     assert_eq!(metadata["type"], "session.state");
     assert_eq!(metadata["session"]["id"], seeded.id);

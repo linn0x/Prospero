@@ -749,6 +749,7 @@ mod tests {
             })
             .await;
         assert!(unmentioned.ok);
+        let warning = unmentioned.warning.clone();
         let alpha_woken = unmentioned
             .swarm
             .unwrap()
@@ -756,7 +757,15 @@ mod tests {
             .into_iter()
             .find(|m| m.name == "alpha")
             .unwrap();
-        assert_eq!(alpha_woken.wake_mode, types::SwarmWakeMode::Mentions);
+        // Without the Codex CLI, as on a build machine, it cannot be woken: it
+        // stays parked, and the answer says so.
+        match warning {
+            None => assert_eq!(alpha_woken.wake_mode, types::SwarmWakeMode::Mentions),
+            Some(warning) => {
+                assert!(warning.contains("Failed to wake @alpha"), "{warning}");
+                assert_eq!(alpha_woken.wake_mode, types::SwarmWakeMode::Anything);
+            }
+        }
 
         // Post [done] without @mention and check read --seqs / --status
         let done_post = supervisor

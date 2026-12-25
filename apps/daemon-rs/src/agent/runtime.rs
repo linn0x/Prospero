@@ -7267,7 +7267,7 @@ mod persistence_tests {
     #[test]
     fn announced_blocks_never_replace_or_trim_each_other() {
         let mut tracker = StreamSegmentTracker::default();
-        let mut see = |tracker: &mut StreamSegmentTracker, text: &str| {
+        let see = |tracker: &mut StreamSegmentTracker, text: &str| {
             tracker.resolve(text.into(), "turn1-answer").unwrap()
         };
         tracker.begin();
