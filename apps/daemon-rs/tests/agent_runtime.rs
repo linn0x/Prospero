@@ -190,6 +190,11 @@ elif scenario == "compact":
         emit({"type": "system", "subtype": "status", "compact_result": "failed",
               "compact_error": "missing compact command"})
     result()
+elif scenario == "setmodel-late":
+    # The switch arrives as the turn ends: read, never answered.
+    text_block("nearly done")
+    read_line_raw()
+    result()
 elif scenario == "setmodel":
     if resume is not None:
         # Chained turn: record argv so the test can prove the persisted
@@ -2926,6 +2931,36 @@ async fn set_model_validates_persists_and_forwards_to_live_turn() {
         argv.windows(2).any(|pair| pair == ["--effort", "high"]),
         "{argv:?}"
     );
+}
+
+#[tokio::test]
+async fn set_model_does_not_wait_for_a_turn_that_ended() {
+    let _guard = SERIAL.lock().await;
+    let harness = Harness::new("setmodel-late").await;
+    let head = harness.create().await;
+    harness
+        .agents
+        .send(&head.id, "do the thing".into(), None, Vec::new())
+        .await
+        .unwrap();
+    harness
+        .wait_for(&head.id, |records| {
+            records
+                .iter()
+                .any(|(_, _, text)| text.contains("nearly done"))
+        })
+        .await;
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        harness
+            .agents
+            .set_model(&head.id, "opus[1m]".into(), Some("high".into())),
+    )
+    .await
+    .expect("waited for an answer that cannot come")
+    .unwrap();
+    assert_eq!(result.current_model, "opus[1m]");
+    assert_eq!(result.current_effort.as_deref(), Some("high"));
 }
 
 #[tokio::test]

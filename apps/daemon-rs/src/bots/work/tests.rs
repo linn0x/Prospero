@@ -60,7 +60,9 @@ fn assignments_are_checked() {
     assert!(bad(&|d| d.instruction = "字".repeat(2001)));
     assert!(bad(&|d| d.workspace = String::new()));
     assert!(bad(&|d| d.workspace = "/".into()));
-    assert!(bad(&|d| d.workspace = std::env::var("HOME").unwrap()));
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = fs::canonicalize(std::env::var_os(home).unwrap()).unwrap();
+    assert!(bad(&|d| d.workspace = home.to_string_lossy().into()));
     assert!(bad(&|d| d.workspace = format!("{project}/../project")));
     assert!(bad(
         &|d| d.workspace = daemon.join("bots").to_string_lossy().into()

@@ -338,14 +338,16 @@ impl Dispatch {
 /// the user has and not the daemon's own.
 fn safe_folder(path: &str, daemon: &Path) -> bool {
     let path = Path::new(path);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    // Windows has only the second one, unless a Unix shell started us.
+    let is_home = ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .any(|home| fs::canonicalize(home).is_ok_and(|home| home == path));
     path.is_absolute()
         && path.parent().is_some()
         && path.is_dir()
         && fs::canonicalize(path).is_ok_and(|real| real == path)
-        && home
-            .and_then(|home| fs::canonicalize(home).ok())
-            .is_none_or(|home| home != path)
+        && !is_home
         && fs::canonicalize(daemon).is_ok_and(|daemon| !path.starts_with(daemon))
 }
 

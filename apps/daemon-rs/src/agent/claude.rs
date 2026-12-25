@@ -123,7 +123,7 @@ pub(super) enum AdapterEvent {
 pub(super) struct ClaudeTurn {
     stdin: mpsc::Sender<(String, Option<oneshot::Sender<()>>)>,
     /// Live control requests awaiting their correlated `control_response`.
-    controls: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
+    controls: Controls,
     events: Option<mpsc::Receiver<AdapterEvent>>,
     lifecycle: ProcessLifecycle,
 }
@@ -139,6 +139,10 @@ const CATALOG_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// Bounds a live-turn control request (model/effort switch).
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Who waits for the reply to which control request; `None` once nobody reads
+/// the replies any more.
+type Controls = Arc<Mutex<Option<HashMap<String, oneshot::Sender<Value>>>>>;
 
 const CLAUDE_CATALOG_TTL: Duration = Duration::from_secs(1800);
 const CLAUDE_CATALOG_FAILURE_TTL: Duration = Duration::from_secs(20);
@@ -1192,8 +1196,7 @@ pub(super) fn spawn_turn(
     let (frames_tx, mut frames_rx) = mpsc::channel::<(String, Option<oneshot::Sender<()>>)>(32);
     let (events_tx, events_rx) = mpsc::channel::<AdapterEvent>(64);
     // request_id -> waiter for the CLI's correlated `control_response`.
-    let controls: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>> =
-        Arc::new(Mutex::new(HashMap::new()));
+    let controls: Controls = Arc::new(Mutex::new(Some(HashMap::new())));
 
     // Serialize stdin writes (prompts, steers and permission responses). An
     // optional ack lets a steer wait for the actual write so a broken pipe
@@ -1249,7 +1252,11 @@ pub(super) fn spawn_turn(
                     .get("response")
                     .and_then(|r| r.get("request_id"))
                     .and_then(Value::as_str)
-                && let Some(waiter) = reader_controls.lock().await.remove(request_id)
+                && let Some(waiter) = reader_controls
+                    .lock()
+                    .await
+                    .as_mut()
+                    .and_then(|waiting| waiting.remove(request_id))
             {
                 let envelope = message
                     .get("response")
@@ -1259,6 +1266,7 @@ pub(super) fn spawn_turn(
             }
             for outgoing in translator.feed(message, auto, profile_model, &reader_writer) {
                 if events_tx.send(outgoing).await.is_err() {
+                    reader_controls.lock().await.take();
                     reader_lifecycle.request_termination().await;
                     await_child_exit(&mut child, &reader_lifecycle).await;
                     return;
@@ -1272,6 +1280,9 @@ pub(super) fn spawn_turn(
                 break;
             }
         }
+        // A request written as the turn ended is never answered: say so now,
+        // not after the timeout.
+        reader_controls.lock().await.take();
         if !translator.finished {
             reader_lifecycle.request_termination().await;
         }
@@ -1394,12 +1405,21 @@ impl ClaudeTurn {
         Ok(())
     }
 
+    async fn forget_control(&self, request_id: &str) {
+        if let Some(waiting) = self.controls.lock().await.as_mut() {
+            waiting.remove(request_id);
+        }
+    }
+
     /// Writes one control request and waits for the correlated success
     /// `control_response` (the SDK correlates by request_id the same way).
     async fn control_request(&self, request: Value) -> Result<Value> {
         let request_id = uuid::Uuid::new_v4().to_string();
         let (reply, reply_rx) = oneshot::channel();
-        self.controls.lock().await.insert(request_id.clone(), reply);
+        match self.controls.lock().await.as_mut() {
+            Some(waiting) => waiting.insert(request_id.clone(), reply),
+            None => return Err(Error::Closed),
+        };
         let frame = serde_json::json!({
             "type": "control_request",
             "request_id": request_id,
@@ -1408,18 +1428,18 @@ impl ClaudeTurn {
         .to_string();
         let (ack, ack_rx) = oneshot::channel();
         if self.stdin.send((frame, Some(ack))).await.is_err() {
-            self.controls.lock().await.remove(&request_id);
+            self.forget_control(&request_id).await;
             return Err(Error::Closed);
         }
         if ack_rx.await.is_err() {
-            self.controls.lock().await.remove(&request_id);
+            self.forget_control(&request_id).await;
             return Err(Error::Closed);
         }
         let envelope = match tokio::time::timeout(CONTROL_TIMEOUT, reply_rx).await {
             Ok(Ok(envelope)) => envelope,
             Ok(Err(_)) => return Err(Error::Closed),
             Err(_) => {
-                self.controls.lock().await.remove(&request_id);
+                self.forget_control(&request_id).await;
                 return Err(Error::Invalid("Claude 模型切换超时".into()));
             }
         };
