@@ -11,6 +11,7 @@ struct TerminalScreen: View {
   @Environment(\.dismiss) private var dismiss
   @State private var pane = Pane()
   @State private var failure: Failure?
+  @State private var finding: Found?
 
   private var session: WireSession? { computer.sessions[sid] }
 
@@ -28,6 +29,7 @@ struct TerminalScreen: View {
       ToolbarItem(placement: .topBarTrailing) {
         Menu("更多", systemImage: "ellipsis") {
           Button("粘贴", systemImage: "doc.on.clipboard") { pane.paste() }
+          Button("查找与链接", systemImage: "magnifyingglass") { finding = Found(text: pane.text()) }
           Button("复制全部", systemImage: "doc.on.doc") { UIPasteboard.general.string = pane.text(); Haptics.success(); model.say("已复制") }
           ControlGroup {
             Button("缩小", systemImage: "textformat.size.smaller") { model.settings.terminalSize = max(8, size - 1) }
@@ -41,6 +43,7 @@ struct TerminalScreen: View {
       }
     }
     .failure($failure)
+    .sheet(item: $finding) { FindSheet(found: $0) }
     .onAppear { pane.open(computer, sid) }
     .onDisappear { pane.close() }
   }
@@ -342,5 +345,47 @@ struct TerminalsHome: View {
         model.open(.terminal(host: computer.id, sid: made.id))
       } catch { failure = Failure(text: (error as? WireFailure)?.code == "shell_not_allowed" ? "这台手机的配对没有终端权限。请在电脑上重新配对并允许终端。" : Words.error(error)) }
     }
+  }
+}
+
+/// What the terminal holds, to look through: the lines with a word, and the links.
+struct Found: Identifiable { var id = UUID(); var text: String }
+
+private struct FindSheet: View {
+  var found: Found
+  @Environment(\.dismiss) private var dismiss
+  @Environment(AppModel.self) private var model
+  @State private var query = ""
+
+  private var lines: [(id: Int, text: String)] {
+    let word = query.trimmingCharacters(in: .whitespaces)
+    guard !word.isEmpty else { return [] }
+    return found.text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().filter { $0.element.localizedCaseInsensitiveContains(word) }.suffix(200).map { ($0.offset, String($0.element)) }
+  }
+  private var links: [String] {
+    var seen = Set<String>()
+    return found.text.matches(of: /https?:\/\/[^\s"'<>)\]]+/).map { String($0.0) }.reversed().filter { seen.insert($0).inserted }.prefix(6).map { $0 }
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if query.trimmingCharacters(in: .whitespaces).isEmpty {
+          if links.isEmpty { ContentUnavailableView("输入要找的文字", systemImage: "magnifyingglass").listRowBackground(Color.clear) }
+          else { Section("链接") { ForEach(links, id: \.self) { link in Button(link) { if let url = URL(string: link) { UIApplication.shared.open(url) } }.lineLimit(2).font(.callout.monospaced()) } } }
+        } else if lines.isEmpty { ContentUnavailableView.search(text: query).listRowBackground(Color.clear) }
+        else {
+          Section("\(lines.count) 行") {
+            ForEach(lines, id: \.id) { line in
+              Button { UIPasteboard.general.string = line.text; Haptics.success(); model.say("已复制这一行") } label: { Text(line.text.trimmingCharacters(in: .whitespaces)).font(.caption.monospaced()).foregroundStyle(.primary).lineLimit(3) }
+            }
+          }
+        }
+      }
+      .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "在终端内容里查找")
+      .navigationTitle("查找").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+    }
+    .presentationDetents([.medium, .large])
   }
 }

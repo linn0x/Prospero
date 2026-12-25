@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """An isolated daemon for the phone app: own data, fake agent, a sample project.
-phone-daemon.py <folder> : starts it, writes <folder>/code (a pairing code) and waits."""
+test-daemon.py <folder> : starts it, writes <folder>/code (a pairing code) and waits."""
 import json, os, pathlib, random, shutil, signal, subprocess, sys, time, urllib.request
+repo = pathlib.Path(__file__).resolve().parents[3]
 root = pathlib.Path(sys.argv[1]).resolve(); shutil.rmtree(root, ignore_errors=True)
 data, home, work = root / "daemon", root / "home", root / "home/projects/webshop"
 for p in (data, work / "src", home / "projects/notes"): p.mkdir(parents=True)
@@ -10,7 +11,7 @@ os.chmod(data, 0o700)
 (work / "src/login.ts").write_text("export function redirectAfterLogin(next: string) {\n  return next.startsWith('/') ? next : '/';\n}\n")
 (work / "src/cart.ts").write_text("export const total = (items: number[]) => items.reduce((a, b) => a + b, 0);\n")
 env = {"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/zsh", "PROSPERO_RUST_HOME": str(root), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-       "PROSPERO_CLAUDE_BIN": str(pathlib.Path.home() / "Documents/Prospero/apps/mac/perf/fake-claude.py")}
+       "PROSPERO_CLAUDE_BIN": str(repo / "apps/mac/perf/fake-claude.py")}
 subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q"], cwd=work, env=env)
 subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "add", "-A"], cwd=work, env=env)
 subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "first"], cwd=work, env=env)
@@ -18,7 +19,7 @@ subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.co
 (work / "notes.txt").write_text("todo\n")
 port = random.randrange(20000, 40000)
 (data / "config.json").write_text(json.dumps({"port": port, "bind": "127.0.0.1"}))
-binary = os.environ.get("PROSPERO_RUST_BINARY", str(pathlib.Path.home() / "Documents/Prospero/target/release/prosperod-rs"))
+binary = os.environ.get("PROSPERO_RUST_BINARY", str(repo / "target/release/prosperod-rs"))
 daemon = subprocess.Popen([binary, "serve", "--data-dir", str(data), "--remote-ws"], env=env, stdout=subprocess.DEVNULL, stderr=open(root / "daemon.log", "w"))
 signal.signal(signal.SIGTERM, lambda *_: (daemon.terminate(), sys.exit(0)))
 def call(path, body=None):
