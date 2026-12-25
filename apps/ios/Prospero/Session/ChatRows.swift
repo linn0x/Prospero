@@ -17,12 +17,29 @@ struct ChatRowView: View {
   var size: Double
   var actions: ChatActions
   var live: Bool
+  /// The project's folder, when the files an answer names are listed under it: for Codex.
+  var root: String?
 
   var body: some View {
     switch row {
-    case .item(let item): ChatItemView(item: item, size: size, actions: actions, live: live)
-    case .group(_, let items, let done, _): GroupView(items: items, done: done, size: size, actions: actions)
+    case .item(let item): ChatItemView(item: item, size: size, actions: actions, live: live, root: root)
+    case .group(_, let items, let done, _): GroupView(items: items, done: done, turn: row.isTurn, size: size, actions: actions)
     }
+  }
+}
+
+/// A message that was sent and has not come back from the computer yet.
+struct SendingBubble: View {
+  var message: ChatFeed.Sending
+  var online: Bool
+  var size: Double
+  var body: some View {
+    VStack(alignment: .trailing, spacing: 3) {
+      Text(message.text.isEmpty ? "\(message.pictures) 张图片" : message.text).font(.system(size: size)).padding(.horizontal, 14).padding(.vertical, 9)
+        .background(Color.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 18, style: .continuous)).opacity(0.55)
+      Text(online ? "发送中…" : "等待连接…").font(.caption2).foregroundStyle(.tertiary)
+    }
+    .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
   }
 }
 
@@ -30,6 +47,8 @@ struct ChatRowView: View {
 private struct GroupView: View {
   var items: [ChatLog.Item]
   var done: Bool
+  /// One turn of Codex, and not a run of steps.
+  var turn = false
   var size: Double
   var actions: ChatActions
   @State private var open = false
@@ -38,7 +57,7 @@ private struct GroupView: View {
       Button { withAnimation(.snappy) { open.toggle() } } label: {
         HStack(spacing: 6) {
           if !done { ProgressView().controlSize(.mini) } else { Image(systemName: "checkmark.circle").foregroundStyle(.secondary) }
-          Text(done ? "已完成 \(items.count) 项操作" : "正在执行 · \(items.count) 项").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+          Text(!done ? "正在执行 · \(items.count) 项" : turn ? "执行过程 · \(items.count) 项" : "已完成 \(items.count) 项操作").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
           Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
         }
       }.buttonStyle(.plain)
@@ -52,11 +71,12 @@ private struct ChatItemView: View {
   var size: Double
   var actions: ChatActions
   var live: Bool
+  var root: String?
 
   var body: some View {
     switch item.body {
     case .user(let text, let attachments): UserBubble(text: text, attachments: attachments, msgId: item.msgId ?? "", size: size, actions: actions)
-    case .assistant(let reply): ReplyView(reply: reply, size: size, actions: actions, live: live)
+    case .assistant(let reply): ReplyView(reply: reply, size: size, actions: actions, live: live, files: root.map { reply.done && !reply.text.isEmpty ? ResultFiles.named(in: reply.text, root: $0) : [] } ?? [])
     case .tool(let tool): ToolCard(tool: tool, size: size, actions: actions)
     case .permission(let permission): PermissionCard(permission: permission, actions: actions)
     case .question(let question): QuestionCard(question: question, actions: actions)
@@ -140,6 +160,8 @@ private struct ReplyView: View {
   var size: Double
   var actions: ChatActions
   var live: Bool
+  /// The files the answer names: what the turn made.
+  var files: [String] = []
   @State private var thinking = false
   @State private var selecting = false
 
@@ -162,6 +184,18 @@ private struct ReplyView: View {
             Button("选择复制", systemImage: "text.cursor") { selecting = true }
           }
       } else if live, reply.reasoning.isEmpty { ProgressView().controlSize(.small) }
+      if !files.isEmpty {
+        Text("文件产出 · \(files.count)").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+        ForEach(files, id: \.self) { path in
+          Button { actions.file(path) } label: {
+            HStack(spacing: 6) {
+              Image(systemName: "doc.text").font(.caption).foregroundStyle(.tint)
+              Text(path).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
+              Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        }
+      }
       if reply.done, let note = footer { Text(note).font(.caption2).foregroundStyle(.tertiary) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)

@@ -190,6 +190,8 @@ public struct ChatLog: Sendable {
     /// Finished work that is folded away: its items, and whether the turn is over.
     case group(id: String, items: [Item], done: Bool, finish: String?)
     public var id: String { switch self { case .item(let item): item.id; case .group(let id, _, _, _): id } }
+    /// All that led to one answer, as Codex works, and not a run of steps.
+    public var isTurn: Bool { if case .group(let id, _, _, _) = self { id.hasPrefix("turn:") } else { false } }
   }
 
   /// The main conversation, or one subagent's.
@@ -275,5 +277,60 @@ public struct ChatLog: Sendable {
   /// Approvals and questions that wait for the user.
   public var waiting: [Item] {
     items.filter { switch $0.body { case .permission(let it): it.isOpen; case .question(let it): it.isOpen; default: false } }
+  }
+}
+
+/// The files of the project an answer names, in a link or as code: what the turn made.
+public enum ResultFiles {
+  public static func named(in text: String, root: String) -> [String] {
+    var plain: [Substring] = [], fenced = false
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+      let start = line.drop { $0 == " " }
+      if start.hasPrefix("```") || start.hasPrefix("~~~") { fenced.toggle() } else if !fenced { plain.append(line) }
+    }
+    var found: [String] = []
+    for match in plain.joined(separator: "\n").matches(of: /\]\((?:<([^>\n]+)>|([^)\s]+))[^)\n]*\)|`([^`\n]+)`/) {
+      let target = (match.1 ?? match.2).map { (String($0), true) } ?? match.3.map { (String($0), false) }
+      if let target, let path = path(target.0, root: root, explicit: target.1), !found.contains(path) { found.append(path) }
+    }
+    return found
+  }
+
+  /// The path inside the project that a link or a piece of code means, when it means a file there.
+  public static func path(_ target: String, root: String, explicit: Bool = false) -> String? {
+    var raw = target.trimmingCharacters(in: .whitespaces)
+    if raw.hasPrefix("<"), raw.hasSuffix(">") { raw = String(raw.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces) }
+    if raw.hasPrefix("@") { raw.removeFirst() }
+    if raw.lowercased().hasPrefix("file://") { raw.removeFirst(7) }
+    else if raw.contains(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//) || raw.contains(/^(?i:mailto|data):/) { return nil }
+    raw = raw.replacing(/(#[Ll]\d+([Cc]\d+)?|:\d+(:\d+)?)\z/, with: "")
+    guard let decoded = raw.removingPercentEncoding else { return nil }
+    raw = decoded.replacingOccurrences(of: "\\", with: "/")
+    let drive = raw.contains(/^[A-Za-z]:\//)
+    if raw.hasSuffix("/") || (!drive && raw.contains(/^[A-Za-z][A-Za-z0-9+.-]*:/)) { return nil }
+    func absolute(_ path: String) -> String? {
+      let path = path.contains(/^[A-Za-z]:\//) ? "/" + path : path
+      guard path.hasPrefix("/") else { return nil }
+      var parts: [Substring] = []
+      for part in path.split(separator: "/") where part != "." { if part == ".." { _ = parts.popLast() } else { parts.append(part) } }
+      return "/" + parts.joined(separator: "/")
+    }
+    let inside: String
+    if raw.hasPrefix("/") || drive {
+      guard let whole = absolute(raw), let base = absolute(root.replacingOccurrences(of: "\\", with: "/")) else { return nil }
+      let prefix = base == "/" ? "/" : base + "/", windows = root.contains(/^[A-Za-z]:[\\\/]/)
+      guard windows ? whole.lowercased().hasPrefix(prefix.lowercased()) : whole.hasPrefix(prefix) else { return nil }
+      inside = String(whole.dropFirst(prefix.count))
+    } else {
+      let parts = raw.split(separator: "/").filter { $0 != "." }
+      guard !parts.contains("..") else { return nil }
+      inside = parts.joined(separator: "/")
+    }
+    guard !inside.isEmpty, !inside.contains(/[?*{}$<>|]/), explicit || !inside.contains(/\s/) else { return nil }
+    let name = inside.split(separator: "/").last.map(String.init) ?? ""
+    if ["AGENTS.md", "Dockerfile", "Gemfile", "LICENSE", "Makefile", "Podfile", "README", "SKILL.md"].contains(name) || name.hasPrefix(".") { return inside }
+    if name.contains(/\.[A-Za-z][A-Za-z0-9+_-]{0,12}\z/) { return inside }
+    // A name without an ending is a file only when it is written as a path.
+    return inside.contains("/") && !name.contains(/\s/) ? inside : nil
   }
 }

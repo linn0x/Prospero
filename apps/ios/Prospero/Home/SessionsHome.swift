@@ -26,14 +26,19 @@ struct LinkGate<Content: View>: View {
     case .failed(let problem):
       ContentUnavailableView {
         Label("连接失败", systemImage: "wifi.exclamationmark")
-      } description: { Text(Words.problem(problem)) } actions: {
+      } description: { Text(Words.trouble(computer) ?? Words.problem(problem)) } actions: {
         Button("重新连接") { computer.connect() }.buttonStyle(.glassProminent)
       }
     case .idle:
       ContentUnavailableView { Label("未连接", systemImage: "wifi.slash") } actions: { Button("连接") { computer.connect() }.buttonStyle(.glassProminent) }
     case .connecting, .reconnecting:
       // What is known from before stays in view while the connection comes back.
-      if computer.info != nil { content } else { VStack(spacing: 12) { ProgressView(); Text("正在连接…").foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
+      if computer.info != nil { content } else {
+        VStack(spacing: 12) {
+          ProgressView(); Text("正在连接…").foregroundStyle(.secondary)
+          if let trouble = Words.trouble(computer) { Text(trouble).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+        }.padding(.horizontal, 32).frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
     }
   }
 }
@@ -49,6 +54,7 @@ struct SessionsHome: View {
   @State private var picking = false
   @State private var failure: Failure?
   @State private var ending: WireSession?
+  @State private var binding: WireSession?
 
   enum Filter: String, CaseIterable { case all = "全部", running = "运行中", archived = "已归档" }
 
@@ -68,6 +74,9 @@ struct SessionsHome: View {
     .sheet(item: $prompt) { PromptSheet(prompt: $0) }
     .sheet(isPresented: $picking) { if let computer = model.computer { FolderPicker(computer: computer, action: "添加工作区") { cwd in model.change(computer.id) { $0.hidden.remove(cwd); if !$0.workspaces.contains(cwd) { $0.workspaces.append(cwd) } } } } }
     .failure($failure)
+    .sheet(item: $binding) { session in
+      if let computer = model.computer { NativePicker(computer: computer, sid: session.id) { _ in model.open(.terminal(host: computer.id, sid: session.id)) } }
+    }
     .confirmationDialog("结束“\(ending?.title ?? "")”？", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible) {
       Button("结束会话", role: .destructive) { if let ending, let computer = model.computer { computer.end(ending.id) } }
     } message: { Text("正在进行的工作会停止。") }
@@ -75,17 +84,39 @@ struct SessionsHome: View {
 
   private var menu: some View {
     Menu("更多", systemImage: "ellipsis") {
-      Picker("显示", selection: $filter) { ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+      Picker("显示", selection: $filter) { ForEach(Filter.allCases, id: \.self) { Text(label($0)).tag($0) } }
       if let host = model.current {
         Picker("排序", selection: Binding(get: { model.prefs(host).sort }, set: { sort in model.change(host) { $0.sort = sort } })) {
           Text("最近使用").tag(HostPrefs.Sort.recent); Text("名称").tag(HostPrefs.Sort.name)
         }
-        Button("添加工作区", systemImage: "folder.badge.plus") { picking = true }
+        Button("添加工作区", systemImage: "folder.badge.plus") { if model.computer?.isOnline == true { picking = true } else { typeWorkspace(host) } }
         Divider()
         Button("这台电脑", systemImage: "desktopcomputer") { model.open(.computer(host: host)) }
         Button("账号与模型源", systemImage: "person.crop.circle") { model.open(.accounts(host: host)) }
       }
       Button("设置", systemImage: "gearshape") { model.sheet = .settings }
+    }
+  }
+
+  /// "运行中 2": how many there are, where it is known.
+  private func label(_ filter: Filter) -> String {
+    let sessions = (model.computer?.sessions.values.filter { $0.agent != .shell }) ?? []
+    switch filter {
+    case .all: return filter.rawValue
+    case .running: return "\(filter.rawValue) \(sessions.filter { !$0.isArchived && ($0.isBusy || $0.needsAttention) }.count)"
+    case .archived:
+      let count = Set(sessions.filter(\.isArchived).map(\.id)).union(archived.map(\.id)).count
+      return count > 0 ? "\(filter.rawValue) \(count)\(next != nil ? "+" : "")" : filter.rawValue
+    }
+  }
+
+  /// Without the computer its folders cannot be walked, so the path is typed.
+  private func typeWorkspace(_ host: String) {
+    prompt = Prompt(title: "添加工作区", message: "电脑不在线，请输入文件夹的完整路径。", placeholder: "/Users/me/project", action: "添加") { text in
+      let cwd = RemoteWorkspace.normal(text)
+      guard cwd.count <= 1024, cwd.hasPrefix("/") || cwd.dropFirst().hasPrefix(":\\") else { return "请输入完整路径，例如 /Users/me/project。" }
+      model.change(host) { $0.hidden.remove(cwd); if !$0.workspaces.contains(cwd) { $0.workspaces.append(cwd) } }
+      return nil
     }
   }
 
@@ -115,7 +146,8 @@ struct SessionsHome: View {
           let recent = shown.filter { !$0.needsAttention && !prefs.pinnedSessions.contains($0.id) }.sorted { (prefs.opened[$0.id] ?? 0, $0.createdAt) > (prefs.opened[$1.id] ?? 0, $1.createdAt) }.prefix(model.settings.recentCount)
           // With one folder the list below is already the recent ones.
           if !recent.isEmpty, Set(shown.map(\.cwd)).count > 1 { Section("最近") { ForEach(Array(recent)) { row($0, computer) } } }
-          ForEach(workspaces(shown, prefs), id: \.cwd) { group in workspace(group, computer, prefs) }
+          let groups = workspaces(shown, prefs)
+          ForEach(groups, id: \.cwd) { group in workspace(group, computer, prefs, among: groups.map(\.cwd)) }
         } else {
           let rest = shown.filter { !$0.needsAttention && !prefs.pinnedSessions.contains($0.id) }
           if !rest.isEmpty { Section { ForEach(rest) { row($0, computer) } } }
@@ -153,7 +185,7 @@ struct SessionsHome: View {
     }
   }
 
-  private func workspace(_ group: Folder, _ computer: Computer, _ prefs: HostPrefs) -> some View {
+  private func workspace(_ group: Folder, _ computer: Computer, _ prefs: HostPrefs, among all: [String]) -> some View {
     let host = computer.id, open = Binding(get: { !prefs.collapsed.contains(group.cwd) }, set: { yes in model.change(host) { if yes { $0.collapsed.remove(group.cwd) } else { $0.collapsed.insert(group.cwd) } } })
     return Section(isExpanded: open) {
       ForEach(group.sessions) { row($0, computer) }
@@ -163,7 +195,7 @@ struct SessionsHome: View {
         if prefs.pinned.contains(group.cwd) { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.tint) }
         VStack(alignment: .leading, spacing: 1) {
           Text(prefs.aliases[group.cwd] ?? Words.name(group.cwd)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).textCase(nil)
-          Text(Words.short(group.cwd)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head).textCase(nil)
+          Text(Words.short(group.cwd) + (group.sessions.isEmpty ? "" : " · \(group.sessions.count) 个会话")).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head).textCase(nil)
         }
         Spacer()
         Menu("工作区操作", systemImage: "ellipsis") {
@@ -176,6 +208,9 @@ struct SessionsHome: View {
               return nil
             }
           }
+          Divider()
+          Button("全部展开", systemImage: "rectangle.expand.vertical") { model.change(host) { $0.collapsed.subtract(all) } }.disabled(prefs.collapsed.isDisjoint(with: all))
+          Button("全部收起", systemImage: "rectangle.compress.vertical") { model.change(host) { $0.collapsed.formUnion(all) } }.disabled(prefs.collapsed.isSuperset(of: all))
           if group.sessions.isEmpty { Button("从列表移除", systemImage: "minus.circle", role: .destructive) { model.change(host) { $0.workspaces.removeAll { $0 == group.cwd }; $0.hidden.insert(group.cwd) } } }
         }.labelStyle(.iconOnly).font(.subheadline)
       }
@@ -191,10 +226,11 @@ struct SessionsHome: View {
     .buttonStyle(.plain)
     .swipeActions(edge: .leading) {
       Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") { Haptics.medium(); model.change(computer.id) { if !$0.pinnedSessions.insert(session.id).inserted { $0.pinnedSessions.remove(session.id) } } }.tint(.orange)
+      if !session.isArchived { Button("文件", systemImage: "folder") { model.open(.files(host: computer.id, sid: session.id, path: "")) } }
     }
     .swipeActions(edge: .trailing) {
       if session.isArchived {
-        Button("继续", systemImage: "arrow.uturn.backward") { act { try await computer.resume(session.id) } }.tint(.green)
+        Button("继续", systemImage: "arrow.uturn.backward") { if NativePicker.needed(session, computer) { binding = session } else { act { try await computer.resume(session.id) } } }.tint(.green)
       } else {
         Button("结束", systemImage: "stop.circle") { Haptics.warning(); ending = session }.tint(.red)
         if session.kind == .structured { Button("归档", systemImage: "archivebox") { Haptics.medium(); act { try await computer.archive(session.id) } }.tint(.indigo) }

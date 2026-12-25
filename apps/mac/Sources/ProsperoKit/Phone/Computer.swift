@@ -15,15 +15,43 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
   public private(set) var log = ChatLog()
   /// Something of it has arrived.
   public private(set) var loaded = false
+  /// A message of the user that the computer has not sent back yet.
+  public struct Sending: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var text: String
+    public var pictures: Int
+    /// How many messages of the user were there before it.
+    var after: Int
+    var at = Date()
+  }
+  /// What the user sent and is on its way, or waits for the connection.
+  public private(set) var sending: [Sending] = []
   var viewers = 0
   init(sid: String) { self.sid = sid }
-  func reset(_ events: [ChatEvent], seq: Int64) { log.reset(events, seq: seq); loaded = true }
+  private var said: [String] { log.items.compactMap { if $0.agentId == nil, case .user(let text, _) = $0.body { text } else { nil } } }
+  func reset(_ events: [ChatEvent], seq: Int64) {
+    log.reset(events, seq: seq); loaded = true
+    guard !sending.isEmpty else { return }
+    // Each message that came back answers one that was sent, the oldest first.
+    var said = said
+    sending.removeAll { one in
+      guard let place = said.indices.dropFirst(one.after).first(where: { said[$0] == one.text }) else { return false }
+      said[place] = "\u{0}"
+      return true
+    }
+  }
   func add(_ event: ChatEvent, seq: Int64) {
     guard seq > log.seq else { return }
     log.apply(event)
     log.seq = seq
     loaded = true
+    if event.kind == "user.message", event.agentId == nil { arrived(ChatLog.withoutMemory(event.text ?? "")) }
   }
+  func sent(_ text: String, pictures: Int) { sending.append(Sending(id: UUID().uuidString, text: text, pictures: pictures, after: said.count)) }
+  /// It came back, was put in the session's queue, or was lost: it is no longer on its way.
+  func arrived(_ text: String) { if let place = sending.firstIndex(where: { $0.text == text }) { sending.remove(at: place) } }
+  /// What got no answer for a while is not waited for any longer.
+  func forgetOld() { let limit = Date().addingTimeInterval(-30); sending.removeAll { $0.at < limit } }
   func output(_ call: String, _ text: String, truncated: Bool) { log.output(call, text, truncated: truncated) }
 }
 
@@ -153,6 +181,8 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
   private func note(_ session: WireSession) {
     if let old = sessions[session.id], let known = old.revision, let new = session.revision, new < known { return }
     sessions[session.id] = session
+    // What waits for the turn to end is shown as waiting, not as on its way.
+    if let feed = feeds[session.id], !feed.sending.isEmpty { session.messageQueue?.forEach { feed.arrived($0.text) } }
   }
   public func forget(_ sid: String) { sessions[sid] = nil }
   public func learn(_ found: [WireSession]) { found.forEach(note) }
@@ -164,13 +194,21 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
   private func post(_ type: String, _ fields: [String: JSON?] = [:], keep: Bool = true) {
     let message = (["type": .string(type)] as [String: JSON?]).merging(fields) { $1 }.compactMapValues { $0 }
     guard isOnline else {
-      if keep { outbox.append(message); if outbox.count > 50 { outbox.removeFirst() }; queued = outbox.count }
+      if keep { hold(message) }
       return
     }
     link.post(message) { [weak self] in
       guard keep else { return }
-      DispatchQueue.main.async { MainActor.assumeIsolated { self?.outbox.append(message); self?.queued = self?.outbox.count ?? 0 } }
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.hold(message) } }
     }
+  }
+  private func hold(_ message: [String: JSON]) {
+    outbox.append(message)
+    if outbox.count > 50 {
+      let lost = outbox.removeFirst()
+      if lost["type"]?.string == "chat.send", let sid = lost["sid"]?.string { feeds[sid]?.arrived(lost["text"]?.string ?? "") }
+    }
+    queued = outbox.count
   }
 
   private struct Refusal: Decodable {
@@ -275,6 +313,7 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
   public func close(_ feed: ChatFeed) {
     feed.viewers = max(0, feed.viewers - 1)
     guard feed.viewers == 0 else { return }
+    if isOnline { feed.forgetOld() }
     post("session.detach", ["sid": .string(feed.sid)], keep: false)
     // A few are kept so that going back is instant; the rest are read again.
     if feeds.count > 12, let old = feeds.values.first(where: { $0.viewers == 0 && $0.sid != feed.sid }) { feeds[old.sid] = nil }
@@ -296,6 +335,7 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
       value["name"] = picture.name.map(JSON.string)
       return .object(value)
     })
+    feeds[sid]?.sent(text, pictures: pictures.count)
     post("chat.send", ["sid": .string(sid), "text": .string(text), "attachments": attachments, "delivery": delivery.map(JSON.string)])
   }
   public func unqueue(_ sid: String, _ id: String) { post("chat.queue.remove", ["sid": .string(sid), "queueId": .string(id)]) }
@@ -406,6 +446,15 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
   public func files(_ sid: String, _ path: String) async throws -> [FsEntry] {
     let found: Files = try await ask("fs.list", answer: ["fs.listing"], of: sid, path: path)
     return found.entries.items.sorted { $0.isFolder != $1.isFolder ? $0.isFolder : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+  }
+  /// The files a path that is being typed may mean, those that begin with it first. A folder ends in "/".
+  /// The computer has no search for a phone, so the folder that is named is listed.
+  public func complete(_ sid: String, file partial: String, limit: Int = 8) async throws -> [String] {
+    let cut = partial.lastIndex(of: "/"), folder = cut.map { String(partial[..<$0]) } ?? ""
+    let name = (cut.map { String(partial[partial.index(after: $0)...]) } ?? partial).lowercased()
+    let found = try await files(sid, folder).filter { name.isEmpty ? !$0.name.hasPrefix(".") : $0.name.lowercased().contains(name) }
+    let first = found.filter { $0.name.lowercased().hasPrefix(name) }, rest = found.filter { !$0.name.lowercased().hasPrefix(name) }
+    return (first + rest).prefix(limit).map { (folder.isEmpty ? "" : folder + "/") + $0.name + ($0.isFolder ? "/" : "") }
   }
   public struct Content: Decodable, Sendable {
     public var contentB64: String

@@ -63,9 +63,14 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
   var paths: [HomeTab: [Route]] = [:]
   var toast: Toast?
   var sheet: Sheet?
+  /// What a link asked of the next new-session sheet.
+  @ObservationIgnored var launch: Launch?
+  /// Text to put into a terminal once it is open, by session. It is typed, never run.
+  @ObservationIgnored var typing: [String: String] = [:]
   @ObservationIgnored private let defaults: UserDefaults
 
   struct Toast: Equatable { var text: String; var id = UUID() }
+  struct Launch { var browse = false; var agent, auth, account: String? }
   enum Sheet: Identifiable {
     case pair, hosts, newSession(cwd: String?), settings
     var id: String { switch self { case .pair: "pair"; case .hosts: "hosts"; case .newSession: "new"; case .settings: "settings" } }

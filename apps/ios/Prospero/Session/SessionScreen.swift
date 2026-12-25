@@ -20,19 +20,22 @@ struct SessionScreen: View {
   @State private var sheet: Sheet?
   @State private var failure: Failure?
   @State private var confirm: Confirm?
+  /// The quota that is nearest to its end, asked for once.
+  @State private var tightest: UsageWindow?
 
   enum Sheet: String, Identifiable { case agent, usage, size; var id: String { rawValue } }
-  enum Confirm: Identifiable { case end, archive; var id: Int { hashValue } }
+  enum Confirm: Identifiable { case end, archive, yolo; var id: Int { hashValue } }
 
   private var session: WireSession? { computer.sessions[sid] }
   private var subagent: SubagentInfo? { agent.flatMap { id in session?.subagents?.first { $0.id == id } } }
 
   var body: some View {
     let session = session, size = model.settings.chatSize
-    let rows = rows(session)
+    let rows = rows(session), sending = agent == nil && search.isEmpty ? feed?.sending ?? [] : []
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
-        ForEach(rows) { row in ChatRowView(row: row, size: size, actions: actions, live: row.id == rows.last?.id && session?.isBusy == true) }
+        ForEach(rows) { row in ChatRowView(row: row, size: size, actions: actions, live: row.id == rows.last?.id && session?.isBusy == true, root: session?.agent == .codex ? session?.cwd : nil) }
+        ForEach(sending) { SendingBubble(message: $0, online: computer.isOnline, size: size) }
         if agent == nil, let session, session.isBusy { Working(since: session.busySince) { Haptics.medium(); computer.interrupt(sid) } }
       }
       .padding(.horizontal, 16).padding(.vertical, 12)
@@ -43,8 +46,8 @@ struct SessionScreen: View {
     .scrollDismissesKeyboard(.interactively)
     .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 80 } action: { _, now in atEnd = now; if now { following = true } }
     .onScrollPhaseChange { _, phase in if phase == .interacting || phase == .decelerating { following = atEnd } }
-    .onChange(of: stamp(rows)) { if following { position.scrollTo(edge: .bottom) } }
-    .overlay { overlay(rows.isEmpty) }
+    .onChange(of: stamp(rows) &+ sending.count) { if following { position.scrollTo(edge: .bottom) } }
+    .overlay { overlay(rows.isEmpty && sending.isEmpty) }
     .overlay(alignment: .bottom) {
       if !atEnd, !following { Button { following = true; withAnimation { position.scrollTo(edge: .bottom) } } label: { Label("查看新内容", systemImage: "arrow.down").font(.footnote.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 8) }
         .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule).padding(.bottom, 8).transition(.opacity) }
@@ -55,7 +58,15 @@ struct SessionScreen: View {
       return UIImage(data: content.data)
     }
     .navigationTitle(subagent?.name ?? session?.title ?? "会话").navigationBarTitleDisplayMode(.inline)
-    .toolbar { if agent == nil, let session { ToolbarItem(placement: .topBarTrailing) { menu(session) } } }
+    .toolbar {
+      ToolbarItem(placement: .principal) {
+        VStack(spacing: 1) {
+          Text(subagent?.name ?? session?.title ?? "会话").font(.headline).lineLimit(1)
+          if let line = line(session) { Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+        }.accessibilityElement(children: .combine)
+      }
+      if agent == nil, let session { ToolbarItem(placement: .topBarTrailing) { menu(session) } }
+    }
     .modifier(Searching(text: $search, on: $searching))
     .sheet(item: $sheet) { which in
       switch which {
@@ -64,14 +75,38 @@ struct SessionScreen: View {
       case .size: SizeSheet()
       }
     }
-    .confirmationDialog(confirm == .end ? "结束这个会话？" : "停止并归档？", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
-      if confirm == .end { Button("结束会话", role: .destructive) { computer.end(sid) } }
-      else { Button("停止并归档", role: .destructive) { act { try await computer.archive(sid) } } }
-    } message: { Text(confirm == .end ? "正在进行的工作会停止。" : "对话会保留，可以随时继续。") }
+    .confirmationDialog(confirm == .end ? "结束这个会话？" : confirm == .yolo ? "YOLO 模式" : "停止并归档？", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible, presenting: confirm) { which in
+      switch which {
+      case .end: Button("结束会话", role: .destructive) { computer.end(sid) }
+      case .archive: Button("停止并归档", role: .destructive) { act { try await computer.archive(sid) } }
+      case .yolo: Button("不再询问，直接执行", role: .destructive) { computer.setPolicy(sid, "yolo") }
+      }
+    } message: { which in
+      Text(which == .end ? "正在进行的工作会停止。" : which == .yolo ? "agent 会不经询问地执行命令和改文件。只在你信任这个文件夹里的内容时使用。" : "对话会保留，可以随时继续。")
+    }
     .failure($failure)
     .onAppear { if feed == nil { feed = computer.open(sid) }; model.opened(computer.id, sid) }
     .onDisappear { if let feed { computer.close(feed) }; feed = nil }
     .task(id: agent) { await follow() }
+    .task(id: computer.isOnline) {
+      guard agent == nil, tightest == nil, computer.isOnline, let usage = try? await computer.usage(sid) else { return }
+      tightest = usage.windows?.max { Self.used($0) < Self.used($1) }
+    }
+  }
+
+  private static func used(_ window: UsageWindow) -> Double { window.utilization > 1 ? window.utilization : window.utilization * 100 }
+
+  /// Under the title: how it is doing, what waits for the user, and a quota that is nearly used up.
+  private func line(_ session: WireSession?) -> String? {
+    guard let session else { return nil }
+    if agent != nil {
+      guard let status = subagent?.status else { return nil }
+      return "子代理 · " + (["starting": "启动中", "running": "工作中", "waiting_input": "待回答", "idle": "可对话", "completed": "已完成", "failed": "失败", "stopped": "已停止"][status] ?? status)
+    }
+    var parts = [SessionState(session).text]
+    if session.pending > 0 { parts.append("\(session.pending) 项待处理") }
+    if let tightest, Self.used(tightest) >= 80 { parts.append("\(tightest.label) \(Int(Self.used(tightest).rounded()))%") }
+    return parts.joined(separator: " · ")
   }
 
   /// Changes whenever the conversation grows.
@@ -196,7 +231,7 @@ struct SessionScreen: View {
       Section {
         Button("模型与模式", systemImage: "slider.horizontal.3") { sheet = .agent }
         Button("用量与限流", systemImage: "gauge.with.dots.needle.33percent") { sheet = .usage }
-        Picker("审批策略", systemImage: "hand.raised", selection: Binding(get: { session.approvalPolicy ?? "standard" }, set: { computer.setPolicy(sid, $0) })) {
+        Picker("审批策略", systemImage: "hand.raised", selection: Binding(get: { session.approvalPolicy ?? "standard" }, set: { if $0 == "yolo" { confirm = .yolo } else { computer.setPolicy(sid, $0) } })) {
           Text("严格").tag("strict"); Text("标准").tag("standard"); Text("YOLO").tag("yolo")
         }.pickerStyle(.menu)
         if computer.has("sessions.fork.v1") || computer.has("session.fork.v1") { Button("创建会话分支", systemImage: "arrow.triangle.branch") { act { let made = try await computer.fork(sid); model.open(.session(host: host, sid: made.id)) } } }
@@ -204,6 +239,11 @@ struct SessionScreen: View {
       Section {
         Button("文件", systemImage: "folder") { model.push(.files(host: host, sid: sid, path: "")) }
         Button("改动", systemImage: "plusminus") { model.push(.git(host: host, sid: sid)) }
+        if let subagents = session.subagents, !subagents.isEmpty {
+          Menu("子代理", systemImage: "person.2") {
+            ForEach(subagents) { one in Button(one.name, systemImage: one.isLive ? "circle.dotted" : one.status == "failed" ? "xmark.circle" : "checkmark.circle") { model.push(.subagent(host: host, sid: sid, agent: one.id)) } }
+          }
+        }
         Button("工作区终端", systemImage: "terminal") {
           act {
             var new = Computer.NewSession(agent: "shell", cwd: session.cwd)
@@ -254,24 +294,18 @@ struct AgentSheet: View {
       Form {
         if let modes, !modes.modes.isEmpty {
           Section("模式") {
-            Picker("模式", selection: Binding(get: { modes.currentMode ?? controls?.currentMode ?? "" }, set: { mode in run { let done = try await computer.setMode(sid, mode); self.modes?.currentMode = done.currentMode ?? mode; return done } })) {
-              ForEach(modes.modes) { Text($0.label).tag($0.id) }
-            }.pickerStyle(.inline).labelsHidden()
+            Chips(modes.modes.map(\.id), selection: Binding(get: { modes.currentMode ?? controls?.currentMode ?? "" }, set: { mode in run { let done = try await computer.setMode(sid, mode); self.modes?.currentMode = done.currentMode ?? mode; return done } })) { id in modes.modes.first { $0.id == id }?.label ?? id }
           }
         }
         if let models, !models.models.isEmpty {
           let current = models.currentModel ?? controls?.currentModel ?? ""
           Section("模型") {
-            Picker("模型", selection: Binding(get: { current }, set: { model in run { let done = try await computer.setModel(sid, model, effort: nil); self.models?.currentModel = done.currentModel ?? model; self.models?.currentEffort = done.currentEffort; return done } })) {
-              ForEach(models.models) { Text($0.label).tag($0.id) }
-            }.pickerStyle(.inline).labelsHidden()
+            Chips(models.models.map(\.id), selection: Binding(get: { current }, set: { model in run { let done = try await computer.setModel(sid, model, effort: nil); self.models?.currentModel = done.currentModel ?? model; self.models?.currentEffort = done.currentEffort; return done } })) { id in models.models.first { $0.id == id }?.label ?? id }
           }
           let efforts = models.models.first { $0.id == current }?.supportedEfforts ?? []
           if !efforts.isEmpty {
             Section("强度") {
-              Picker("强度", selection: Binding(get: { models.currentEffort ?? controls?.currentEffort ?? "" }, set: { effort in run { let done = try await computer.setModel(sid, current, effort: effort); self.models?.currentEffort = done.currentEffort ?? effort; return done } })) {
-                ForEach(efforts, id: \.self) { Text($0).tag($0) }
-              }.pickerStyle(.segmented)
+              Chips(efforts, selection: Binding(get: { models.currentEffort ?? controls?.currentEffort ?? "" }, set: { effort in run { let done = try await computer.setModel(sid, current, effort: effort); self.models?.currentEffort = done.currentEffort ?? effort; return done } })) { $0 }
             }
           }
         }

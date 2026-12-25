@@ -31,24 +31,43 @@ enum Agents {
     case "opencode": "curlybraces"; case "grok": "bolt"; case "trae": "cube"; case "shell": "terminal"; default: "circle.dashed"
     }
   }
+  /// Each maker's color, toned down: side by side at full strength they would shout.
   static func color(_ agent: String) -> Color {
-    switch agent {
-    case "claude": .orange; case "codex": .primary; case "agy": .blue; case "pi": .purple; case "deepseek": .indigo
-    case "opencode": .teal; case "grok": .gray; case "trae": .green; default: .secondary
+    func tone(_ dark: UInt32, _ light: UInt32) -> Color {
+      Color(UIColor { traits in
+        let hex = traits.userInterfaceStyle == .dark ? dark : light
+        return UIColor(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
+      })
+    }
+    return switch agent {
+    case "claude": tone(0xE07A5F, 0xC45A3B); case "codex": tone(0x7EA7FF, 0x2454CC); case "deepseek": tone(0x829BFF, 0x3D57C8)
+    case "opencode": tone(0x52D18E, 0x147247); case "pi": tone(0x34D399, 0x0D9488); case "agy": tone(0xA78BFA, 0x6D28D9)
+    case "grok": tone(0xD4D4DF, 0x27272A); case "trae": tone(0x3ED592, 0x147A50); default: tone(0xB8C0CC, 0x475262)
     }
   }
 }
 
+/// The agent's own mark where it has one, a system symbol where it is only a command.
+struct AgentGlyph: View {
+  var agent: String
+  var size = 15.0
+  var body: some View {
+    Group {
+      if let path = AgentLogo.path(agent) { LogoShape(path: path).fill(Agents.color(agent), style: FillStyle(eoFill: true)) }
+      else { Image(systemName: agent == "shell" || agent == "agy" ? "terminal.fill" : "command").font(.system(size: size * 0.82, weight: .semibold)).foregroundStyle(Agents.color(agent)) }
+    }
+    .frame(width: size, height: size).accessibilityHidden(true)
+  }
+}
+
+/// The mark on a soft patch of its own color, for the start of a row.
 struct AgentMark: View {
   var agent: String
   var size = 30.0
   var body: some View {
-    Image(systemName: Agents.symbol(agent))
-      .font(.system(size: size * 0.45, weight: .semibold))
-      .foregroundStyle(Agents.color(agent))
+    AgentGlyph(agent: agent, size: size * 0.56)
       .frame(width: size, height: size)
-      .background(Agents.color(agent).opacity(0.12), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
-      .accessibilityHidden(true)
+      .background(Agents.color(agent).opacity(0.13), in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
   }
 }
 
@@ -99,12 +118,48 @@ enum Words {
     case .unpaired: "配对已失效。请在电脑上重新生成配对码并扫码。"
     case .untrusted: "对方不是当初配对的那台电脑，已拒绝连接。"
     case .outdated: "电脑上的 Prospero 版本太旧，请先升级电脑端。"
-    case .relay(let code): "中继拒绝了连接（\(code)）。"
+    case .relay(let code): relay(code)
     case .refused(let text): text.isEmpty ? "电脑拒绝了请求。" : text
     case .cancelled: "已取消。"
     case .unknownOutcome: "连接在得到答复前中断，操作可能已经生效。"
     }
   }
+  /// What a relay answered, or what kept this phone from asking it.
+  private static func relay(_ code: String) -> String {
+    switch code {
+    case "route_not_found", "route_unavailable", "stream_not_found", "stream_not_ready", "ticket_invalid", "ticket_expired", "ticket_used":
+      "电脑没有连上中继。请确认它已联网、Prospero 在运行；手机会自动重试，在同一网络下也可以直连。"
+    case "unauthorized", "device_revoked": "中继不再接受这次配对。请在电脑上重新生成配对码并扫码。"
+    case "rate_limited": "中继暂时限制了连接频率，稍后会自动重试。"
+    case "internal": "中继暂时过载，稍后会自动重试；也可以改用直连。"
+    case "unsupported_version": "中继的版本和这个 App 不兼容。请升级中继服务或 App，配对不用重做。"
+    case "tls": "和中继的加密连接没有建立。请检查中继地址、证书和网络。"
+    case "credentials_missing": "这台手机上没有这台电脑的中继凭据。请重新扫码配对。"
+    default: "中继没有按约定应答（\(code)）。请检查中继服务。"
+    }
+  }
+  /// Why a computer is not reached now, with what is known of this pairing; nil when nothing went wrong.
+  @MainActor static func trouble(_ computer: Computer) -> String? {
+    guard !computer.isOnline else { return nil }
+    let note = RemoteTrouble.last(computer.id), host = computer.paired.host
+    var found = note?.problem
+    if case .failed(let problem) = computer.state { found = problem }
+    guard let found else { return nil }
+    if note?.revoked == true, found == .unpaired { return "这台手机已在电脑上被移除。要继续使用，请在电脑上重新生成配对码并扫码。" }
+    if host.addrs.isEmpty, !host.hasRelay { return "没有可用的地址。请在“这台电脑”里添加电脑的地址；配对会保留，不用重新扫码。" }
+    if [.unreachable, .timeout].contains(found), computer.paired.way != .relay, !host.addrs.isEmpty, host.lastConnectedAt == nil, host.lastGoodAddr == nil {
+      return "连不上这台电脑。第一次连接多半是没有允许“本地网络”：请到 设置 › Prospero › 本地网络 打开，再重试。"
+    }
+    return problem(found)
+  }
+  /// A terminal that could not be opened or made.
+  static func terminal(_ error: any Error) -> String {
+    let code = (error as? WireFailure)?.code ?? "", text = Words.error(error)
+    if code == "shell_not_allowed" || text.contains("shell access is not allowed") { return noShell }
+    if text.contains("runtime worker is unavailable") { return "电脑上的终端服务暂时不可用。请检查电脑上的 Prospero 后再试。" }
+    return text
+  }
+  static let noShell = "这台手机的配对没有终端权限。请在电脑上为这台设备允许终端，或重新配对。"
   static func error(_ error: any Error) -> String {
     if let problem = error as? RemoteProblem { return Words.problem(problem) }
     if let failure = error as? WireFailure, !failure.message.isEmpty { return failure.message }
@@ -134,6 +189,8 @@ struct LinkState {
 }
 
 extension View {
+  /// A list no wider than is good to read, in the middle of a wide screen.
+  func column(_ width: CGFloat) -> some View { frame(maxWidth: width).frame(maxWidth: .infinity).background(Color(.systemGroupedBackground)) }
   /// A short word at the bottom that goes away by itself; only the latest shows.
   func toast(_ toast: Binding<AppModel.Toast?>) -> some View {
     overlay(alignment: .bottom) {

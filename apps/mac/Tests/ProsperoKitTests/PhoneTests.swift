@@ -41,11 +41,26 @@ private func event(_ json: String) throws -> ChatEvent { try JSONDecoder().decod
   let plain = busy.rows(byTurn: false), turns = busy.rows(byTurn: true)
   #expect(plain.count == 3 && turns.count == 3)
   if case .group(_, let items, let done, _) = plain[1] { #expect(items.count == 3 && done) } else { Issue.record("no group") }
+  #expect(turns[1].isTurn && !plain[1].isTurn)
   if case .group(_, let items, let done, let finish) = turns[1] { #expect(items.count == 3 && done && finish == "completed") } else { Issue.record("no turn") }
   // A subagent's work is its own conversation.
   busy.apply(try event(#"{"kind":"text.delta","msgId":"s","textId":"t","delta":"sub","agentId":"a1"}"#))
   #expect(busy.rows(agent: "a1", byTurn: false).count == 1 && busy.rows(byTurn: false).count == 3)
   #expect(ChatLog.withoutMemory("\n<prospero_memory_context>secret</prospero_memory_context>\nhello") == "hello")
+}
+
+@Test func filesAnAnswerNames() {
+  let root = "/Users/me/app"
+  let text = """
+    改好了，见 [登录](src/login.ts#L12) 和 `README`、`/Users/me/app/docs/a b.md`、[说明](</Users/me/app/docs/a b.md>)。
+    运行 `npm test`，类型 `Vec<String>`，网址 [站点](https://example.com/a.html)，外面的 `/etc/hosts` 和 `../up.txt` 不算。
+    ```sh
+    cat `skipped.txt`
+    ```
+    还有 `scripts/build`、`src/login.ts:3:4` 和 ![图](out/plot.png)。
+    """
+  #expect(ResultFiles.named(in: text, root: root) == ["src/login.ts", "README", "docs/a b.md", "scripts/build", "out/plot.png"])
+  #expect(ResultFiles.path("C:\\work\\App\\a.txt", root: "c:\\work\\app") == "a.txt" && ResultFiles.path("build", root: root) == nil)
 }
 
 @Test func addressesTypedByHand() {
@@ -125,8 +140,10 @@ private func until(_ what: String, seconds: Double = 15, seen: @MainActor () -> 
   #expect(session.kind == .structured && computer.sessions[session.id] != nil)
   let feed = computer.open(session.id)
   computer.send(session.id, "guide")
+  // It shows at once as on its way, and once only when the computer sends it back.
+  #expect(feed.sending.map(\.text) == ["guide"] && feed.log.items.isEmpty)
   try await until("the answer", seen: { "\(feed.log.items.map(\.id))" }) { feed.log.items.contains { if case .turnEnd = $0.body { true } else { false } } }
-  #expect(feed.log.items.contains { if case .user(let text, _) = $0.body { text == "guide" } else { false } })
+  #expect(feed.sending.isEmpty && feed.log.items.count { if case .user(let text, _) = $0.body { text == "guide" } else { false } } == 1)
   #expect(feed.log.items.contains { if case .assistant(let reply) = $0.body { reply.done && reply.text.contains("登录跳转已修复") } else { false } })
 
   computer.send(session.id, "approve")
@@ -154,6 +171,11 @@ private func until(_ what: String, seconds: Double = 15, seen: @MainActor () -> 
   // Files and Git of the session's folder.
   let files = try await computer.files(session.id, "")
   #expect(files.map(\.name) == ["src", "note.txt"] && files[0].isFolder)
+  // A path that is being typed: the folder it names is listed.
+  #expect(try await computer.complete(session.id, file: "") == ["src/", "note.txt"])
+  #expect(try await computer.complete(session.id, file: "OT") == ["note.txt"])
+  #expect(try await computer.complete(session.id, file: "src/") == [])
+  #expect(try await computer.complete(session.id, file: "", limit: 1) == ["src/"])
   #expect(String(decoding: try await computer.read(session.id, "note.txt").data, as: UTF8.self) == "hello\n")
   try await computer.write(session.id, "note.txt", Data("changed\n".utf8))
   try await computer.makeFolder(session.id, "src/deep")
@@ -163,6 +185,8 @@ private func until(_ what: String, seconds: Double = 15, seen: @MainActor () -> 
   #expect(try await computer.download(session.id, "big.bin") == big)
   try await computer.remove(session.id, "big.bin")
   #expect(try String(contentsOf: work.appendingPathComponent("src/deep/n.txt"), encoding: .utf8) == "changed\n")
+  #expect(try await computer.complete(session.id, file: "src/de") == ["src/deep/"])
+  #expect(try await computer.complete(session.id, file: "src/deep/") == ["src/deep/n.txt"])
   await #expect(throws: (any Error).self) { try await computer.read(session.id, "missing.txt") }
   #expect(try await computer.git(session.id).branch == nil)
   let git = Process()
@@ -187,6 +211,23 @@ private func until(_ what: String, seconds: Double = 15, seen: @MainActor () -> 
   shell.kind = .pty
   let terminal = try await computer.create(shell)
   #expect(terminal.kind == .pty)
+
+  // A message sent while offline waits, is shown as waiting, and goes once. Only the last fifty things are kept.
+  func said(_ text: String) -> Int { again.log.items.count { if case .user(text, _) = $0.body { true } else { false } } }
+  func ended() -> Int { again.log.items.count { if case .turnEnd = $0.body { true } else { false } } }
+  let (told, turns) = (said("turns"), ended())
+  computer.disconnect()
+  try await until("offline") { !computer.isOnline }
+  computer.send(session.id, "lost")
+  #expect(again.sending.map(\.text) == ["lost"] && computer.queued == 1)
+  for _ in 0..<60 { computer.setPolicy(session.id, "strict") }
+  #expect(computer.queued == 50 && again.sending.isEmpty)
+  computer.send(session.id, "turns")
+  #expect(again.sending.map(\.text) == ["turns"] && computer.queued == 50)
+  computer.connect()
+  try await until("sent after coming back", seen: { "\(again.sending) \(computer.queued)" }) { computer.isOnline && computer.queued == 0 && again.sending.isEmpty && ended() == turns + 1 }
+  #expect(said("turns") == told + 1 && said("lost") == 0)
+  try await until("idle") { computer.sessions[session.id]?.isBusy == false }
 
   // Archived, it leaves the list of what is open and can be read again.
   try await computer.archive(session.id)

@@ -57,7 +57,11 @@ private struct RunsList: View {
             Button { draft = RunDraft(template) } label: {
               LabeledContent { Text("\(template.nodes.count) 个任务") } label: { Text(template.name).foregroundStyle(.primary).lineLimit(1) }
             }
-            .swipeActions { Button("删除", systemImage: "trash", role: .destructive) { templates.removeAll { $0.id == template.id }; RunTemplate.save(templates) } }
+            .swipeActions {
+              Button("删除", systemImage: "trash") {
+                asking = RunAsk(title: "删除模板“\(template.name.prefix(40))”？", action: "删除") { templates.removeAll { $0.id == template.id }; RunTemplate.save(templates) }
+              }.tint(.red)
+            }
           }
         }
       }

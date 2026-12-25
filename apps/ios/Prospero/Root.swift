@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.scenePhase) private var phase
+  @State private var failure: Failure?
 
   var body: some View {
     @Bindable var model = model
@@ -21,20 +22,47 @@ struct RootView: View {
       }
     }
     .toast($model.toast)
+    .failure($failure)
     .onOpenURL(perform: open)
     .onChange(of: phase) { _, now in if now == .active { model.wake() } }
   }
 
-  /// prospero://pair?d=… pairs; prospero://host/<id> shows a computer.
+  /// prospero://pair?d=… pairs; prospero://host/<id> shows a computer. With
+  /// `create=shell` (and `cwd`, `cmd`) a shell is started there; with
+  /// `quickCreate=conversation|directory` (and `cwd`, `authMode`, `accountId`)
+  /// the new-session sheet opens, for `directory` on the folders.
   private func open(_ url: URL) {
     guard url.scheme == "prospero" else { return }
     if url.host == "pair" {
       do { try model.pair(code: url.absoluteString); model.sheet = nil; model.say("已配对") } catch { model.say(PairSheet.words(error)) }
-    } else if url.host == "host", let id = url.pathComponents.dropFirst().first, model.links[id] != nil {
+    } else if url.host == "host", let id = url.pathComponents.dropFirst().first, let computer = model.links[id] {
       model.current = id
-      model.tab = .sessions
       let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-      if query.contains(where: { $0.name == "quickCreate" || $0.name == "create" }) { model.sheet = .newSession(cwd: query.first { $0.name == "cwd" }?.value) }
+      func value(_ name: String) -> String? { query.first { $0.name == name }?.value.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+      let create = value("create"), cwd = value("cwd")?.trimmingCharacters(in: .whitespaces)
+      if create == "shell" { model.tab = .terminals; return shell(computer, cwd: cwd, typing: value("cmd")) }
+      model.tab = .sessions
+      guard create != nil || value("quickCreate") != nil else { return }
+      model.launch = .init(browse: value("quickCreate") == "directory", agent: create, auth: value("authMode"), account: value("accountId"))
+      model.sheet = .newSession(cwd: cwd)
+    }
+  }
+
+  /// A link starts a shell and may fill in a command; it never runs one, so
+  /// nothing that could act as the return key is typed.
+  private func shell(_ computer: Computer, cwd: String?, typing: String?) {
+    Task {
+      do {
+        let folder = if let cwd { cwd } else { try await computer.folder(RemotePlace()).cwd }
+        var new = Computer.NewSession(agent: "shell", cwd: folder)
+        new.kind = .pty
+        let made = try await computer.create(new)
+        var text = String.UnicodeScalarView()
+        text.append(contentsOf: (typing ?? "").unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }.prefix(4000))
+        if !text.isEmpty { model.typing[made.id] = String(text) }
+        model.tab = .terminals
+        model.open(.terminal(host: computer.id, sid: made.id))
+      } catch { failure = Failure(text: Words.terminal(error)) }
     }
   }
 }
@@ -45,9 +73,9 @@ struct Tabs: View {
     @Bindable var model = model
     TabView(selection: $model.tab) {
       Tab("助理", systemImage: "sparkles", value: HomeTab.assistant) { Column(tab: .assistant) { BotsHome() } }.badge(unread)
-      Tab("会话", systemImage: "bubble.left.and.text.bubble.right", value: HomeTab.sessions) { Column(tab: .sessions) { SessionsHome() } }.badge(waiting)
-      Tab("终端", systemImage: "terminal", value: HomeTab.terminals) { Column(tab: .terminals) { TerminalsHome() } }
-      Tab("编排", systemImage: "point.3.connected.trianglepath.dotted", value: HomeTab.orchestration) { Column(tab: .orchestration) { RunsHome() } }
+      Tab("会话", systemImage: "bubble.left.and.bubble.right", value: HomeTab.sessions) { Column(tab: .sessions) { SessionsHome() } }.badge(waiting)
+      Tab("终端", systemImage: "apple.terminal", value: HomeTab.terminals) { Column(tab: .terminals) { TerminalsHome() } }
+      Tab("编排", systemImage: "square.stack.3d.up", value: HomeTab.orchestration) { Column(tab: .orchestration) { RunsHome() } }
     }
     .tabBarMinimizeBehavior(.onScrollDown)
   }

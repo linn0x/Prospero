@@ -26,6 +26,8 @@ struct NewSessionSheet: View {
   @State private var started: Date?
   @State private var failure: Failure?
   @State private var conflict: String?
+  /// The sign-in a link asked for, kept over the change of agent that comes with it.
+  @State private var wanted: Auth?
 
   enum Auth: Hashable { case standard, account(String), route(source: String, route: String) }
 
@@ -51,43 +53,38 @@ struct NewSessionSheet: View {
           }.accessibilityIdentifier("workspace")
         }
         Section("Agent") {
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-              ForEach(Agents.all, id: \.self) { name in
-                Button { Haptics.select(); agent = name } label: {
-                  VStack(spacing: 6) { AgentMark(agent: name, size: 36); Text(Agents.name(name)).font(.caption).foregroundStyle(.primary).lineLimit(1) }
-                    .frame(width: 78, height: 72)
-                    .background(agent == name ? Color.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(agent == name ? Color.accent : Color.clear, lineWidth: 1.5) }
-                }.buttonStyle(.plain).accessibilityAddTraits(agent == name ? .isSelected : [])
-              }
-            }.padding(.vertical, 2)
-          }.listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+          Chips(options: Agents.all, selection: $agent) { name in
+            HStack(spacing: 6) { AgentGlyph(agent: name, size: 15); Text(Agents.name(name)) }
+          }
         }
         if agent != "shell" {
           Section {
-            Picker("登录", selection: $auth) {
-              Text("默认").tag(Auth.standard)
-              ForEach(accounts.subscriptions.filter { $0.agent.rawValue == agent }) { account in Text("订阅 · " + account.name).tag(Auth.account(account.id)) }
-              ForEach(routes, id: \.tag) { item in Text("API · \(item.source.name) · \(item.route.name)").tag(item.tag) }
+            let logins: [Auth] = [.standard] + accounts.subscriptions.filter { $0.agent.rawValue == agent }.map { Auth.account($0.id) } + routes.map(\.tag)
+            if logins.count > 1 {
+              ChipRow(title: "登录") {
+                Chips(logins, selection: $auth) { login in
+                  switch login {
+                  case .standard: "默认"
+                  case .account(let id): accounts.subscriptions.first { $0.id == id }?.name ?? "订阅"
+                  default: routes.first { $0.tag == login }.map { "\($0.source.name) · \($0.route.name)" } ?? "API"
+                  }
+                }
+              }
             }
             if isChat, let models, !models.models.isEmpty, !isRoute {
-              Picker("模型", selection: $chosenModel) {
-                Text("默认").tag("")
-                ForEach(models.models) { Text($0.label).tag($0.id) }
-              }
+              ChipRow(title: "模型") { Chips([""] + models.models.map(\.id), selection: $chosenModel) { id in id.isEmpty ? "默认" : models.models.first { $0.id == id }?.label ?? id } }
               let efforts = models.models.first { $0.id == chosenModel }?.supportedEfforts ?? models.models.first { $0.isDefault == true }?.supportedEfforts ?? []
-              if !efforts.isEmpty { Picker("强度", selection: $effort) { Text("默认").tag(""); ForEach(efforts, id: \.self) { Text($0).tag($0) } } }
+              if !efforts.isEmpty { ChipRow(title: "强度") { Chips([""] + efforts, selection: $effort) { $0.isEmpty ? "默认" : $0 } } }
             }
             if isChat, let presets = models?.presets, !presets.isEmpty {
-              Picker("预设", selection: $preset) { Text("默认").tag(""); ForEach(presets) { Text($0.name).tag($0.id) } }
+              ChipRow(title: "预设") { Chips([""] + presets.map(\.id), selection: $preset) { id in id.isEmpty ? "默认" : presets.first { $0.id == id }?.name ?? id } }
             }
           } header: { Text("账号与模型") } footer: { if let error = models?.error, !error.isEmpty { Text(error) } }
           Section("更多") {
             if Agents.chat.contains(agent) { Toggle("在终端里运行", isOn: $terminal) }
             if isChat { Toggle("Plan 模式（先计划，不改文件）", isOn: $plan) }
-            Picker("审批", selection: Binding(get: { policy }, set: { if $0 == "yolo" { confirmYolo = true } else { policy = $0 } })) {
-              Text("严格：每一步都问").tag("strict"); Text("标准").tag("standard"); Text("YOLO：不再询问").tag("yolo")
+            ChipRow(title: "审批") {
+              Chips(["strict", "standard", "yolo"], selection: Binding(get: { policy }, set: { if $0 == "yolo" { confirmYolo = true } else { policy = $0 } })) { ["strict": "严格", "standard": "标准", "yolo": "YOLO"][$0] ?? $0 }
             }
             if isChat, ["claude", "codex", "deepseek", "pi", "agy"].contains(agent) {
               Button { resuming = true } label: {
@@ -124,11 +121,16 @@ struct NewSessionSheet: View {
     .task {
       folder = cwd ?? known.first ?? ""
       guard let computer else { return }
+      let launch = model.launch
+      model.launch = nil
+      if launch?.browse == true { picking = true }
+      if let name = launch?.agent, Agents.all.contains(name) { agent = name }
       accounts = (try? await computer.account("agent.accounts.list").accounts) ?? []
       sources = (try? await computer.sources(.list).sources) ?? []
+      if let launch { apply(launch) }
     }
     .task(id: agent + "\(auth)") { await loadModels() }
-    .onChange(of: agent) { auth = .standard; chosenModel = ""; effort = ""; preset = ""; resume = nil; conflict = nil; if !Agents.chat.contains(agent) { terminal = false } }
+    .onChange(of: agent) { auth = wanted ?? .standard; wanted = nil; chosenModel = ""; effort = ""; preset = ""; resume = nil; conflict = nil; if !Agents.chat.contains(agent) { terminal = false } }
   }
 
   /// Folders used before on this computer, the latest first.
@@ -143,6 +145,20 @@ struct NewSessionSheet: View {
   }
   private var isRoute: Bool { if case .route = auth { true } else { false } }
   private var accountId: String? { if case .account(let id) = auth { id } else { nil } }
+
+  /// The account a link named decides the agent and how it signs in; without
+  /// one, `authMode=source` takes the first model source that fits.
+  private func apply(_ launch: AppModel.Launch) {
+    var name = agent, next: Auth?
+    if let account = accounts.first(where: { $0.id == launch.account }) {
+      if let bound = account.modelSource { name = account.runs; next = .route(source: bound.sourceId, route: bound.routeId) }
+      else if account.isSubscription { name = account.agent.rawValue; next = .account(account.id) }
+    } else if launch.auth == "source" {
+      next = sources.flatMap { source in source.routes(for: agent, kind).compactMap { route in route.id.map { Auth.route(source: source.id, route: $0) } } }.first
+    }
+    guard let next, Agents.all.contains(name) else { return }
+    if name == agent { auth = next } else { wanted = next; agent = name }
+  }
 
   private func loadModels() async {
     models = nil

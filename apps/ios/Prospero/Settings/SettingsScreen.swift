@@ -9,16 +9,14 @@ struct SettingsScreen: View {
     @Bindable var model = model
     Form {
       Section("外观") {
-        Picker("主题", selection: $model.settings.theme) {
-          Text("跟随系统").tag(Settings.Theme.system); Text("浅色").tag(Settings.Theme.light); Text("深色").tag(Settings.Theme.dark)
-        }
+        ChipRow(title: "主题") { Chips(Settings.Theme.allCases, selection: $model.settings.theme) { ["system": "跟随系统", "light": "浅色", "dark": "深色"][$0.rawValue] ?? $0.rawValue } }
         VStack(alignment: .leading, spacing: 10) {
           Stepper("对话字号 \(Int(model.settings.chatSize))", value: $model.settings.chatSize, in: 12...22, step: 1)
           Text("修好了登录后的跳转，`npm test` 全部通过。").font(.system(size: model.settings.chatSize)).foregroundStyle(.secondary)
         }
       }
       Section("首页") {
-        Picker("近期对话数量", selection: $model.settings.recentCount) { ForEach([3, 5, 8, 10], id: \.self) { Text("\($0)").tag($0) } }
+        ChipRow(title: "近期对话数量") { Chips([3, 5, 8, 10], selection: $model.settings.recentCount) { "\($0)" } }
       }
       Section {
         NavigationLink("空闲时") { RepliesEditor(title: "空闲时", lines: $model.settings.idleReplies, standard: Settings.defaultIdle) }
@@ -30,6 +28,7 @@ struct SettingsScreen: View {
         Text("Prospero \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
       }
     }
+    .column(720)
     .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
   }

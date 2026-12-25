@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 
 /// Why another computer cannot be used.
 public enum RemoteProblem: Error, Equatable, Sendable {
@@ -16,6 +17,20 @@ public enum RemoteProblem: Error, Equatable, Sendable {
   case unknownOutcome
   /// Trying again cannot help.
   public var isFinal: Bool { [.unpaired, .untrusted, .outdated].contains(self) }
+}
+
+/// Why each computer was last not reached, for the words shown while it is
+/// tried again. It is kept beside the cases of `RemoteProblem`, which are
+/// listed in full elsewhere, and is gone once the computer is online.
+public enum RemoteTrouble {
+  public struct Note: Equatable, Sendable {
+    public var problem: RemoteProblem
+    /// This device was removed on that computer; its token is not merely wrong.
+    public var revoked = false
+  }
+  private static let notes = OSAllocatedUnfairLock(initialState: [String: Note]())
+  public static func last(_ host: String) -> Note? { notes.withLock { $0[host] } }
+  static func note(_ host: String, _ note: Note?) { notes.withLock { $0[host] = note } }
 }
 
 /// The connection to one other computer: found over its own network or a relay,
@@ -74,6 +89,9 @@ public final class RemoteLink: @unchecked Sendable {
   /// Raised by every new connection and by disconnecting, to void what waits.
   private var generation = 0
   private var retry = 0
+  /// What the relay said in this round of attempts; it tells more than an address that is silent.
+  private var told: RemoteProblem?
+  private var revoked = false
   private var heard = DispatchTime.now(), pinged: DispatchTime?
   private var waiting: [CheckedContinuation<Void, any Error>] = []
   private var terminals: [ObjectIdentifier: RemoteTerminal] = [:]
@@ -106,6 +124,7 @@ public final class RemoteLink: @unchecked Sendable {
       self.finish(.cancelled)
       self.sessions = [:]
       self.state = .idle
+      RemoteTrouble.note(self.host.id, nil)
     }
   }
 
@@ -218,9 +237,11 @@ public final class RemoteLink: @unchecked Sendable {
     generation += 1
     let current = generation
     if case .reconnecting = state {} else { state = .connecting }
+    told = nil
     attempts = options.way == .relay ? [] : host.routes.map { let attempt = Attempt(Self.socket($0), relay: nil); attempt.address = $0.host; return attempt }
     if options.way != .direct, let relay = host.relay, let address = RemoteHost.relayAddress(relay.url) { attempts.append(Attempt(Self.socket(address), relay: relay)) }
-    if attempts.isEmpty { return lost(.unreachable) }
+    // "credentials_missing" and "tls" are this side's own words beside the relay's codes.
+    if attempts.isEmpty { return lost(options.way != .relay ? .unreachable : .relay(host.relay == nil ? "credentials_missing" : "tls")) }
     for attempt in attempts {
       // The direct way is better when both work.
       let delay = attempt.relay != nil && attempts.count > 1 ? 0.75 : 0
@@ -266,6 +287,7 @@ public final class RemoteLink: @unchecked Sendable {
       case .failed: failed(attempt, .unreachable); broken(attempt.connection)
       // Waiting for a route or for permission may still end well; a refusal does not.
       case .waiting(.posix(.ECONNREFUSED)): failed(attempt, .unreachable)
+      case .waiting(.tls) where attempt.relay != nil: failed(attempt, .relay("tls"))
       default: break
       }
     }
@@ -276,13 +298,14 @@ public final class RemoteLink: @unchecked Sendable {
     guard let index = attempts.firstIndex(where: { $0 === attempt }) else { return }
     attempts.remove(at: index)
     attempt.connection.cancel()
-    if problem.isFinal || attempts.isEmpty { lost(problem) }
+    if case .relay = problem { told = problem }
+    if problem.isFinal { lost(problem) } else if attempts.isEmpty { lost(told ?? problem) }
   }
 
   private func receive(_ attempt: Attempt) {
     attempt.connection.receiveMessage { [weak self] data, context, _, error in
       guard let self, attempts.contains(where: { $0 === attempt }) else { return }
-      if let problem = Self.ending(context) { return failed(attempt, problem) }
+      if let problem = Self.ending(context) { revoked = Self.removed(context); return failed(attempt, problem) }
       guard error == nil, let data, !data.isEmpty else { return failed(attempt, .closed) }
       do { if try welcome(attempt, data) { return receive() } } catch let error as RemoteProblem { return failed(attempt, error) } catch SecureChannel.Failure.untrusted { return failed(attempt, .untrusted) }
       catch SecureChannel.Failure.version { return failed(attempt, .outdated) } catch { return failed(attempt, .closed) }
@@ -320,6 +343,7 @@ public final class RemoteLink: @unchecked Sendable {
     retry = 0
     heard = .now(); pinged = nil
     sessions = Dictionary((message.sessions?.items ?? []).filter(\.isOpen).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    RemoteTrouble.note(host.id, nil)
     handlers.route?(attempt.address)
     handlers.message?("hello.ok", text)
     state = .online(relay: attempt.relay != nil)
@@ -340,13 +364,21 @@ public final class RemoteLink: @unchecked Sendable {
     return .closed
   }
 
+  /// The daemon closes with 4004 when this device was removed there.
+  private static func removed(_ context: NWConnection.ContentContext?) -> Bool {
+    guard let socket = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata else { return false }
+    if case .privateCode(4004) = socket.closeCode { return true }
+    if case .applicationCode(4004) = socket.closeCode { return true }
+    return false
+  }
+
   // MARK: Online
 
   private func receive() {
     guard let connection else { return }
     connection.receiveMessage { [weak self, weak connection] data, context, _, error in
       guard let self, let connection, self.connection === connection else { return }
-      if let problem = Self.ending(context) { return lost(problem) }
+      if let problem = Self.ending(context) { revoked = Self.removed(context); return lost(problem) }
       guard error == nil, let data, !data.isEmpty, let text = try? channel?.open(data) else { return lost(.closed) }
       heard = .now()
       if let message = try? JSONDecoder().decode(Message.self, from: text) {
@@ -449,6 +481,8 @@ public final class RemoteLink: @unchecked Sendable {
   private func lost(_ problem: RemoteProblem) {
     // Only what has been online, or has a terminal on screen, is tried again.
     let again = !problem.isFinal && (state.isOnline || retry > 0 || !terminals.isEmpty || options.persistent)
+    RemoteTrouble.note(host.id, .init(problem: problem, revoked: revoked && problem == .unpaired))
+    revoked = false
     drop()
     finish(problem)
     generation += 1
@@ -541,16 +575,21 @@ public final class RemoteTerminal: TerminalSource, @unchecked Sendable {
       DispatchQueue.main.async(execute: done)
     }
   }
-  public func input(_ bytes: Data) {
+  public func input(_ bytes: Data) { input(bytes) { _ in } }
+  /// The other computer takes at most 8192 bytes in one message. `sent` runs on
+  /// the link's queue with how many bytes went; fewer than all when the
+  /// connection or the terminal ended on the way.
+  public func input(_ bytes: Data, sent: @escaping @Sendable (Int) -> Void) {
     link.queue.async {
-      guard self.status.acceptsInput else { return }
       var rest = bytes[...]
-      while !rest.isEmpty {
-        self.link.send(["type": "term.input", "sid": self.session, "dataB64": rest.prefix(128 << 10).base64EncodedString()])
-        rest = rest.dropFirst(128 << 10)
+      while !rest.isEmpty, self.status.acceptsInput, self.link.isOnline {
+        self.link.send(["type": "term.input", "sid": self.session, "dataB64": rest.prefix(Self.piece).base64EncodedString()])
+        rest = rest.dropFirst(Self.piece)
       }
+      sent(bytes.count - rest.count)
     }
   }
+  public static let piece = 8192
   public func resize(_ size: TerminalSize) {
     guard size.isAcceptable else { return }
     link.queue.async { self.size = size; self.fit() }

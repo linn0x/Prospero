@@ -18,6 +18,9 @@ struct Composer: View {
   @State private var picking = false
   @State private var camera = false
   @State private var browsing = false
+  @State private var expanded = false
+  /// The files that the path being typed after an @ may mean.
+  @State private var found: [String] = []
   @FocusState private var focused: Bool
 
   private var busy: Bool { session?.isBusy == true }
@@ -28,12 +31,14 @@ struct Composer: View {
       if !plain, let queue = session?.messageQueue, !queue.isEmpty { queued(queue) }
       if !plain, text.isEmpty, pictures.isEmpty { replies }
       if !pictures.isEmpty { strip }
+      if !plain, !found.isEmpty { files }
       HStack(alignment: .bottom, spacing: 8) {
         if !plain {
           Menu {
             Button("照片图库", systemImage: "photo.on.rectangle") { picking = true }
             if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("拍照", systemImage: "camera") { camera = true } }
             Button("引用文件", systemImage: "at") { browsing = true }
+            Button("展开编辑", systemImage: "arrow.up.left.and.arrow.down.right") { expanded = true }
             Divider()
             Button("模型与模式", systemImage: "slider.horizontal.3", action: settings)
           } label: { Image(systemName: "plus").font(.system(size: 17, weight: .medium)).frame(width: 36, height: 36) }
@@ -68,6 +73,23 @@ struct Composer: View {
     }
     .fullScreenCover(isPresented: $camera) { Camera { image in if let image, pictures.count < 6, let small = Self.jpeg(image) { pictures.append(.init(mimeType: "image/jpeg", data: small)) } }.ignoresSafeArea() }
     .sheet(isPresented: $browsing) { FilePicker(computer: computer, sid: sid) { path in text += (text.isEmpty || text.hasSuffix(" ") ? "" : " ") + "@" + path + " "; focused = true } }
+    .sheet(isPresented: $expanded) {
+      NavigationStack {
+        TextEditor(text: $text).font(.system(size: 16)).padding(.horizontal, 12)
+          .navigationTitle("编辑消息").navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("收起") { expanded = false } }
+            ToolbarItem(placement: .confirmationAction) { Button(busy ? "排队发送" : "发送") { expanded = false; deliver(busy ? "queue" : nil) }.disabled(trimmed.isEmpty && pictures.isEmpty) }
+          }
+      }
+    }
+    .task(id: plain ? nil : Self.partial(text)?.query) {
+      guard !plain, let query = Self.partial(text)?.query, computer.isOnline else { found = []; return }
+      try? await Task.sleep(for: .milliseconds(120))
+      guard !Task.isCancelled else { return }
+      let files = (try? await computer.complete(sid, file: query)) ?? []
+      if !Task.isCancelled { found = files }
+    }
     .onAppear { text = model.draft(sid) }
     .onChange(of: text) { _, now in model.setDraft(sid, now) }
     .onChange(of: sid) { _, now in text = model.draft(now); pictures = [] }
@@ -92,6 +114,30 @@ struct Composer: View {
       HStack(spacing: 6) {
         ForEach(list, id: \.self) { reply in
           Button(reply) { Haptics.light(); send(reply, [], busy ? "steer" : nil) }
+            .font(.footnote).buttonStyle(.plain).padding(.horizontal, 11).padding(.vertical, 6).glassEffect(.regular.interactive(), in: .capsule)
+        }
+      }.padding(.horizontal, 2)
+    }.scrollClipDisabled()
+  }
+
+  /// The path that is being typed after an @ at the end of the text, and where the @ is.
+  static func partial(_ text: String) -> (start: String.Index, query: String)? {
+    if let quoted = text.firstMatch(of: /(?:^|[\s(\[{,])@"([^"\n]*)\z/) { return (text.index(quoted.1.startIndex, offsetBy: -2), String(quoted.1)) }
+    if let bare = text.firstMatch(of: /(?:^|[\s(\[{,])@([^\s\])},;]*)\z/) { return (text.index(before: bare.1.startIndex), String(bare.1)) }
+    return nil
+  }
+
+  /// One tap puts the file in place of what was typed; a folder goes on being completed.
+  private var files: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 6) {
+        ForEach(found, id: \.self) { path in
+          Button {
+            guard let start = Self.partial(text)?.start else { return }
+            let folder = path.hasSuffix("/"), spaced = path.contains(" ")
+            text = String(text[..<start]) + "@" + (spaced ? "\"" : "") + path + (folder ? "" : spaced ? "\" " : " ")
+            Haptics.select()
+          } label: { Label(path, systemImage: path.hasSuffix("/") ? "folder" : "doc").lineLimit(1) }
             .font(.footnote).buttonStyle(.plain).padding(.horizontal, 11).padding(.vertical, 6).glassEffect(.regular.interactive(), in: .capsule)
         }
       }.padding(.horizontal, 2)

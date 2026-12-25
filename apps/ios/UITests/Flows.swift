@@ -135,4 +135,19 @@ final class Flows: XCTestCase {
     fill("这次编排要达成什么", "ship the cart"); fill("任务标题", "tests"); fill("交付要求与验收条件", "guide")
     shot("60-run-editor"); tap("创建"); sleep(5); shot("61-run")
   }
+
+  @MainActor func testFullScreenProgram() {
+    sees("Studio")
+    app.tabBars.buttons["终端"].tap()
+    tap("新建终端"); tap("主目录")
+    XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Ctrl")).firstMatch.waitForExistence(timeout: 20))
+    sleep(2)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap(); sleep(1)
+    app.typeText("vi projects/webshop/README.md\n"); sleep(3); shot("70-vi")
+    back(); sees("运行中"); tapHolding("home"); sleep(4); shot("71-vi-reopened")
+  }
+  @MainActor func testNewSessionLook() {
+    sees("Studio"); tap("新建会话"); sleep(3); shot("80-new-session")
+    app.swipeUp(); sleep(1); shot("81-new-session-more")
+  }
 }

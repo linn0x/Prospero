@@ -33,14 +33,21 @@ struct RunLaunchSheet: View {
     NavigationStack {
       Form {
         Section {
-          Picker("Agent", selection: $agent) { ForEach(RunWords.workers, id: \.self) { Text(Agents.name($0)).tag($0) } }
-          Picker("登录", selection: $auth) {
-            Text("默认").tag(NewSessionSheet.Auth.standard)
-            ForEach(accounts.subscriptions.filter { $0.agent.rawValue == agent }) { account in Text("订阅 · " + account.name).tag(NewSessionSheet.Auth.account(account.id)) }
-            ForEach(routes, id: \.tag) { item in Text("API · \(item.source.name) · \(item.route.name)").tag(item.tag) }
+          ChipRow(title: "Agent") { Chips(options: RunWords.workers, selection: $agent) { name in HStack(spacing: 6) { AgentGlyph(agent: name, size: 15); Text(Agents.name(name)) } } }
+          let logins: [NewSessionSheet.Auth] = [.standard] + accounts.subscriptions.filter { $0.agent.rawValue == agent }.map { NewSessionSheet.Auth.account($0.id) } + routes.map(\.tag)
+          if logins.count > 1 {
+            ChipRow(title: "登录") {
+              Chips(logins, selection: $auth) { login in
+                switch login {
+                case .standard: "默认"
+                case .account(let id): accounts.subscriptions.first { $0.id == id }?.name ?? "订阅"
+                default: routes.first { $0.tag == login }.map { "\($0.source.name) · \($0.route.name)" } ?? "API"
+                }
+              }
+            }
           }
-          Picker("审批", selection: Binding(get: { policy }, set: { if $0 == "yolo" { confirmYolo = true } else { policy = $0 } })) {
-            Text("严格：每一步都问").tag("strict"); Text("标准").tag("standard"); Text("YOLO：不再询问").tag("yolo")
+          ChipRow(title: "审批") {
+            Chips(["strict", "standard", "yolo"], selection: Binding(get: { policy }, set: { if $0 == "yolo" { confirmYolo = true } else { policy = $0 } })) { ["strict": "严格", "standard": "标准", "yolo": "YOLO"][$0] ?? $0 }
           }
         } footer: {
           if !isWorker { Text("电脑会按依赖逐个派发；只有 worker 交付后才启动下游任务。") }
@@ -58,10 +65,7 @@ struct RunLaunchSheet: View {
               Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.tertiary)
             }
           }
-          Picker("工作目录", selection: $isolated) {
-            Text(isWorker ? "新 worktree（隔离）" : "Run worktree").tag(true)
-            Text("当前目录").tag(false)
-          }
+          ChipRow(title: "工作目录") { Chips([true, false], selection: $isolated) { $0 ? (isWorker ? "新 worktree（隔离）" : "Run worktree") : "当前目录" } }
         } header: { Text("工作区") } footer: {
           Text(isWorker ? "新 worktree 让这个 worker 在自己的分支里改动；当前目录会直接修改原工作区。" : "Run worktree 隔离整张编排，但所有任务共享它；当前目录会直接修改原工作区。")
         }
