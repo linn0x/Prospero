@@ -83,7 +83,7 @@ struct PageView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      if model.rail { PageList(model: model, back: false).padding(.vertical, 16).padding(.horizontal, 10).frame(width: 176) }
+      if model.rail { PageList(model: model, back: false).padding(.top, 8).padding(.bottom, 16).padding(.horizontal, 10).frame(width: 176) }
       // A new page starts at its top.
       VStack(spacing: 0) {
       if model.app.draft != nil {

@@ -18,7 +18,7 @@ final class MainWindow: NSWindow {
   func placeButtons() {
     for (index, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
       guard let button = standardWindowButton(kind), let area = button.superview else { continue }
-      let origin = NSPoint(x: 14 + CGFloat(index) * 23, y: area.bounds.height - 23 - button.frame.height / 2)
+      let origin = NSPoint(x: 14 + CGFloat(index) * 23, y: area.bounds.height - 20 - button.frame.height / 2)
       if button.frame.origin != origin { button.setFrameOrigin(origin) }
     }
   }
@@ -333,7 +333,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
 
 /// The floating sidebar, the line that resizes it, and the rest.
 final class RootView: Surface {
-  static let rail: CGFloat = 88
+  /// One column of buttons, below the row of the title: the traffic lights are wider than that.
+  static let rail: CGFloat = 52
   private let model: WindowModel
   private let canvas = Canvas()
   /// The desktop, blurred by the window server, under the sidebar only: every frame has to blend it.
@@ -407,11 +408,11 @@ final class RootView: Surface {
   }
   override func layout() {
     super.layout()
-    let width = width
+    let width = width, top = model.rail ? ContentView.insets.top : 8
     canvas.frame = bounds
     if let desktop {
       desktop.isHidden = width == 0
-      desktop.frame = NSRect(x: 8, y: 8, width: max(0, width - 8), height: max(0, bounds.height - 16))
+      desktop.frame = NSRect(x: 8, y: isFlipped ? top : 8, width: max(0, width - 8), height: max(0, bounds.height - top - 8))
       #if BENCH
       paper?.isHidden = width == 0
       paper?.frame = desktop.frame
@@ -421,7 +422,7 @@ final class RootView: Surface {
     sidebar.view.isHidden = model.focusMode
     if width > 0 { sidebar.view.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height) }
     content.frame = NSRect(x: width, y: 0, width: bounds.width - width, height: bounds.height)
-    handle.frame = NSRect(x: width - 6, y: 9, width: 8, height: max(0, bounds.height - 18))
+    handle.frame = NSRect(x: width - 6, y: isFlipped ? top + 1 : 9, width: 8, height: max(0, bounds.height - top - 10))
   }
 }
 
@@ -453,6 +454,8 @@ private final class SidebarHandle: Grip {
 final class ContentView: NSView {
   /// From the edge of the content to a terminal.
   static let insets = NSEdgeInsets(top: 40, left: 8, bottom: 8, right: 8)
+  /// Where the tabs begin when the traffic lights are in their row.
+  private static let lights: CGFloat = 84 - RootView.rail
   private let model: WindowModel
   let host: PaneHost
   private let tabs: TabStrip
@@ -528,7 +531,7 @@ final class ContentView: NSView {
   override func layout() {
     super.layout()
     let inner = Self.insets
-    let page = pageView != nil, top: CGFloat = page ? 8 : inner.top
+    let page = pageView != nil, top: CGFloat = page && !model.rail ? 8 : inner.top
     let space = max(0, bounds.width - 16), shown = panel?.isHidden == false
     let fit = ToolsDock.width(model.toolsWide ? ToolsDock.most : model.app.preferences.values.toolsWidth, in: space)
     let aside = shown && !fit.over ? fit.width + ToolsDock.gap : 0, edge = bounds.width - 8 - aside
@@ -540,7 +543,8 @@ final class ContentView: NSView {
     }
     let wide = tools.wantedWidth
     tools.frame = NSRect(x: bounds.width - 8 - wide, y: 4, width: wide, height: 32)
-    tabs.frame = NSRect(x: 8, y: 4, width: max(0, bounds.width - 16 - wide - 6), height: 32)
+    let first = model.rail ? Self.lights : 8
+    tabs.frame = NSRect(x: first, y: 4, width: max(0, bounds.width - 8 - first - wide - 6), height: 32)
     let over: CGFloat = model.hasHead ? 0 : inner.top
     // What the buttons at the right take from a head that is in the row of the title.
     let room = model.hasHead ? max(0, wide + 2 - aside) : 0

@@ -524,19 +524,20 @@ final class SidebarFrame: NSView {
   override func layout() {
     super.layout()
     let width = bounds.width, height = bounds.height
-    card.frame = NSRect(x: 8, y: 8, width: width - 8, height: height - 16)
+    let top = rail ? ContentView.insets.top : 8
+    card.frame = NSRect(x: 8, y: top, width: width - 8, height: height - top - 8)
     pane?.frame = card.frame
     var center: CGPoint
     if rail {
-      let middle = (8 + width) / 2
-      new.frame = NSRect(x: middle - 30, y: 53, width: 28, height: 28)
-      toggle.frame = NSRect(x: middle + 2, y: 53, width: 28, height: 28)
-      daemon.frame = NSRect(x: middle - 14, y: height - 79, width: 28, height: 28)
-      settings.frame = NSRect(x: middle - 14, y: height - 47, width: 28, height: 28)
+      let x = (8 + width) / 2 - 14
+      toggle.frame = NSRect(x: x, y: top + 8, width: 28, height: 28)
+      new.frame = NSRect(x: x, y: top + 40, width: 28, height: 28)
+      daemon.frame = NSRect(x: x, y: height - 76, width: 28, height: 28)
+      settings.frame = NSRect(x: x, y: height - 44, width: 28, height: 28)
       center = NSPoint(x: daemon.frame.midX, y: daemon.frame.midY)
     } else {
-      toggle.frame = NSRect(x: width - 38, y: 9, width: 28, height: 28)
-      find.frame = NSRect(x: width - 70, y: 9, width: 28, height: 28)
+      toggle.frame = NSRect(x: width - 38, y: 6, width: 28, height: 28)
+      find.frame = NSRect(x: width - 70, y: 6, width: 28, height: 28)
       new.frame = NSRect(x: 17, y: 46, width: width - 27, height: 32)
       let top: CGFloat = searching ? 38 : 0
       pill.frame = NSRect(x: 17, y: 84, width: width - 27, height: 30)
