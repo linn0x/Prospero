@@ -49,6 +49,8 @@ struct TerminalText: Identifiable {
   @ObservationIgnored private var asks = 0
   @ObservationIgnored private var matches: [Int] = []
   @ObservationIgnored private var mark: UIView?
+  /// Keeps letters readable on the page's background, as the old terminal did.
+  @ObservationIgnored var legible = Legible()
   /// Columns the computer keeps that do not fit at the chosen size.
   var columns: Int?
 
@@ -59,10 +61,14 @@ struct TerminalText: Identifiable {
     self.sid = sid
     history = Self.lines[sid] ?? []
     status = TerminalStatus()
+    legible.reset()
     let handlers = TerminalStream.Handlers(
       feed: { [weak self] bytes in
         let copy = Array(bytes)
-        DispatchQueue.main.async { MainActor.assumeIsolated { self?.view?.feed(byteArray: copy[...]) } }
+        DispatchQueue.main.async { MainActor.assumeIsolated {
+          guard let self, let view = self.view else { return }
+          view.feed(byteArray: self.legible.pass(copy)[...])
+        } }
       },
       grid: { [weak self] size in DispatchQueue.main.async { MainActor.assumeIsolated { self?.fit(size) } } },
       status: { [weak self] status in DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(status) } } })
@@ -240,7 +246,7 @@ struct TerminalText: Identifiable {
   }
   private var cellHeight: CGFloat {
     guard let view else { return 1 }
-    return TerminalLook.cell(size: view.font.pointSize, spaced: TerminalLook.spaced).height
+    return TerminalLook.cell(size: view.font.pointSize).height
   }
 
   // MARK: TerminalViewDelegate
@@ -293,7 +299,9 @@ struct TerminalHost: UIViewRepresentable {
     let view = TermView(frame: .zero)
     view.inputAccessoryView = nil
     view.showsHorizontalScrollIndicator = false
-    if TerminalLook.spaced { view.setValue(TerminalLook.lineSpacing, forKey: "lineSpacing") }
+    view.lineSpacing = TerminalLook.lineSpacing
+    // Colors 16 to 255 stay the ones every terminal has, not ones derived from the theme.
+    view.getTerminal().ansi256PaletteStrategy = .xterm
     let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinch))
     view.addGestureRecognizer(pinch)
     let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap))
@@ -322,12 +330,12 @@ struct TerminalHost: UIViewRepresentable {
     }
     guard coordinator.dark != dark else { return }
     coordinator.dark = dark
+    pane.legible.dark = dark
     let look = TerminalLook.palette(dark: dark)
     view.installColors(look.ansi.map(TerminalLook.cell))
     view.nativeForegroundColor = TerminalLook.color(look.foreground)
     view.nativeBackgroundColor = TerminalLook.color(look.background)
     view.backgroundColor = TerminalLook.color(look.background)
-    view.feed(text: TerminalLook.extended)
     view.caretColor = TerminalLook.color(look.cursor)
     view.caretTextColor = TerminalLook.color(look.background)
     view.selectedTextBackgroundColor = TerminalLook.color(look.selection)

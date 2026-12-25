@@ -117,7 +117,8 @@ private struct BlockView: View, Equatable {
         }
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
+    // No wider than its columns: a narrow table ends at its last one.
+    .frame(maxWidth: Double(header.count) * 148, alignment: .leading)
     .background(Theme.surface)
     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
@@ -336,15 +337,21 @@ struct DiffView: View {
 
   private struct Line: Identifiable { var id: Int; var old, new: Int?; var text: Substring; var kind: Character }
   private var lines: [Line] {
-    var out: [Line] = [], old = 0, new = 0
-    for (index, line) in patch.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+    var out: [Line] = [], old: Int?, new: Int?
+    // A patch without hunks is shown as it is, with no line numbers made up for it.
+    let hunks = patch.contains("@@ -")
+    for (index, line) in (patch.hasSuffix("\n") ? patch.dropLast() : patch[...]).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
       if line.hasPrefix("@@") {
-        if let found = line.firstMatch(of: /-(\d+)(?:,\d+)? \+(\d+)/) { old = Int(found.1) ?? 0; new = Int(found.2) ?? 0 }
-        out.append(Line(id: index, old: nil, new: nil, text: line, kind: "@"))
-      } else if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") || line.hasPrefix("index ") || line.hasPrefix("\\") { continue }
-      else if line.hasPrefix("+") { out.append(Line(id: index, old: nil, new: new, text: line.dropFirst(), kind: "+")); new += 1 }
-      else if line.hasPrefix("-") { out.append(Line(id: index, old: old, new: nil, text: line.dropFirst(), kind: "-")); old += 1 }
-      else if old > 0 || new > 0 { out.append(Line(id: index, old: old, new: new, text: line.dropFirst(min(1, line.count)), kind: " ")); old += 1; new += 1 }
+        if let found = line.firstMatch(of: /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/) { old = Int(found.1); new = Int(found.2) }
+        out.append(Line(id: index, old: nil, new: nil, text: line, kind: line == "@@" ? "~" : "@"))
+      } else if line.hasPrefix("\\") || hunks && (line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") || line.hasPrefix("index ")) { continue }
+      else if line.hasPrefix("+") { out.append(Line(id: index, old: nil, new: new, text: line.dropFirst(), kind: "+")); if new != nil { new! += 1 } }
+      else if line.hasPrefix("-") { out.append(Line(id: index, old: old, new: nil, text: line.dropFirst(), kind: "-")); if old != nil { old! += 1 } }
+      else if !hunks || old != nil || new != nil {
+        out.append(Line(id: index, old: old, new: new, text: line.dropFirst(min(1, line.count)), kind: " "))
+        if old != nil { old! += 1 }
+        if new != nil { new! += 1 }
+      }
     }
     return out
   }
@@ -364,7 +371,10 @@ struct DiffView: View {
         ScrollView(.horizontal, showsIndicators: false) {
           VStack(alignment: .leading, spacing: 0) {
             ForEach(shown) { line in
-              if line.kind == "@" {
+              if line.kind == "~" {
+                Text("⋯").foregroundStyle(Theme.textFaint).padding(.horizontal, 8).padding(.vertical, 2)
+                  .frame(maxWidth: .infinity, alignment: .leading).background(Theme.surfaceRaised)
+              } else if line.kind == "@" {
                 Text(String(line.text)).font(.custom("Menlo", size: size - 0.5)).foregroundStyle(Theme.accent).padding(.horizontal, 8).padding(.vertical, 3)
                   .frame(maxWidth: .infinity, alignment: .leading).background(Theme.accentBg)
               } else {

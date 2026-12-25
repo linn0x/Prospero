@@ -228,54 +228,78 @@ struct Prompt: Identifiable {
   var done: @MainActor (String) async -> String?
 }
 
-/// The old app's prompt: a title, a note, one bordered field, its refusal, and two buttons at the right.
-/// It comes up from the bottom so the keyboard never covers it.
+/// The old app's prompt: a card in the middle of a dimmed screen with a title, a note, one bordered field,
+/// its refusal, and two buttons at the right. It moves up when the keyboard comes.
 struct PromptSheet: View {
   @State var prompt: Prompt
   @State private var problem: String?
   @State private var busy = false
   @State private var height = 190.0
+  @State private var chosen: TextSelection?
+  @State private var centred = Curtain<EmptyView>.fits
   @Environment(\.dismiss) private var dismiss
   @FocusState private var focused: Bool
+
   var body: some View {
+    if centred {
+      Curtain(dim: 0.62, edge: .center, backdrop: "关闭输入弹窗", locked: busy) { close in
+        card(close)
+          .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+          .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
+          .frame(maxWidth: 420).padding(.horizontal, 24)
+          .accessibilityAddTraits(.isModal)
+      }
+    } else {
+      card { dismiss() }
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents([.height(height)])
+        .presentationDragIndicator(.hidden)
+        .presentationBackground(Theme.surface)
+        .presentationCornerRadius(Theme.Radius.lg)
+        .interactiveDismissDisabled(busy)
+    }
+  }
+
+  private func card(_ close: @escaping () -> Void) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       Text(prompt.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
-      if !prompt.message.isEmpty { Text(prompt.message).font(Theme.sub).lineSpacing(2).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
-      TextField(prompt.placeholder, text: $prompt.text, prompt: Text(prompt.placeholder).foregroundStyle(Theme.textFaint))
+      if !prompt.message.isEmpty { Text(prompt.message).font(.system(size: 13)).lineSpacing(2).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
+      TextField(prompt.placeholder, text: $prompt.text, selection: $chosen, prompt: Text(prompt.placeholder).foregroundStyle(Theme.textFaint))
         .font(.system(size: 16)).foregroundStyle(Theme.text).tint(Theme.accent)
-        .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).onSubmit(finish).disabled(busy)
+        .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).onSubmit { finish(close) }.disabled(busy)
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(problem == nil ? Theme.border : Theme.danger, lineWidth: 1) }
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(problem == nil ? Theme.border : Theme.danger, lineWidth: 1) }
         .padding(.top, 14)
         .onChange(of: prompt.text) { problem = nil }
-      Text(problem ?? " ").font(.system(size: 12)).foregroundStyle(Theme.danger).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
+      Text(problem ?? " ").font(.system(size: 12)).foregroundStyle(Theme.danger).frame(minHeight: 17).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
+        .accessibilityHidden(problem == nil)
       HStack(spacing: 10) {
         Spacer()
-        Button("取消") { dismiss() }.font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
-        Button(action: finish) {
+        Button("取消", action: close).font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
+        Button { finish(close) } label: {
           Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text(prompt.action).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
-            .padding(.horizontal, 16).frame(minWidth: 78, minHeight: 40).background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        }.buttonStyle(PressFade(to: 0.72)).disabled(busy)
+            .padding(.horizontal, 16).frame(minWidth: 78, minHeight: 40).background(Theme.accent, in: RoundedRectangle(cornerRadius: 9))
+        }.buttonStyle(PressFade(to: 0.72)).disabled(busy).opacity(busy ? 0.42 : 1)
       }.padding(.top, 6)
     }
     .padding(18)
-    .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }
-    .frame(maxHeight: .infinity, alignment: .top)
-    .presentationDetents([.height(height)])
-    .presentationDragIndicator(.hidden)
-    .presentationBackground(Theme.surface)
-    .presentationCornerRadius(Theme.Radius.lg)
-    .interactiveDismissDisabled(busy)
-    .onAppear { focused = true }
+    .task {
+      focused = true
+      // What is there already is selected once the field has the keyboard, so that typing replaces it.
+      try? await Task.sleep(for: .milliseconds(120))
+      if !prompt.text.isEmpty { chosen = TextSelection(range: prompt.text.startIndex..<prompt.text.endIndex) }
+    }
   }
-  private func finish() {
+  private func finish(_ close: @escaping () -> Void) {
     guard !busy else { return }
     busy = true
     Task {
       problem = await prompt.done(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines))
       busy = false
-      if problem == nil { dismiss() }
+      // The lock on closing lifts with the next drawing.
+      if problem == nil { try? await Task.sleep(for: .milliseconds(20)); close() }
     }
   }
 }

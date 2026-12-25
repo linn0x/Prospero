@@ -43,7 +43,7 @@ struct BotChatScreen: View {
     .toolbar(.hidden, for: .navigationBar)
     .background { if tab == .chat { BotSwipeBack() } }
     .sheet(item: $sheet) { route in
-      BotSheet(desk: desk, route: route, thread: live.flatMap(current), modelId: $modelId) { id in pick = id.map(Pick.thread) ?? .main; go(.chat) } selectBot: { id in
+      BotSheet(desk: desk, route: route, thread: live.flatMap(current), modelId: $modelId, resetThread: { pick = .main }) { id in pick = id.map(Pick.thread) ?? .main; go(.chat) } selectBot: { id in
         if id != bot { model.open(.bot(host: computer.id, bot: id, thread: nil)) } else { go(.chat) }
       }
     }
@@ -70,7 +70,7 @@ struct BotChatScreen: View {
 
   @ViewBuilder private func chat(_ bot: Bot, _ thread: BotThread?) -> some View {
     if let thread {
-      SessionScreen(computer: computer, sid: thread.sessionId, agent: nil, readOnly: !thread.isDesktop).id(thread.sessionId)
+      SessionScreen(computer: computer, sid: thread.sessionId, agent: nil, readOnly: !thread.isDesktop, assistant: BotChat(name: bot.name, title: thread.isDesktop ? thread.title : nil, quick: thread.messageCount == 0)).id(thread.sessionId)
         .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { topBar(bot, thread); banners(bot) } }
         .task(id: "\(thread.id) \(thread.unreadCount > 0)") {
           if thread.unreadCount > 0 { _ = try? await computer.bot("thread.mark_read", ["botId": .string(bot.id), "threadId": .string(thread.id)]) }

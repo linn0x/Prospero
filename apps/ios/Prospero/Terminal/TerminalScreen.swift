@@ -16,6 +16,8 @@ struct TerminalScreen: View {
   @State private var full = false
   @State private var binding = false
   @State private var menu = false
+  @State private var switching = false
+  @State private var archiving = false
   @State private var closing = false
   @State private var deleting = false
   @State private var restarting = false
@@ -76,6 +78,14 @@ struct TerminalScreen: View {
     .sheet(isPresented: $closing) { confirm(shell ? "关闭终端" : "结束会话", "电脑端会话进程会被终止，未完成的工作可能丢失。", shell ? "关闭终端" : "结束电脑端会话") { computer.end(sid); closing = false; dismiss() } }
     .sheet(isPresented: $deleting) { confirm("删除终端", "删除这个已结束的终端记录，工作目录中的文件会保留。", "删除终端") { computer.end(sid); computer.forget(sid); deleting = false; dismiss() } }
     .sheet(item: $extract) { ExtractSheet(text: $0) }
+    .sheet(isPresented: $archiving) { LifecycleSheet(computer: computer, sid: sid, archive: true) { archiving = false; dismiss() } }
+    .sheet(isPresented: $switching) {
+      SessionSwitcher(sessions: switchable, current: sid) { next in
+        switching = false
+        guard !model.path.isEmpty, let chosen = computer.sessions[next] else { return }
+        model.path[model.path.count - 1] = chosen.kind == .pty ? .terminal(host: computer.id, sid: next) : .session(host: computer.id, sid: next)
+      }
+    }
     .sheet(isPresented: $binding) { NativePicker(computer: computer, sid: sid) { _ in pane.close(); pane.open(computer, sid) } }
     .onAppear {
       pane.say = { model.say($0) }
@@ -94,16 +104,23 @@ struct TerminalScreen: View {
     HStack(spacing: 8) {
       Button { dismiss() } label: { Sym("chevron.left", 16, .semibold).foregroundStyle(Theme.text).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -8)) }
         .buttonStyle(PressFade(to: 0.5)).accessibilityLabel("返回项目会话列表")
-      VStack(alignment: .leading, spacing: 1) {
-        Text(session?.title.isEmpty == false ? session!.title : shell ? "Shell 终端" : "终端")
-          .font(.system(size: 13.5, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
-        HStack(spacing: 4) {
-          Circle().fill(Theme.status(ended ? "done" : session?.status.rawValue ?? "starting")).frame(width: 5, height: 5)
-          Text(meta).font(.system(size: 10.5)).foregroundStyle(Theme.textDim).lineLimit(1)
+      let name = session?.title.isEmpty == false ? session!.title : shell ? "Shell 终端" : "终端", others = switchable.count > 1
+      Button { switching = true } label: {
+        VStack(alignment: .leading, spacing: 1) {
+          HStack(spacing: 5) {
+            Text(name).font(.system(size: 13.5, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
+            if others { Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
+          }
+          HStack(spacing: 4) {
+            Circle().fill(Theme.status(ended ? "done" : session?.status.rawValue ?? "starting")).frame(width: 5, height: 5)
+            Text(meta).font(.system(size: 10.5)).foregroundStyle(Theme.textDim).lineLimit(1)
+          }
         }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .accessibilityElement(children: .combine)
+      .buttonStyle(PressFade()).disabled(!others)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(others ? "当前会话 \(name)，切换到其他会话" : "\(name)，\(meta)")
       HStack(spacing: 2) {
         if shell, !ended { tool("xmark", 15, Theme.danger, "关闭终端") { closing = true } }
         tool("arrow.up.left.and.arrow.down.right", 14, Theme.textDim, "终端全屏") { full = true }
@@ -115,6 +132,11 @@ struct TerminalScreen: View {
     .padding(.horizontal, 10).frame(minHeight: 40)
     .background(Theme.surface)
     .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+  }
+  /// Every session of the computer, as the old title's switcher listed them: those that wait or run first, then the newest.
+  private var switchable: [WireSession] {
+    func rank(_ session: WireSession) -> Int { session.status == .waitingApproval ? 0 : session.status == .running || session.status == .starting ? 1 : 2 }
+    return computer.sessions.values.filter { !$0.isArchived || $0.id == sid }.sorted { (rank($0), $1.createdAt) < (rank($1), $0.createdAt) }
   }
   private func tool(_ symbol: String, _ points: Double, _ tint: Color, _ label: String, action: @escaping () -> Void) -> some View {
     Button(action: action) { Sym(symbol, points).foregroundStyle(tint).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -6)) }
@@ -168,7 +190,7 @@ struct TerminalScreen: View {
       let chosen = size(space.size.width)
       let points = pane.wide ? TerminalLook.fitting(TerminalLook.wideColumns, width: width, upTo: chosen) : pane.columns.map { TerminalLook.fitting($0, width: width, upTo: chosen) } ?? chosen
       // Whole rows only, standing on the bottom edge as in the old terminal: what is left over stays above.
-      let row = TerminalLook.cell(size: points, spaced: TerminalLook.spaced).height
+      let row = TerminalLook.cell(size: points).height
       TerminalHost(pane: pane, size: points, dark: scheme == .dark, direct: !composer && !ended) { pane.wide = false; model.settings.terminalSize = $0 }
         .frame(width: width, height: min(room, max(row, (room / row).rounded(.down) * row + 0.5)))
         .padding(inset)
@@ -228,13 +250,25 @@ struct TerminalScreen: View {
   // MARK: Sheets
 
   private var more: some View {
-    SheetScaffold(title: session?.title.isEmpty == false ? session!.title : "终端") {
+    let pinned = model.prefs(computer.id).pinnedSessions.contains(sid)
+    return SheetScaffold(title: session?.title.isEmpty == false ? session!.title : "终端") {
+      ActionRow(label: pinned ? "取消置顶会话" : "置顶会话", detail: "固定在首页与工作区侧栏顶部，方便快速切回", symbol: pinned ? "pin.fill" : "pin") {
+        model.change(computer.id) { if !$0.pinnedSessions.insert(sid).inserted { $0.pinnedSessions.remove(sid) } }
+        menu = false
+      }
+      ActionRow(label: searching ? "关闭搜索" : "搜索会话内容", detail: "在终端缓冲区中查找内容", symbol: "magnifyingglass") {
+        menu = false
+        if searching { searching = false; query = ""; pane.search("") } else { searching = true; finding = true }
+      }
       ActionRow(label: "浏览项目文件", detail: "查看工作区目录结构与文件内容", symbol: "folder.fill") { menu = false; model.push(.files(host: computer.id, sid: sid, path: "")) }
       ActionRow(label: "查看项目改动", detail: "查看 Git 分支、工作树状态与代码改动", symbol: "arrow.triangle.branch") { menu = false; model.push(.git(host: computer.id, sid: sid)) }
       if let session, NativePicker.needed(session, computer) {
         ActionRow(label: "接回原生对话", detail: "选这个终端用过的那段对话，从它接着做", symbol: "link") { menu = false; binding = true }
       }
       if !shell, !ended { ActionRow(label: "重新启动", detail: "在同一目录重新打开这个终端", symbol: "arrow.clockwise") { menu = false; restart() } }
+      if let session, !session.isArchived, !ended {
+        ActionRow(label: "停止并归档", detail: "停止执行、释放资源并保留历史", symbol: "archivebox") { menu = false; archiving = true }
+      }
       if ended {
         ActionRow(label: "删除终端", detail: "删除这条已结束的终端记录", symbol: "trash", destructive: true) { menu = false; deleting = true }
       } else {

@@ -16,6 +16,8 @@ struct BotSheet: View {
   @Binding var modelId: String?
   /// Shows a thread, or the main one for nil.
   var selectThread: (String?) -> Void
+  /// What it runs on changed and a new main conversation was made: the page that is shown stays.
+  var resetThread: () -> Void
   var selectBot: (String) -> Void
   @State private var route: BotSheetRoute
   @State private var busy = false
@@ -36,8 +38,8 @@ struct BotSheet: View {
     var id: String { source.id + "/" + (route.id ?? "") }
   }
 
-  init(desk: BotDesk, route: BotSheetRoute, thread: BotThread?, modelId: Binding<String?> = .constant(nil), selectThread: @escaping (String?) -> Void, selectBot: @escaping (String) -> Void) {
-    self.desk = desk; self.thread = thread; _modelId = modelId; self.selectThread = selectThread; self.selectBot = selectBot
+  init(desk: BotDesk, route: BotSheetRoute, thread: BotThread?, modelId: Binding<String?> = .constant(nil), resetThread: @escaping () -> Void = {}, selectThread: @escaping (String?) -> Void, selectBot: @escaping (String) -> Void) {
+    self.desk = desk; self.thread = thread; _modelId = modelId; self.resetThread = resetThread; self.selectThread = selectThread; self.selectBot = selectBot
     _route = State(initialValue: route)
   }
 
@@ -246,7 +248,7 @@ struct BotSheet: View {
       var draft = BotDraft(bot)
       try await edit(&draft)
       try await desk.send("update", ["input": draft.json])
-      selectThread(nil)
+      resetThread()
       desk.model.say(said)
       dismiss()
     }

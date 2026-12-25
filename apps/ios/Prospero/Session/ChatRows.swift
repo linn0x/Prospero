@@ -278,6 +278,42 @@ private struct ReplyView: View {
   }
 }
 
+/// An assistant's answer: the text, and one small button that copies it. Held, it lets a part be chosen.
+struct BotReplyView: View, Equatable {
+  var text: String
+  var actions: ChatActions
+  @Environment(\.chatScale) private var scale
+
+  nonisolated static func == (a: BotReplyView, b: BotReplyView) -> Bool { a.text == b.text }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      MarkdownView(text: text, size: 15 * scale)
+      Image(systemName: "doc.on.doc").font(.system(size: 13)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).contentShape(Rectangle())
+        .onTapGesture { actions.copy(text, "完整回复") }
+        .onLongPressGesture(minimumDuration: 0.4) { Haptics.select(); actions.select(text) }
+        .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel("复制回复").accessibilityHint("长按选择部分内容")
+        .accessibilityAction(named: "选择复制") { actions.select(text) }
+    }
+    .padding(.horizontal, 2)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// Under an assistant's conversation while it answers: no agent's name, only that an answer is coming and the way to stop it.
+struct BotWorkingLine: View {
+  var stop: () -> Void
+  var body: some View {
+    HStack(spacing: 10) {
+      ProgressView().controlSize(.small).tint(Theme.textDim)
+      Text("正在回复…").font(.system(size: 14)).foregroundStyle(Theme.textDim)
+      Button(action: stop) {
+        Image(systemName: "stop.circle").font(.system(size: 19)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).contentShape(Rectangle())
+      }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("停止回复")
+    }.frame(minHeight: 44)
+  }
+}
+
 private struct ToolCard: View {
   var tool: ChatLog.Tool
   var actions: ChatActions

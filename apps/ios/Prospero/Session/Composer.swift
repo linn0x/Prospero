@@ -388,7 +388,7 @@ struct Composer: View {
   // MARK: Pictures
 
   /// Makes what is sent and what is shown, away from the main thread.
-  private static func prepare(_ data: Data) async -> Picture? {
+  static func prepare(_ data: Data) async -> Picture? {
     await Task.detached(priority: .userInitiated) { UIImage(data: data).flatMap(make) }.value
   }
   private static func prepare(_ image: UIImage) async -> Picture? {

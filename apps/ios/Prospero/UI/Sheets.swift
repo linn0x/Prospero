@@ -1,38 +1,155 @@
 import SwiftUI
 
 /// The bottom sheet of the old app: a grabber, a title with a round close button, and content that scrolls
-/// once it is taller than 82% of the screen. Put it inside `.sheet`, or use `.bottomSheet`.
+/// once it is taller than 82% of the screen. It stands on the bottom edge and reaches both sides, with only
+/// its upper corners round. Put it inside `.sheet`, or use `.bottomSheet`.
 struct SheetScaffold<Content: View>: View {
   var title: String
   @ViewBuilder var content: Content
   @Environment(\.dismiss) private var dismiss
   @State private var inner = 120.0
+  @State private var pull = 0.0
+  @State private var attached = Curtain<EmptyView>.fits
 
   var body: some View {
     let most = UIScreen.main.bounds.height * 0.82, head = 68.0
-    VStack(spacing: 0) {
-      Capsule().fill(Theme.border).frame(width: 38, height: 4).padding(.top, 10)
-      HStack(spacing: Theme.Space.md) {
-        Text(title).font(.system(size: 17, weight: .bold)).tracking(-0.3).foregroundStyle(Theme.text).lineLimit(1)
-        Spacer(minLength: 0)
-        Button { dismiss() } label: {
-          Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim)
-            .frame(width: 30, height: 30).background(Theme.surfaceRaised, in: Circle()).contentShape(Circle().inset(by: -8))
-        }.buttonStyle(.plain).accessibilityLabel("关闭")
-      }.padding(.vertical, Theme.Space.md)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) { content }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.bottom, Theme.Space.lg + Theme.Space.xs)
-          .onGeometryChange(for: Double.self) { $0.size.height } action: { inner = $0 }
-      }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+    if attached {
+      // The old sheet was at most 82% of the screen, the part under the home bar included.
+      let foot = Theme.Space.lg + (Curtain<EmptyView>.window.map { Double($0.safeAreaInsets.bottom) } ?? 0)
+      Curtain(dim: 0.44, edge: .bottom, rise: 44, backdrop: "关闭弹层") { close in
+        VStack(spacing: 0) {
+          VStack(spacing: 0) {
+            Capsule().fill(Theme.border).frame(width: 38, height: 4).padding(.top, 10)
+            heading(close)
+          }
+          .contentShape(Rectangle())
+          .gesture(DragGesture(minimumDistance: 6).onChanged { pull = $0.translation.height >= 0 ? $0.translation.height : $0.translation.height * 0.18 }.onEnded { drag in
+            // As the old sheet let go: far enough down, or a short flick down, closes it.
+            if drag.translation.height > 76 || drag.translation.height > 24 && drag.velocity.height > 700 { close() }
+            else { withAnimation(Curtain<EmptyView>.spring) { pull = 0 } }
+          })
+          scroll.frame(maxHeight: max(0, min(inner, most - head - foot)))
+        }
+        .padding(.horizontal, Theme.Space.lg).padding(.bottom, Theme.Space.lg)
+        .background { UnevenRoundedRectangle(topLeadingRadius: Theme.Radius.lg, topTrailingRadius: Theme.Radius.lg).fill(Theme.surface).ignoresSafeArea(edges: .bottom) }
+        .offset(y: pull)
+      }
+    } else {
+      // Where the screen is wide the system's own sheet floats in the middle, as the old one did there.
+      VStack(spacing: 0) {
+        Capsule().fill(Theme.border).frame(width: 38, height: 4).padding(.top, 10)
+        heading { dismiss() }
+        scroll
+      }
+      .padding(.horizontal, Theme.Space.lg)
+      .frame(maxHeight: .infinity, alignment: .top)
+      .presentationDetents([.height(min(most, head + inner + Theme.Space.lg + Theme.Space.xs))])
+      .presentationDragIndicator(.hidden)
+      .presentationBackground(Theme.surface)
+      .presentationCornerRadius(Theme.Radius.lg)
     }
-    .padding(.horizontal, Theme.Space.lg)
-    .frame(maxHeight: .infinity, alignment: .top)
-    .presentationDetents([.height(min(most, head + inner))])
-    .presentationDragIndicator(.hidden)
-    .presentationBackground(Theme.surface)
-    .presentationCornerRadius(Theme.Radius.lg)
+  }
+
+  private func heading(_ close: @escaping () -> Void) -> some View {
+    HStack(spacing: Theme.Space.md) {
+      Text(title).font(.system(size: 17, weight: .bold)).tracking(-0.3).foregroundStyle(Theme.text).lineLimit(1)
+      Spacer(minLength: 0)
+      Button(action: close) {
+        Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim)
+          .frame(width: 30, height: 30).background(Theme.surfaceRaised, in: Circle()).contentShape(Circle().inset(by: -8))
+      }.buttonStyle(.plain).accessibilityLabel("关闭")
+    }.padding(.vertical, Theme.Space.md)
+  }
+  private var scroll: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) { content }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, Theme.Space.xs)
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { inner = $0 }
+    }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+  }
+}
+
+/// What a sheet shows, laid over the whole screen the way the old app's modals were: the page behind stays
+/// where it is and is dimmed, a touch on the dimmed part closes, and the content fades in while it settles.
+/// The system's sheet would float it clear of the edges; asked to cover the screen with nothing of its own,
+/// it leaves the drawing to this view and still keeps what a sheet does for the keyboard and for VoiceOver.
+struct Curtain<Content: View>: View {
+  var dim: Double
+  var edge: Alignment
+  /// How far below its place the content starts.
+  var rise = 0.0
+  var backdrop: String
+  /// While this holds, nothing closes it.
+  var locked = false
+  @ViewBuilder var content: (_ close: @escaping () -> Void) -> Content
+  @Environment(\.dismiss) private var dismiss
+  @State private var lit = false
+  @State private var settled = false
+
+  /// A phone, or a window as narrow as one: there a sheet can be made to cover the screen.
+  @MainActor static var fits: Bool { window?.traitCollection.horizontalSizeClass != .regular }
+  @MainActor static var window: UIWindow? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.keyWindow
+  }
+  /// The spring of the old sheet.
+  static var spring: Animation { .interpolatingSpring(mass: 0.72, stiffness: 380, damping: 28) }
+
+  var body: some View {
+    ZStack(alignment: edge) {
+      Color.black.opacity(dim).ignoresSafeArea()
+        .contentShape(Rectangle()).onTapGesture(perform: close)
+        .accessibilityElement().accessibilityLabel(backdrop).accessibilityAddTraits(.isButton)
+      content(close).offset(y: settled ? 0 : rise)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    // What stands in the middle stands in the middle of the screen, the status bar included.
+    .ignoresSafeArea(.container, edges: edge == .center ? .top : [])
+    .opacity(lit ? 1 : 0)
+    .background { CoverProbe().allowsHitTesting(false).accessibilityHidden(true) }
+    .presentationCompactAdaptation(.fullScreenCover)
+    .presentationBackground(.clear)
+    .interactiveDismissDisabled(locked)
+    .accessibilityAction(.escape, close)
+    .onAppear {
+      withAnimation(.easeOut(duration: 0.22)) { lit = true }
+      withAnimation(Self.spring) { settled = true }
+    }
+  }
+
+  private func close() {
+    guard !locked, lit else { return }
+    withAnimation(.easeOut(duration: 0.18)) { lit = false; settled = false } completion: {
+      // It has faded already; the system has nothing left to move away.
+      var plain = Transaction()
+      plain.disablesAnimations = true
+      withTransaction(plain) { dismiss() }
+    }
+  }
+}
+
+/// The system brings a cover up from the bottom edge and takes it away the same way. The old modals
+/// did not move: they faded. This stops the way in where it stands and asks for a fade on the way out.
+private struct CoverProbe: UIViewRepresentable {
+  func makeUIView(context: Context) -> Probe { Probe() }
+  func updateUIView(_ view: Probe, context: Context) {}
+
+  final class Probe: UIView {
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      guard window != nil else { return }
+      var next = self.next
+      while let responder = next, !(responder is UIViewController) { next = responder.next }
+      guard var shown = next as? UIViewController else { return }
+      while let parent = shown.parent { shown = parent }
+      guard shown.presentingViewController != nil else { return }
+      shown.modalTransitionStyle = .crossDissolve
+      DispatchQueue.main.async { [weak shown] in
+        var view = shown?.view
+        while let moving = view, !(moving is UIWindow) { moving.layer.removeAllAnimations(); view = moving.superview }
+      }
+    }
   }
 }
 

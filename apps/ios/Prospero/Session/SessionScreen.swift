@@ -9,6 +9,8 @@ struct SessionScreen: View {
   var agent: String?
   /// Held somewhere else, such as Feishu: nothing is sent from here.
   var readOnly = false
+  /// An assistant's conversation: only what is said, its own empty page, progress line and field.
+  var assistant: BotChat?
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
   @Environment(\.isPresented) private var pushed
@@ -43,13 +45,22 @@ struct SessionScreen: View {
   }
 
   var body: some View {
-    let session = session, rows = rows(session), sending = agent == nil && search == nil ? feed?.sending ?? [] : []
+    let session = session, rows = assistant == nil ? rows(session) : [], lines = assistant.map { BotLine.lines(feed?.log.items ?? [], title: $0.title) } ?? [], sending = agent == nil && search == nil ? feed?.sending ?? [] : []
     let root = session?.cwd, codex = session?.agent == .codex, working = working
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 16) {
         ForEach(rows) { row in ChatRowView(row: row, actions: actions, live: false, root: root, codex: codex).equatable() }
+        ForEach(lines) { line in
+          switch line {
+          case .item(let item): ChatRowView(row: .item(item), actions: actions, live: false, root: nil).equatable()
+          case .reply(_, let text): BotReplyView(text: text, actions: actions).equatable()
+          }
+        }
         ForEach(sending) { SendingBubble(message: $0, online: computer.isOnline) }
-        if let session, let working { WorkingLine(agent: session.agent.rawValue, status: working, stop: agent == nil ? { Haptics.medium(); computer.interrupt(sid) } : nil).padding(.top, -6) }
+        if assistant != nil {
+          // What waits for the user says so itself.
+          if working != nil, !lines.contains(where: \.waits) { BotWorkingLine { Haptics.medium(); computer.interrupt(sid) } }
+        } else if let session, let working { WorkingLine(agent: session.agent.rawValue, status: working, stop: agent == nil ? { Haptics.medium(); computer.interrupt(sid) } : nil).padding(.top, -6) }
       }
       .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, working == nil ? 36 : 20)
       .frame(maxWidth: 880).frame(maxWidth: .infinity)
@@ -61,8 +72,8 @@ struct SessionScreen: View {
     .scrollDismissesKeyboard(.interactively)
     .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 80 } action: { _, now in atEnd = now; if now { following = true; unread = false } }
     .onScrollPhaseChange { _, phase in if phase == .interacting || phase == .decelerating { following = atEnd } }
-    .onChange(of: stamp(rows) &+ sending.count) { if following { position.scrollTo(edge: .bottom) } else { unread = true } }
-    .overlay { empty(rows.isEmpty && sending.isEmpty && working == nil) }
+    .onChange(of: stamp(rows) &+ sending.count &+ lines.count) { if following { position.scrollTo(edge: .bottom) } else { unread = true } }
+    .overlay { empty(rows.isEmpty && lines.isEmpty && sending.isEmpty && working == nil) }
     .overlay(alignment: .bottom) {
       if unread, !atEnd {
         Button { following = true; unread = false; withAnimation { position.scrollTo(edge: .bottom) } } label: {
@@ -102,7 +113,7 @@ struct SessionScreen: View {
     VStack(spacing: 0) {
       if !embedded { header(session) }
       if !computer.isOnline { reconnect }
-      if agent == nil, let subagents = session?.subagents, !subagents.isEmpty { rail(subagents) }
+      if agent == nil, assistant == nil, let subagents = session?.subagents, !subagents.isEmpty { rail(subagents) }
       if search != nil { searchBar }
       if let session, session.isArchived, !readOnly {
         Button { sheet = .lifecycle(archive: false) } label: {
@@ -255,6 +266,12 @@ struct SessionScreen: View {
     if empty {
       if feed?.loaded != true, search == nil {
         if computer.isOnline { ProgressView().tint(Theme.accent) }
+      } else if let assistant {
+        VStack(spacing: 8) {
+          Image(systemName: "sparkles").font(.system(size: 26)).foregroundStyle(BotTheme.accent).frame(height: 32)
+          Text("有什么想聊的？").font(.system(size: 16, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text)
+          Text("给 \(assistant.name) 发消息，开始对话。").font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+        }.padding(.horizontal, 16).frame(height: 260).padding(.bottom, 37).frame(maxHeight: .infinity, alignment: .bottom)
       } else {
         VStack(spacing: 8) {
           Image(systemName: search != nil ? "magnifyingglass" : "bubble.left.and.text.bubble.right").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
@@ -313,7 +330,15 @@ struct SessionScreen: View {
         Composer(computer: computer, sid: sid, session: session, subagent: subagent?.name ?? "子 Agent", busy: working != nil) { text, _, _ in computer.tell(sid, subagent: agent, text) }
       }
     } else if readOnly {
-      Text("此对话仅供查看，请在飞书中回复。").font(.system(size: 13)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity).padding(.vertical, 12).background(Theme.bg)
+      Text("此对话仅供查看，请在飞书中回复。").font(.system(size: 12)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
+        .background { Theme.surface.ignoresSafeArea(.all, edges: .bottom) }
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+    } else if let assistant {
+      BotComposer(sid: sid, name: assistant.name, quick: assistant.quick) { text, pictures in
+        computer.send(sid, text, pictures: pictures)
+        following = true
+        withAnimation { position.scrollTo(edge: .bottom) }
+      }
     } else if let session {
       Composer(computer: computer, sid: sid, session: session, busy: working != nil) { text, pictures, delivery in
         if handled(text, pictures) { return }
