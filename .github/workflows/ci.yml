@@ -46,10 +46,10 @@ jobs:
         run: cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test Rust workspace
         if: runner.os != 'Windows'
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Test Windows workspace within runner Job
         if: runner.os == 'Windows'
-        run: cargo test --workspace --locked -- --skip conpty_shell_survives_daemon_restarts_and_explicit_close_archives_it
+        run: cargo test --workspace --locked --no-fail-fast -- --skip conpty_shell_survives_daemon_restarts_and_explicit_close_archives_it
       - name: Accept Linux native daemon and PTY
         if: runner.os == 'Linux'
         timeout-minutes: 8

@@ -11,6 +11,11 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 
+# Hosts check the digest of whole executables; unoptimized, that takes so long
+# that the tests time out on small machines.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
