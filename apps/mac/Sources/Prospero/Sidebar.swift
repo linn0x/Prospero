@@ -17,6 +17,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
   private let search = NSTextField()
   private var frame: SidebarFrame { view as! SidebarFrame }
   var pages: NSView? { frame.pages }
+  func pose(open: CGFloat, full: CGFloat) { frame.pose(open: open, full: full) }
   private var roots: [Node] = []
   private var nodes: [String: Node] = [:]
   private var shape: [String] = []
@@ -477,6 +478,20 @@ final class SidebarFrame: NSView {
   let more: IconButton
   private let dot = Surface(Theme.red, radius: 3.5), halo = Surface(Theme.red.withAlphaComponent(0.12), radius: 6.5)
   private var rail = false
+  /// From 0, only the buttons, to 1. `full` is the width when it is open: the
+  /// list keeps it on the way, so its names are not cut anew on every frame.
+  private var open: CGFloat = 1, full: CGFloat = 0
+  private let drawer = Drawer()
+  private final class Drawer: NSView {
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { true }
+  }
+  static func top(_ open: CGFloat) -> CGFloat { ContentView.insets.top + (8 - ContentView.insets.top) * open }
+  func pose(open: CGFloat, full: CGFloat) {
+    guard open != self.open || full != self.full else { return }
+    self.open = open; self.full = full
+    update()
+  }
   /// The pages of the settings, while they are open.
   private(set) var pages: NSView?
   /// The search field is there only while it is used.
@@ -489,7 +504,9 @@ final class SidebarFrame: NSView {
     glass.contentTintColor = Theme.muted
     new.leftAligned = true
     if let pane { addSubview(pane) }
-    ([card, pill, glass, search, scroll, new, toggle, find, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
+    drawer.clipsToBounds = true
+    drawer.addSubview(scroll)
+    ([card, drawer, pill, glass, search, new, toggle, find, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
     update()
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -499,7 +516,7 @@ final class SidebarFrame: NSView {
   func update(rail: Bool, settings open: Bool, pages make: () -> NSView, daemon color: NSColor, online: Bool, status: String, problem: String?) {
     self.rail = rail
     settings.chosen = open
-    if open, !rail, pages == nil { let list = make(); pages = list; addSubview(list); window?.makeFirstResponder(list) }
+    if open, !rail, pages == nil { let list = make(); pages = list; drawer.addSubview(list); window?.makeFirstResponder(list) }
     else if !open || rail, let list = pages { list.removeFromSuperview(); pages = nil }
     // A service that runs is only a dot; anything else says what is wrong.
     daemon.label = rail || online ? "" : "     " + status
@@ -511,12 +528,19 @@ final class SidebarFrame: NSView {
     update()
   }
   private func update() {
-    for item in [scroll, add, more, find] as [NSView] { item.isHidden = rail || pages != nil }
+    // On its way it is neither: the list fades.
+    let list = open > 0 && pages == nil && !(rail && settings.chosen)
+    for item in [scroll, add, more, find] as [NSView] { item.isHidden = !list }
+    drawer.isHidden = open == 0
+    if drawer.alphaValue != open { drawer.alphaValue = open }
+    // Gone before there is no room for them.
+    let late = max(0, open * 2 - 1)
+    for item in [add, more, find] as [NSView] where item.alphaValue != late { item.alphaValue = late }
     for item in [pill, glass, search] as [NSView] { item.isHidden = rail || pages != nil || !searching }
     new.isHidden = pages != nil
     find.chosen = searching
-    new.showsLabel = !rail
-    new.leftAligned = !rail
+    let named = open > 0.6
+    if new.showsLabel != named { new.showsLabel = named }
     settings.showsLabel = false
     needsLayout = true
   }
@@ -524,36 +548,33 @@ final class SidebarFrame: NSView {
   override func layout() {
     super.layout()
     let width = bounds.width, height = bounds.height
-    let top = rail ? ContentView.insets.top : 8
+    let top = Self.top(open)
     card.frame = NSRect(x: 8, y: top, width: width - 8, height: height - top - 8)
     pane?.frame = card.frame
-    var center: CGPoint
-    if rail {
-      let x = (8 + width) / 2 - 14
-      toggle.frame = NSRect(x: x, y: top + 8, width: 28, height: 28)
-      new.frame = NSRect(x: x, y: top + 40, width: 28, height: 28)
-      daemon.frame = NSRect(x: x, y: height - 76, width: 28, height: 28)
-      settings.frame = NSRect(x: x, y: height - 44, width: 28, height: 28)
-      center = NSPoint(x: daemon.frame.midX, y: daemon.frame.midY)
-    } else {
-      toggle.frame = NSRect(x: width - 38, y: 6, width: 28, height: 28)
-      find.frame = NSRect(x: width - 70, y: 6, width: 28, height: 28)
-      new.frame = NSRect(x: 17, y: 46, width: width - 27, height: 32)
-      let top: CGFloat = searching ? 38 : 0
-      pill.frame = NSRect(x: 17, y: 84, width: width - 27, height: 30)
-      glass.frame = NSRect(x: 26, y: 92, width: 14, height: 14)
-      search.frame = NSRect(x: 45, y: 91, width: width - 27 - 28 - 10, height: 16)
-      scroll.frame = NSRect(x: 9, y: 86 + top, width: width - 11, height: max(0, height - 46 - 86 - top))
-      let foot = height - 42
-      pages?.frame = NSRect(x: 17, y: 46, width: width - 27, height: max(0, foot - 46 - 8))
-      more.frame = NSRect(x: width - 38, y: foot, width: 28, height: 28)
-      add.frame = NSRect(x: width - 68, y: foot, width: 28, height: 28)
-      settings.frame = NSRect(x: 15, y: foot, width: 28, height: 28)
-      let room = max(28, width - 68 - 47 - 4)
-      let wide = daemon.label.isEmpty ? 28 : min(room, daemon.wantedWidth)
-      daemon.frame = NSRect(x: 47, y: foot, width: wide, height: 28)
-      center = NSPoint(x: daemon.label.isEmpty ? daemon.frame.midX : daemon.frame.minX + 14, y: daemon.frame.midY)
+    func between(_ closed: NSRect, _ opened: NSRect) -> NSRect {
+      func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * open }
+      return NSRect(x: mix(closed.minX, opened.minX), y: mix(closed.minY, opened.minY), width: mix(closed.width, opened.width), height: mix(closed.height, opened.height))
     }
+    let foot = height - 42, column = (8 + RootView.rail) / 2 - 14
+    func button(_ y: CGFloat) -> NSRect { NSRect(x: column, y: y, width: 28, height: 28) }
+    toggle.frame = between(button(48), NSRect(x: width - 38, y: 6, width: 28, height: 28))
+    new.frame = between(button(80), NSRect(x: 17, y: 46, width: max(28, width - 27), height: 32))
+    settings.frame = between(button(height - 44), NSRect(x: 15, y: foot, width: 28, height: 28))
+    let room = max(28, width - 68 - 47 - 4)
+    daemon.frame = between(button(height - 76), NSRect(x: 47, y: foot, width: daemon.label.isEmpty ? 28 : min(room, daemon.wantedWidth), height: 28))
+    find.frame = toggle.frame.offsetBy(dx: -32, dy: 0)
+    more.frame = NSRect(x: width - 38, y: foot, width: 28, height: 28)
+    add.frame = NSRect(x: width - 68, y: foot, width: 28, height: 28)
+    let under: CGFloat = searching ? 38 : 0
+    pill.frame = NSRect(x: 17, y: 84, width: max(0, width - 27), height: 30)
+    glass.frame = NSRect(x: 26, y: 92, width: 14, height: 14)
+    search.frame = NSRect(x: 45, y: 91, width: max(0, width - 27 - 28 - 10), height: 16)
+    // Closed, the list keeps its size for the next time.
+    drawer.frame = NSRect(x: 9, y: 0, width: max(0, width - 11), height: height)
+    let whole = full > 0 ? full : width
+    scroll.frame = NSRect(x: 0, y: new.frame.maxY + 8 + under, width: whole - 11, height: max(0, height - 46 - 86 - under))
+    pages?.frame = NSRect(x: 8, y: toggle.frame.maxY + 12, width: whole - 27, height: max(0, foot - 46 - 8))
+    let center = NSPoint(x: daemon.frame.minX + 14, y: daemon.frame.midY)
     halo.frame = NSRect(x: center.x - 6.5, y: center.y - 6.5, width: 13, height: 13)
     dot.frame = NSRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)
   }

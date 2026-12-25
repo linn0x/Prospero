@@ -77,9 +77,11 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     }
     if window?.title != name { window?.title = name }
     // A new terminal must see its final size, or its session is resized twice.
+    let slide = root.slide()
     root.update()
     window?.layoutIfNeeded()
     content.update()
+    slide?()
   }
 
   func dim(_ on: Bool) { root.dim(on) }
@@ -378,7 +380,8 @@ final class RootView: Surface {
       }
       #endif
     }
-    [sidebar.view, content, handle].forEach(addSubview)
+    // While it slides, the content passes under the sidebar.
+    [content, sidebar.view, handle].forEach(addSubview)
   }
   #if BENCH
   private var paper: NSView?
@@ -396,19 +399,109 @@ final class RootView: Surface {
   }()
   required init?(coder: NSCoder) { fatalError("not used") }
 
+  // MARK: Sliding
+
+  /// The sidebar on its way between its two widths. The rest has its final
+  /// size at once, so terminals and conversations are laid out once; layers
+  /// carry it from where it was.
+  private struct Slide { var from: CGFloat, open: CGFloat, start: Double? }
+  private var sliding: Slide?, link: CADisplayLink?
+  /// What the layout goes by. AppKit lays a view out as soon as a model that
+  /// its layout has read changes, and then there is no place left to start from.
+  private var rail = false { didSet { content.rail = rail } }
+  private var isNew = true, wasFocused = false
+  /// How far it is open, and how wide it is drawn.
+  private var open: CGFloat = 1, shown: CGFloat = 0
+  #if BENCH
+  /// Slow, to take pictures on the way; and how late its frames were.
+  private static let time = 0.24 * (ProcessInfo.processInfo.environment["PROSPERO_SLOW"].flatMap(Double.init) ?? 1)
+  private var gaps: [Double] = [], last = 0.0, began = 0.0
+  #else
+  private static let time = 0.24
+  #endif
+  private static func curve(_ x: Double) -> Double { 1 - pow(1 - min(1, max(0, x)), 3) }
+
+  /// Call before the change is laid out, and what it returns after that.
+  func slide() -> (() -> Void)? {
+    let next = model.rail, focused = model.focusMode, moves = !isNew && next != rail && !wasFocused
+    defer { if rail != next { rail = next; needsLayout = true }; isNew = false; wasFocused = focused }
+    if focused { stop(); return nil }
+    guard moves, let window, window.isVisible, !window.inLiveResize,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
+    #if BENCH
+    began = CACurrentMediaTime()
+    #endif
+    let before = content.movers.map { ($0.view, $0.anchor + Self.drift($0.view)) }
+    sliding = Slide(from: shown, open: open, start: nil)
+    content.host.isLoose = true
+    return { [weak self] in
+      guard let self else { return }
+      window.layoutIfNeeded()
+      let start = CACurrentMediaTime()
+      sliding?.start = start
+      let after = content.movers
+      #if BENCH
+      gaps = [(start - began) * 1000]; last = start
+      #endif
+      for (view, old) in before {
+        view.layer?.removeAnimation(forKey: Self.key)
+        guard let new = after.first(where: { $0.view === view }), abs(old - new.anchor) > 0.5 else { continue }
+        let move = CAKeyframeAnimation(keyPath: "position.x")
+        move.values = (0...24).map { (old - new.anchor) * (1 - Self.curve(Double($0) / 24)) }
+        move.isAdditive = true
+        move.duration = Self.time
+        move.beginTime = view.layer?.convertTime(start, from: nil) ?? 0
+        move.fillMode = .backwards
+        view.layer?.add(move, forKey: Self.key)
+      }
+      if link == nil { link = displayLink(target: self, selector: #selector(tick)); link?.add(to: .main, forMode: .common) }
+      // A window that nobody sees gets no frames.
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.time + 0.1) { [weak self] in if let self, sliding?.start == start { stop() } }
+    }
+  }
+  private static let key = "slide"
+  private static func drift(_ view: NSView) -> CGFloat {
+    guard let layer = view.layer, layer.animation(forKey: key) != nil, let seen = layer.presentation() else { return 0 }
+    return seen.position.x - layer.position.x
+  }
+  private func stop() {
+    link?.invalidate(); link = nil
+    content.host.isLoose = false
+    if sliding != nil { sliding = nil; needsLayout = true }
+  }
+  @objc private func tick(_ link: CADisplayLink) {
+    guard let start = sliding?.start else { return }
+    #if BENCH
+    let now = CACurrentMediaTime(); gaps.append((now - last) * 1000); last = now
+    if link.targetTimestamp - start >= Self.time { print("[slide] layout and frames, ms:", gaps.map { String(Int($0.rounded())) }.joined(separator: " ")); fflush(stdout) }
+    #endif
+    if link.targetTimestamp - start >= Self.time { stop() } else { needsLayout = true }
+  }
+
   private var width: CGFloat {
     if model.focusMode { return 0 }
-    if model.rail { return Self.rail }
+    return rail ? Self.rail : full
+  }
+  private var full: CGFloat {
     return min(max(200, model.app.preferences.values.sidebarWidth), 420, max(200, bounds.width - 480)).rounded()
   }
   func update() {
     // Without animation the terminal is resized once, not on every frame.
-    if sidebar.view.frame.width != width || sidebar.view.isHidden != model.focusMode { needsLayout = true }
+    if content.frame.minX != width || sidebar.view.isHidden != model.focusMode { needsLayout = true }
     handle.isHidden = model.focusMode
   }
   override func layout() {
     super.layout()
-    let width = width, top = model.rail ? ContentView.insets.top : 8
+    let final = width
+    open = rail ? 0 : 1
+    shown = final
+    if let sliding {
+      let done = sliding.start.map { Self.curve(((link?.targetTimestamp ?? $0) - $0) / Self.time) } ?? 0
+      open = sliding.open + (open - sliding.open) * done
+      shown = sliding.from + (final - sliding.from) * done
+    }
+    let width = shown, top = SidebarFrame.top(open)
+    sidebar.pose(open: open, full: full)
     canvas.frame = bounds
     if let desktop {
       desktop.isHidden = width == 0
@@ -421,7 +514,7 @@ final class RootView: Surface {
     scrim?.frame = bounds
     sidebar.view.isHidden = model.focusMode
     if width > 0 { sidebar.view.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height) }
-    content.frame = NSRect(x: width, y: 0, width: bounds.width - width, height: bounds.height)
+    content.frame = NSRect(x: final, y: 0, width: bounds.width - final, height: bounds.height)
     handle.frame = NSRect(x: width - 6, y: isFlipped ? top + 1 : 9, width: 8, height: max(0, bounds.height - top - 10))
   }
 }
@@ -457,6 +550,8 @@ final class ContentView: NSView {
   /// Where the tabs begin when the traffic lights are in their row.
   private static let lights: CGFloat = 84 - RootView.rail
   private let model: WindowModel
+  /// The sidebar is only a strip. The window's view says so, in time.
+  var rail = false { didSet { if rail != oldValue { needsLayout = true } } }
   let host: PaneHost
   private let tabs: TabStrip
   private let tools: Toolbar
@@ -484,6 +579,16 @@ final class ContentView: NSView {
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
   override var mouseDownCanMoveWindow: Bool { true }
+
+  /// What moves when the sidebar changes, each with the point that the eye
+  /// follows: the start of a terminal's lines, the middle of a conversation.
+  var movers: [(view: NSView, anchor: CGFloat)] {
+    var all: [(view: NSView, anchor: CGFloat)] = []
+    if !tabs.isHidden { all.append((tabs, frame.minX + tabs.frame.minX)) }
+    if !empty.isHidden { all.append((empty, frame.minX + empty.frame.midX)) }
+    if !host.isHidden { all += host.movers.map { ($0.view, frame.minX + host.frame.minX + $0.anchor) } }
+    return all
+  }
 
   func update() {
     let page = model.page != nil, blank = model.layout.tab == nil
@@ -531,7 +636,7 @@ final class ContentView: NSView {
   override func layout() {
     super.layout()
     let inner = Self.insets
-    let page = pageView != nil, top: CGFloat = page && !model.rail ? 8 : inner.top
+    let page = pageView != nil, top: CGFloat = page && !rail ? 8 : inner.top
     let space = max(0, bounds.width - 16), shown = panel?.isHidden == false
     let fit = ToolsDock.width(model.toolsWide ? ToolsDock.most : model.app.preferences.values.toolsWidth, in: space)
     let aside = shown && !fit.over ? fit.width + ToolsDock.gap : 0, edge = bounds.width - 8 - aside
@@ -543,7 +648,7 @@ final class ContentView: NSView {
     }
     let wide = tools.wantedWidth
     tools.frame = NSRect(x: bounds.width - 8 - wide, y: 4, width: wide, height: 32)
-    let first = model.rail ? Self.lights : 8
+    let first = rail ? Self.lights : 8
     tabs.frame = NSRect(x: first, y: 4, width: max(0, bounds.width - 8 - first - wide - 6), height: 32)
     let over: CGFloat = model.hasHead ? 0 : inner.top
     // What the buttons at the right take from a head that is in the row of the title.

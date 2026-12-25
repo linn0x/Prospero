@@ -367,6 +367,12 @@ final class PaneHost: NSView {
   func closeAll() { panes.keys.forEach(drop) }
 
   override func layout() { super.layout(); place() }
+  /// Panes that slide reach outside for a moment.
+  var isLoose = false { didSet { layer?.masksToBounds = !isLoose } }
+  var movers: [(view: NSView, anchor: CGFloat)] {
+    panes.values.filter { !$0.isHidden && $0.superview === self }.map { ($0, ($0 as? SessionPane)?.terminal != nil ? $0.frame.minX : $0.frame.midX) }
+      + dividers.map { ($0, $0.frame.minX) }
+  }
 
   private func place() {
     guard bounds.width > 0, let tab = model.layout.tab else {
