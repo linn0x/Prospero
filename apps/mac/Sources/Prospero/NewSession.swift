@@ -168,8 +168,9 @@ struct NewSessionForm: View {
           // The daemon keeps the connection this session starts with, whatever happens to the source.
           account = try await app.providers.change(client, .bind(chosen.source, route: choice.routeId, key: choice.credentialId, agent: agent)).accountId
           Task { await app.providers.readAccounts() }
-          model = nil
           effort = effort ?? (["opencode", "agy"].contains(agent) ? nil : chosen.route.defaultEffort)
+          // The terminal validates effort before resolving the bound account's model.
+          model = kind == "pty" && effort != nil ? chosen.route.model : nil
         }
         app.preferences.values.newSessionSource = runtime.usesAPI ? runtime.choice : ["shell", "deepseek", "grok", "trae"].contains(agent) ? app.preferences.values.newSessionSource : nil
         let name = Session.agentNames[agent] ?? agent

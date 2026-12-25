@@ -2128,8 +2128,14 @@ impl Terminals {
                 input.effort = effective_effort.clone();
                 let mut args = Vec::new();
                 if let Some(model) = effective_model {
-                    let model_arg = if profile.is_some() && !model.contains('/') {
-                        format!("prospero-profile/{model}")
+                    // Use the provider registered in Pi's models.json, even for
+                    // model IDs that contain a slash. Leave native choices alone.
+                    let model_arg = if profile.as_ref().is_some_and(|p| p.model == model) {
+                        environment
+                            .iter()
+                            .find(|(key, _)| key == "PROSPERO_API_PROFILE_MODEL")
+                            .map(|(_, value)| value.clone())
+                            .unwrap_or(model)
                     } else {
                         model
                     };
