@@ -4,7 +4,7 @@ import UIKit
 
 extension Color {
   /// The one color of the app: a calm blue, lighter in the dark.
-  static let accent = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.45, green: 0.64, blue: 1, alpha: 1) : UIColor(red: 0.16, green: 0.40, blue: 0.94, alpha: 1) })
+  static let accent = Theme.accent
 }
 
 enum Haptics {
