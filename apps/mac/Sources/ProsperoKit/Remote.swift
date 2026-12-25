@@ -5,12 +5,17 @@ import Security
 /// Another computer that runs Prospero and was paired with this one. Whoever
 /// has the token and keys can use that computer.
 public struct RemoteHost: Codable, Equatable, Identifiable, Sendable {
-  public struct Relay: Codable, Equatable, Sendable { public var url, routeId, deviceId, token: String }
+  public struct Relay: Codable, Equatable, Sendable {
+    public var url, routeId, deviceId, token: String
+    public init(url: String, routeId: String, deviceId: String, token: String) { self.url = url; self.routeId = routeId; self.deviceId = deviceId; self.token = token }
+  }
   public var id, name: String
   public var addrs: [String]
   public var port: UInt16
   public var relay: Relay?
   public var lastConnectedAt: Double?
+  /// The address that worked last; it is tried first.
+  public var lastGoodAddr: String?
   var token: String
   var daemonKey: Data
   /// How that computer recognises this one.
@@ -39,6 +44,14 @@ public struct RemoteHost: Codable, Equatable, Identifiable, Sendable {
     keys = NaClBox.keys()
   }
 
+  /// A pairing made elsewhere, such as by the app this one replaces.
+  public init(name: String, addrs: [String], port: UInt16, token: String, daemonKey: Data, publicKey: Data, secretKey: Data, relay: Relay?) {
+    id = Self.id(of: daemonKey)
+    self.name = name; self.addrs = addrs; self.port = port; self.token = token; self.daemonKey = daemonKey; self.relay = relay
+    keys = NaClBox.Keys(publicKey: publicKey, secretKey: secretKey)
+  }
+  public var hasRelay: Bool { relay != nil }
+
   /// Pairing again keeps what the other computer knows this one by.
   public mutating func keep(_ old: RemoteHost) { keys = old.keys; lastConnectedAt = old.lastConnectedAt }
 
@@ -57,7 +70,7 @@ public struct RemoteHost: Codable, Equatable, Identifiable, Sendable {
   /// Every address of its own network, and its relay.
   var routes: [URL] {
     var seen = Set<String>()
-    return addrs.filter { seen.insert($0).inserted }.compactMap { URL(string: "ws://\($0.contains(":") && !$0.hasPrefix("[") ? "[\($0)]" : $0):\(port)/ws") }
+    return ((lastGoodAddr.map { [$0] } ?? []) + addrs).filter { seen.insert($0).inserted }.compactMap { URL(string: "ws://\($0.contains(":") && !$0.hasPrefix("[") ? "[\($0)]" : $0):\(port)/ws") }
   }
 }
 
@@ -83,7 +96,12 @@ public struct KeychainVault: RemoteVault {
   public func write(_ data: Data) throws {
     var status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
     if status == errSecItemNotFound {
-      status = SecItemAdd(query.merging([kSecValueData: data, kSecAttrLabel: "Prospero remote computers"]) { $1 } as CFDictionary, nil)
+      var item = query.merging([kSecValueData: data, kSecAttrLabel: "Prospero remote computers"]) { $1 }
+      // A phone's pairings stay on that phone and can be read while it is locked.
+      #if os(iOS)
+      item[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      #endif
+      status = SecItemAdd(item as CFDictionary, nil)
     }
     guard status == errSecSuccess else { throw Failure(status: status) }
   }

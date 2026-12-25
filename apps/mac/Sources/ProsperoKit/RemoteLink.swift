@@ -31,7 +31,34 @@ public final class RemoteLink: @unchecked Sendable {
     /// Both run on the link's queue.
     public var state: @Sendable (State) -> Void
     public var sessions: @Sendable ([String: RemoteSession]) -> Void
+    /// Every message that is not terminal output, by its type and as it arrived.
+    public var message: (@Sendable (String, Data) -> Void)?
+    /// Milliseconds a question took to come back.
+    public var latency: (@Sendable (Int) -> Void)?
+    /// The address that worked, nil for the relay.
+    public var route: (@Sendable (String?) -> Void)?
     public init(state: @escaping @Sendable (State) -> Void, sessions: @escaping @Sendable ([String: RemoteSession]) -> Void) { self.state = state; self.sessions = sessions }
+  }
+  /// How a phone uses the connection differs from how a computer does.
+  public struct Options: Sendable {
+    public enum Way: String, Codable, Sendable, CaseIterable { case auto, direct, relay }
+    public var platform = "desktop"
+    public var way = Way.auto
+    /// Keeps trying after a failure even with nothing on screen.
+    public var persistent = false
+    /// Asks every 15 seconds, to know how slow the connection is.
+    public var measured = false
+    public init() {}
+  }
+  /// Which message answers a question.
+  public struct Answer: Sendable {
+    public var types: Set<String>
+    public var requestId, sid, path: String?
+    /// The answer says nothing of the question; the next of its type is it.
+    public var byTypeAlone = false
+    public init(_ types: Set<String>, requestId: String? = nil, sid: String? = nil, path: String? = nil, byTypeAlone: Bool = false) {
+      self.types = types; self.requestId = requestId; self.sid = sid; self.path = path; self.byTypeAlone = byTypeAlone
+    }
   }
 
   let queue = DispatchQueue(label: "ai.prospero.remote", qos: .userInteractive)
@@ -52,9 +79,12 @@ public final class RemoteLink: @unchecked Sendable {
   private var terminals: [ObjectIdentifier: RemoteTerminal] = [:]
   private var creating: [String: CheckedContinuation<RemoteSession, any Error>] = [:]
   private var browsing: (place: RemotePlace, done: CheckedContinuation<RemoteFolder, any Error>)?
+  private var pending: [(id: Int, answer: Answer, done: CheckedContinuation<Data, any Error>)] = []
+  private var questions = 0
+  private let options: Options
   private static let pauses = [0.25, 0.5, 1, 2, 5]
 
-  public init(_ host: RemoteHost, handlers: Handlers) { self.host = host; self.handlers = handlers }
+  public init(_ host: RemoteHost, options: Options = Options(), handlers: Handlers) { self.host = host; self.options = options; self.handlers = handlers }
 
   // MARK: What the app asks for
 
@@ -122,12 +152,62 @@ public final class RemoteLink: @unchecked Sendable {
 
   private var hasDrives: Bool { capabilities.contains("workspace.roots-mkdir.v1") }
 
+  /// Sends a message that has no answer of its own, after those posted before
+  /// it. `undelivered` runs on the link's queue when it could not go.
+  public func post(_ message: [String: JSON], undelivered: @escaping @Sendable () -> Void = {}) {
+    queue.async {
+      guard self.state.isOnline else { return undelivered() }
+      self.send(json: message)
+    }
+  }
+
+  /// Sends a question and waits for the message that answers it. Without an
+  /// answer of its own it gets a requestId and waits for the same one.
+  public func ask(_ message: [String: JSON], answer: Answer, seconds: Double = 15) async throws -> Data {
+    try await connect()
+    return try await withCheckedThrowingContinuation { done in
+      queue.async {
+        guard self.state.isOnline else { return done.resume(throwing: RemoteProblem.closed) }
+        var message = message, answer = answer
+        if answer.requestId == nil, answer.sid == nil, answer.path == nil, !answer.byTypeAlone {
+          let request = UUID().uuidString.lowercased()
+          message["requestId"] = .string(request)
+          answer.requestId = request
+        }
+        // The answer to the same question asked again is for the later one.
+        if answer.requestId == nil, let old = self.pending.firstIndex(where: { $0.answer.types == answer.types && $0.answer.sid == answer.sid && $0.answer.path == answer.path }) {
+          self.pending.remove(at: old).done.resume(throwing: RemoteProblem.cancelled)
+        }
+        self.questions += 1
+        let id = self.questions
+        self.pending.append((id, answer, done))
+        self.send(json: message)
+        self.queue.asyncAfter(deadline: .now() + seconds) {
+          if let index = self.pending.firstIndex(where: { $0.id == id }) { self.pending.remove(at: index).done.resume(throwing: RemoteProblem.timeout) }
+        }
+      }
+    }
+  }
+
+  /// The app is in front again: what was given up is tried now, and a
+  /// connection that died unnoticed is found out.
+  public func wake() {
+    queue.async {
+      if self.state.isOnline {
+        if self.pinged == nil { self.ping() }
+        let current = self.generation
+        self.queue.asyncAfter(deadline: .now() + 4) { if self.generation == current, self.pinged != nil { self.lost(.timeout) } }
+      } else if self.attempts.isEmpty { self.retry = 0; self.generation += 1; self.start() }
+    }
+  }
+
   // MARK: Connecting
 
   /// One way to reach the computer, until one of them has won.
   private final class Attempt: @unchecked Sendable {
     let connection: NWConnection
     let relay: RemoteHost.Relay?
+    var address: String?
     var greeting = SecureChannel.Greeting()
     var open: Bool
     var channel: SecureChannel?
@@ -138,17 +218,25 @@ public final class RemoteLink: @unchecked Sendable {
     generation += 1
     let current = generation
     if case .reconnecting = state {} else { state = .connecting }
-    attempts = host.routes.map { Attempt(Self.socket($0), relay: nil) }
-    if let relay = host.relay, let address = RemoteHost.relayAddress(relay.url) { attempts.append(Attempt(Self.socket(address), relay: relay)) }
+    attempts = options.way == .relay ? [] : host.routes.map { let attempt = Attempt(Self.socket($0), relay: nil); attempt.address = $0.host; return attempt }
+    if options.way != .direct, let relay = host.relay, let address = RemoteHost.relayAddress(relay.url) { attempts.append(Attempt(Self.socket(address), relay: relay)) }
     if attempts.isEmpty { return lost(.unreachable) }
     for attempt in attempts {
       // The direct way is better when both work.
       let delay = attempt.relay != nil && attempts.count > 1 ? 0.75 : 0
       queue.asyncAfter(deadline: .now() + delay) { [weak self] in if let self, generation == current { begin(attempt) } }
     }
+    // A relay far away takes longer than a computer in the same room.
+    let patient = options.persistent && attempts.contains { $0.relay != nil }
     queue.asyncAfter(deadline: .now() + 6.75) { [weak self] in
       guard let self, generation == current else { return }
-      for attempt in attempts { failed(attempt, .timeout) }
+      for attempt in attempts where !patient || attempt.relay == nil && attempts.count > 1 { failed(attempt, .timeout) }
+    }
+    if patient {
+      queue.asyncAfter(deadline: .now() + 15) { [weak self] in
+        guard let self, generation == current else { return }
+        for attempt in attempts { failed(attempt, .timeout) }
+      }
     }
   }
 
@@ -216,11 +304,12 @@ public final class RemoteLink: @unchecked Sendable {
     guard attempt.channel != nil else {
       var channel = try attempt.greeting.finish(data, daemon: host.daemonKey)
       transmit(channel.seal(Self.json(["type": "hello", "token": host.token, "clientPubKey": host.keys.publicKey.base64EncodedString(),
-        "clientInfo": ["platform": "desktop", "appVersion": Self.version]])), on: attempt.connection)
+        "clientInfo": ["platform": options.platform, "appVersion": Self.version]])), on: attempt.connection)
       attempt.channel = channel
       return false
     }
-    let message = try JSONDecoder().decode(Message.self, from: attempt.channel!.open(data))
+    let text = try attempt.channel!.open(data)
+    let message = try JSONDecoder().decode(Message.self, from: text)
     guard message.type == "hello.ok" else { throw message.code == "auth_failed" ? RemoteProblem.unpaired : .closed }
     guard (message.host?.negotiatedProtocolVersion ?? message.host?.protocolVersion ?? 0) >= 16 else { throw RemoteProblem.outdated }
     connection = attempt.connection
@@ -231,6 +320,8 @@ public final class RemoteLink: @unchecked Sendable {
     retry = 0
     heard = .now(); pinged = nil
     sessions = Dictionary((message.sessions?.items ?? []).filter(\.isOpen).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    handlers.route?(attempt.address)
+    handlers.message?("hello.ok", text)
     state = .online(relay: attempt.relay != nil)
     let ready = waiting
     waiting = []
@@ -258,14 +349,22 @@ public final class RemoteLink: @unchecked Sendable {
       if let problem = Self.ending(context) { return lost(problem) }
       guard error == nil, let data, !data.isEmpty, let text = try? channel?.open(data) else { return lost(.closed) }
       heard = .now()
-      if let message = try? JSONDecoder().decode(Message.self, from: text) { handle(message) }
+      if let message = try? JSONDecoder().decode(Message.self, from: text) {
+        handle(message)
+        if self.connection === connection, !message.type.hasPrefix("term.") {
+          settle(message, text)
+          handlers.message?(message.type, text)
+        }
+      }
       if self.connection === connection { receive() }
     }
   }
 
   private func handle(_ message: Message) {
     switch message.type {
-    case "connection.pong": pinged = nil
+    case "connection.pong":
+      if let pinged { handlers.latency?(Int((DispatchTime.now().uptimeNanoseconds - pinged.uptimeNanoseconds) / 1_000_000)) }
+      pinged = nil
     case "term.snapshot", "term.output":
       guard let sid = message.sid, let seq = message.seq else { return }
       for terminal in terminals.values where terminal.session == sid { terminal.show(message) }
@@ -292,6 +391,20 @@ public final class RemoteLink: @unchecked Sendable {
     }
   }
 
+  /// Gives the answer to whoever asked.
+  private func settle(_ message: Message, _ text: Data) {
+    if message.type == "error" {
+      // It names no question. Those of its session come first, then the oldest.
+      guard let index = pending.firstIndex(where: { message.sid != nil && $0.answer.sid == message.sid }) ?? pending.indices.first else { return }
+      return pending.remove(at: index).done.resume(throwing: RemoteProblem.refused(message.message ?? message.code ?? ""))
+    }
+    guard let index = pending.firstIndex(where: {
+      $0.answer.types.contains(message.type) && ($0.answer.requestId == nil || $0.answer.requestId == message.requestId)
+        && ($0.answer.sid == nil || $0.answer.sid == message.sid) && ($0.answer.path == nil || $0.answer.path == message.path)
+    }) else { return }
+    pending.remove(at: index).done.resume(returning: text)
+  }
+
   private func note(_ session: RemoteSession) {
     guard session.kind == .pty else { return }
     if session.isOpen { sessions[session.id] = session } else {
@@ -304,10 +417,13 @@ public final class RemoteLink: @unchecked Sendable {
     queue.asyncAfter(deadline: .now() + 5) { [weak self] in
       guard let self, generation == current, state.isOnline else { return }
       if let pinged, pinged + 15 < .now() { return lost(.timeout) }
-      if pinged == nil, heard + 10 < .now() { pinged = .now(); send(["type": "connection.ping", "id": UUID().uuidString]) }
+      if pinged == nil, heard + 10 < .now() || options.measured && pingedAt + 15 < .now() { ping() }
       beat(current)
     }
   }
+
+  private var pingedAt = DispatchTime.now()
+  private func ping() { pinged = .now(); pingedAt = .now(); send(["type": "connection.ping", "id": UUID().uuidString]) }
 
   private func broken(_ connection: NWConnection) { if self.connection === connection { lost(.closed) } }
 
@@ -322,16 +438,17 @@ public final class RemoteLink: @unchecked Sendable {
 
   /// Ends everything that waited for the connection.
   private func finish(_ problem: RemoteProblem) {
-    let ready = waiting, made = creating.values, asked = browsing
-    waiting = []; creating = [:]; browsing = nil
+    let ready = waiting, made = creating.values, folder = browsing, open = pending
+    waiting = []; creating = [:]; browsing = nil; pending = []
     ready.forEach { $0.resume(throwing: problem) }
     made.forEach { $0.resume(throwing: RemoteProblem.unknownOutcome) }
-    asked?.done.resume(throwing: problem)
+    folder?.done.resume(throwing: problem)
+    open.forEach { $0.done.resume(throwing: problem) }
   }
 
   private func lost(_ problem: RemoteProblem) {
     // Only what has been online, or has a terminal on screen, is tried again.
-    let again = !problem.isFinal && (state.isOnline || retry > 0 || !terminals.isEmpty)
+    let again = !problem.isFinal && (state.isOnline || retry > 0 || !terminals.isEmpty || options.persistent)
     drop()
     finish(problem)
     generation += 1
@@ -359,6 +476,10 @@ public final class RemoteLink: @unchecked Sendable {
   func send(_ message: [String: Any]) {
     guard let connection, channel != nil else { return }
     transmit(channel!.seal(Self.json(message)), on: connection)
+  }
+  func send(json message: [String: JSON]) {
+    guard let connection, channel != nil, let data = try? JSONEncoder().encode(message) else { return }
+    transmit(channel!.seal(data), on: connection)
   }
   private static func json(_ message: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: message)) ?? Data() }
   private func transmit(_ frame: Data, on connection: NWConnection) {

@@ -11,6 +11,7 @@ public struct AgentQuestion: Codable, Hashable, Identifiable, Sendable {
   public var id, header, question: String
   public var options: [Option]
   public var multiSelect, allowOther: Bool
+  public var secret: Bool?
 }
 
 /// One entry of a conversation. `preview` holds only the first 4 KB of its text.
