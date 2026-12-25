@@ -335,12 +335,17 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     public var models: [AgentModel]
     public var presets: [AgentPreset]?
     public var currentModel, currentEffort, currentPreset, error: String?
+    public init(models: [AgentModel] = []) { self.models = models }
   }
   public func launchModels(agent: String, account: String?) async throws -> Models {
     try await asked("launch.models.get", ["agent": .string(agent), "accountId": account.map(JSON.string)], answer: ["launch.models"], seconds: 30)
   }
   public func models(_ sid: String) async throws -> Models { try await asked("agent.models.get", ["sid": .string(sid)], answer: ["agent.models"], seconds: 30) }
-  public struct Modes: Decodable, Sendable { public var modes: [AgentMode]; public var currentMode: String? }
+  public struct Modes: Decodable, Sendable {
+    public var modes: [AgentMode]
+    public var currentMode: String?
+    public init(modes: [AgentMode] = []) { self.modes = modes }
+  }
   public func modes(_ sid: String) async throws -> Modes { try await asked("agent.modes.get", ["sid": .string(sid)], answer: ["agent.modes"], seconds: 30) }
   public struct Controlled: Decodable, Sendable { public var ok: Bool; public var message, currentModel, currentEffort, currentMode: String? }
   private func control(_ type: String, _ sid: String, _ more: [String: JSON?] = [:]) async throws -> Controlled {

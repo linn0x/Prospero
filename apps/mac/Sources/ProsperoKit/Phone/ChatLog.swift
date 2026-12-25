@@ -198,6 +198,9 @@ public struct ChatLog: Sendable {
     return byTurn ? Self.turns(mine) : Self.runs(mine)
   }
 
+  /// Everything, whoever did it: for a log that holds one subagent's work only.
+  public func allRows(byTurn: Bool) -> [Row] { byTurn ? Self.turns(items) : Self.runs(items) }
+
   private static func foldable(_ item: Item) -> Bool {
     switch item.body {
     case .tool(let tool): tool.state == "success"

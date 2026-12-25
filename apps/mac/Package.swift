@@ -28,6 +28,10 @@ let package = Package(
   name: "Prospero",
   // The iPhone app (apps/ios) is built on ProsperoKit alone.
   platforms: [.macOS(.v14), .iOS("26.0")],
+  products: [
+    .library(name: "ProsperoKit", targets: ["ProsperoKit"]),
+    .library(name: "SwiftMath", targets: ["SwiftMath"]),
+  ],
   targets: [
     .target(name: "NaClC"),
     .target(name: "ProsperoKit", dependencies: ["NaClC"]),

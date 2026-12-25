@@ -1,0 +1,75 @@
+# The Xcode project is made from this file: xcodegen generate
+name: Prospero
+options:
+  bundleIdPrefix: com.linn0x
+  deploymentTarget: { iOS: "26.0" }
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "23"
+    DEVELOPMENT_TEAM: 3Q9QNWZ488
+    CODE_SIGN_STYLE: Automatic
+packages:
+  ProsperoKit: { path: ../mac }
+  SwiftTerm: { url: "https://github.com/migueldeicaza/SwiftTerm", minorVersion: "1.2.5" }
+targets:
+  ProsperoPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: Prospero
+      - path: Resources
+      - { path: ../mac/Resources/mathFonts.bundle, type: file, buildPhase: resources }
+    dependencies:
+      - { package: ProsperoKit, product: ProsperoKit }
+      - { package: ProsperoKit, product: SwiftMath }
+      - { package: SwiftTerm }
+    settings:
+      base:
+        PRODUCT_NAME: Prospero
+        # The same as the app this one replaces, so that its pairings in the Keychain stay readable.
+        PRODUCT_BUNDLE_IDENTIFIER: com.linn0x.prospero.remote
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Prospero
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleURLTypes:
+          - { CFBundleURLName: com.linn0x.prospero.remote, CFBundleURLSchemes: [prospero] }
+        UILaunchScreen: { UIColorName: "" }
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIAppFonts: [JetBrainsMonoNerdFontMono-Regular.ttf]
+        ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: 用于扫描电脑上的 Prospero 配对二维码。
+        NSLocalNetworkUsageDescription: Prospero 通过本地网络直连你电脑上的 prosperod，以控制 code agent 会话。
+        NSMicrophoneUsageDescription: Prospero 仅在你按住麦克风按钮时使用麦克风，并在设备上完成语音转写。
+        NSPhotoLibraryUsageDescription: 用于把截图或照片作为附件发给 agent。
+        NSSpeechRecognitionUsageDescription: Prospero 使用设备端语音识别把口述内容填入聊天草稿，不会自动发送。
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+  ProsperoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: ProsperoPhone }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.linn0x.prospero.remote.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ProsperoPhone
+schemes:
+  Prospero:
+    build: { targets: { ProsperoPhone: all, ProsperoUITests: [test] } }
+    run: { config: Debug }
+    test: { config: Debug, targets: [ProsperoUITests] }
