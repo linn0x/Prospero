@@ -219,8 +219,9 @@ private struct NewFile: View {
   }
   /// One that there is already is opened, never emptied.
   private func go() {
+    let key = self.key
     let known = room.memory.files?.first { $0.key == key }, given = name.trimmingCharacters(in: .whitespaces), group = chats.first { $0.0 == chat }?.1
-    let label = given.isEmpty ? known?.label ?? (scope == "chat" ? group : bot.speaker(user)) ?? key : given, key = key
+    let label = given.isEmpty ? known?.label ?? (scope == "chat" ? group : bot.speaker(user)) ?? key : given
     let file = BotMemory.File(key: key, scope: scope, label: label, saved: "", text: "", chat: scope == "user" ? nil : (chat, scope == "chat" ? label : group ?? ""), user: scope == "chat" ? nil : (user, label), isNew: true)
     guard known != nil else { room.memory.file = file; return close() }
     room.act("memory", "memory.entry.read", ["key": .string(key)]) { [room] result in
