@@ -26,7 +26,8 @@ let app: [Target] = !FileManager.default.fileExists(atPath: "\(ghostty)/libghost
 
 let package = Package(
   name: "Prospero",
-  platforms: [.macOS(.v14)],
+  // The iPhone app (apps/ios) is built on ProsperoKit alone.
+  platforms: [.macOS(.v14), .iOS("26.0")],
   targets: [
     .target(name: "NaClC"),
     .target(name: "ProsperoKit", dependencies: ["NaClC"]),

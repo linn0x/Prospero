@@ -82,6 +82,8 @@ extension DaemonClient {
   public func shutdown() async throws { _ = try await send("POST", "/v1/shutdown", body: [String: String](), timeout: 3) }
 }
 
+// A phone has no daemon of its own to start.
+#if os(macOS)
 /// Runs the bundled daemon when nothing else does.
 @MainActor
 public final class DaemonProcess {
@@ -266,3 +268,4 @@ public final class DaemonProcess {
     }
   }
 }
+#endif
