@@ -15,23 +15,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Only Apple silicon Macs are supported.
   rust-daemon:
-    name: Rust Daemon (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            artifact: linux-x64
-          - os: windows-latest
-            artifact: windows-x64
-          - os: windows-11-arm
-            artifact: windows-arm64
-          - os: macos-15-intel
-            artifact: mac-x64
-          - os: macos-latest
-            artifact: mac-arm64
+    name: Rust Daemon (macos-latest)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@1.95.0
@@ -41,39 +28,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          architecture: ${{ endsWith(matrix.artifact, 'arm64') && 'arm64' || 'x64' }}
+          architecture: arm64
       - name: Check Rust workspace
         run: cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test Rust workspace
-        if: runner.os != 'Windows'
         run: cargo test --workspace --locked --no-fail-fast
-      - name: Test Windows workspace within runner Job
-        if: runner.os == 'Windows'
-        run: cargo test --workspace --locked --no-fail-fast -- --skip conpty_shell_survives_daemon_restarts_and_explicit_close_archives_it
-      - name: Accept Linux native daemon and PTY
-        if: runner.os == 'Linux'
-        timeout-minutes: 8
-        run: cargo build --release --workspace --locked && node tools/perf/rust-daemon-acceptance.mjs --release --seconds 20 --sessions 8 --output target/prospero-acceptance/linux-native.json
-      - name: Accept Windows native daemon and ConPTY
-        if: runner.os == 'Windows'
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          cargo build --release --workspace --locked
-          if ($LASTEXITCODE -ne 0) { throw 'Rust release build failed' }
-          $artifacts = & cargo test -p prosperod-rs --test terminal_host_lifecycle --no-run --locked --message-format=json
-          if ($LASTEXITCODE -ne 0) { throw 'Rust lifecycle test build failed' }
-          $executable = @($artifacts | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'terminal_host_lifecycle' -and $_.executable } | ForEach-Object { $_.executable }) | Select-Object -Last 1
-          if (-not $executable) { throw 'Missing Rust lifecycle test executable' }
-          & ./tools/ci/verify-rust-windows-host.ps1 -Workspace $env:GITHUB_WORKSPACE -TestExecutable $executable -NodePath (Get-Command node.exe).Source
 
   node:
-    name: Node checks (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+    name: Node checks
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
