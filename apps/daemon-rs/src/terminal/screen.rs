@@ -899,6 +899,46 @@ mod dump_tests {
     }
 
     #[test]
+    fn snapshot_leaves_out_the_blanks_at_the_end_of_lines() {
+        let text = |screen: &Screen| {
+            let data = screen.snapshot(1).unwrap().data_b64;
+            String::from_utf8(STANDARD.decode(data).unwrap()).unwrap()
+        };
+        let size = TerminalSize { cols: 40, rows: 6 };
+        let mut screen = Screen::new(size);
+        // Short lines, one that wraps to a second row, and a coloured one.
+        screen.process(b"one\r\ntwo\r\n");
+        screen.process("w".repeat(45).as_bytes());
+        screen.process(b"\r\n\x1b[41mred\x1b[0m\r\nend");
+        let dump = text(&screen);
+        assert!(dump.contains("one\r\ntwo\r\n"), "{dump:?}");
+        assert!(!dump.contains("     "), "{dump:?}");
+
+        let mut again = Screen::new(size);
+        again.process(dump.as_bytes());
+        let lines = |screen: &Screen| -> Vec<String> {
+            let terminal = screen.terminal.as_ref().unwrap();
+            (0..6).map(|row| terminal.line(row).text()).collect()
+        };
+        assert_eq!(lines(&screen), lines(&again));
+        assert_eq!(dump, text(&again));
+    }
+
+    #[test]
+    fn snapshot_keeps_a_wrapped_line_whose_second_row_is_blank() {
+        let size = TerminalSize { cols: 10, rows: 5 };
+        let mut screen = Screen::new(size);
+        screen.process(b"0123456789 \r\nnext");
+        let data = STANDARD
+            .decode(screen.snapshot(1).unwrap().data_b64)
+            .unwrap();
+        let mut again = Screen::new(size);
+        again.process(&data);
+        let terminal = again.terminal.as_ref().unwrap();
+        assert_eq!(terminal.line(2).text().trim_end(), "next");
+    }
+
+    #[test]
     fn snapshot_preserves_and_resets_modify_other_keys() {
         let mut screen = Screen::new(TerminalSize { cols: 24, rows: 8 });
         screen.process(b"\x1b[>4;2mprompt");

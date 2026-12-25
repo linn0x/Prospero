@@ -375,7 +375,7 @@ impl Line {
         }
     }
 
-    fn trailers(&self) -> usize {
+    pub(crate) fn trailers(&self) -> usize {
         self.cells
             .iter()
             .rev()

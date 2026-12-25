@@ -1823,7 +1823,25 @@ fn dump_buffer(buffer: &Buffer, max_scrollback: Option<usize>, funs: &mut Vec<Fu
             })
             .collect();
         if overlaps.is_empty() {
-            dump_styled_line(line, &mut pen, funs);
+            // Blanks up to the edge would become rows of their own when a
+            // narrower window wraps the line. A line that goes on from the one
+            // before needs one, or that one does not wrap.
+            let blanks = if line.wrapped { 0 } else { line.trailers() };
+            let kept = (line.len() - blanks).max(usize::from(prev_wrapped));
+            dump_styled_line(
+                &Line {
+                    cells: line.cells[..kept].to_vec(),
+                    wrapped: false,
+                },
+                &mut pen,
+                funs,
+            );
+            if kept < line.len() && pen != Pen::default() {
+                if let Some(sgr) = to_sgr_diff(&pen, &Pen::default()) {
+                    funs.push(sgr);
+                }
+                pen = Pen::default();
+            }
         } else {
             if prev_wrapped {
                 funs.push(Function::Print(' '));
