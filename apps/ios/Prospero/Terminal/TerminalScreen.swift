@@ -14,6 +14,7 @@ struct TerminalScreen: View {
   @State private var pane = Pane()
   @State private var failure: Failure?
   @State private var full = false
+  @State private var keyboard = false
   @State private var binding = false
   @State private var menu = false
   @State private var switching = false
@@ -42,7 +43,8 @@ struct TerminalScreen: View {
   var body: some View {
     VStack(spacing: 0) {
       if !full {
-        bar
+        // With the keyboard up the screen is short: the bar gives its height to the terminal.
+        if !keyboard { bar }
         if !computer.isOnline { lost }
         if searching { search }
         if session?.isArchived == true {
@@ -73,6 +75,8 @@ struct TerminalScreen: View {
       }
     }
     .toolbar(.hidden, for: .navigationBar)
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in withAnimation(.easeOut(duration: 0.2)) { keyboard = true } }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.easeOut(duration: 0.2)) { keyboard = false } }
     .statusBarHidden(full)
     .failure($failure)
     .sheet(isPresented: $menu) { more }

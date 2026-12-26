@@ -88,18 +88,21 @@ final class Flows: XCTestCase {
     fill("终端命令与提示词输入框", command); tap("发送到终端并执行"); sleep(2)
   }
 
+  /// The terminal's bar is away while the keyboard is up.
+  @MainActor private func leave() { if app.buttons["收起命令输入栏"].exists { tap("收起命令输入栏"); sleep(1) }; back() }
+
   @MainActor func testTerminal() {
     terminal()
     run("echo a$((40+2))b; ls projects")
     shot("10-terminal")
-    back()
+    leave()
     sees("运行中"); shot("11-terminals")
   }
 
   @MainActor func testFullScreenProgram() {
     terminal()
     run("vi projects/webshop/README.md"); sleep(2); shot("70-vi")
-    back(); sees("运行中"); tapHolding("运行中"); sleep(4); shot("71-vi-reopened")
+    leave(); sees("运行中"); tapHolding("运行中"); sleep(4); shot("71-vi-reopened")
   }
 
   @MainActor func testFilesAndChanges() {

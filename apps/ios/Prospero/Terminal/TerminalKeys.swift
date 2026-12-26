@@ -31,10 +31,10 @@ struct KeyBar: View {
       if writing { line }
       if !frozen, pane.control || pane.option { letters; line }
       HStack(spacing: 0) {
-        ScrollView(.horizontal) { HStack(spacing: 4) { primary }.padding(.horizontal, 8).padding(.vertical, 4) }.scrollIndicators(.hidden)
+        ScrollView(.horizontal) { HStack(spacing: 4) { primary }.padding(.horizontal, 8).padding(.vertical, 3) }.scrollIndicators(.hidden)
         Button { Haptics.select(); expanded.toggle() } label: {
           Text(pane.option ? "⌥" : expanded ? "−" : "···").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.textDim)
-            .frame(width: 40).frame(minHeight: 36).contentShape(Rectangle())
+            .frame(width: 40).frame(minHeight: 34).contentShape(Rectangle())
         }
         .buttonStyle(PressFade(to: 0.5)).accessibilityLabel(expanded ? "收起终端工具" : "展开终端工具")
         .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: Theme.hairline) }
@@ -90,7 +90,7 @@ struct KeyBar: View {
       .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1)
       .accessibilityLabel("发送到终端并执行")
     }
-    .padding(.horizontal, 8).padding(.vertical, 5)
+    .padding(.horizontal, 8).padding(.vertical, 4)
   }
 
   private func submit(enter: Bool) {
