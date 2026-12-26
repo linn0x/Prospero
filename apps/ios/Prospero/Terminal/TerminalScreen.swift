@@ -15,6 +15,10 @@ struct TerminalScreen: View {
   @State private var failure: Failure?
   @State private var full = false
   @State private var keyboard = false
+  /// The bars are away until the screen is tapped.
+  @State private var shown = true
+  @State private var touched = false
+  @State private var keysHeight = 0.0
   @State private var binding = false
   @State private var menu = false
   @State private var switching = false
@@ -43,8 +47,6 @@ struct TerminalScreen: View {
   var body: some View {
     VStack(spacing: 0) {
       if !full {
-        // With the keyboard up the screen is short: the bar gives its height to the terminal.
-        if !keyboard { bar }
         if !computer.isOnline { lost }
         if searching { search }
         if session?.isArchived == true {
@@ -52,14 +54,25 @@ struct TerminalScreen: View {
             .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).background(TerminalLook.background)
         }
       }
-      screen
+      // The keys lie over the terminal, so showing them does not resize the program; only the keyboard takes room.
+      screen.padding(.bottom, keyboard && !ended ? keysHeight : 0)
+    }
+    .overlay(alignment: .top) {
+      if !full, shown, !keyboard { bar.background { TerminalLook.background.ignoresSafeArea(edges: .top) }.transition(.opacity) }
+    }
+    .overlay(alignment: .bottom) {
       if !ended {
+        // Kept in the tree while hidden: the field in it must be there to take the keyboard.
+        let visible = shown || keyboard || frozen
         KeyBar(pane: pane, agent: session?.agent.rawValue ?? "shell", frozen: frozen, composer: $composer, typing: $typing,
                system: model.settings.terminalSize == nil,
                resize: { step in pane.wide = false; model.settings.terminalSize = step == 0 ? nil : TerminalLook.step(size(UIScreen.main.bounds.width), by: step) },
                find: { searching = true; finding = true },
                extract: { extract = pane.text() },
                retry: retry)
+          .background { TerminalLook.background.ignoresSafeArea(edges: .bottom) }
+          .onGeometryChange(for: Double.self) { $0.size.height } action: { keysHeight = $0 }
+          .opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
       }
     }
     // One colour to every edge: the bars are part of the terminal, not frames around it.
@@ -75,6 +88,8 @@ struct TerminalScreen: View {
       }
     }
     .toolbar(.hidden, for: .navigationBar)
+    // Seen once on arriving, so that the way back is known; then out of the way.
+    .task { try? await Task.sleep(for: .seconds(2.5)); if !touched, !keyboard, !ended { withAnimation(.easeOut(duration: 0.3)) { shown = false } } }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in withAnimation(.easeOut(duration: 0.2)) { keyboard = true } }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.easeOut(duration: 0.2)) { keyboard = false } }
     .statusBarHidden(full)
@@ -94,7 +109,12 @@ struct TerminalScreen: View {
     .sheet(isPresented: $binding) { NativePicker(computer: computer, sid: sid) { _ in pane.close(); pane.open(computer, sid) } }
     .onAppear {
       pane.say = { model.say($0) }
-      pane.tapped = { mouse, _ in if composer, !mouse { typing = true } }
+      pane.tapped = { mouse, _ in
+        touched = true
+        if keyboard, composer { typing = false; withAnimation(.easeOut(duration: 0.18)) { shown = false } }
+        // A tap that the program takes as a click only ever brings the bars, so that they can always be reached.
+        else { withAnimation(.easeOut(duration: 0.18)) { shown = mouse ? true : !shown } }
+      }
       pane.pending = model.typing.removeValue(forKey: sid)
       pane.open(computer, sid)
     }

@@ -80,8 +80,9 @@ final class Flows: XCTestCase {
   @MainActor private func terminal() {
     home()
     tap("终端"); tap("新建终端")
+    // The bars leave by themselves; a tap on the screen brings them.
+    sleep(5); at(0.5, 0.3)
     sees("Control 组合键", 20)
-    sleep(2)
   }
   @MainActor private func run(_ command: String) {
     if app.buttons["打开命令输入栏"].waitForExistence(timeout: 3) { tap("打开命令输入栏") }
@@ -102,7 +103,7 @@ final class Flows: XCTestCase {
   @MainActor func testFullScreenProgram() {
     terminal()
     run("vi projects/webshop/README.md"); sleep(2); shot("70-vi")
-    leave(); sees("运行中"); tapHolding("运行中"); sleep(4); shot("71-vi-reopened")
+    leave(); sees("运行中"); tapHolding("运行中"); sleep(5); shot("71-vi-reopened"); at(0.5, 0.3); sleep(1); shot("72-vi-bars")
   }
 
   @MainActor func testFilesAndChanges() {
