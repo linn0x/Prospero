@@ -96,6 +96,8 @@ final class Flows: XCTestCase {
     terminal()
     run("echo a$((40+2))b; ls projects")
     shot("10-terminal")
+    // A full screen keeps its grid under the keyboard: the last lines stand above the keys.
+    run("seq 1 70"); sleep(1); shot("12-terminal-filled")
     leave()
     sees("运行中"); shot("11-terminals")
   }

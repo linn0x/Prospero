@@ -113,6 +113,36 @@ struct TerminalText: Identifiable {
   }
   /// Columns the computer keeps that do not fit at the chosen size.
   var columns: Int?
+  /// Rows at the foot of the screen with nothing in them and no cursor: the page moves the picture up
+  /// by less when the keyboard covers only these.
+  private(set) var empty = 0
+  /// A program that draws the whole screen itself is given a smaller screen under the keyboard; anything else keeps its grid.
+  private(set) var whole = false
+  @ObservationIgnored private var settling: Task<Void, Never>?
+  @ObservationIgnored private var asking: Task<Void, Never>?
+  /// More rows in use count at once; fewer only once they have stayed so, since a program that redraws
+  /// its frame clears rows for a moment.
+  private func measure(settled: Bool = false) {
+    guard let terminal = view?.getTerminal() else { return }
+    let alternate = terminal.isCurrentBufferAlternate
+    if alternate != whole { whole = alternate }
+    var last = min(terminal.rows - 1, max(0, terminal.getCursorLocation().y)), row = terminal.rows - 1
+    while row > last {
+      if let line = terminal.getLine(row: row), !line.translateToString(trimRight: true).allSatisfy({ $0 == " " || $0 == "\0" }) { last = row; break }
+      row -= 1
+    }
+    let next = terminal.rows - 1 - last
+    if next <= empty || settled {
+      settling?.cancel(); settling = nil
+      if next != empty { empty = next }
+    } else if settling == nil {
+      settling = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled, let self else { return }
+        self.settling = nil; self.measure(settled: true)
+      }
+    }
+  }
 
   func attach(_ view: TermView) {
     self.view = view
@@ -158,6 +188,7 @@ struct TerminalText: Identifiable {
       }
       if CACurrentMediaTime() > until { break }
     }
+    measure()
     if inbox.rest() { pump?.invalidate(); pump = nil }
     else if pump == nil {
       let link = CADisplayLink(target: self, selector: #selector(turn))
@@ -167,7 +198,7 @@ struct TerminalText: Identifiable {
   }
   @objc private func turn() { drain() }
 
-  func close() { source?.close {}; source = nil; control = false; option = false; ticker?.invalidate(); ticker = nil; pump?.invalidate(); pump = nil; inbox.clear() }
+  func close() { source?.close {}; source = nil; control = false; option = false; ticker?.invalidate(); ticker = nil; pump?.invalidate(); pump = nil; inbox.clear(); settling?.cancel(); settling = nil; asking?.cancel(); asking = nil }
 
   private func took(_ next: TerminalStatus) {
     status = next
@@ -356,7 +387,17 @@ struct TerminalText: Identifiable {
       guard !forcing else { return }
       let size = TerminalSize(cols: UInt16(clamping: newCols), rows: UInt16(clamping: newRows))
       natural = size
-      if size != granted { wanted = size; asks = 0; self.source?.resize(size) }
+      asking?.cancel(); asking = nil
+      guard size != granted else { return }
+      wanted = size; asks = 0
+      // The first size goes at once. Later ones wait until the page has stopped changing, so that a
+      // keyboard coming up in steps makes the program draw itself again once and not three times.
+      if granted == nil { self.source?.resize(size); return }
+      asking = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(160))
+        guard !Task.isCancelled, let self, let natural = self.natural, natural != self.granted else { return }
+        self.asking = nil; self.source?.resize(natural)
+      }
     }
   }
   nonisolated func clipboardCopy(source: TerminalView, content: Data) {

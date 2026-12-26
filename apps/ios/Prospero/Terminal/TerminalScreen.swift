@@ -18,7 +18,9 @@ struct TerminalScreen: View {
   /// The bars are away until the screen is tapped.
   @State private var shown = true
   @State private var touched = false
-  @State private var keysHeight = 0.0
+  /// Where the page ends and where the keys begin, on the screen: what lies between is covered.
+  @State private var bottom = 0.0
+  @State private var keysTop = 0.0
   @State private var binding = false
   @State private var menu = false
   @State private var switching = false
@@ -45,22 +47,22 @@ struct TerminalScreen: View {
   private var frozen: Bool { !ended && pane.status.phase != .live && pane.status.phase != .connecting }
 
   var body: some View {
-    VStack(spacing: 0) {
-      if !full {
-        if !computer.isOnline { lost }
-        if searching { search }
-        if session?.isArchived == true {
-          Text("已归档 · 终端历史只读").font(.system(size: 13)).foregroundStyle(Theme.accent)
-            .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).background(TerminalLook.background)
+    ZStack(alignment: .bottom) {
+      VStack(spacing: 0) {
+        if !full {
+          if !computer.isOnline { lost }
+          if searching { search }
+          if session?.isArchived == true {
+            Text("已归档 · 终端历史只读").font(.system(size: 13)).foregroundStyle(Theme.accent)
+              .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).background(TerminalLook.background)
+          }
         }
+        // The keys and the keyboard lie over the terminal. A program that draws the whole screen is given the
+        // room that is left; anything else keeps its grid and is moved up, so nothing in it is drawn again.
+        screen.padding(.bottom, keyboard && !ended && pane.whole ? cover : 0)
       }
-      // The keys lie over the terminal, so showing them does not resize the program; only the keyboard takes room.
-      screen.padding(.bottom, keyboard && !ended ? keysHeight : 0)
-    }
-    .overlay(alignment: .top) {
-      if !full, shown, !keyboard { bar.background { TerminalLook.background.ignoresSafeArea(edges: .top) }.transition(.opacity) }
-    }
-    .overlay(alignment: .bottom) {
+      .onGeometryChange(for: Double.self) { $0.frame(in: .global).maxY } action: { bottom = $0 }
+      .ignoresSafeArea(.keyboard, edges: .bottom)
       if !ended {
         // Kept in the tree while hidden: the field in it must be there to take the keyboard.
         let visible = shown || keyboard || frozen
@@ -71,9 +73,12 @@ struct TerminalScreen: View {
                extract: { extract = pane.text() },
                retry: retry)
           .background { TerminalLook.background.ignoresSafeArea(edges: .bottom) }
-          .onGeometryChange(for: Double.self) { $0.size.height } action: { keysHeight = $0 }
+          .onGeometryChange(for: Double.self) { $0.frame(in: .global).minY } action: { keysTop = $0 }
           .opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
       }
+    }
+    .overlay(alignment: .top) {
+      if !full, shown, !keyboard { bar.background { TerminalLook.background.ignoresSafeArea(edges: .top) }.transition(.opacity) }
     }
     // One colour to every edge: the bars are part of the terminal, not frames around it.
     .background { TerminalLook.background.ignoresSafeArea() }
@@ -121,6 +126,7 @@ struct TerminalScreen: View {
     .onDisappear { pane.close() }
   }
 
+  private var cover: Double { max(0, bottom - keysTop) }
   private func size(_ width: Double) -> Double { model.settings.terminalSize.map(TerminalLook.snap) ?? TerminalLook.standard(width: width, scale: scale) }
 
   // MARK: The bar at the top
@@ -212,9 +218,12 @@ struct TerminalScreen: View {
       // The grid is counted the way the old terminal counted it, so that a program gets the same
       // columns and rows. Whole rows stand on the bottom edge; what does not fit is cut off at the top.
       let cell = TerminalLook.cell(size: points), grid = TerminalLook.grid(in: space.size, cell: cell)
+      // Up by what the keyboard covers, less the rows at the foot that hold nothing.
+      let lift = keyboard && !ended && !pane.whole ? max(0, cover - Double(pane.empty) * cell.height) : 0
       TerminalHost(pane: pane, size: points, dark: scheme == .dark, direct: !composer && !ended) { pane.wide = false; model.settings.terminalSize = $0 }
         .frame(width: Double(grid.cols) * cell.width + 0.5, height: Double(grid.rows) * cell.height + 0.5)
         .padding(.leading, TerminalLook.inset.leading).padding(.bottom, TerminalLook.inset.bottom)
+        .offset(y: -lift).animation(.easeOut(duration: 0.2), value: lift)
         .frame(width: space.size.width, height: space.size.height, alignment: .bottomLeading)
         .clipped()
     }
