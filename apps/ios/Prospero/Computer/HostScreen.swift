@@ -83,9 +83,7 @@ struct HostScreen: View {
       ToolbarItemGroup(placement: .topBarTrailing) {
         Button { model.push(.create(host: computer.id, cwd: current.first?.cwd)) } label: { Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.accent) }
           .disabled(model.creating != nil).accessibilityLabel("新建会话")
-        if computer.has("agent.accounts.v1") || computer.has("orchestration.snapshot.v1") {
-          Button { tools = true } label: { Image(systemName: "ellipsis.circle").font(.system(size: 17)).foregroundStyle(Theme.accent) }.accessibilityLabel("更多主机功能")
-        }
+        Button { tools = true } label: { Image(systemName: "ellipsis.circle").font(.system(size: 17)).foregroundStyle(Theme.accent) }.accessibilityLabel("更多主机功能")
       }
     }
     .sheet(isPresented: $tools) { toolsSheet }
@@ -351,9 +349,6 @@ struct HostScreen: View {
       }
       if computer.has("agent.accounts.v1") {
         ActionRow(label: "账号与模型源", detail: "Codex 与 Claude Code 独立登录环境，可共享同一项目目录", symbol: "square.stack.3d.up") { go { model.push(.accounts(host: computer.id)) } }
-      }
-      if computer.has("orchestration.snapshot.v1") {
-        ActionRow(label: "任务编排", detail: computer.has("orchestration.manual.v1") ? "手工创建 Run、任务依赖并指定 worker" : "查看 Run、worker 与人工 Gate", symbol: "point.3.connected.trianglepath.dotted") { go { model.tab = .orchestration } }
       }
     }
   }
@@ -669,18 +664,7 @@ private struct GoalPanel: View {
         }
         if !rest.isEmpty {
           let gates = rest.reduce(0) { $0 + (waiting[$1.id]?.count ?? 0) }
-          Button { model.creating = nil; model.tab = .orchestration } label: {
-            HStack(spacing: Theme.Space.sm) {
-              VStack(alignment: .leading, spacing: 2) {
-                Text("查看全部 Agent 编排").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.accent)
-                Text("另有 \(rest.count) 个 Run 未显示" + (gates > 0 ? " · \(gates) 个待处理 Gate" : "")).font(Theme.meta).foregroundStyle(Theme.textDim)
-              }.frame(maxWidth: .infinity, alignment: .leading)
-              Image(systemName: "chevron.right").font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
-            }
-            .padding(.horizontal, Theme.Space.md).frame(minHeight: 52)
-          }
-          .buttonStyle(PressRow(radius: Theme.Radius.md, fill: Theme.accentBg))
-          .accessibilityLabel("打开 Agent 编排中心；另有 \(rest.count) 个 Run 未显示")
+          Text("另有 \(rest.count) 个在电脑上" + (gates > 0 ? " · \(gates) 个待处理 Gate" : "")).font(Theme.meta).foregroundStyle(Theme.textDim)
         }
       }
       .padding(Theme.Space.md).card(Theme.Radius.lg)

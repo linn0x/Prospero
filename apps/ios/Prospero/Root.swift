@@ -142,10 +142,9 @@ struct Destination: View {
     case .computer(let host): on(host) { ComputerScreen(computer: $0) }
     case .host(let host): on(host) { HostScreen(computer: $0) }
     case .accounts(let host): on(host) { AccountsScreen(computer: $0) }
-    case .run(let host, let run): on(host) { RunScreen(computer: $0, run: run) }
     case .bot(let host, let bot, let thread): on(host) { BotChatScreen(computer: $0, bot: bot, thread: thread) }
     case .settings: SettingsScreen()
-    case .home(let tab): if tab == .orchestration { RunsHome() } else { TerminalsHome() }
+    case .home: TerminalsHome()
     case .pair(let manual): PairScreen(manual: manual)
     case .create(let host, let cwd): on(host) { NewSessionSheet(computer: $0, cwd: cwd) }
     }

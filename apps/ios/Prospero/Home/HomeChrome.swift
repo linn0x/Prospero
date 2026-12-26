@@ -10,7 +10,7 @@ struct ModeSwitch: View {
       segment("助理", on: model.tab == .assistant, color: Theme.assistant, dot: model.tab != .assistant && unread) { model.tab = .assistant }
         .accessibilityLabel("助理模式").accessibilityHint("切换到个人助理：提醒、任务与记忆")
       segment("编码", on: model.tab != .assistant, color: Theme.accent, dot: false) { model.tab = .sessions }
-        .accessibilityLabel("编码模式").accessibilityHint("切换到编码：会话、终端与任务编排")
+        .accessibilityLabel("编码模式").accessibilityHint("切换到编码：会话与终端")
     }
     .padding(3)
   }
@@ -71,7 +71,7 @@ private struct HomeHeader: ViewModifier {
       ToolbarItemGroup(placement: .topBarTrailing) {
         HostPill()
         Button { model.sheet = .more } label: { Image(systemName: "ellipsis.circle").font(.system(size: 14)).foregroundStyle(Theme.text) }
-          .accessibilityLabel("更多功能").accessibilityHint("打开终端、账号、任务编排与设置菜单")
+          .accessibilityLabel("更多功能").accessibilityHint("打开终端、账号与设置菜单")
       }
     }
   }
@@ -138,7 +138,6 @@ struct MoreSheet: View {
           ActionRow(label: "远程终端", detail: shells > 0 ? "当前有 \(shells) 个运行中的终端" : "打开或新建远程 Shell 终端", symbol: "terminal") { go { model.tab = .terminals } }
         }
         ActionRow(label: "账号与模型源", detail: "管理当前电脑的 Agent 登录态与模型源", symbol: "command") { go { model.push(.accounts(host: computer.id)) } }
-        ActionRow(label: "任务编排", detail: "查看或启动当前电脑的多 Agent 编排任务", symbol: "point.3.connected.trianglepath.dotted") { go { model.tab = .orchestration } }
       }
       ActionRow(label: "应用设置", detail: "主题、字体与连接配置", symbol: "gearshape.fill") { go { model.push(.settings) } }
     }

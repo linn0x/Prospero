@@ -139,7 +139,7 @@ struct SessionsHome: View {
   @FocusState private var searching: Bool
 
   enum Filter: Hashable { case all, running, archived }
-  private enum Tab: Hashable { case sessions, terminals, orchestration, create }
+  private enum Tab: Hashable { case sessions, terminals, create }
 
   private struct Project: Identifiable {
     var path: String
@@ -184,13 +184,11 @@ struct SessionsHome: View {
     return ModeTabBar<Tab>(items: [
       .init(key: .sessions, label: "会话", symbol: "square.stack.3d.up"),
       .init(key: .terminals, label: "终端", symbol: "terminal", dot: shells),
-      .init(key: .orchestration, label: "编排", symbol: "point.3.connected.trianglepath.dotted"),
       .init(key: .create, label: "新建", symbol: "plus", name: "新建会话"),
     ], active: .sessions) { key in
       switch key {
       case .sessions: break
       case .terminals: model.tab = .terminals
-      case .orchestration: model.tab = .orchestration
       case .create: model.sheet = .newSession(cwd: nil)
       }
     }

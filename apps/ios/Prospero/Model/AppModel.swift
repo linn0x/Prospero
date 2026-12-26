@@ -16,7 +16,6 @@ enum Route: Hashable {
   /// A computer's own page: how it is doing and every session on it. Pairing lands here.
   case host(host: String)
   case accounts(host: String)
-  case run(host: String, run: String)
   case bot(host: String, bot: String, thread: String?)
   case settings
   /// The list of terminals or of runs, on top of the home screen as in the old app.
@@ -26,7 +25,7 @@ enum Route: Hashable {
   case create(host: String, cwd: String?)
 }
 
-enum HomeTab: String, CaseIterable, Codable { case assistant, sessions, terminals, orchestration }
+enum HomeTab: String, CaseIterable, Codable { case assistant, sessions, terminals }
 
 /// What the user chose, kept on the phone.
 struct Settings: Codable, Equatable {

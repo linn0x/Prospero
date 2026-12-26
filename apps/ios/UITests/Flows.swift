@@ -4,7 +4,7 @@ import XCTest
 /// code and a folder for pictures come from the environment.
 final class Flows: XCTestCase {
   private var app: XCUIApplication!
-  private static let names = ["testBot", "testComputerAndSettings", "testConversation", "testFilesAndChanges", "testFullScreenProgram", "testNewSessionLook", "testOtherAreas", "testTerminal", "testOrchestration"]
+  private static let names = ["testBot", "testComputerAndSettings", "testConversation", "testFilesAndChanges", "testFullScreenProgram", "testNewSessionLook", "testOtherAreas", "testTerminal"]
   private let shots = ProcessInfo.processInfo.environment["SHOTS"] ?? NSTemporaryDirectory()
 
   @MainActor override func setUp() async throws {
@@ -137,33 +137,10 @@ final class Flows: XCTestCase {
     tap("更多功能"); tap("账号与模型源"); sees("订阅管理", 20); shot("40-accounts")
     back()
     tap("助理模式"); sees("Prospero Bot", 20); shot("41-bots")
-    tap("编码模式"); tap("编排"); sees("任务编排", 20); shot("42-runs")
+    tap("编码模式"); home(); shot("42-coding")
   }
 
   /// A run made on the phone: the form, the published graph, the automatic run by the test agent, and the run ending in the history.
-  @MainActor func testOrchestration() {
-    let name = "检查订单页 \(Int.random(in: 1000...9999))"
-    home()
-    tap("编排"); sees("任务编排", 20)
-    tap("可视化新建编排"); sleep(2)
-    app.typeText(name)
-    // "slowly" makes the test agent take a while, so that the run is seen at work.
-    fill("交付说明", "slowly check the order page"); shot("60-run-form")
-    // The keyboard covers the button that publishes.
-    fill("任务标题", "\n"); app.swipeUp()
-    tap("发布任务图"); sees("进度 0/1 已完成", 20); shot("61-run-published")
-    tap("自动运行"); tap("claude")
-    if app.buttons["本机默认"].waitForExistence(timeout: 3) { tap("本机默认") }
-    tap("浏览"); tap("projects"); tap("webshop"); tap("选择当前文件夹")
-    tap("当前目录"); shot("62-run-automatic")
-    tap("开始自动执行")
-    let active = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS 'active'", name)).firstMatch
-    XCTAssertTrue(active.waitForExistence(timeout: 20), "the run did not appear"); sleep(3); shot("63-run-working")
-    let over = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: active)
-    if XCTWaiter().wait(for: [over], timeout: 60) != .completed { miss(#line); XCTFail("the run did not finish") }
-    tap("展开已结束的 Goal 编排"); sees(name); shot("64-run-finished")
-  }
-
   @MainActor func testBot() {
     home()
     tap("助理模式")
