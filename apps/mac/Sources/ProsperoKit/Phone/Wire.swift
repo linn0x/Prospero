@@ -66,6 +66,8 @@ public struct HostInfo: Decodable, Equatable, Sendable {
   public var memTotal, memFree, uptimeSec: Double?
   public var loadAvg: [Double]?
   public var daemonStartedAt: Int64?
+  /// Whether the sessions live in tmux and so outlast the daemon.
+  public var tmuxManaged: Bool?
 }
 
 public struct QuestionAnswer: Codable, Hashable, Sendable {

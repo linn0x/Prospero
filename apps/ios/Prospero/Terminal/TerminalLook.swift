@@ -80,43 +80,57 @@ enum TerminalLook {
     let ratio = cell(size: size).width / size
     return min(size, max(6, (width / (Double(columns) * ratio) * 2).rounded(.down) / 2))
   }
+  /// The old terminal kept this much of the width free for its scroll bar when it counted columns.
+  static let gutter = 14.0
+  /// Columns and rows of a terminal in a space, counted as the old one did: the columns from the width
+  /// less the scroll bar's, the rows from the whole height.
+  static func grid(in space: CGSize, cell: CGSize) -> (cols: Int, rows: Int) {
+    (max(2, Int((space.width - gutter) / cell.width)), max(1, Int(space.height / cell.height)))
+  }
   /// The grid a terminal on this phone will have, before any is shown: for starting a program at the
   /// size it will be seen at.
   @MainActor static func grid(size: Double? = nil) -> (cols: Int, rows: Int) {
     let screen = UIScreen.main.bounds.size
     let points = size ?? standard(width: screen.width, scale: UIFontMetrics.default.scaledValue(for: 1))
-    let cell = cell(size: points)
-    let width = screen.width - inset.leading - inset.trailing
     // The status bar, the page's own bar, the input row and the key row take about this much.
-    let height = screen.height - 59 - 41 - 43 - 39 - 34 - inset.top - inset.bottom
-    return (max(20, Int(width / cell.width)), max(8, Int(height / cell.height)))
+    let grid = grid(in: CGSize(width: screen.width, height: screen.height - 59 - 41 - 43 - 39 - 34), cell: cell(size: points))
+    return (max(20, grid.cols), max(8, grid.rows))
   }
 }
 
-/// The old terminal never drew a letter that could not be read: a color too close to the page's own
-/// background was moved away from it until it stood out 4.5 to 1 (xterm.js `minimumContrastRatio`), so
-/// black letters showed in the dark. The view here has no such rule. The same is done to what the
-/// program writes: nothing of it is changed, but after a change of color that would leave unreadable
-/// letters on their background, one more is written that makes them readable.
+/// The old terminal never drew a letter that could not be read: a color too close to what is behind it
+/// was moved away until it stood out 4.5 to 1 (xterm.js `minimumContrastRatio`), whichever of the two
+/// colors the letters were drawn in: black letters showed in the dark, and so did swapped colors and
+/// plain letters on a bright background. The view here has no such rule and cannot be given one, so the
+/// same is done to what the program writes: nothing of it is changed, but after a change of look that
+/// would leave letters unlike the old terminal's, one more is written that sets the color they need.
 struct Legible {
   var dark = true { didSet { if dark != oldValue { known = [:] } } }
   private enum Ink: Equatable { case plain, ansi(Int), rgb(UInt32) }
-  /// What the program asked for, and the color written in its place while that could not be read.
-  private struct Pen { var ink = Ink.plain, ground = Ink.plain; var bold = false, inverse = false; var forced: UInt32? }
+  /// What the program asked for, and what stands in the terminal in its place: a color written over the
+  /// letters' or the background's own, and whether faint and blinking were taken off again.
+  private struct Pen {
+    var ink = Ink.plain, ground = Ink.plain
+    var bold = false, inverse = false, dim = false, blink = false
+    var overInk: UInt32?, overGround: UInt32?
+    var dimOn = false, blinkOn = false
+  }
   private var pen = Pen(), saved = Pen(), held: [UInt8] = []
   private var known: [UInt64: UInt32?] = [:]
+  /// A program asked for the cursor to be shown.
+  private(set) var cursor = false
 
-  mutating func reset() { pen = Pen(); saved = Pen(); held = [] }
+  mutating func reset() { pen = Pen(); saved = Pen(); held = []; cursor = false }
 
   mutating func pass(_ bytes: [UInt8]) -> [UInt8] {
-    if held.isEmpty, !bytes.contains(0x1b) { return bytes }
+    if held.isEmpty, !bytes.contains(0x1b), pen.overInk == nil, pen.overGround == nil { return bytes }
     let all = held.isEmpty ? bytes : held + bytes, count = all.count
     held = []
     var out: [UInt8] = [], at = 0
     out.reserveCapacity(count + 64)
     while at < count {
-      guard let escape = all[at...].firstIndex(of: 0x1b) else { out += all[at...]; break }
-      out += all[at..<escape]
+      guard let escape = all[at...].firstIndex(of: 0x1b) else { text(all[at...], &out); break }
+      text(all[at..<escape], &out)
       // A sequence cut off by the end of the piece waits for the rest of it.
       guard escape + 1 < count else { held = [0x1b]; break }
       guard all[escape + 1] == 0x5b else {
@@ -138,17 +152,33 @@ struct Legible {
     return out
   }
 
+  /// Letters pass as they are. Lines, boxes and blocks are drawings, not letters: the old terminal left
+  /// their color alone, or pictures made of them would change. While a color is written over the
+  /// program's, they get the program's own back.
+  private func text(_ bytes: ArraySlice<UInt8>, _ out: inout [UInt8]) {
+    guard let over = pen.inverse ? pen.overGround : pen.overInk, bytes.contains(where: { $0 == 0xe2 || $0 == 0xee }) else { out += bytes; return }
+    let own = Array("\u{1b}[\(Self.code(pen.inverse ? pen.ground : pen.ink, ground: pen.inverse))m".utf8)
+    let moved = Array("\u{1b}[\(Self.code(.rgb(over), ground: pen.inverse))m".utf8)
+    var at = bytes.startIndex, drawing = false
+    while at < bytes.endIndex {
+      let lead = bytes[at]
+      // U+2500 to U+259F, and the arrows and rounded ends of U+E0A0 to U+E0D7.
+      let drawn = at + 2 < bytes.endIndex && ((lead == 0xe2 && (0x94...0x96).contains(bytes[at + 1])) || (lead == 0xee && (bytes[at + 1] == 0x82 && bytes[at + 2] >= 0xa0 || bytes[at + 1] == 0x83 && bytes[at + 2] <= 0x97)))
+      if drawn != drawing, drawn || lead != 0x20 { out += drawn ? own : moved; drawing = drawn }
+      if drawn { out += bytes[at...(at + 2)]; at += 3 } else { out.append(lead); at += 1 }
+    }
+    if drawing { out += moved }
+  }
+
   private mutating func took(_ parameters: ArraySlice<UInt8>, _ final: UInt8, _ out: inout [UInt8]) {
     switch final {
     case 0x6d:
       // Only plain "set the look" sequences: `CSI > … m` is about keys.
       guard parameters.allSatisfy({ (0x30...0x3b).contains($0) }) else { return }
       look(parameters)
-      let wanted = readable()
-      guard wanted != pen.forced else { return }
-      pen.forced = wanted
-      out += Array("\u{1b}[\(wanted.map { "38;2;\($0 >> 16 & 0xff);\($0 >> 8 & 0xff);\($0 & 0xff)" } ?? asked)m".utf8)
+      settle(&out)
     case 0x68, 0x6c:
+      if final == 0x68, parameters.elementsEqual("?25".utf8) { cursor = true }
       // The other screen keeps the pen of this one, and gives it back.
       guard parameters.elementsEqual("?1049".utf8) || parameters.elementsEqual("?1048".utf8) else { return }
       if final == 0x68 { saved = pen } else { pen = saved }
@@ -159,12 +189,12 @@ struct Legible {
     }
   }
 
-  /// What the program asked for, written again.
-  private var asked: String {
-    switch pen.ink {
-    case .plain: "39"
-    case .ansi(let index): index < 8 ? "\(30 + index)" : index < 16 ? "\(82 + index)" : "38;5;\(index)"
-    case .rgb(let color): "38;2;\(color >> 16 & 0xff);\(color >> 8 & 0xff);\(color & 0xff)"
+  private static func code(_ ink: Ink, ground: Bool) -> String {
+    let base = ground ? 40 : 30
+    switch ink {
+    case .plain: return "\(base + 9)"
+    case .ansi(let index): return index < 8 ? "\(base + index)" : index < 16 ? "\(base + 52 + index)" : "\(base + 8);5;\(index)"
+    case .rgb(let color): return "\(base + 8);2;\(color >> 16 & 0xff);\(color >> 8 & 0xff);\(color & 0xff)"
     }
   }
 
@@ -178,15 +208,18 @@ struct Legible {
       switch code {
       case 0: pen = Pen()
       case 1: pen.bold = true
-      case 22: pen.bold = false
+      case 2: pen.dim = true; pen.dimOn = true
+      case 22: pen.bold = false; pen.dim = false; pen.dimOn = false
+      case 5, 6: pen.blink = true; pen.blinkOn = true
+      case 25: pen.blink = false; pen.blinkOn = false
       case 7: pen.inverse = true
       case 27: pen.inverse = false
-      case 30...37: pen.ink = .ansi(code - 30); pen.forced = nil
-      case 90...97: pen.ink = .ansi(code - 82); pen.forced = nil
-      case 39: pen.ink = .plain; pen.forced = nil
-      case 40...47: pen.ground = .ansi(code - 40)
-      case 100...107: pen.ground = .ansi(code - 92)
-      case 49: pen.ground = .plain
+      case 30...37: pen.ink = .ansi(code - 30); pen.overInk = nil
+      case 90...97: pen.ink = .ansi(code - 82); pen.overInk = nil
+      case 39: pen.ink = .plain; pen.overInk = nil
+      case 40...47: pen.ground = .ansi(code - 40); pen.overGround = nil
+      case 100...107: pen.ground = .ansi(code - 92); pen.overGround = nil
+      case 49: pen.ground = .plain; pen.overGround = nil
       case 38, 48:
         // "38;5;n" and "38;2;r;g;b" spend the fields that follow; "38:5:n" carries them in its own.
         var parts = Array(field.dropFirst())
@@ -202,33 +235,60 @@ struct Legible {
           ink = .rgb(last[0] << 16 | last[1] << 8 | last[2])
         }
         guard let ink else { break }
-        if code == 48 { pen.ground = ink } else { pen.ink = ink; pen.forced = nil }
+        if code == 48 { pen.ground = ink; pen.overGround = nil } else { pen.ink = ink; pen.overInk = nil }
       default: break
       }
       at += 1
     } while at < fields.count
   }
 
-  /// The color to write in place of the one asked for, when letters in that one could not be read
-  /// on what is behind them. Swapped colors are left as they are.
-  private mutating func readable() -> UInt32? {
-    guard !pen.inverse else { return nil }
-    let palette = TerminalLook.palette(dark: dark), color: UInt32, behind: UInt32
-    switch pen.ink {
-    case .plain: return nil
-    // Bold letters in one of the first colors are drawn in its bright twin.
-    case .ansi(let index): color = index < 16 ? palette.ansi[pen.bold && index < 7 ? index + 8 : index] : TerminalLook.extended(index)
-    case .rgb(let value): color = value
+  /// A color as it is drawn. Bold letters in one of the first eight colors take the bright twin; the
+  /// view here does that for seven of them only.
+  private func shade(_ ink: Ink, plain: UInt32, bright: Int) -> UInt32 {
+    let palette = TerminalLook.palette(dark: dark)
+    switch ink {
+    case .plain: return plain
+    case .ansi(let index): return index < 16 ? palette.ansi[pen.bold && index < bright ? index + 8 : index] : TerminalLook.extended(index)
+    case .rgb(let value): return value
     }
-    switch pen.ground {
-    case .plain: behind = palette.background
-    case .ansi(let index): behind = index < 16 ? palette.ansi[index] : TerminalLook.extended(index)
-    case .rgb(let value): behind = value
+  }
+
+  /// Writes what is still needed for the letters to come out as the old terminal drew them.
+  private mutating func settle(_ out: inout [UInt8]) {
+    let palette = TerminalLook.palette(dark: dark)
+    // With the colors swapped the letters are drawn in the background's color, on the letters' own.
+    let letters = pen.inverse ? pen.ground : pen.ink, behind = pen.inverse ? pen.ink : pen.ground
+    let ownPlain = pen.inverse ? palette.background : palette.foreground
+    let back = shade(behind, plain: pen.inverse ? palette.foreground : palette.background, bright: 0)
+    let old = shade(letters, plain: ownPlain, bright: 8), here = shade(letters, plain: ownPlain, bright: 7)
+    // Faint letters had to stand out half as much, and one that had to be moved was not made faint.
+    let moved = apart(old, from: back, faint: pen.dim)
+    let wanted = moved ?? old
+    let over: UInt32? = wanted == here ? nil : wanted
+    var codes: [String] = []
+    if pen.inverse {
+      if over != pen.overGround { pen.overGround = over; codes.append(over.map { Self.code(.rgb($0), ground: true) } ?? Self.code(pen.ground, ground: true)) }
+      if pen.overInk != nil { pen.overInk = nil; codes.append(Self.code(pen.ink, ground: false)) }
+    } else {
+      if over != pen.overInk { pen.overInk = over; codes.append(over.map { Self.code(.rgb($0), ground: false) } ?? Self.code(pen.ink, ground: false)) }
+      if pen.overGround != nil { pen.overGround = nil; codes.append(Self.code(pen.ground, ground: true)) }
     }
-    let key = UInt64(color) << 24 | UInt64(behind)
+    let faint = pen.dim && !pen.bold && moved == nil
+    if faint != pen.dimOn {
+      pen.dimOn = faint
+      // Bold letters were never faint there. There is no "not faint" of its own: 22 takes bold with it.
+      codes.append(faint ? "2" : pen.bold ? "22;1" : "22")
+    }
+    // The old terminal never blinked its letters.
+    if pen.blinkOn { pen.blinkOn = false; codes.append("25") }
+    if !codes.isEmpty { out += Array("\u{1b}[\(codes.joined(separator: ";"))m".utf8) }
+  }
+
+  private mutating func apart(_ color: UInt32, from behind: UInt32, faint: Bool) -> UInt32? {
+    let key = UInt64(color) << 25 | UInt64(behind) << 1 | (faint ? 1 : 0)
     if let found = known[key] { return found }
     if known.count > 2048 { known = [:] }
-    let moved = Self.apart(color, from: behind)
+    let moved = Self.apart(color, from: behind, by: faint ? 2.25 : 4.5)
     known[key] = moved
     return moved
   }
@@ -240,20 +300,20 @@ struct Legible {
   }
   private static func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
 
-  /// The color moved a tenth at a time, toward white or toward black, until it stands out 4.5 to 1; nil when it does already.
-  static func apart(_ color: UInt32, from ground: UInt32) -> UInt32? {
+  /// The color moved a tenth at a time, toward white or toward black, until it stands out as much as asked; nil when it does already.
+  static func apart(_ color: UInt32, from ground: UInt32, by least: Double = 4.5) -> UInt32? {
     let back = light(channels(ground)), own = light(channels(color))
-    guard ratio(back, own) < 4.5 else { return nil }
+    guard ratio(back, own) < least else { return nil }
     func moved(up: Bool) -> (parts: [Double], ratio: Double) {
       var parts = channels(color), now = ratio(back, own)
-      while now < 4.5, parts.contains(where: { up ? $0 < 255 : $0 > 0 }) {
+      while now < least, parts.contains(where: { up ? $0 < 255 : $0 > 0 }) {
         parts = parts.map { up ? min(255, $0 + ((255 - $0) * 0.1).rounded(.up)) : $0 - ($0 * 0.1).rounded(.up) }
         now = ratio(back, light(parts))
       }
       return (parts, now)
     }
     var best = moved(up: own >= back)
-    if best.ratio < 4.5 { let other = moved(up: own < back); if other.ratio > best.ratio { best = other } }
+    if best.ratio < least { let other = moved(up: own < back); if other.ratio > best.ratio { best = other } }
     return UInt32(best.parts[0]) << 16 | UInt32(best.parts[1]) << 8 | UInt32(best.parts[2])
   }
 }

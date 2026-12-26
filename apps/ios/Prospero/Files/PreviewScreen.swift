@@ -7,6 +7,9 @@ struct PreviewScreen: View {
   var sid: String
   var path: String
   var line: Int?
+  /// Set when the file list shows the file in its own place, as the old list did: the bar then
+  /// carries 返回 and 保存 and there is no path row. Told whether the file turned out to be binary.
+  var close: ((_ binary: Bool) -> Void)?
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
   @State private var content: Computer.Content?
@@ -35,13 +38,15 @@ struct PreviewScreen: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        Sym("doc.fill", 14).foregroundStyle(Theme.accent)
-        Text(path).font(.custom("Menlo", size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-        if let content { Text(FilesScreen.size(content.size)).font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+      if close == nil {
+        HStack(spacing: 8) {
+          Sym("doc.fill", 14).foregroundStyle(Theme.accent)
+          Text(path).font(.custom("Menlo", size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+          if let content { Text(FilesScreen.size(content.size)).font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+        }
+        .padding(.horizontal, 14).frame(minHeight: 42).background(Theme.surface)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
       }
-      .padding(.horizontal, 14).frame(minHeight: 42).background(Theme.surface)
-      .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
       if let line, isText { reference(line) }
       if content?.truncated == true {
         Text(mode == .edit || readOnly && isText ? "文件超过 1MB,只显示前 1MB —— 只读,保存已禁用" : "文件超过 1 MB，只预览前 1 MB。").font(.system(size: 11)).foregroundStyle(Theme.warn)
@@ -51,11 +56,13 @@ struct PreviewScreen: View {
     }
     .background(Theme.bg)
     .navigationTitle(ProjectPath.name(path)).navigationBarTitleDisplayMode(.inline)
-    .navigationBarBackButtonHidden(dirty)
+    .navigationBarBackButtonHidden(dirty || close != nil)
     .toolbar {
-      if dirty { ToolbarItem(placement: .topBarLeading) { Button("返回") { leaving = true }.font(.system(size: 16)).foregroundStyle(Theme.accent) } }
+      if dirty || close != nil {
+        ToolbarItem(placement: .topBarLeading) { Button("返回") { if dirty { leaving = true } else { close?(false) } }.font(.system(size: 16)).foregroundStyle(Theme.accent) }
+      }
       ToolbarItem(placement: .topBarTrailing) {
-        if mode == .edit, isText {
+        if mode == .edit || close != nil, isText || close != nil {
           if saving { ProgressView().tint(Theme.accent) }
           else { Button("保存") { save() }.font(.system(size: 16, weight: .medium)).foregroundStyle(dirty ? Theme.accent : Theme.textFaint).disabled(!dirty) }
         } else if isText {
@@ -65,7 +72,7 @@ struct PreviewScreen: View {
     }
     .alert("放弃修改?", isPresented: $leaving) {
       Button("继续编辑", role: .cancel) {}
-      Button("放弃", role: .destructive) { draft = saved; dismiss() }
+      Button("放弃", role: .destructive) { draft = saved; if let close { close(false) } else { dismiss() } }
     } message: { Text("未保存的改动会丢失。") }
     .failure($failure)
     .task { await load() }
@@ -166,6 +173,7 @@ struct PreviewScreen: View {
         if Self.pictures.contains(ext), let image = UIImage(data: data) { return Kind.picture(image.preparingForDisplay() ?? image) }
         return read.binary || String(data: data, encoding: .utf8) == nil ? .binary : .text
       }.value
+      if let close, case .binary = found { close(true); return }
       content = read
       saved = String(data: read.data, encoding: .utf8) ?? ""
       draft = saved

@@ -138,19 +138,39 @@ enum Words {
     default: "中继没有按约定应答（\(code)）。请检查中继服务。"
     }
   }
-  /// Why a computer is not reached now, with what is known of this pairing; nil when nothing went wrong.
+  /// Why a computer is not reached now, in the old app's words: what is wrong, a dash, what to do.
+  /// Nil when nothing went wrong.
   @MainActor static func trouble(_ computer: Computer) -> String? {
     guard !computer.isOnline else { return nil }
     let note = RemoteTrouble.last(computer.id), host = computer.paired.host
     var found = note?.problem
     if case .failed(let problem) = computer.state { found = problem }
     guard let found else { return nil }
-    if note?.revoked == true, found == .unpaired { return "这台手机已在电脑上被移除。要继续使用，请在电脑上重新生成配对码并扫码。" }
-    if host.addrs.isEmpty, !host.hasRelay { return "没有可用的地址。请在“这台电脑”里添加电脑的地址；配对会保留，不用重新扫码。" }
-    if [.unreachable, .timeout].contains(found), computer.paired.way != .relay, !host.addrs.isEmpty, host.lastConnectedAt == nil, host.lastGoodAddr == nil {
-      return "连不上这台电脑。第一次连接多半是没有允许“本地网络”：请到 设置 › Prospero › 本地网络 打开，再重试。"
+    if host.addrs.isEmpty, !host.hasRelay { return "没有可用地址 — 请在这台主机的连接设置里添加电脑地址；token 与设备密钥仍会保留，无需重新扫码。" }
+    switch found {
+    case .untrusted: return "无法确认这台电脑的身份 — 对方没能证明自己持有配对时记录的密钥。可能是电脑上的 prosperod 重置过身份(~/.prospero/identity.json 被删),也可能有人在中间冒充。确认无误后重新扫码配对;若你没做过重置,先别连。"
+    case .unpaired:
+      return note?.revoked == true ? "此设备已被移除 — 你在电脑端撤销了这台设备。要恢复使用,请运行 prosperod pair 重新扫码配对。" : "配对已失效 — token 无效或此设备的密钥已变化。请在电脑上运行 prosperod pair 重新扫码。"
+    case .outdated: return "App 与 daemon 无共同协议版本 — 请升级较旧的一端。现有配对凭据会保留，不要重新扫码；升级完成后直接重试连接。移动端构建脚本:apps/mobile/scripts/build-ipa.sh。"
+    case .relay(let code):
+      switch code {
+      case "credentials_missing": return "中继凭证缺失 — 这台主机的中继 route ticket 不在此设备上。请在电脑运行 prosperod pair 后重新扫码；不要手动输入或复用 E2E token。"
+      case "unauthorized", "device_revoked": return "中继配对已失效 — 中继拒绝了这台设备的独立 route ticket。请在电脑重新生成 prosperod pair 并扫码配对。"
+      case "unsupported_version": return "中继版本不兼容 — 中继服务与此 App 的 relay v1 控制协议不兼容。请升级中继服务或移动端后重试，不需要更改 E2E 配对。"
+      case "tls": return "中继 TLS 连接被拒绝 — 生产环境只接受 wss:// 中继地址。检查中继证书、URL 和网络；开发环境也只允许 loopback 的 ws://。"
+      case "route_not_found", "route_unavailable", "stream_not_found", "stream_not_ready", "ticket_invalid", "ticket_expired", "ticket_used":
+        return "中继上的电脑当前离线 — 请确认电脑已联网且 prosperod relay 已连接。手机会自动重试；也可切到直连并连接同一局域网。"
+      case "rate_limited": return "中继暂时限流 — 中继暂时限制了连接频率。应用会使用退避自动重连。"
+      case "internal": return "中继暂时过载 — 中继服务暂时无法建立流。应用会自动退避重试；也可以切换到直连。"
+      default: return "中继控制握手失败 — 中继返回了无效控制帧。请查看中继服务状态或升级服务后重试。"
+      }
+    case .unreachable:
+      let first = host.lastConnectedAt == nil && host.lastGoodAddr == nil
+      return "无法连接到任何地址 — " + (first ? "首次连接通常是「本地网络」权限被拒。请到 设置 › Prospero › 本地网络 打开开关,再重试。" : "请确认手机与电脑在同一网络(或 WireGuard 已连接),且电脑未休眠。")
+    case .timeout: return "地址可达但无应答 — 电脑在线但 prosperod 没有响应。请确认它正在运行(node apps/daemon/dist/cli.js start),或检查防火墙。"
+    case .refused: return "握手失败 — 连接被 daemon 拒绝。查看电脑上 prosperod 的日志了解原因。"
+    default: return "连接失败 — 稍后会自动重试。若持续失败,请检查网络与 prosperod 状态。"
     }
-    return problem(found)
   }
   /// A terminal that could not be opened or made.
   static func terminal(_ error: any Error) -> String {
@@ -171,6 +191,9 @@ enum Words {
 
 /// The dot and words that say how the connection is.
 struct LinkState {
+  /// What the old app called the connection's status.
+  enum Phase { case idle, connecting, reconnecting, failed, online }
+  var phase: Phase
   var color: Color
   var text: String
   /// One short word, for a label read aloud.
@@ -178,19 +201,22 @@ struct LinkState {
   /// The old app's line under a computer's name: "已连接 · 直连 · 2 条线路".
   var detail: String
   @MainActor init(_ computer: Computer?) {
-    guard let computer else { (color, text, badge, detail) = (Theme.textFaint, "未连接", "待连接", "未连接"); return }
+    guard let computer else { (phase, color, text, badge, detail) = (.idle, Theme.textFaint, "未连接", "待连接", "未连接"); return }
     var words: String
     switch computer.state {
     case .online(let relay):
       let slow = (computer.latency ?? 0) >= 300
+      phase = .online
       color = slow ? Theme.warn : Theme.success
       text = (relay ? "中继" : "直连") + (computer.latency.map { " · \($0) ms" } ?? "")
       badge = computer.latency.map { "\($0)ms" } ?? "在线"
       words = "已连接 · " + (relay ? "中继" : "直连")
-    case .connecting: (color, text, badge, words) = (Theme.warn, "连接中…", "连接中", "连接中…")
-    case .reconnecting: (color, text, badge, words) = (Theme.warn, "重新连接中…", "重连", "重连中…")
-    case .failed: (color, text, badge, words) = (Theme.danger, "连接失败", "离线", "连接失败")
-    case .idle: (color, text, badge, words) = (Theme.textFaint, "未连接", "待连接", "未连接")
+    case .connecting: (phase, color, text, badge, words) = (.connecting, Theme.warn, "连接中…", "连接中", "连接中…")
+    // The old app said "failed" as soon as a try had failed and went on trying; only the first try after
+    // a connection was lost counted as reconnecting.
+    case .reconnecting(let tries) where tries < 2 && computer.info != nil: (phase, color, text, badge, words) = (.reconnecting, Theme.warn, "重连中…", "重连", "重连中…")
+    case .failed, .reconnecting: (phase, color, text, badge, words) = (.failed, Theme.danger, "连接失败", "离线", "连接失败")
+    case .idle: (phase, color, text, badge, words) = (.idle, Theme.textFaint, "未连接", "待连接", "未连接")
     }
     let lines = computer.paired.host.addrs.count
     detail = lines > 1 ? words + " · \(lines) 条线路" : words
@@ -224,8 +250,28 @@ struct Prompt: Identifiable {
   var placeholder = ""
   var text = ""
   var action = "好"
+  /// What is wrong with the text as it stands, checked while typing: the button waits until it is nil.
+  var validate: (@MainActor (String) -> String?)? = nil
   /// Returns what is wrong with the text, or nil when it was taken.
   var done: @MainActor (String) async -> String?
+}
+
+enum Keyboard {
+  /// Takes the row of suggestions off the keyboard of the field being typed in, as the old prompt had it;
+  /// SwiftUI turns off correction but leaves spell checking, and with it the row.
+  @MainActor static func plain() {
+    func find(_ view: UIView) -> UITextField? {
+      if let field = view as? UITextField, field.isFirstResponder { return field }
+      for child in view.subviews { if let found = find(child) { return found } }
+      return nil
+    }
+    for scene in UIApplication.shared.connectedScenes {
+      for window in (scene as? UIWindowScene)?.windows ?? [] {
+        guard let field = find(window), field.spellCheckingType != .no else { continue }
+        field.spellCheckingType = .no; field.reloadInputViews()
+      }
+    }
+  }
 }
 
 /// The old app's prompt: a card in the middle of a dimmed screen with a title, a note, one bordered field,
@@ -233,6 +279,7 @@ struct Prompt: Identifiable {
 struct PromptSheet: View {
   @State var prompt: Prompt
   @State private var problem: String?
+  @State private var touched = false
   @State private var busy = false
   @State private var height = 190.0
   @State private var chosen: TextSelection?
@@ -262,7 +309,8 @@ struct PromptSheet: View {
   }
 
   private func card(_ close: @escaping () -> Void) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
+    let invalid = prompt.validate?(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)), problem = problem ?? (touched ? invalid : nil)
+    return VStack(alignment: .leading, spacing: 0) {
       Text(prompt.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
       if !prompt.message.isEmpty { Text(prompt.message).font(.system(size: 13)).lineSpacing(2).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
       TextField(prompt.placeholder, text: $prompt.text, selection: $chosen, prompt: Text(prompt.placeholder).foregroundStyle(Theme.textFaint))
@@ -272,7 +320,8 @@ struct PromptSheet: View {
         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(problem == nil ? Theme.border : Theme.danger, lineWidth: 1) }
         .padding(.top, 14)
-        .onChange(of: prompt.text) { problem = nil }
+        .onChange(of: prompt.text) { self.problem = nil; touched = true }
+        .onChange(of: focused) { if focused { Task { Keyboard.plain() } } }
       Text(problem ?? " ").font(.system(size: 12)).foregroundStyle(Theme.danger).frame(minHeight: 17).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
         .accessibilityHidden(problem == nil)
       HStack(spacing: 10) {
@@ -281,7 +330,7 @@ struct PromptSheet: View {
         Button { finish(close) } label: {
           Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text(prompt.action).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
             .padding(.horizontal, 16).frame(minWidth: 78, minHeight: 40).background(Theme.accent, in: RoundedRectangle(cornerRadius: 9))
-        }.buttonStyle(PressFade(to: 0.72)).disabled(busy).opacity(busy ? 0.42 : 1)
+        }.buttonStyle(PressFade(to: 0.72)).disabled(busy || invalid != nil).opacity(busy || invalid != nil ? 0.42 : 1)
       }.padding(.top, 6)
     }
     .padding(18)
@@ -293,7 +342,8 @@ struct PromptSheet: View {
     }
   }
   private func finish(_ close: @escaping () -> Void) {
-    guard !busy else { return }
+    touched = true
+    guard !busy, prompt.validate?(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)) == nil else { return }
     busy = true
     Task {
       problem = await prompt.done(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines))

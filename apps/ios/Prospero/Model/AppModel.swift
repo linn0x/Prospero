@@ -11,7 +11,10 @@ enum Route: Hashable {
   case files(host: String, sid: String, path: String)
   case preview(host: String, sid: String, path: String, line: Int?)
   case git(host: String, sid: String)
+  /// How a computer is reached: its addresses, its port, its relay.
   case computer(host: String)
+  /// A computer's own page: how it is doing and every session on it. Pairing lands here.
+  case host(host: String)
   case accounts(host: String)
   case run(host: String, run: String)
   case bot(host: String, bot: String, thread: String?)
@@ -52,6 +55,8 @@ struct HostPrefs: Codable, Equatable {
   var sort = Sort.recent
   /// When each session was last opened here.
   var opened: [String: Double] = [:]
+  /// Sessions deleted from the computer's page, which stay out of its list. Absent in what was saved before.
+  var deleted: Set<String>?
 }
 
 struct Draft: Codable, Equatable { var text: String; var at: Double }
@@ -84,6 +89,14 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
   @ObservationIgnored var typing: [String: String] = [:]
   @ObservationIgnored private let defaults: UserDefaults
 
+  /// The session a computer was asked to make and has not answered for yet.
+  var creating: Creating?
+  /// What the page of a computer and the form on it have to say, by computer; a touch takes it away.
+  var banners: [String: String] = [:]
+  /// The conversation a computer would not take up again because it is in use there.
+  var conflict: String?
+
+  struct Creating: Equatable { var id = UUID(); var host: String; var started = Date() }
   struct Toast: Equatable { var text: String; var id = UUID() }
   struct Launch { var browse = false; var agent, auth, account: String? }
   enum Sheet: Identifiable {
@@ -139,9 +152,12 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
     sync()
     current = paired.id
   }
-  /// After pairing the pairing page is done with, wherever it was opened from.
+  /// After pairing the old app went back to its first page and from there to the page of that computer.
   func paired() {
-    for (tab, pages) in paths { paths[tab] = pages.filter { if case .pair = $0 { false } else { true } } }
+    guard let current else { return }
+    for tab in HomeTab.allCases { paths[tab] = [] }
+    tab = .sessions
+    paths[.sessions] = [.host(host: current)]
   }
   func remove(_ id: String) {
     try? computers.remove(id)
@@ -169,6 +185,54 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
   /// From a page, on top of it.
   func push(_ route: Route) { path.append(route) }
   func say(_ text: String) { toast = Toast(text: text) }
+
+  // MARK: Making a session
+
+  /// Asks the computer for a session and goes to it when it comes, unless the wait was given up meanwhile.
+  /// The wait belongs to the app, not to the form, so that the list can be looked at while it lasts.
+  func create(_ new: Computer.NewSession, on computer: Computer, bind: (@MainActor () async throws -> String?)? = nil) {
+    let wait = Creating(host: computer.id)
+    creating = wait
+    banners[computer.id] = nil
+    Task {
+      do {
+        var new = new
+        if let bind, let account = try await bind() { new.accountId = account }
+        let session = try await computer.create(new)
+        guard creating?.id == wait.id else { return }
+        creating = nil
+        Haptics.success()
+        change(computer.id) { $0.hidden.remove(session.cwd) }
+        opened(computer.id, session.id)
+        let page: Route = session.kind == .pty ? .terminal(host: computer.id, sid: session.id) : .session(host: computer.id, sid: session.id)
+        if session.agent == .shell { tab = .terminals; open(page) } else {
+          tab = .sessions
+          // The form gives way to the session; a page of the computer under it stays.
+          path = path.filter { if case .create = $0 { false } else { true } } + [page]
+        }
+        if let text = new.goal, session.kind == .structured { computer.send(session.id, text) }
+      } catch {
+        guard creating?.id == wait.id else { return }
+        creating = nil
+        if let failure = error as? WireFailure, failure.reason == "conversation_active_writer" || failure.code == "conflict", let title = new.resume?.title { conflict = title; return }
+        let text = Words.error(error)
+        banners[computer.id] = text.isEmpty ? "创建会话失败，请检查会话列表后重试。" : text
+      }
+    }
+  }
+  /// Gives up the wait, not the request: the computer may still make the session.
+  func stopCreating(_ text: String) {
+    guard let wait = creating else { return }
+    creating = nil
+    banners[wait.host] = text
+    showList(wait.host)
+  }
+  /// From the form to the list of the computer's sessions, where the wait is still shown.
+  func showList(_ host: String) {
+    var pages = path.filter { if case .create = $0 { false } else { true } }
+    if !pages.contains(.host(host: host)) { pages.append(.host(host: host)) }
+    path = pages
+  }
 
   // MARK: Arrangement
 

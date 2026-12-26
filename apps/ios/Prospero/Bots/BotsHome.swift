@@ -143,7 +143,7 @@ struct BotsHome: View {
       HStack(spacing: 13) {
         Group {
           if main { Text(link.bot.avatar).font(.system(size: 24)) }
-          else { Image(systemName: reminder ? "bell.fill" : "bubble.left.and.text.bubble.right").font(.system(size: 19)).foregroundStyle(reminder ? BotTheme.accent : Theme.textDim) }
+          else { Image(systemName: reminder ? "bell.fill" : "bubble.left.and.text.bubble.right").resizable().scaledToFit().frame(width: 19, height: 19).foregroundStyle(reminder ? BotTheme.accent : Theme.textDim) }
         }
         .frame(width: master ? 50 : main ? 46 : 40, height: master ? 50 : main ? 46 : 40)
         .background(master ? BotTheme.accentBg : Theme.surface, in: Circle())

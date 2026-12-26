@@ -52,7 +52,7 @@ final class Flows: XCTestCase {
 
   /// A new session in the example project.
   @MainActor private func begin(pictures: Bool = false) {
-    sees("Studio"); if pictures { shot("01-home") }
+    home(); if pictures { shot("01-home") }
     tap("新建会话")
     tap("更换工作区"); if pictures { shot("02-folders") }
     tap("projects"); tap("webshop"); tap("选择当前文件夹")
@@ -61,6 +61,8 @@ final class Flows: XCTestCase {
     sees("准备好了", 30)
   }
   @MainActor private func back() { at(0.07, 0.095) }
+  /// Started with a pairing code the app opens on home (pairing by hand lands on the computer's page).
+  @MainActor private func home() { sees("搜索会话", 20) }
 
   @MainActor func testConversation() {
     begin(pictures: true); shot("04-session-empty")
@@ -76,13 +78,13 @@ final class Flows: XCTestCase {
   }
 
   @MainActor private func terminal() {
-    sees("Studio")
+    home()
     tap("终端"); tap("新建终端")
-    sees("Ctrl 修饰键", 20)
+    sees("Control 组合键", 20)
     sleep(2)
   }
   @MainActor private func run(_ command: String) {
-    fill("输入 Shell 命令", command); tap(app.buttons["发送到终端并执行"].exists ? "发送到终端并执行" : "发送回车"); sleep(2)
+    fill("终端命令与提示词输入框", command); tap("发送到终端并执行"); sleep(2)
   }
 
   @MainActor func testTerminal() {
@@ -108,7 +110,7 @@ final class Flows: XCTestCase {
     tap("编辑")
     let text = app.textViews.firstMatch; XCTAssert(text.waitForExistence(timeout: 5)); text.tap(); text.typeText("edited ")
     shot("23-editing"); tap("保存"); sleep(2)
-    back(); back()
+    tap("返回"); back()
     tap("查看项目改动")
     sees("未暂存"); shot("24-changes")
     // Staging is a swipe on the row, as it was.
@@ -119,26 +121,50 @@ final class Flows: XCTestCase {
   }
 
   @MainActor func testComputerAndSettings() {
-    sees("Studio")
+    home()
     tap("更多功能"); shot("29-more"); tap("应用设置"); sees("外观"); shot("31-settings")
   }
 
   @MainActor func testOtherAreas() {
-    sees("Studio")
+    home()
     tap("更多功能"); tap("账号与模型源"); sees("订阅管理", 20); shot("40-accounts")
     back()
     tap("助理模式"); sees("Prospero Bot", 20); shot("41-bots")
     tap("编码模式"); tap("编排"); sees("任务编排", 20); shot("42-runs")
   }
 
+  /// A run made on the phone: the form, the published graph, the automatic run by the test agent, and the run ending in the history.
+  @MainActor func testOrchestration() {
+    let name = "检查订单页 \(Int.random(in: 1000...9999))"
+    home()
+    tap("编排"); sees("任务编排", 20)
+    tap("可视化新建编排"); sleep(2)
+    app.typeText(name)
+    // "slowly" makes the test agent take a while, so that the run is seen at work.
+    fill("交付说明", "slowly check the order page"); shot("60-run-form")
+    // The keyboard covers the button that publishes.
+    fill("任务标题", "\n"); app.swipeUp()
+    tap("发布任务图"); sees("进度 0/1 已完成", 20); shot("61-run-published")
+    tap("自动运行"); tap("claude")
+    if app.buttons["本机默认"].waitForExistence(timeout: 3) { tap("本机默认") }
+    tap("浏览"); tap("projects"); tap("webshop"); tap("选择当前文件夹")
+    tap("当前目录"); shot("62-run-automatic")
+    tap("开始自动执行")
+    let active = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS 'active'", name)).firstMatch
+    XCTAssertTrue(active.waitForExistence(timeout: 20), "the run did not appear"); sleep(3); shot("63-run-working")
+    let over = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: active)
+    if XCTWaiter().wait(for: [over], timeout: 60) != .completed { miss(#line); XCTFail("the run did not finish") }
+    tap("展开已结束的 Goal 编排"); sees(name); shot("64-run-finished")
+  }
+
   @MainActor func testBot() {
-    sees("Studio")
+    home()
     tap("助理模式")
     tapHolding("Prospero Bot"); sleep(6); shot("50-bot-chat")
   }
 
   @MainActor func testNewSessionLook() {
-    sees("Studio"); tap("新建会话"); sleep(3); shot("80-new-session")
+    home(); tap("新建会话"); sleep(3); shot("80-new-session")
     app.swipeUp(); sleep(1); shot("81-new-session-more")
   }
 }

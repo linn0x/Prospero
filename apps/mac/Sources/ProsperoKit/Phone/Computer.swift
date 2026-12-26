@@ -347,7 +347,12 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     post("question.respond", ["sid": .string(sid), "reqId": .string(question), "answers": list, "cancelled": cancelled ? true : nil])
   }
   public func tell(_ sid: String, subagent: String, _ text: String) { post("subagent.send", ["sid": .string(sid), "subagentId": .string(subagent), "text": .string(text)]) }
-  private struct SubagentHistory: Decodable { var events: Readable<ChatEvent> }
+  private struct SubagentHistory: Decodable { var events: Readable<ChatEvent>; var subagent: SubagentInfo? }
+  /// A sub-agent's own history together with what the computer knows of it now.
+  public func snapshot(_ sid: String, subagent: String) async throws -> (info: SubagentInfo?, events: [ChatEvent]) {
+    let found: SubagentHistory = try await asked("subagent.history.get", ["sid": .string(sid), "subagentId": .string(subagent)], answer: ["subagent.history.result"])
+    return (found.subagent, found.events.items)
+  }
   public func history(_ sid: String, subagent: String) async throws -> [ChatEvent] {
     let found: SubagentHistory = try await asked("subagent.history.get", ["sid": .string(sid), "subagentId": .string(subagent)], answer: ["subagent.history.result"])
     return found.events.items
@@ -455,6 +460,13 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     let found = try await files(sid, folder).filter { name.isEmpty ? !$0.name.hasPrefix(".") : $0.name.lowercased().contains(name) }
     let first = found.filter { $0.name.lowercased().hasPrefix(name) }, rest = found.filter { !$0.name.lowercased().hasPrefix(name) }
     return (first + rest).prefix(limit).map { (folder.isEmpty ? "" : folder + "/") + $0.name + ($0.isFolder ? "/" : "") }
+  }
+  /// What the computer offers for a word being typed after a `$`. A computer that does not know the request gives nothing.
+  public struct Suggestion: Decodable, Hashable, Sendable { public var kind, label, value: String; public var detail: String? }
+  private struct Suggestions: Decodable { var items: [Suggestion] }
+  public func suggest(_ sid: String, skill query: String) async throws -> [Suggestion] {
+    let found: Suggestions = try await asked("chat.complete", ["sid": .string(sid), "kind": .string("skill"), "query": .string(query)], answer: ["chat.suggestions"], seconds: 8)
+    return found.items
   }
   public struct Content: Decodable, Sendable {
     public var contentB64: String

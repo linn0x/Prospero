@@ -57,7 +57,9 @@ public struct ChatLog: Sendable {
     public var durationMs, inputTokens, outputTokens: Int64?
   }
 
-  public private(set) var items: [Item] = []
+  public private(set) var items: [Item] = [] { didSet { revision &+= 1 } }
+  /// Changes whenever the items do, so that what is made from them can be kept until then.
+  public private(set) var revision = 0
   /// The last event that is in it.
   public var seq: Int64 = 0
   public init() {}
@@ -87,11 +89,20 @@ public struct ChatLog: Sendable {
         if let phase = event.phase { reply.phase = phase }
       } else { reply.reasoning += delta }
       if let index { items[index].body = .assistant(reply) } else { add(id, .assistant(reply)) }
+    case "assistant.text", "reasoning":
+      // A sub-agent's history comes as whole texts, one a record, named by the record and not by the turn.
+      let id = key("a", event.callId ?? event.msgId ?? "\(items.count)")
+      var reply = Reply()
+      let index = last { $0.id == id }
+      if let index, case .assistant(let old) = items[index].body { reply = old }
+      if event.kind == "reasoning" { reply.reasoning = event.text ?? "" } else { reply.text = event.text ?? "" }
+      reply.done = true
+      if let index { items[index].body = .assistant(reply) } else { add(id, .assistant(reply)) }
     case "tool.start":
       add(key("t", event.callId ?? ""), .tool(Tool(callId: event.callId ?? "", tool: event.tool ?? "tool", input: event.summary ?? "", state: "running", diff: event.diff)))
     case "tool.end":
       let index = last { if case .tool(let tool) = $0.body { tool.callId == event.callId && $0.agentId == agent } else { false } }
-      var tool = Tool(callId: event.callId ?? "", tool: "tool", input: "", state: "")
+      var tool = Tool(callId: event.callId ?? "", tool: event.tool ?? "tool", input: "", state: "")
       if let index, case .tool(let old) = items[index].body { tool = old }
       tool.state = event.state ?? "success"
       tool.result = event.summary

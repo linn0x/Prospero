@@ -86,7 +86,7 @@ extension View {
       if let action = asked.action {
         Button(asked.cancel, role: .cancel) {}
         Button(action, role: asked.destructive ? .destructive : nil) { asked.run() }
-      } else { Button("好", role: .cancel) {} }
+      } else { Button("OK", role: .cancel) {} }
     } message: { Text($0.message) }
   }
 }
@@ -108,9 +108,11 @@ enum RunWords {
   static func color(_ status: String) -> Color { status == "failed" ? Theme.danger : Theme.textFaint }
 
   /// The one thing to do next, and the task it is about when a decision waits.
-  static func guide(_ run: Orchestration.Run, _ standing: Orchestration.Standing) -> (text: String, gateTask: String?) {
+  static func guide(_ run: Orchestration.Run, _ standing: Orchestration.Standing, truncated: Bool = false) -> (text: String, gateTask: String?) {
     if !run.isActive { return (run.status == "completed" ? "此 Run 已完成，只读。" : "此 Run 已放弃，只读。", nil) }
     if let gate = standing.gates.first { return ("先处理 \(standing.gates.count) 个待决 Gate。", gate.taskId) }
+    if truncated { return ("执行状态快照不完整，请查询执行详情后再操作。", nil) }
+    if let held = standing.heldUp { return (held.words, nil) }
     if standing.failed > 0 { return ("\(standing.failed) 个任务失败，请重试、取消或调整任务图。", nil) }
     if !standing.working.isEmpty { return ("\(standing.working.count) 个 worker 正在运行，等待显式交付。", nil) }
     if run.automation?.isRunning == true { return ("自动执行正在运行，等待下一次调度。", nil) }

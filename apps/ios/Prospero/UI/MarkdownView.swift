@@ -48,7 +48,7 @@ private struct BlockView: View, Equatable {
     switch block {
     case .heading(let level, let text):
       let size = (level >= 3 ? 15.5 : 17.5) * scale
-      Inline.text(text, size: size, bold: true, root: root).tracking(-0.3).lineHeight(.exact(points: 25 * scale)).foregroundStyle(Theme.text).padding(.top, 4)
+      Inline.text(text, size: size, bold: true, root: root).tracking(-0.3).lineHeight(.exact(points: 25 * scale)).foregroundStyle(Theme.text).offset(y: 1.7 * scale).padding(.top, 4)
     case .paragraph(let text):
       let pictures = Inline.pictures(text)
       if pictures.isEmpty { para(text) } else {
@@ -61,11 +61,11 @@ private struct BlockView: View, Equatable {
     case .code(let language, let text, _): CodeBlock(language: language, code: text, size: 15 * scale)
     case .table(let header, let align, let rows): table(header, align, rows)
     case .list(let items):
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: 8) {
         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-          HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let checked = item.checked { Image(systemName: checked ? "checkmark.square.fill" : "square").foregroundStyle(checked ? Theme.accent : Theme.textFaint).font(.system(size: 14 * scale)).frame(minWidth: 14) }
-            else { Text(item.marker).font(.system(size: 15.5 * scale)).monospacedDigit().foregroundStyle(Theme.textFaint).frame(minWidth: 14, alignment: .leading) }
+          HStack(alignment: .top, spacing: 8) {
+            if let checked = item.checked { Image(systemName: checked ? "checkmark.square.fill" : "square").foregroundStyle(checked ? Theme.accent : Theme.textFaint).font(.system(size: 14 * scale)).frame(minWidth: 14, minHeight: 24 * scale) }
+            else { Text(item.marker).font(.system(size: 15.5 * scale)).monospacedDigit().lineHeight(.exact(points: 24 * scale)).foregroundStyle(Theme.textFaint).offset(y: 2.3 * scale).frame(minWidth: 14, alignment: .leading) }
             para(item.text)
           }.padding(.leading, 2 + Double(item.depth) * 18 * scale)
         }
@@ -91,7 +91,7 @@ private struct BlockView: View, Equatable {
   }
 
   private func para(_ text: String) -> some View {
-    Inline.text(text, size: 15.5 * scale, root: root).lineHeight(.exact(points: 24 * scale)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
+    Inline.text(text, size: 15.5 * scale, root: root).lineHeight(.exact(points: 24 * scale)).foregroundStyle(Theme.text).offset(y: 2.3 * scale).frame(maxWidth: .infinity, alignment: .leading)
   }
 
   /// Cells of one width with hairlines between them; it scrolls sideways when it is wider than the page.
@@ -109,16 +109,16 @@ private struct BlockView: View, Equatable {
     return ScrollView(.horizontal, showsIndicators: false) {
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 0) { ForEach(Array(header.enumerated()), id: \.offset) { column, text in cell(text, column, head: true) } }
-          .fixedSize(horizontal: false, vertical: true).background(Theme.surfaceRaised)
+          .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).background(Theme.surfaceRaised)
         ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
           Rectangle().fill(Theme.border).frame(height: Theme.hairline)
           HStack(spacing: 0) { ForEach(header.indices, id: \.self) { column in cell(row[safe: column] ?? "", column, head: false) } }
-            .fixedSize(horizontal: false, vertical: true).background(index % 2 == 1 ? Theme.bg : Theme.surface)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).background(index % 2 == 1 ? Theme.bg : Theme.surface)
         }
       }
+      // As wide as the page at least, as it was: the rows' stripes run on past the last column.
+      .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in max(width, Double(header.count) * 148) }
     }
-    // No wider than its columns: a narrow table ends at its last one.
-    .frame(maxWidth: Double(header.count) * 148, alignment: .leading)
     .background(Theme.surface)
     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
@@ -259,7 +259,7 @@ struct CodeBlock: View {
       .padding(.horizontal, 12).padding(.vertical, 7).background(Theme.surface)
       Rectangle().fill(Theme.border).frame(height: Theme.hairline)
       ScrollView(.horizontal, showsIndicators: false) {
-        Text(Self.colored(code, language: language, size: 12.5 * scale, dark: scheme == .dark)).lineHeight(.exact(points: 19 * scale)).padding(12)
+        Text(Self.colored(code, language: language, size: 12.5 * scale, dark: scheme == .dark)).lineHeight(.exact(points: 19 * scale)).offset(y: 2.5 * scale).padding(12)
       }
     }
     .background(Theme.surfaceRaised)

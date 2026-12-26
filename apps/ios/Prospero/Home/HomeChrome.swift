@@ -85,6 +85,10 @@ struct ModeTabBar<Key: Hashable>: View {
   var tint = Theme.accent
   var select: (Key) -> Void
 
+  private static var margin: Double {
+    Double(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom ?? 0)
+  }
+
   var body: some View {
     HStack(spacing: 0) {
       ForEach(items, id: \.key) { item in
@@ -113,7 +117,8 @@ struct ModeTabBar<Key: Hashable>: View {
     }
     .padding(4).frame(height: 62)
     .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 31, style: .continuous))
-    .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 2)
+    // The old bar stood 8 points into the bottom margin of a phone with a home bar, and 10 above the edge of one without.
+    .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, Self.margin > 18 ? -8 : 10 - Self.margin)
     .frame(maxWidth: 560)
     .frame(maxWidth: .infinity)
     .background(Theme.bg.ignoresSafeArea(edges: .bottom))

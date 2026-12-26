@@ -57,23 +57,80 @@ public struct Orchestration: Decodable, Equatable, Sendable {
     public var canClean: Bool { standing != "cleaned" && ["safe_to_clean", "equivalent"].contains(lastInspection?.state ?? "") }
   }
 
+  /// One try at a task by a worker, as the computer keeps account of it.
+  public struct Execution: Decodable, Equatable, Sendable {
+    public struct Identity: Decodable, Equatable, Sendable {
+      public var taskId, attemptId: String
+      public var dispatchId, configDigest: String?
+      public var executionEpoch: Int64
+    }
+    public var identity: Identity
+    public var state, resultState: String
+    public var stopGeneration: Int64?
+    public var exitProofId: String?
+    public var createdAt, updatedAt: Int64?
+    /// Anything but closed for good still holds its task.
+    public var isPending: Bool { state != "FINALIZED" }
+    /// Its state is one a person has to wait out or look into before acting on the task.
+    public var holdsUp: Bool { isPending && (resultState == "ACCEPTED" || ["STOPPING", "STOP_REQUESTED", "START_UNKNOWN", "STOP_UNKNOWN", "OWNER_UNREACHABLE", "MANUAL_REQUIRED"].contains(state)) }
+  }
+  /// A request the computer took and answers for, whatever became of the connection.
+  public struct Operation: Decodable, Equatable, Sendable {
+    public var operationId, state: String
+    public var kind, taskId, attemptId, effectState, waitReason: String?
+    public var executionEpoch, retryAfterMs, nextReconcileAt, revision: Int64?
+    public var isOver: Bool { ["SUCCEEDED", "FAILED", "CANCELLED"].contains(state) }
+  }
+
   public var runs: [Run] = []
   public var tasks: [Job] = []
   public var dispatches: [Dispatch] = []
   public var gates: [Gate] = []
   public var worktrees: [Worktree] = []
+  public var executions: [Execution] = []
+  public var operations: [Operation] = []
+  /// The computer had more executions than it sent: what is not listed is not known.
+  public var executionsTruncated = false
 
   public init() {}
-  enum Key: String, CodingKey { case runs, tasks, dispatches, gates, worktreeAssets }
+  enum Key: String, CodingKey { case runs, tasks, dispatches, gates, worktreeAssets, executions, operations, executionsTruncated }
   public init(from decoder: Decoder) throws {
     let fields = try decoder.container(keyedBy: Key.self)
     func list<Item: Decodable>(_ key: Key) -> [Item] { ((try? fields.decodeIfPresent(Readable<Item>.self, forKey: key)) ?? nil)?.items ?? [] }
     runs = list(.runs); tasks = list(.tasks); dispatches = list(.dispatches); gates = list(.gates); worktrees = list(.worktreeAssets)
+    executions = list(.executions); operations = list(.operations)
+    executionsTruncated = ((try? fields.decodeIfPresent(Bool.self, forKey: .executionsTruncated)) ?? nil) ?? false
   }
   /// From a snapshot kept as any JSON.
   public init(_ snapshot: JSON?) {
     guard let snapshot, let data = try? JSONEncoder().encode(snapshot), let read = try? JSONDecoder().decode(Orchestration.self, from: data) else { return }
     self = read
+  }
+
+  /// The newest try at a task.
+  public func execution(of task: String) -> Execution? {
+    executions.filter { $0.identity.taskId == task }.max { ($0.identity.executionEpoch, $0.updatedAt ?? 0) < ($1.identity.executionEpoch, $1.updatedAt ?? 0) }
+  }
+  /// The newest request about a task; one still open counts before one that is over.
+  public func operation(of task: String) -> Operation? {
+    operations.filter { $0.taskId == task }.max { ($0.executionEpoch ?? 0, $0.isOver ? 0 : 1) < ($1.executionEpoch ?? 0, $1.isOver ? 0 : 1) }
+  }
+  /// What to say of a try and the request behind it, in the old app's words; nil when there is nothing to say.
+  public static func runtimeStatus(_ execution: Execution?, _ operation: Operation? = nil) -> String? {
+    let state = execution?.state
+    if let state, ["START_UNKNOWN", "STOP_UNKNOWN", "OWNER_UNREACHABLE", "MANUAL_REQUIRED"].contains(state) { return "执行状态未知，等待对账" }
+    if state == "STOP_REQUESTED" || state == "STOPPING" { return "停止确认中" }
+    if let execution, execution.resultState == "ACCEPTED", execution.isPending { return "已交付，等待执行收尾" }
+    if operation?.state == "OUTCOME_UNKNOWN" { return "操作结果未知，保留原操作 ID" }
+    if operation?.state == "WAITING" { return operation?.waitReason == "WAITING_INPUT" ? "等待输入" : "等待资源或恢复" }
+    switch state {
+    case nil: return nil
+    case "WAITING_INPUT": return "等待输入"
+    case "QUIESCED", "EXIT_CONFIRMED": return "执行已退出，等待结算"
+    case "FINALIZED": return "执行已收尾"
+    case "PLANNED", "STARTING": return "执行启动中"
+    default: return "执行中"
+    }
   }
 
   /// Where a run stands and what it waits for.
@@ -86,6 +143,14 @@ public struct Orchestration: Decodable, Equatable, Sendable {
     public var working: [String: Dispatch] = [:]
     public var gates: [Gate] = []
     public var canComplete = false
+    /// Tasks whose newest try is not closed yet.
+    public var unsettled: Set<String> = []
+    /// The first task whose try has to be waited out, and what to say of it.
+    public var heldUp: (task: String, words: String)?
+    public static func == (a: Standing, b: Standing) -> Bool {
+      a.tasks == b.tasks && a.done == b.done && a.failed == b.failed && a.blocked == b.blocked && a.cancelled == b.cancelled && a.waiting == b.waiting && a.ready == b.ready
+        && a.working == b.working && a.gates == b.gates && a.canComplete == b.canComplete && a.unsettled == b.unsettled && a.heldUp?.task == b.heldUp?.task && a.heldUp?.words == b.heldUp?.words
+    }
     public var progress: Double { tasks.isEmpty ? 0 : Double(done) / Double(tasks.count) }
   }
 
@@ -99,16 +164,21 @@ public struct Orchestration: Decodable, Equatable, Sendable {
       found.working[dispatch.taskId] = dispatch
     }
     for task in found.tasks {
+      guard let execution = execution(of: task.id), execution.isPending else { continue }
+      found.unsettled.insert(task.id)
+      if found.heldUp == nil, execution.holdsUp { found.heldUp = (task.id, Self.runtimeStatus(execution) ?? "执行等待收尾") }
+    }
+    for task in found.tasks {
       switch task.status {
       case "done": found.done += 1
       case "failed": found.failed += 1
       case "blocked": found.blocked += 1; found.waiting += 1
       case "cancelled": found.cancelled += 1
-      case "pending": if (task.deps ?? []).allSatisfy({ status[$0] == "done" }) { found.ready.insert(task.id) } else { found.waiting += 1 }
+      case "pending": if !found.unsettled.contains(task.id), (task.deps ?? []).allSatisfy({ status[$0] == "done" && !found.unsettled.contains($0) }) { found.ready.insert(task.id) } else { found.waiting += 1 }
       default: break
       }
     }
-    found.canComplete = run.isActive && found.gates.isEmpty && found.working.isEmpty && run.automation?.isRunning != true
+    found.canComplete = run.isActive && found.gates.isEmpty && found.working.isEmpty && run.automation?.isRunning != true && found.unsettled.isEmpty && !executionsTruncated
       && found.tasks.allSatisfy { $0.status == "done" || $0.status == "cancelled" }
     return found
   }

@@ -36,10 +36,7 @@ struct NewSessionSheet: View {
   @State private var choosingAccount = false
   @State private var choosingSource = false
   @State private var confirmYolo = false
-  @State private var started: Date?
   @State private var failure: Failure?
-  @State private var conflict: String?
-  @State private var notice: String?
   /// The sign-in a link asked for, kept over the change of agent that comes with it.
   @State private var wanted: Auth?
 
@@ -57,17 +54,18 @@ struct NewSessionSheet: View {
   private var kind: String { terminal || !Agents.chat.contains(agent) ? "pty" : "structured" }
   private var managedTerminal: Bool { kind == "pty" && ["claude", "codex", "pi", "agy"].contains(agent) }
   private var online: Bool { computer.isOnline }
-  private var busy: Bool { started != nil }
+  private var wait: AppModel.Creating? { model.creating.flatMap { $0.host == computer.id ? $0 : nil } }
+  private var busy: Bool { wait != nil }
   private var shownPolicy: String { managedTerminal ? shellPolicy : policy }
   private var open: Bool { advanced || asGoal || resume != nil }
 
   var body: some View {
     VStack(spacing: 0) {
       if !online { status }
-      if let notice {
-        Button { self.notice = nil } label: { Text(notice + "(点击关闭)").font(.system(size: 12)).foregroundStyle(Theme.warn).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.sm).background(Theme.warnBg, ignoresSafeAreaEdges: []) }.buttonStyle(.plain)
+      if let text = model.banners[computer.id] { Notice(text: text) { model.banners[computer.id] = nil } }
+      if let wait {
+        CreateProgress(started: wait.started, browse: { model.showList(computer.id) }) { model.stopCreating("已停止等待；电脑可能已创建会话，请先查看列表再重试。") }
       }
-      if let started { Progress(started: started) { dismiss() } }
       workspace
       Rectangle().fill(Theme.border).frame(height: Theme.hairline)
       ScrollView {
@@ -92,7 +90,6 @@ struct NewSessionSheet: View {
             .accessibilityValue(open ? "已展开" : "已折叠")
             if open { more }
           }
-          if let conflict { Text(conflict).font(Theme.meta).foregroundStyle(Theme.danger) }
           Button(action: create) {
             HStack(spacing: Theme.Space.sm) {
               if busy { ProgressView().tint(Theme.bg) }
@@ -102,7 +99,7 @@ struct NewSessionSheet: View {
           }
           .buttonStyle(PressFade(to: 0.82)).disabled(!online || busy).opacity(!online || busy ? 0.45 : 1).padding(.top, Theme.Space.xs)
         }
-        .padding(.horizontal, Theme.Space.lg).padding(.top, Theme.Space.lg).padding(.bottom, Theme.Space.lg)
+        .padding(.horizontal, Theme.Space.lg).padding(.top, Theme.Space.sm).padding(.bottom, Theme.Space.lg)
         .frame(maxWidth: 920).frame(maxWidth: .infinity)
       }
       .scrollDismissesKeyboard(.interactively)
@@ -110,8 +107,11 @@ struct NewSessionSheet: View {
     .background(Theme.bg)
     .navigationTitle(computer.paired.host.name).navigationBarTitleDisplayMode(.inline)
     .toolbar {
+      ToolbarItem(placement: .principal) { HostTitle(name: computer.paired.host.name) }
       ToolbarItem(placement: .topBarTrailing) {
-        Button(busy ? "停止等待" : "取消") { dismiss() }.font(.system(size: 15)).foregroundStyle(Theme.accent)
+        Button(busy ? "停止等待" : "取消") {
+          if busy { model.stopCreating("已停止等待；请求可能已在电脑完成，请先查看会话列表。") } else { dismiss() }
+        }.font(.system(size: 15)).foregroundStyle(Theme.accent)
           .accessibilityHint(busy ? "停止手机等待并返回列表；电脑可能仍在创建会话" : "")
       }
     }
@@ -124,6 +124,7 @@ struct NewSessionSheet: View {
         ActionRow(label: "我明白，选择 YOLO", detail: "仅应用到这次新建的结构化会话", symbol: "exclamationmark.triangle.fill", destructive: true) { policy = "yolo"; confirmYolo = false }
       }
     }
+    .sheet(isPresented: Binding(get: { model.conflict != nil }, set: { if !$0 { model.conflict = nil } })) { ConflictSheet(title: model.conflict ?? "") }
     .failure($failure)
     .task {
       folder = cwd ?? known.first ?? ""
@@ -139,7 +140,7 @@ struct NewSessionSheet: View {
     .task(id: agent + query + "\(open)\(accountId ?? "")") { await search() }
     .onChange(of: agent) {
       auth = wanted ?? .standard; bySource = { if case .route = auth { true } else { false } }(); wanted = nil
-      chosenModel = ""; effort = ""; preset = ""; resume = nil; conflict = nil; asGoal = false; goal = ""; plan = false; query = ""; found = nil
+      chosenModel = ""; effort = ""; preset = ""; resume = nil; asGoal = false; goal = ""; plan = false; query = ""; found = nil
       terminal = false
       if !Self.structured.contains(agent) { policy = "strict" }
     }
@@ -422,34 +423,6 @@ struct NewSessionSheet: View {
     .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
   }
 
-  /// The wait for the computer, said plainly: what was sent, for how long, and that leaving does not undo it.
-  private struct Progress: View {
-    var started: Date
-    var stop: () -> Void
-    var body: some View {
-      TimelineView(.periodic(from: started, by: 1)) { now in
-        let seconds = max(0, Int(now.date.timeIntervalSince(started)))
-        VStack(alignment: .leading, spacing: 0) {
-          HStack(spacing: Theme.Space.sm) {
-            ProgressView().controlSize(.small).tint(Theme.accent)
-            Text("请求已发送，等待电脑返回会话").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
-            Text("\(seconds)s").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.textDim).accessibilityLabel("已等待 \(seconds) 秒")
-          }
-          Text(seconds >= 12 ? "等待比平时久，可以先查看其他会话。停止等待不会撤销电脑上的创建请求，请先查看列表再重试。" : "可以继续浏览会话；打开其他会话后，将停止本次自动跳转。")
-            .font(.system(size: 12)).lineSpacing(3).foregroundStyle(Theme.textDim).padding(.top, Theme.Space.xs)
-          HStack {
-            Spacer()
-            Button(action: stop) { Text("停止等待").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(.horizontal, Theme.Space.sm).frame(minHeight: 44) }
-              .buttonStyle(PressRow(radius: Theme.Radius.sm)).accessibilityHint("停止手机等待，不撤销电脑上的创建请求")
-          }
-        }
-        .padding(.horizontal, Theme.Space.md).padding(.top, Theme.Space.sm)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .padding(.horizontal, Theme.Space.md).padding(.vertical, Theme.Space.sm)
-      }
-    }
-  }
-
   /// Folders used before on this computer, the latest first.
   private var known: [String] {
     let prefs = model.prefs(computer.id)
@@ -494,42 +467,28 @@ struct NewSessionSheet: View {
   }
 
   private func create() {
-    guard !folder.trimmingCharacters(in: .whitespaces).isEmpty else { notice = "请先选择工作区，再新建会话。"; return }
-    started = Date(); conflict = nil; notice = nil
-    Task {
-      defer { started = nil }
-      do {
-        var new = Computer.NewSession(agent: agent, cwd: folder)
-        new.kind = kind == "pty" ? .pty : .structured
-        let grid = TerminalLook.grid(size: model.settings.terminalSize); new.cols = grid.cols; new.rows = grid.rows
-        new.approvalPolicy = shownPolicy
-        switch auth {
-        case .standard: break
-        case .account(let id): new.accountId = id
-        case .route(let sourceId, let routeId):
-          // A model source becomes an account of the agent, made for this source and model.
-          guard let source = sources.first(where: { $0.id == sourceId }) else { break }
-          new.accountId = try await computer.sources(.bind(source, route: routeId, key: nil, agent: agent)).accountId
-        }
-        if isChat {
-          if plan { new.mode = "plan" }
-          if !chosenModel.isEmpty, !isRoute { new.model = chosenModel }
-          if !effort.isEmpty, !isRoute { new.effort = effort }
-          if !preset.isEmpty { new.agentPreset = preset }
-          if let resume { new.resume = (resume.id, resume.title, false) }
-          let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
-          if !text.isEmpty, resume == nil { new.goal = text }
-        }
-        let session = try await computer.create(new)
-        Haptics.success()
-        model.change(computer.id) { $0.hidden.remove(session.cwd) }
-        model.tab = session.agent == .shell ? .terminals : .sessions
-        model.opened(computer.id, session.id)
-        model.open(session.kind == .pty ? .terminal(host: computer.id, sid: session.id) : .session(host: computer.id, sid: session.id))
-        if let text = new.goal, session.kind == .structured { computer.send(session.id, text) }
-      } catch let error as WireFailure where error.reason == "conversation_active_writer" || error.code == "conflict" {
-        conflict = "这段对话正在电脑上使用。请先在电脑上结束它，或不接回、新开一段对话。"
-      } catch { failure = Failure(text: Words.error(error)) }
+    let path = folder.trimmingCharacters(in: .whitespaces)
+    guard !path.isEmpty else { model.banners[computer.id] = "请先选择工作区，再新建会话。"; picking = true; return }
+    let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+    if isChat, asGoal, text.isEmpty { model.banners[computer.id] = "请先写下 Goal，协调者才知道要完成什么。"; return }
+    var new = Computer.NewSession(agent: agent, cwd: path)
+    new.kind = kind == "pty" ? .pty : .structured
+    let grid = TerminalLook.grid(size: model.settings.terminalSize); new.cols = grid.cols; new.rows = grid.rows
+    new.approvalPolicy = shownPolicy
+    if case .account(let id) = auth { new.accountId = id }
+    if isChat {
+      if plan { new.mode = "plan" }
+      if !chosenModel.isEmpty, !isRoute { new.model = chosenModel }
+      if !effort.isEmpty, !isRoute { new.effort = effort }
+      if !preset.isEmpty { new.agentPreset = preset }
+      if let resume { new.resume = (resume.id, resume.title, false) }
+      if !text.isEmpty, resume == nil { new.goal = text }
     }
+    let saved = RemoteWorkspace.normal(path)
+    model.change(computer.id) { if !$0.workspaces.contains(saved) { $0.workspaces.append(saved) } }
+    // A model source becomes an account of the agent, made for this source and model, before the session is asked for.
+    guard case .route(let sourceId, let routeId) = auth, let source = sources.first(where: { $0.id == sourceId }) else { return model.create(new, on: computer) }
+    let computer = computer, agent = agent
+    model.create(new, on: computer) { try await computer.sources(.bind(source, route: routeId, key: nil, agent: agent)).accountId }
   }
 }

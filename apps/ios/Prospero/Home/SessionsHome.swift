@@ -124,8 +124,8 @@ struct SessionsHome: View {
   @Environment(AppModel.self) private var model
   @State private var search = ""
   @State private var filter = Filter.all
-  @State private var archived: [WireSession] = []
   @State private var next: String?
+  @State private var archives = false
   @State private var loading = false
   @State private var asked = false
   @State private var prompt: Prompt?
@@ -159,11 +159,14 @@ struct SessionsHome: View {
     }
     .background(Theme.bg)
     .safeAreaInset(edge: .bottom, spacing: 0) { if !searching { bar } }
+    // The old bar stood on the bottom edge whatever the keyboard did, also the keyboard of a prompt above the page.
+    .ignoresSafeArea(.keyboard, edges: .bottom)
     .navigationBarTitleDisplayMode(.inline)
     .homeHeader()
     .sheet(item: $prompt) { PromptSheet(prompt: $0) }
     .sheet(isPresented: $picking) { if let computer = model.computer { FolderPicker(computer: computer, title: "添加工作区", action: "添加此工作区") { add($0, computer.id) } } }
     .sheet(isPresented: $options) { optionsSheet }
+    .sheet(isPresented: $archives) { archivedSheet }
     .sheet(item: $binding) { session in
       if let computer = model.computer { NativePicker(computer: computer, sid: session.id) { _ in model.open(.terminal(host: computer.id, sid: session.id)) } }
     }
@@ -171,8 +174,9 @@ struct SessionsHome: View {
     .confirmationDialog("结束“\(ending?.title ?? "")”？", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible) {
       Button("结束会话", role: .destructive) { if let ending, let computer = model.computer { computer.end(ending.id) } }
     } message: { Text("正在进行的工作会停止。") }
-    .onChange(of: model.current) { archived = []; next = nil; asked = false; filter = .all; search = "" }
+    .onChange(of: model.current) { next = nil; asked = false; filter = .all; search = "" }
     .onChange(of: filter) { _, now in if now == .archived, !asked, let computer = model.computer { more(computer) } }
+    .onChange(of: archives) { _, now in if now, !asked, let computer = model.computer { more(computer) } }
   }
 
   private var bar: some View {
@@ -230,7 +234,7 @@ struct SessionsHome: View {
     let all = Array(computer.sessions.values)
     let live = sorted(all.filter { !$0.isArchived }, pinned)
     let running = live.filter(isLive)
-    let old = (all.filter(\.isArchived) + archived.filter { computer.sessions[$0.id] == nil }).sorted { $0.createdAt > $1.createdAt }
+    let old = all.filter(\.isArchived).sorted { $0.createdAt > $1.createdAt }
     let inbox = live.filter { rank($0, []) == 4 }.sorted { ($0.pending, $0.createdAt, $0.id) > ($1.pending, $1.createdAt, $1.id) }
     let groups = projects(live, prefs)
     let query = search.trimmingCharacters(in: .whitespaces), finding = !query.isEmpty
@@ -249,7 +253,7 @@ struct SessionsHome: View {
           HStack(spacing: 6) {
             chip("全部", .all)
             chip("运行中 \(all.filter { ["running", "starting", "waiting_approval", "waiting_input"].contains($0.status.rawValue) }.count)", .running)
-            chip("已归档 \(old.count)" + (next != nil ? "+" : ""), .archived)
+            chip("已归档 \(old.count)", .archived)
           }
           switch filter {
           case .all:
@@ -261,8 +265,8 @@ struct SessionsHome: View {
             if !recent.isEmpty { recentStrip(Array(recent), computer, prefs) }
           case .running: table(running, computer, prefs, empty: "当前没有运行中的会话")
           case .archived:
-            table(old, computer, prefs, empty: loading ? "正在读取…" : "当前没有已归档会话")
-            if next != nil { Button(loading ? "正在读取…" : "显示更多归档") { more(computer) }.font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, 4).disabled(loading) }
+            table(old, computer, prefs, empty: "当前没有已归档会话")
+            if next != nil { moreButton(computer) }
           }
         }
       }
@@ -287,13 +291,19 @@ struct SessionsHome: View {
 
   private func banner(_ computer: Computer) -> some View {
     let state = LinkState(computer), name = computer.paired.host.name
-    let text: String = if case .failed(let problem) = computer.state { Words.trouble(computer) ?? Words.problem(problem) } else { name + " · " + (state.detail.components(separatedBy: " · ").first ?? "未连接") }
+    let text = state.phase == .failed ? Words.trouble(computer) ?? name + " 连接失败" : name + " · " + (state.detail.components(separatedBy: " · ").first ?? "未连接")
     return HStack(spacing: 10) {
-      StatusDot(color: state.color)
-      Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-      Button("重试") { computer.connect(); computer.wake() }.font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).accessibilityLabel("重新连接")
+      HStack(spacing: 8) {
+        StatusDot(color: state.color)
+        Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      Button("重试") { retry(computer) }.font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).accessibilityLabel("重新连接")
     }
     .padding(.horizontal, 12).padding(.vertical, 8).card(8)
+  }
+  private func retry(_ computer: Computer) { computer.connect(); computer.wake() }
+  private func moreButton(_ computer: Computer) -> some View {
+    Button(loading ? "正在读取…" : "显示更多归档") { more(computer) }.font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, 4).disabled(loading)
   }
 
   private func heading(_ computer: Computer) -> some View {
@@ -418,12 +428,12 @@ struct SessionsHome: View {
     .card(10).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
   }
 
-  private func rows(_ sessions: [WireSession], _ computer: Computer, _ prefs: HostPrefs, outside: Bool) -> some View {
+  private func rows(_ sessions: [WireSession], _ computer: Computer, _ prefs: HostPrefs, outside: Bool, before: @escaping () -> Void = {}) -> some View {
     ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
       let pinned = prefs.pinnedSessions.contains(session.id)
       if index > 0 { Rectangle().fill(Theme.border).frame(height: Theme.hairline).padding(.leading, 38) }
       SwipeRow(actions: [SwipeAction(id: "pin-session", label: pinned ? "取消置顶" : "置顶", symbol: pinned ? "pin.fill" : "pin", color: pinned ? Theme.surfaceRaised : Theme.accent, foreground: pinned ? Theme.text : Theme.onAccent) { pin(session, computer) }]) {
-        Button { open(session, computer) } label: {
+        Button { before(); open(session, computer) } label: {
           SessionRow(session: session, pinned: pinned, workspace: outside ? title(RemoteWorkspace.normal(session.cwd), prefs) : nil)
         }
         .buttonStyle(PressRow(fill: Theme.surface))
@@ -498,15 +508,30 @@ struct SessionsHome: View {
   private func empty(_ computer: Computer) -> some View {
     let name = computer.paired.host.name
     return Group {
-      switch computer.state {
+      switch LinkState(computer).phase {
       case .connecting, .reconnecting:
         NoticeCard(symbol: "folder.fill", title: "正在连接 \(name)", detail: "建立连接后会自动同步工作区与会话。", action: "添加工作区") { addWorkspace(computer) }
-      case .failed(let problem):
-        NoticeCard(symbol: "exclamationmark.triangle.fill", tint: Theme.warn, title: "暂时无法读取工作区", detail: Words.trouble(computer) ?? Words.problem(problem), action: "重新连接") { computer.connect() }
+      case .failed:
+        NoticeCard(symbol: "exclamationmark.triangle.fill", tint: Theme.warn, title: "暂时无法读取工作区", detail: Words.trouble(computer) ?? "连接失败，请检查网络后重试。", action: "重新连接") { retry(computer) }
       case .idle:
-        NoticeCard(symbol: "exclamationmark.triangle.fill", tint: Theme.warn, title: "暂时无法读取工作区", detail: "连接电脑后，这里会按工作区整理全部会话。", action: "重新连接") { computer.connect() }
+        NoticeCard(symbol: "exclamationmark.triangle.fill", tint: Theme.warn, title: "暂时无法读取工作区", detail: "连接电脑后，这里会按工作区整理全部会话。", action: "重新连接") { retry(computer) }
       case .online:
         NoticeCard(symbol: "folder.fill", title: "还没有工作区", detail: "添加一个电脑文件夹作为工作区，或直接新建会话。", action: "添加工作区") { addWorkspace(computer) }
+      }
+    }
+  }
+
+  /// The archived sessions as the old app listed them from the workspace menu: in a sheet, not on the page.
+  private var archivedSheet: some View {
+    let computer = model.computer, old = (computer.map { Array($0.sessions.values) } ?? []).filter(\.isArchived).sorted { $0.createdAt > $1.createdAt }
+    return SheetScaffold(title: "已归档会话") {
+      if let computer, !old.isEmpty {
+        let prefs = model.prefs(computer.id)
+        VStack(spacing: 0) { rows(old, computer, prefs, outside: true) { archives = false } }
+          .card(10).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        if next != nil { moreButton(computer).padding(.top, Theme.Space.sm) }
+      } else {
+        Text("当前电脑上没有已归档会话。在会话菜单中选择「停止并归档」后，历史记录会保存在这里。").font(Theme.sub).lineHeight(.exact(points: 20)).foregroundStyle(Theme.textDim).padding(.vertical, 16)
       }
     }
   }
@@ -515,14 +540,14 @@ struct SessionsHome: View {
     let computer = model.computer, prefs = computer.map { model.prefs($0.id) } ?? HostPrefs()
     let all = computer.map { Array($0.sessions.values) } ?? []
     let paths = projects(all.filter { !$0.isArchived }, prefs).map(\.path)
-    let old = Set(all.filter(\.isArchived).map(\.id)).union(archived.map(\.id)).count
+    let old = all.filter(\.isArchived).count
     let open = paths.count > 1 && paths.allSatisfy(expanded.contains)
     return SheetScaffold(title: "工作区选项") {
       ActionRow(label: "添加工作区", detail: "浏览电脑文件夹并加入工作区列表（无会话也会保留）", symbol: "folder.badge.plus") {
         options = false
         if let computer { after { addWorkspace(computer) } }
       }
-      ActionRow(label: "已归档会话", detail: old > 0 ? "查看或继续 \(old) 个已归档会话" : "当前没有已归档会话", symbol: "archivebox") { options = false; search = ""; filter = .archived }
+      ActionRow(label: "已归档会话", detail: old > 0 ? "查看或继续 \(old) 个已归档会话" : "当前没有已归档会话", symbol: "archivebox") { options = false; after { archives = true } }
       ActionRow(label: "排序方式：" + (prefs.sort == .recent ? "最近使用" : "名称"), detail: "点按切换为按" + (prefs.sort == .recent ? "名称" : "最近使用") + "排序（置顶工作区始终在前）", symbol: "arrow.up.arrow.down") {
         if let computer { model.change(computer.id) { $0.sort = prefs.sort == .recent ? .name : .recent } }
         options = false
@@ -567,15 +592,13 @@ struct SessionsHome: View {
   /// With the computer its folders are walked; without it the path is typed.
   private func addWorkspace(_ computer: Computer) {
     if computer.isOnline { picking = true; return }
-    prompt = Prompt(title: "添加工作区路径", message: "输入电脑上的完整文件夹路径，添加到工作区列表。", action: "添加工作区") { text in
-      guard !text.isEmpty else { return "请输入文件夹路径" }
+    prompt = Prompt(title: "添加工作区路径", message: "输入电脑上的完整文件夹路径，添加到工作区列表。", action: "添加工作区", validate: { $0.isEmpty ? "请输入文件夹路径" : nil }) { text in
       add(text, computer.id)
       return nil
     }
   }
   private func rename(_ project: Project, _ name: String, _ host: String) {
-    prompt = Prompt(title: "编辑工作区名称", message: project.path + "\n\n只修改这台手机上的显示名称，清空可恢复目录原名。", text: name, action: "保存") { text in
-      guard text.count <= 60 else { return "名称不能超过 60 个字符" }
+    prompt = Prompt(title: "编辑工作区名称", message: project.path + "\n\n只修改这台手机上的显示名称，清空可恢复目录原名。", text: name, action: "保存", validate: { $0.count > 60 ? "名称不能超过 60 个字符" : nil }) { text in
       model.change(host) { $0.aliases[project.path] = text.isEmpty || text == project.name ? nil : text }
       return nil
     }
@@ -591,9 +614,7 @@ struct SessionsHome: View {
     Task {
       defer { loading = false }
       do {
-        let page = try await computer.history(after: next)
-        archived += page.sessions.filter { new in !archived.contains { $0.id == new.id } }
-        next = page.next
+        next = try await computer.history(after: next).next
       } catch { failure = Failure(text: Words.error(error)) }
     }
   }

@@ -25,8 +25,11 @@ struct SheetScaffold<Content: View>: View {
           .contentShape(Rectangle())
           .gesture(DragGesture(minimumDistance: 6).onChanged { pull = $0.translation.height >= 0 ? $0.translation.height : $0.translation.height * 0.18 }.onEnded { drag in
             // As the old sheet let go: far enough down, or a short flick down, closes it.
-            if drag.translation.height > 76 || drag.translation.height > 24 && drag.velocity.height > 700 { close() }
-            else { withAnimation(Curtain<EmptyView>.spring) { pull = 0 } }
+            if drag.translation.height > 76 || drag.translation.height > 24 && drag.velocity.height > 700 {
+              close()
+              // A sheet that may not close now comes back; one that closes has faded by then.
+              Task { try? await Task.sleep(for: .milliseconds(240)); withAnimation(Curtain<EmptyView>.spring) { pull = 0 } }
+            } else { withAnimation(Curtain<EmptyView>.spring) { pull = 0 } }
           })
           scroll.frame(maxHeight: max(0, min(inner, most - head - foot)))
         }
@@ -86,6 +89,7 @@ struct Curtain<Content: View>: View {
   @Environment(\.dismiss) private var dismiss
   @State private var lit = false
   @State private var settled = false
+  @State private var cover = CoverProbe.Found()
 
   /// A phone, or a window as narrow as one: there a sheet can be made to cover the screen.
   @MainActor static var fits: Bool { window?.traitCollection.horizontalSizeClass != .regular }
@@ -107,10 +111,9 @@ struct Curtain<Content: View>: View {
     // What stands in the middle stands in the middle of the screen, the status bar included.
     .ignoresSafeArea(.container, edges: edge == .center ? .top : [])
     .opacity(lit ? 1 : 0)
-    .background { CoverProbe().allowsHitTesting(false).accessibilityHidden(true) }
+    .background { CoverProbe(found: cover).allowsHitTesting(false).accessibilityHidden(true) }
     .presentationCompactAdaptation(.fullScreenCover)
     .presentationBackground(.clear)
-    .interactiveDismissDisabled(locked)
     .accessibilityAction(.escape, close)
     .onAppear {
       withAnimation(.easeOut(duration: 0.22)) { lit = true }
@@ -118,8 +121,10 @@ struct Curtain<Content: View>: View {
     }
   }
 
+  /// A sheet whose owner said `interactiveDismissDisabled` stays, whatever is touched: the old panels
+  /// closed only through their owner, who refused while busy.
   private func close() {
-    guard !locked, lit else { return }
+    guard !locked, lit, cover.shown?.isModalInPresentation != true else { return }
     withAnimation(.easeOut(duration: 0.18)) { lit = false; settled = false } completion: {
       // It has faded already; the system has nothing left to move away.
       var plain = Transaction()
@@ -132,10 +137,14 @@ struct Curtain<Content: View>: View {
 /// The system brings a cover up from the bottom edge and takes it away the same way. The old modals
 /// did not move: they faded. This stops the way in where it stands and asks for a fade on the way out.
 private struct CoverProbe: UIViewRepresentable {
-  func makeUIView(context: Context) -> Probe { Probe() }
-  func updateUIView(_ view: Probe, context: Context) {}
+  /// The controller the system presented this cover in.
+  @MainActor final class Found { weak var shown: UIViewController? }
+  var found: Found
+  func makeUIView(context: Context) -> Probe { let probe = Probe(); probe.found = found; return probe }
+  func updateUIView(_ view: Probe, context: Context) { view.found = found }
 
   final class Probe: UIView {
+    var found: Found?
     override func didMoveToWindow() {
       super.didMoveToWindow()
       guard window != nil else { return }
@@ -144,6 +153,7 @@ private struct CoverProbe: UIViewRepresentable {
       guard var shown = next as? UIViewController else { return }
       while let parent = shown.parent { shown = parent }
       guard shown.presentingViewController != nil else { return }
+      found?.shown = shown
       shown.modalTransitionStyle = .crossDissolve
       DispatchQueue.main.async { [weak shown] in
         var view = shown?.view

@@ -83,7 +83,7 @@ struct BotMemoryPage: View {
         Button { route = .action(item.id) } label: {
           VStack(alignment: .leading, spacing: 6) {
             Text(BotWords.category(item.category) + (item.pinned ? " · 置顶" : "")).font(.system(size: 11, weight: .semibold)).foregroundStyle(BotTheme.accent)
-            Text(item.content).font(.system(size: 13)).lineSpacing(3).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
+            Text(item.content).font(.system(size: 13)).lineSpacing(3.5).padding(.vertical, 1.75).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
           }.botCard()
         }.buttonStyle(PressFade(to: 0.72))
       }
@@ -107,7 +107,7 @@ struct BotMemoryPage: View {
     VStack(alignment: .leading, spacing: 0) {
       BotBack(title: "返回记忆列表") { route = .list }
       if let item {
-        Text(item.content).font(.system(size: 13)).lineSpacing(3).foregroundStyle(Theme.text).botCard()
+        Text(item.content).font(.system(size: 13)).lineSpacing(3.5).padding(.vertical, 1.75).foregroundStyle(Theme.text).botCard()
         BotAction(label: "编辑记忆内容", symbol: "pencil") { route = .edit(item.id) }
         BotAction(label: item.pinned ? "取消置顶" : "置顶该条记忆", symbol: "pin.fill") {
           work { try await desk.send("memory.item.update", ["itemId": .string(item.id), "pinned": .bool(!item.pinned)]); route = .list }

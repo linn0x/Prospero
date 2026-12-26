@@ -13,14 +13,16 @@ struct VoiceButton: View {
 
   var body: some View {
     let recording = voice.phase == .recording, hearing = voice.phase == .transcribing
+    // Chinese and English at once where the system can; Mandarin alone where it cannot.
+    let mixed = Dictation.mixed, language = mixed ? "中英混合" : "中文（普通话）"
     ZStack {
       if voice.phase == .starting { ProgressView().controlSize(.small).tint(Theme.textDim) }
-      else { Image(systemName: "mic.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(recording || hearing ? Theme.onAccent : Theme.textDim) }
+      else { Image(systemName: hearing ? "xmark" : "mic.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(recording || hearing ? Theme.onAccent : Theme.textDim) }
     }
     .frame(width: 36, height: 36)
     .background(recording ? Theme.danger : hearing ? Theme.accent : Theme.surfaceRaised, in: Circle())
     .overlay(alignment: .topTrailing) {
-      Text("中EN").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.text).padding(.horizontal, 3).frame(minWidth: 24, minHeight: 16)
+      Text(mixed ? "中EN" : "中").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.text).padding(.horizontal, 3).frame(minWidth: 24, minHeight: 16)
         .background(Theme.surfaceRaised, in: Capsule()).overlay { Capsule().strokeBorder(Theme.border, lineWidth: Theme.hairline) }
         .offset(x: 7, y: -5).allowsHitTesting(false)
     }
@@ -35,6 +37,9 @@ struct VoiceButton: View {
         }
         .onEnded { _ in end() }
     )
+    .simultaneousGesture(TapGesture().onEnded {
+      if hearing { voice.cancel() } else if voice.phase == .idle { model.say(mixed ? "中英文可以直接混说；松开后会在设备端合并转写。" : "请按住麦克风说话，松开后转写到草稿。") }
+    })
     .overlay(alignment: .bottomTrailing) {
       if voice.phase != .idle {
         HStack(spacing: 11) {
@@ -46,7 +51,7 @@ struct VoiceButton: View {
             }.frame(width: 38, height: 24).animation(.snappy(duration: 0.12), value: voice.level)
           } else { ProgressView().controlSize(.small).tint(Theme.accent) }
           VStack(alignment: .leading, spacing: 3) {
-            Text(voice.phase == .starting ? "正在启动中英混合离线识别…" : recording ? (cancelling ? "松开取消" : "正在聆听 · 中英混合") : "转写中")
+            Text(voice.phase == .starting ? "正在启动\(language)离线识别…" : recording ? (cancelling ? "松开取消" : "正在聆听 · \(language)") : "转写中 · 点按取消")
               .font(.system(size: 13, weight: .semibold)).foregroundStyle(cancelling ? Theme.danger : Theme.text)
             if recording { Text("松开转写 · 上滑取消").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
           }.frame(maxWidth: .infinity, alignment: .leading)
@@ -55,10 +60,10 @@ struct VoiceButton: View {
         .background(cancelling ? Theme.dangerBg : Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(cancelling ? Theme.danger : Theme.border, lineWidth: Theme.hairline) }
         .shadow(color: .black.opacity(0.35), radius: 6, y: 5)
-        .offset(y: -45).transition(.opacity).allowsHitTesting(false)
+        .offset(y: -45).transition(.opacity).allowsHitTesting(false).accessibilityHidden(true)
       }
     }
-    .accessibilityLabel("中英混合语音输入").accessibilityHint("中英文可以混合说，按住录音，松开后把文字加入草稿").accessibilityAddTraits(.isButton)
+    .accessibilityLabel(hearing ? "取消语音转写" : "\(language)语音输入").accessibilityHint("中英文可以混合说，按住录音，松开后把文字加入草稿").accessibilityAddTraits(.isButton)
     .alert("需要麦克风权限", isPresented: $needsMicrophone) {
       Button("打开设置") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
       Button("取消", role: .cancel) {}
@@ -108,6 +113,8 @@ struct VoiceButton: View {
   @ObservationIgnored private var released = false
   @ObservationIgnored private var hearing: Task<String, Error>?
   @ObservationIgnored private static var prepared = false
+  /// The system hears Chinese and English in one recording. Without it Mandarin alone is heard, by the older recognizer.
+  static let mixed = SpeechTranscriber.isAvailable
 
   func start() async throws {
     guard phase == .idle else { return }
@@ -120,8 +127,12 @@ struct VoiceButton: View {
         if await AVAudioApplication.requestRecordPermission() { throw Problem.asked } else { throw Problem.microphone }
       default: throw Problem.microphone
       }
-      guard SpeechTranscriber.isAvailable else { throw Problem.unavailable }
-      if !Self.prepared { try await Self.prepare(); Self.prepared = true }
+      if Self.mixed {
+        if !Self.prepared { try await Self.prepare(); Self.prepared = true }
+      } else {
+        let allowed = await withCheckedContinuation { next in SFSpeechRecognizer.requestAuthorization { next.resume(returning: $0 == .authorized) } }
+        guard allowed, let mandarin = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), mandarin.isAvailable, mandarin.supportsOnDeviceRecognition else { throw Problem.unavailable }
+      }
       if released { phase = .idle; return }
       let next = Recorder()
       try next.start { [weak self] level in DispatchQueue.main.async { self?.level = level } }
@@ -137,7 +148,7 @@ struct VoiceButton: View {
     phase = .transcribing
     defer { phase = .idle; hearing = nil }
     let url = try recorder.stop()
-    let task = Task.detached(priority: .userInitiated) { try await Self.hear(url) }
+    let task = Task.detached(priority: .userInitiated) { try await Self.mixed ? Self.hear(url) : Self.hearMandarin(url) }
     hearing = task
     return try await task.value
   }
@@ -180,6 +191,31 @@ struct VoiceButton: View {
       return try await Speech.merge(chinese: chinese, english: english)
     } onCancel: { Task { await analyzer.cancelAndFinishNow() } }
   }
+  /// Mandarin alone, heard on the device by the recognizer of systems that have no transcriber for two languages.
+  private nonisolated static func hearMandarin(_ url: URL) async throws -> String {
+    defer { try? FileManager.default.removeItem(at: url) }
+    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) else { throw Problem.unavailable }
+    let request = SFSpeechURLRecognitionRequest(url: url)
+    request.requiresOnDeviceRecognition = true
+    request.shouldReportPartialResults = false
+    request.contextualStrings = Speech.terms
+    let holder = TaskHolder()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (next: CheckedContinuation<String, any Error>) in
+        let once = Once()
+        holder.task = recognizer.recognitionTask(with: request) { result, error in
+          if let result, result.isFinal { if once.first() { next.resume(returning: result.bestTranscription.formattedString) } }
+          else if let error, once.first() { next.resume(throwing: error) }
+        }
+      }
+    } onCancel: { holder.task?.cancel() }
+  }
+  private final class TaskHolder: @unchecked Sendable { var task: SFSpeechRecognitionTask? }
+  private final class Once: @unchecked Sendable {
+    private let lock = NSLock(); private var done = false
+    func first() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
+  }
+
   private nonisolated static func tokens(_ transcriber: SpeechTranscriber) async throws -> [Speech.Token] {
     var out: [Speech.Token] = []
     for try await result in transcriber.results where result.isFinal {

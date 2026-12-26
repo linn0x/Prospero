@@ -5,6 +5,7 @@ struct RootView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.scenePhase) private var phase
   @State private var failure: Failure?
+  @State private var pairing: (title: String, message: String)?
 
   var body: some View {
     @Bindable var model = model
@@ -22,6 +23,7 @@ struct RootView: View {
     }
     .toast($model.toast)
     .failure($failure)
+    .alert(pairing?.title ?? "", isPresented: Binding(get: { pairing != nil }, set: { if !$0 { pairing = nil } })) { Button("OK", role: .cancel) {} } message: { Text(pairing?.message ?? "") }
     .onOpenURL(perform: open)
     .onChange(of: phase) { _, now in if now == .active { model.wake() } }
   }
@@ -33,7 +35,7 @@ struct RootView: View {
   private func open(_ url: URL) {
     guard url.scheme == "prospero" else { return }
     if url.host == "pair" {
-      do { try model.pair(code: url.absoluteString); model.sheet = nil; model.paired(); model.say("已配对") } catch { model.say(PairScreen.words(error)) }
+      do { try model.pair(code: url.absoluteString); model.sheet = nil; model.paired() } catch { pairing = PairScreen.notice(error) }
     } else if url.host == "host", let id = url.pathComponents.dropFirst().first, let computer = model.links[id] {
       model.current = id
       let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -138,6 +140,7 @@ struct Destination: View {
     case .preview(let host, let sid, let path, let line): on(host) { PreviewScreen(computer: $0, sid: sid, path: path, line: line) }
     case .git(let host, let sid): on(host) { GitScreen(computer: $0, sid: sid) }
     case .computer(let host): on(host) { ComputerScreen(computer: $0) }
+    case .host(let host): on(host) { HostScreen(computer: $0) }
     case .accounts(let host): on(host) { AccountsScreen(computer: $0) }
     case .run(let host, let run): on(host) { RunScreen(computer: $0, run: run) }
     case .bot(let host, let bot, let thread): on(host) { BotChatScreen(computer: $0, bot: bot, thread: thread) }

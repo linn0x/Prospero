@@ -45,8 +45,16 @@ struct AccountEntry: Identifiable {
   static func secret(_ text: String) -> String? { text.isEmpty ? "请粘贴凭据" : text.count > 8192 || broken(text) ? "凭据格式不正确" : nil }
 }
 
-/// The old app's prompt, kept through its steps: a title, a note, one bordered field, its refusal, two buttons at the right.
-/// It comes up from the bottom so the keyboard never covers it.
+extension View {
+  /// The old app's prompt over the whole screen: it fades in over a dimmed page instead of sliding up.
+  func entering(_ entry: Binding<AccountEntry?>) -> some View {
+    fullScreenCover(item: entry) { AccountEntrySheet(entry: $0) }
+      .transaction(value: entry.wrappedValue?.id) { $0.disablesAnimations = true }
+  }
+}
+
+/// The old app's prompt, kept through its steps: a title, a note, one bordered field, its refusal, two buttons at the right,
+/// in a card in the middle of what the keyboard leaves free.
 struct AccountEntrySheet: View {
   var entry: AccountEntry
   @State private var index = 0
@@ -57,15 +65,31 @@ struct AccountEntrySheet: View {
   @State private var selection: TextSelection?
   @State private var failed: String?
   @State private var busy = false
-  @State private var height = 200.0
+  @State private var shown = false
   @Environment(\.dismiss) private var dismiss
   @FocusState private var focused: Bool
 
   var body: some View {
     let step = entry.steps[index], wrong = step.check(text.trimmingCharacters(in: .whitespacesAndNewlines)), shown = failed ?? (touched ? wrong : nil)
+    ZStack {
+      Color.black.opacity(0.62).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { if !busy { dismiss() } }
+        .accessibilityLabel("关闭输入弹窗").accessibilityAddTraits(.isButton)
+      // The old dialog sat in the middle of what the keyboard leaves of the whole screen, the status bar's strip counted in.
+      card(step, wrong, shown).padding(.horizontal, 24).frame(maxHeight: .infinity).ignoresSafeArea(.container, edges: .top)
+    }
+    .opacity(self.shown ? 1 : 0)
+    .presentationBackground(.clear)
+    .interactiveDismissDisabled(busy)
+    .onAppear {
+      text = entry.steps[0].text; touched = false; focused = true; selectAll()
+      withAnimation(.easeOut(duration: 0.18)) { self.shown = true }
+    }
+  }
+
+  private func card(_ step: AccountEntry.Step, _ wrong: String?, _ shown: String?) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       Text(step.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
-      if !step.message.isEmpty { Text(step.message).font(Theme.sub).lineSpacing(2).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
+      if !step.message.isEmpty { Text(step.message).lines(13, 18).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
       Group {
         if step.secure { SecureField("", text: $text) } else { TextField("", text: $text, selection: $selection).keyboardType(step.text.hasPrefix("http") ? .URL : .default) }
       }
@@ -77,7 +101,7 @@ struct AccountEntrySheet: View {
       .padding(.top, 14)
       .accessibilityLabel(step.title)
       .onChange(of: text) { touched = true; failed = nil }
-      Text(shown ?? " ").font(.system(size: 12)).foregroundStyle(Theme.danger).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
+      Text(shown ?? " ").lines(12, 17).foregroundStyle(Theme.danger).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 10) {
         Spacer()
         Button("取消") { dismiss() }.font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
@@ -87,15 +111,9 @@ struct AccountEntrySheet: View {
         }.buttonStyle(PressFade(to: 0.72)).disabled(busy || wrong != nil).opacity(busy || wrong != nil ? 0.42 : 1)
       }.padding(.top, 6)
     }
-    .padding(18)
-    .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }
-    .frame(maxHeight: .infinity, alignment: .top)
-    .presentationDetents([.height(height)])
-    .presentationDragIndicator(.hidden)
-    .presentationBackground(Theme.surface)
-    .presentationCornerRadius(Theme.Radius.lg)
-    .interactiveDismissDisabled(busy)
-    .onAppear { text = entry.steps[0].text; touched = false; focused = true; selectAll() }
+    .padding(18).frame(maxWidth: 420)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
   }
 
   private func selectAll() { selection = text.isEmpty ? nil : TextSelection(range: text.startIndex..<text.endIndex) }

@@ -19,10 +19,22 @@ struct FilesScreen: View {
   @State private var shared: Shared?
   /// The file being fetched or sent.
   @State private var moving: String?
+  @State private var editing: String?
+  @State private var binary = false
 
   private var dir: String { folder ?? path }
 
   var body: some View {
+    // A file opens in the list's own place, as it did in the old list.
+    if let editing {
+      PreviewScreen(computer: computer, sid: sid, path: editing, line: nil) { binary in
+        self.editing = nil
+        if binary { self.binary = true }
+      }.id(editing)
+    } else { list }
+  }
+
+  private var list: some View {
     VStack(spacing: 0) {
       HStack(spacing: Theme.Space.md) {
         Button { up() } label: { Text("← 上级").font(.system(size: 14)).foregroundStyle(dir.isEmpty ? Theme.textFaint : Theme.accent) }
@@ -31,11 +43,11 @@ struct FilesScreen: View {
       }
       .padding(.horizontal, Theme.Space.lg).padding(.vertical, 10)
       .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
-      if let problem { Text(problem).font(.system(size: 13)).foregroundStyle(Theme.danger).padding(Theme.Space.lg).frame(maxWidth: .infinity, alignment: .leading) }
+      if let problem { Text(problem).font(.system(size: 13)).foregroundStyle(Theme.danger).padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading) }
       ScrollView {
         LazyVStack(spacing: 0) {
           ForEach(entries ?? []) { entry in row(entry) }
-          if entries?.isEmpty == true { Text("这个目录是空的").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(28).frame(maxWidth: .infinity) }
+          if entries?.isEmpty == true { Text("这个目录是空的").font(.system(size: 14)).foregroundStyle(Theme.textDim).padding(.top, 12).frame(maxWidth: .infinity) }
           if entries == nil, problem == nil { ProgressView().tint(Theme.accent).padding(28).frame(maxWidth: .infinity) }
         }
       }
@@ -43,7 +55,12 @@ struct FilesScreen: View {
     }
     .background(Theme.bg)
     .navigationTitle("文件").navigationBarTitleDisplayMode(.inline)
+    // Inside a folder the old page put the way up where the back button is.
+    .navigationBarBackButtonHidden(!dir.isEmpty)
     .toolbar {
+      if !dir.isEmpty {
+        ToolbarItem(placement: .topBarLeading) { Button("上一级") { up() }.font(.system(size: 16)).foregroundStyle(Theme.accent) }
+      }
       ToolbarItemGroup(placement: .topBarTrailing) {
         Button("新建夹") { makeFolder() }.font(.system(size: 16)).foregroundStyle(Theme.accent).accessibilityLabel("新建文件夹")
         Button("上传") { importing = true }.font(.system(size: 16)).foregroundStyle(Theme.accent).disabled(moving != nil).accessibilityLabel("上传文件")
@@ -59,6 +76,7 @@ struct FilesScreen: View {
       }
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in if case .success(let urls) = result { upload(urls) } }
+    .alert("二进制文件", isPresented: $binary) { Button("OK", role: .cancel) {} } message: { Text("无法作为文本编辑,可以用「下载」保存到手机。") }
     .failure($failure)
   }
 
@@ -70,7 +88,7 @@ struct FilesScreen: View {
     actions.append(SwipeAction(id: "drop", label: "删除", symbol: "trash", color: Theme.danger) { removing = entry })
     return SwipeRow(actions: actions) {
       Button {
-        if entry.isFolder { entries = nil; folder = full } else { model.push(.preview(host: computer.id, sid: sid, path: full, line: nil)) }
+        if entry.isFolder { entries = nil; folder = full } else { editing = full }
       } label: {
         HStack(spacing: Theme.Space.md) {
           Sym(Self.symbol(entry), 17).foregroundStyle(entry.isFolder ? Theme.accent : Theme.textDim)
@@ -78,7 +96,7 @@ struct FilesScreen: View {
           if moving == entry.name { ProgressView().controlSize(.small).tint(Theme.accent) }
           else if !entry.isFolder { Text(Self.size(entry.size)).font(.system(size: 12)).foregroundStyle(Theme.textFaint) }
         }
-        .padding(.horizontal, Theme.Space.lg).padding(.vertical, 13)
+        .frame(minHeight: 18.4).padding(.horizontal, Theme.Space.lg).padding(.vertical, 13)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
       }
       .buttonStyle(PressRow(fill: Theme.bg))

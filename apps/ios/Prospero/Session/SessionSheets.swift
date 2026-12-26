@@ -171,13 +171,15 @@ private struct SelectableText: UIViewRepresentable {
 struct AgentSheet: View {
   var computer: Computer
   var sid: String
+  /// What was last known of the session's controls, when its state came without them.
+  var known: AgentControls?
   @State private var models: Computer.Models?
   @State private var modes: Computer.Modes?
   @State private var busy = false
   @State private var problem: String?
 
   var body: some View {
-    let session = computer.sessions[sid], controls = session?.agentControls
+    let session = computer.sessions[sid], controls = session?.agentControls ?? known
     let allModes = modes?.modes ?? [], allModels = models?.models ?? []
     let mode = modes?.currentMode ?? controls?.currentMode, model = models?.currentModel ?? controls?.currentModel, effort = models?.currentEffort ?? controls?.currentEffort
     SheetScaffold(title: "Agent 设置") {
@@ -214,7 +216,7 @@ struct AgentSheet: View {
                       Text(item.label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.text)
                       if let more = item.description, !more.isEmpty { Text(more).font(.system(size: 10.5)).lineSpacing(2).foregroundStyle(Theme.textFaint).lineLimit(2).multilineTextAlignment(.leading) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.accent) }
+                    if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.accent) }
                   }
                   .padding(.horizontal, 11).padding(.vertical, 8).frame(minHeight: 52)
                   .card(10, fill: on ? Theme.accentBg : Theme.surfaceRaised, border: on ? Theme.accentDim : Theme.border)
@@ -287,14 +289,14 @@ struct UsageSheet: View {
   @State private var problem: String?
   var body: some View {
     SheetScaffold(title: "用量与限流") {
-      if let problem { SheetNote(text: problem).padding(.top, 12) }
+      if let problem { SheetNote(text: problem).padding(.top, 14).padding(.bottom, 1) }
       else if let usage {
         if let plan = usage.subscription, !plan.isEmpty { SheetRow(label: "套餐", value: plan) }
         if let cost = usage.costUsd { SheetRow(label: "本会话花费", value: String(format: "$%.4f", cost)) }
         if let input = usage.inputTokens { SheetRow(label: "输入 token", value: input.formatted()) }
         if let output = usage.outputTokens { SheetRow(label: "输出 token", value: output.formatted()) }
         ForEach(usage.windows ?? [], id: \.label) { UsageBar(window: $0).padding(.vertical, 14) }
-        if !usage.available || usage.windows?.isEmpty != false { SheetNote(text: usage.reason ?? "这个账号不适用套餐限流(API key / Bedrock / Vertex)。").padding(.top, 12) }
+        if !usage.available || usage.windows?.isEmpty != false { SheetNote(text: usage.reason ?? "这个账号不适用套餐限流(API key / Bedrock / Vertex)。").padding(.top, 14).padding(.bottom, 1) }
       } else { ProgressView().tint(Theme.accent).frame(maxWidth: .infinity).padding(.vertical, 32) }
     }
     .task { do { usage = try await computer.usage(sid) } catch { problem = Words.error(error) } }

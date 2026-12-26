@@ -32,6 +32,11 @@ struct Composer: View {
   @State private var delivery = "queue"
   /// The files that the path being typed after an @ may mean.
   @State private var found: [String]?
+  /// The skills that the word being typed after a $ may mean.
+  @State private var skills: [Computer.Suggestion]?
+  /// Asks where a picture comes from, as the paperclip of the large field does.
+  @State private var asking = false
+  @State private var full = false
   @FocusState private var focused: Bool
 
   /// A picture that will be sent, with what is shown of it: decoded once, not each time the page is drawn.
@@ -48,7 +53,7 @@ struct Composer: View {
     let commands = plain ? [] : Self.commands(session?.agent.rawValue ?? "", text)
     VStack(spacing: 0) {
       if !commands.isEmpty { commandBox(commands) }
-      if !plain, Self.partial(text) != nil { fileBox }
+      if !plain, Self.partial(text) != nil { fileBox } else if Self.skill(text) != nil { skillBox }
       if !plain, let queue = session?.messageQueue, !queue.isEmpty { queued(queue) }
       if !plain, !pictures.isEmpty { strip }
       card.padding(.horizontal, 12).padding(.top, 6).padding(.bottom, keyboard ? 34 : 0)
@@ -81,6 +86,20 @@ struct Composer: View {
       let files = (try? await computer.complete(sid, file: query)) ?? []
       if !Task.isCancelled { found = files }
     }
+    .task(id: Self.skill(text)?.query) {
+      guard let query = Self.skill(text)?.query, computer.isOnline else { skills = nil; return }
+      skills = nil
+      try? await Task.sleep(for: .milliseconds(120))
+      guard !Task.isCancelled else { return }
+      let items = (try? await computer.suggest(sid, skill: query)) ?? []
+      if !Task.isCancelled { skills = items }
+    }
+    .alert("添加图片", isPresented: $asking) {
+      Button("从相册选") { pick(library: true) }
+      Button("拍一张") { pick(library: false) }
+      Button("取消", role: .cancel) {}
+    }
+    .alert("最多 6 张", isPresented: $full) { Button("OK", role: .cancel) {} } message: { Text("先移除几张再添加。") }
     .onAppear { text = model.draft(sid) }
     .onChange(of: text) { _, now in model.setDraft(sid, now) }
     .onChange(of: sid) { _, now in text = model.draft(now); pictures = [] }
@@ -91,13 +110,23 @@ struct Composer: View {
   private var card: some View {
     VStack(spacing: 4) {
       HStack(alignment: .top, spacing: 0) {
-        TextField("", text: $text, selection: $selection, prompt: Text(placeholder).foregroundStyle(Theme.textFaint), axis: .vertical)
+        // The old field kept what is typed a little above its placeholder; the field's own prompt moves
+        // with the typing, so it stays unseen for VoiceOver and the one that is seen is drawn here.
+        TextField("", text: $text, selection: $selection, prompt: Text(placeholder).foregroundStyle(.clear), axis: .vertical)
           .lineLimit(expanded ? 7...9 : 1...6)
           .focused($focused).font(.system(size: size)).lineHeight(.exact(points: (size * 1.5).rounded())).foregroundStyle(Theme.text).tint(Theme.accent)
           .autocorrectionDisabled().textInputAutocapitalization(.never)
           .disabled(archived)
           .padding(.leading, 8).padding(.trailing, 4).padding(.vertical, expanded ? 10 : 6)
           .frame(minHeight: expanded ? min(220, max(160, UIScreen.main.bounds.height * 0.22)) : 38, alignment: expanded ? .top : .center)
+          .offset(y: expanded ? -0.5 : -1.5)
+          .overlay(alignment: expanded ? .topLeading : .leading) {
+            if text.isEmpty {
+              Text(placeholder).font(.system(size: size)).lineHeight(.exact(points: (size * 1.5).rounded())).foregroundStyle(Theme.textFaint).lineLimit(1)
+                .padding(.leading, 8).padding(.top, expanded ? 10 : 0).offset(y: expanded ? 5 : 3.2)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
+          }
           .accessibilityLabel("消息")
         Button {
           expanded.toggle(); focused = true
@@ -137,9 +166,9 @@ struct Composer: View {
             if let controls = session.agentControls {
               let plan = controls.currentMode == "plan"
               pill(plan ? "Plan 模式" : controls.currentModel.flatMap { $0.split(separator: "/").last.map(String.init) } ?? session.model.flatMap { $0.split(separator: "/").last.map(String.init) } ?? "模型",
-                   tone: plan ? .accent : .plain, chevron: true, label: "模型与 Plan 模式", action: settings)
+                   tone: plan ? .accent : .plain, chevron: true, label: session.agent.rawValue == "deepseek" ? "模型与推理强度" : "模型与 Plan 模式", action: settings)
             }
-            let policy = session.approvalPolicy ?? "standard"
+            let policy = session.approvalPolicy ?? "strict"
             pill(Policy.label(policy), tone: policy == "yolo" ? .danger : .plain, label: "审批策略：\(Policy.label(policy))", action: self.policy)
             if busy {
               pill(delivery == "steer" ? "引导" : "排队", tone: delivery == "steer" ? .warn : .plain, label: "当前发送方式：\(delivery == "steer" ? "引导当前任务" : "排到队尾")，点按切换") {
@@ -150,7 +179,7 @@ struct Composer: View {
         }.frame(maxWidth: .infinity)
       } else { Spacer(minLength: 0) }
       if focused { dismissKey }
-      if !plain, trimmed.isEmpty, pictures.isEmpty { VoiceButton { spoken in text = Speech.append(spoken, to: text) } }
+      if trimmed.isEmpty, pictures.isEmpty { VoiceButton { spoken in text = Speech.append(spoken, to: text) } }
       if busy, !plain, !canSend {
         Button { Haptics.medium(); computer.interrupt(sid) } label: {
           Image(systemName: "stop.circle").font(.system(size: 18)).foregroundStyle(Theme.danger).frame(width: 34, height: 34).background(Theme.dangerBg, in: Circle())
@@ -165,7 +194,7 @@ struct Composer: View {
       HStack(spacing: 7) {
         if focused { dismissKey }
         if !plain {
-          Button { focused = false; pick(library: true) } label: {
+          Button { if pictures.count >= Self.most { full = true } else { asking = true } } label: {
             Image(systemName: "paperclip").font(.system(size: 16)).foregroundStyle(Theme.textDim).frame(width: 34, height: 34).background(Theme.surfaceRaised, in: Circle())
           }.buttonStyle(Pressed(shape: Circle())).accessibilityLabel("添加图片")
         }
@@ -178,7 +207,7 @@ struct Composer: View {
             }
           }.padding(.horizontal, 2)
         }.frame(maxWidth: .infinity)
-        if !plain { VoiceButton { spoken in text = Speech.append(spoken, to: text) } }
+        VoiceButton { spoken in text = Speech.append(spoken, to: text) }
         sendButton
       }.padding(.horizontal, 2).frame(minHeight: 40)
     }
@@ -302,39 +331,65 @@ struct Composer: View {
     return nil
   }
 
+  /// The word that is being typed after a $ at the end of the text, or after "/skills ", and where it starts.
+  static func skill(_ text: String) -> (start: String.Index, query: String)? {
+    if let named = text.firstMatch(of: /^\/skills\s+([^\n]*)\z/.ignoresCase()) { return (text.startIndex, String(named.1)) }
+    if text.firstMatch(of: /^\/[^\s]*\z/) != nil { return nil }
+    if let bare = text.firstMatch(of: /(?:^|[\s(\[{,])\$([A-Za-z0-9._:-]*)\z/) { return (text.index(before: bare.1.startIndex), String(bare.1)) }
+    return nil
+  }
+
   /// One tap puts the file in place of what was typed; a folder goes on being completed.
   private var fileBox: some View {
-    VStack(spacing: 4) {
-      HStack {
-        Text("@ 项目文件").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim)
-        Spacer()
-        if let found { Text("\(found.count) 项").font(.system(size: 10)).foregroundStyle(Theme.textFaint) } else { ProgressView().controlSize(.small) }
-      }.padding(.horizontal, 7).frame(minHeight: 22)
-      if let found {
-        if found.isEmpty { Text("没有匹配项").font(.system(size: 12)).foregroundStyle(Theme.textFaint).padding(.horizontal, 9).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading) }
-        ForEach(found.prefix(8), id: \.self) { path in
-          Button {
-            guard let start = Self.partial(text)?.start else { return }
-            let folder = path.hasSuffix("/"), spaced = path.contains(" ")
-            text = String(text[..<start]) + "@" + (spaced ? "\"" : "") + path + (folder ? "" : spaced ? "\" " : " ")
-            Haptics.select()
-          } label: {
-            HStack(spacing: 9) {
-              Text("@").font(.custom("Menlo-Bold", size: 13)).foregroundStyle(Theme.accent).frame(width: 25, height: 25).background(Theme.accentBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-              VStack(alignment: .leading, spacing: 2) {
-                Text(ProjectPath.name(path.hasSuffix("/") ? String(path.dropLast()) : path) + (path.hasSuffix("/") ? "/" : "")).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                if path.dropLast().contains("/") { Text(path).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.head) }
-              }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.horizontal, 9).padding(.vertical, 5).frame(minHeight: 43)
-          }
-          .buttonStyle(PressRow(radius: 9, fill: Theme.surfaceRaised))
-          .accessibilityLabel("插入文件 \(path)")
+    suggestions("@ 项目文件", count: found?.count) {
+      ForEach((found ?? []).prefix(8), id: \.self) { path in
+        suggestion("@", ProjectPath.name(path.hasSuffix("/") ? String(path.dropLast()) : path) + (path.hasSuffix("/") ? "/" : ""), path.dropLast().contains("/") ? path : nil, head: true, label: "插入文件 \(path)") {
+          guard let start = Self.partial(text)?.start else { return }
+          let folder = path.hasSuffix("/"), spaced = path.contains(" ")
+          text = String(text[..<start]) + "@" + (spaced ? "\"" : "") + path + (folder ? "" : spaced ? "\" " : " ")
         }
       }
+    }
+  }
+
+  private var skillBox: some View {
+    suggestions("$ Agent Skills", count: skills?.count) {
+      ForEach((skills ?? []).prefix(8), id: \.self) { item in
+        suggestion("$", item.label, item.detail, skill: true, label: "插入Skill \(item.label)") {
+          guard let start = Self.skill(text)?.start else { return }
+          text = String(text[..<start]) + "$" + item.value + " "
+        }
+      }
+    }
+  }
+
+  private func suggestions<Rows: View>(_ title: String, count: Int?, @ViewBuilder rows: () -> Rows) -> some View {
+    VStack(spacing: 4) {
+      HStack {
+        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim)
+        Spacer()
+        if let count { Text("\(count) 项").font(.system(size: 10)).foregroundStyle(Theme.textFaint) } else { ProgressView().controlSize(.small).tint(Theme.textFaint) }
+      }.padding(.horizontal, 7).frame(minHeight: 22)
+      if count == 0 { Text("没有匹配项").font(.system(size: 12)).foregroundStyle(Theme.textFaint).padding(.horizontal, 9).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading) }
+      rows()
     }
     .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 6)
     .background(Theme.surface)
     .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+  }
+
+  private func suggestion(_ sigil: String, _ name: String, _ detail: String?, head: Bool = false, skill: Bool = false, label: String, choose: @escaping () -> Void) -> some View {
+    Button { choose(); Haptics.select() } label: {
+      HStack(spacing: 9) {
+        Text(sigil).font(.custom("Menlo-Bold", size: 13)).foregroundStyle(Theme.accent).frame(width: 25, height: 25).background(skill ? Theme.warnBg : Theme.accentBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        VStack(alignment: .leading, spacing: 2) {
+          Text(name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+          if let detail, !detail.isEmpty { Text(detail).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(head ? .head : .tail) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+      }.padding(.horizontal, 9).padding(.vertical, 5).frame(minHeight: 43)
+    }
+    .buttonStyle(PressRow(radius: 9, fill: Theme.surfaceRaised))
+    .accessibilityLabel(label)
   }
 
   private var strip: some View {

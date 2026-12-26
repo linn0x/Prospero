@@ -174,7 +174,7 @@ struct BotSheet: View {
           }.frame(maxWidth: .infinity, alignment: .leading)
           Button { route = .editor(bot.id) } label: { Text("编辑").font(.system(size: 12, weight: .semibold)).foregroundStyle(BotTheme.accent).padding(.vertical, 4).padding(.horizontal, 6) }.buttonStyle(PressFade(to: 0.72))
         }
-        if !bot.description.isEmpty { Text(bot.description).font(.system(size: 13)).lineSpacing(3).foregroundStyle(Theme.text) }
+        if !bot.description.isEmpty { Text(bot.description).font(.system(size: 13)).lineSpacing(3.5).padding(.vertical, 1.75).foregroundStyle(Theme.text) }
       }.botCard()
 
       VStack(spacing: 6) {

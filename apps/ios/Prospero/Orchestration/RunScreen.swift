@@ -114,7 +114,7 @@ struct RunSection: View {
   }
 
   private func state(_ standing: Orchestration.Standing) -> some View {
-    let guide = RunWords.guide(run, standing)
+    let guide = RunWords.guide(run, standing, truncated: feed.board.executionsTruncated)
     return VStack(alignment: .leading, spacing: Theme.Space.sm) {
       HStack(spacing: Theme.Space.sm) {
         Text("进度 \(standing.done)/\(standing.tasks.count) 已完成").font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.text)
@@ -210,7 +210,11 @@ struct RunSection: View {
   // MARK: A task
 
   private func card(_ task: Orchestration.Job, _ standing: Orchestration.Standing, _ board: Orchestration) -> some View {
-    let ready = standing.ready.contains(task.id), worker = standing.working[task.id]
+    let execution = board.execution(of: task.id), operation = board.operation(of: task.id)
+    let attempt = execution?.identity.attemptId ?? operation?.attemptId
+    // With part of the executions missing, a task without one may still have a try the phone was not told of.
+    let incomplete = board.executionsTruncated && execution == nil
+    let ready = !incomplete && standing.ready.contains(task.id), worker = standing.working[task.id]
     let last = worker ?? board.dispatches.filter { $0.taskId == task.id }.max { ($0.startedAt ?? 0) < ($1.startedAt ?? 0) }
     let names = (task.deps ?? []).map { id in standing.tasks.first { $0.id == id }?.title ?? id }.joined(separator: "、")
     let lifecycle = run.isActive && feed.can("lifecycle")
@@ -222,15 +226,22 @@ struct RunSection: View {
           Text((ready ? "Ready" : RunWords.task(task.status)) + (names.isEmpty ? "" : " · 依赖：\(names)")).font(Theme.meta).foregroundStyle(Theme.textDim)
         }
       }
+      if let notice = Orchestration.runtimeStatus(execution, operation) { Text(notice).font(Theme.meta).foregroundStyle(Theme.textDim) }
+      if let operation { Text("操作：\(operation.operationId) · \(operation.state)").font(Theme.meta).foregroundStyle(Theme.textDim).textSelection(.enabled) }
+      if let execution { Text("执行：\(execution.identity.attemptId) · 代次 \(execution.identity.executionEpoch)").font(Theme.meta).foregroundStyle(Theme.textDim).textSelection(.enabled) }
+      if incomplete { Text("执行状态快照不完整，等待查询确认。").font(Theme.meta).foregroundStyle(Theme.textDim) }
       if let spec = task.spec, !spec.isEmpty { Text(spec).runLine(13, 19).foregroundStyle(Theme.textDim) }
       if let result = task.result, !result.isEmpty {
         Text(result).runLine(12, 18).foregroundStyle(Theme.success).textSelection(.enabled)
           .padding(Theme.Space.sm).frame(maxWidth: .infinity, alignment: .leading).background(Theme.successBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
       }
       let stop = lifecycle && worker != nil, cancel = lifecycle && worker == nil && ["pending", "blocked"].contains(task.status)
-      let retry = lifecycle && task.status == "failed", dispatch = run.isActive && run.isManual && !automationRunning && ready && feed.can("manual")
-      if stop || cancel || retry || dispatch || last != nil {
+      let retry = lifecycle && task.status == "failed" && execution?.isPending != true && !incomplete, dispatch = run.isActive && run.isManual && !automationRunning && ready && feed.can("manual")
+      let detail = attempt != nil && computer.has("executions.query.v1"), receipt = operation != nil && computer.has("operations.query.v1")
+      if detail || receipt || stop || cancel || retry || dispatch || last != nil {
         Flow(spacing: Theme.Space.sm) {
+          if detail, let attempt { button("执行详情", nil, Theme.accent) { look(execution: attempt) }.accessibilityLabel("查询执行状态") }
+          if receipt, let operation { button("查询操作", nil, Theme.accent) { look(operation: operation.operationId) }.accessibilityLabel("查询原操作回执") }
           if stop { button("停止", "stop.circle", Theme.danger, Theme.dangerBg) { self.stop(task) } }
           if cancel { button("取消任务", nil, Theme.danger, Theme.dangerBg) { self.cancel(task) } }
           if retry { button("重试", "arrow.clockwise", Theme.accent) { Haptics.medium(); send("task.retry", ["taskId": .string(task.id)], "无法重试任务") } }
@@ -257,6 +268,29 @@ struct RunSection: View {
   private func send(_ type: String, _ fields: [String: JSON?], _ failed: String, operation: Bool = true, seconds: Double = 30, then: (@MainActor () -> Void)? = nil) {
     let feed = feed, say = say
     Task { do { try await feed.send(type, fields, operation: operation, seconds: seconds); then?() } catch { say("\(failed)：\(Words.error(error))") } }
+  }
+  /// Asks the computer anew what became of one try, and shows it as the old page did.
+  private func look(execution attempt: String) {
+    let computer = computer
+    Task {
+      do {
+        let reply = try await computer.orchestrate("execution.get", ["attemptId": .string(attempt)], answer: ["orchestration.execution.result"], seconds: 7)
+        if let message = reply["error"]?["message"]?.string { say(message); return }
+        guard let data = try? JSONEncoder().encode(reply["execution"] ?? .null), let found = try? JSONDecoder().decode(Orchestration.Execution.self, from: data), found.identity.attemptId == attempt else { say("执行回执身份不匹配"); return }
+        asking = RunAsk(title: "执行状态", message: "\(Orchestration.runtimeStatus(found) ?? found.state)\n\(found.identity.attemptId)\n代次 \(found.identity.executionEpoch) · \(found.resultState)")
+      } catch { say(Words.error(error)) }
+    }
+  }
+  private func look(operation id: String) {
+    let computer = computer
+    Task {
+      do {
+        let reply = try await computer.orchestrate("operation.get", ["operationId": .string(id)], answer: ["orchestration.operation.result"], seconds: 7)
+        if let message = reply["error"]?["message"]?.string { say(message); return }
+        guard let data = try? JSONEncoder().encode(reply["operation"] ?? .null), let found = try? JSONDecoder().decode(Orchestration.Operation.self, from: data), found.operationId == id else { say("操作回执身份不匹配"); return }
+        asking = RunAsk(title: "操作回执", message: "\(found.operationId)\n\(found.state) · \(found.effectState ?? "")\n\(found.waitReason ?? "")")
+      } catch { say(Words.error(error)) }
+    }
   }
   private func resolve(_ gate: Orchestration.Gate, _ decision: String) {
     guard computer.isOnline else { say("连接电脑后才能处理 Gate。"); return }

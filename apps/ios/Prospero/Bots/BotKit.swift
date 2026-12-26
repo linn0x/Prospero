@@ -11,7 +11,7 @@ struct BotCenter<Content: View>: View {
 
 extension Text {
   func botEmptyTitle() -> some View { font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center) }
-  func botEmptySub() -> some View { font(.system(size: 13)).lineSpacing(3).foregroundStyle(Theme.textDim).multilineTextAlignment(.center) }
+  func botEmptySub() -> some View { font(.system(size: 13)).lineSpacing(3.5).padding(.vertical, 1.75).foregroundStyle(Theme.textDim).multilineTextAlignment(.center) }
   func botMeta() -> some View { font(.system(size: 12)).foregroundStyle(Theme.textDim) }
 }
 
@@ -48,7 +48,7 @@ struct BotChip<Label: View>: View {
   var body: some View {
     Button(action: action) {
       label.font(.system(size: 12, weight: on ? .bold : .medium)).foregroundStyle(on ? BotTheme.onAccent : Theme.textDim).lineLimit(1)
-        .padding(.horizontal, 10).padding(.vertical, 5)
+        .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: 25)
         .background(on ? BotTheme.accent : Theme.surface, in: Capsule())
         .overlay { Capsule().strokeBorder(on ? BotTheme.accent : Theme.border, lineWidth: Theme.hairline) }
         .contentShape(Capsule().inset(by: -4))
@@ -113,7 +113,8 @@ struct BotTextBox: View {
 struct BotField: View {
   var hint: String
   @Binding var text: String
-  var body: some View { TextField(hint, text: $text, prompt: Text(hint).foregroundStyle(Theme.textFaint)).botInput() }
+  // A one-line field asks for 22 points; the old one was as tall as its line of text.
+  var body: some View { TextField(hint, text: $text, prompt: Text(hint).foregroundStyle(Theme.textFaint)).frame(height: 17.3).botInput(minHeight: 0) }
 }
 
 /// A switch with its name, under a hairline.

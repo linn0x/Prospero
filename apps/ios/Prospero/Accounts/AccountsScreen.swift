@@ -37,9 +37,36 @@ import SwiftUI
     if hasSources { if let found = try? await computer.sources(.list).sources { sources = found } } else { sources = [] }
     usage = await used
     now = Date()
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("--sample-usage") { usage = Self.sampleUsage(accounts, now: now) }
+    #endif
     loaded = true
   }
-  func readUsage() async { now = Date(); if let used = try? await computer.usage() { usage = used } }
+  func readUsage() async {
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("--sample-usage") { return }
+    #endif
+    now = Date(); if let used = try? await computer.usage() { usage = used }
+  }
+
+  #if DEBUG
+  /// A "usage.result" as the daemon words it, read by the same decoder, for looking at quotas without any real account.
+  static func sampleUsage(_ accounts: [Account], now: Date) -> WireUsage? {
+    func at(_ seconds: Double) -> String { now.addingTimeInterval(seconds).formatted(.iso8601) }
+    let windows = [
+      #"[{"label":"5 小时","utilization":22.4,"resetsAt":"\#(at(3 * 3600 + 12 * 60 + 30))"},{"label":"本周","utilization":61,"resetsAt":"\#(at(4 * 86400))"}]"#,
+      #"[{"label":"5 小时","utilization":70.2,"resetsAt":"\#(at(2 * 86400 + 4 * 3600 + 600))"}]"#,
+      #"[{"label":"本周","utilization":91.6,"resetsAt":"\#(at(45))"},{"label":"5 小时","utilization":12,"resetsAt":null}]"#,
+    ]
+    let listed = accounts.subscriptions.prefix(4).enumerated().map { index, account in
+      index < 3
+        ? #"{"agent":"\#(account.agent.rawValue)","accountId":"\#(account.id)","accountName":"x","source":"subscription","available":true,"reason":null,"usageComplete":true,"subscription":\#(index == 0 ? "\"Max 20x\"" : "null"),"costUsd":1.25,"inputTokens":1200,"outputTokens":340,"lifetimeTokens":99000,"creditsUnlimited":false,"dailyUsage":[{"date":"2026-12-24","tokens":12}],"windows":\#(windows[index])}"#
+        : #"{"agent":"\#(account.agent.rawValue)","accountId":"\#(account.id)","available":false,"reason":"暂时读不到账号额度，请确认 CLI 已登录并刷新。","windows":[]}"#
+    }
+    let text = #"{"type":"usage.result","sid":null,"available":true,"reason":null,"accounts":[\#(listed.joined(separator: ","))],"windows":[]}"#
+    do { return try JSONDecoder().decode(WireUsage.self, from: Data(text.utf8)) } catch { print("sample usage did not decode: \(error)"); return nil }
+  }
+  #endif
 
   /// One change to an account; what went wrong is shown on the page, as the old app did.
   func mutate(_ id: String, _ kind: String, _ body: [String: JSON?], seconds: Double = 45, then: (@MainActor (AccountResult) -> Void)? = nil) {
@@ -125,7 +152,7 @@ struct AccountsScreen: View {
       // Quotas move while the page is open.
       while !Task.isCancelled { try? await Task.sleep(for: .seconds(60)); await store.readUsage() }
     }
-    .sheet(item: $entry) { AccountEntrySheet(entry: $0) }
+    .entering($entry)
     .asking($ask)
   }
 

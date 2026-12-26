@@ -9,6 +9,7 @@ struct SettingsScreen: View {
   @State private var editing = false
   @State private var idle = ""
   @State private var busy = ""
+  @State private var touched = false
   @FocusState private var typing: Bool
 
   var body: some View {
@@ -16,7 +17,7 @@ struct SettingsScreen: View {
     let computers = model.computers.list
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        Text("外观、阅读字号、常用设备与快捷指令统一在此配置。").font(.system(size: 12)).lineSpacing(4).foregroundStyle(Theme.textDim).padding(.horizontal, 3)
+        Text("外观、阅读字号、常用设备与快捷指令统一在此配置。").font(.system(size: 12)).lined(19, of: 12).foregroundStyle(Theme.textDim).padding(.horizontal, 2)
 
         group("设备管理 · \(computers.count)", note: computers.isEmpty ? nil : "点击已配对设备可编辑直连地址、端口与 Relay。") {
           link("添加设备", "扫码或输入 IP 与配对码连接一台电脑", "plus", last: computers.isEmpty) { model.push(.pair(manual: false)) }
@@ -35,11 +36,11 @@ struct SettingsScreen: View {
 
         group("操作反馈", note: nil) {
           HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
               Text("设备切换震动").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-              Text("长按进入快速切换、滑过设备时提供轻微反馈").font(.system(size: 11)).lineSpacing(3).foregroundStyle(Theme.textFaint)
+              Text("长按进入快速切换、滑过设备时提供轻微反馈").font(.system(size: 11)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Toggle("设备切换震动", isOn: $switchHaptics).labelsHidden().tint(Theme.accent)
+            TintedSwitch(isOn: $switchHaptics).fixedSize().accessibilityLabel("设备切换震动")
           }.padding(14).frame(minHeight: 72)
         }
 
@@ -63,7 +64,7 @@ struct SettingsScreen: View {
         .frame(maxWidth: .infinity)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-      if let note { Text(note).font(.system(size: 11)).lineSpacing(4).foregroundStyle(Theme.textFaint).padding(.horizontal, 3) }
+      if let note { Text(note).font(.system(size: 11)).lined(17, of: 11).foregroundStyle(Theme.textFaint).padding(.horizontal, 3) }
     }
   }
   private var line: some View { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
@@ -72,9 +73,9 @@ struct SettingsScreen: View {
     Button(action: action) {
       HStack(spacing: 12) {
         Sym(symbol, 18).foregroundStyle(Theme.accent).frame(width: 34, height: 34).background(Theme.accentBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
           Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-          Text(detail).font(.system(size: 11)).lineSpacing(3).foregroundStyle(Theme.textFaint)
+          Text(detail).font(.system(size: 11)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
         }.frame(maxWidth: .infinity, alignment: .leading)
         Sym("chevron.right", 16).foregroundStyle(Theme.textFaint)
       }
@@ -98,8 +99,8 @@ struct SettingsScreen: View {
           Sym("chevron.right", 16).foregroundStyle(Theme.textFaint)
         }
         Group {
-          Text(way + (relayed.map { $0 ? " · 当前经 Relay" : " · 当前直连" } ?? "") + " · \(paired.host.addrs.count) 个直连地址").font(.system(size: 11)).foregroundStyle(Theme.textDim)
-          HStack(spacing: 6) {
+          Text(way + (relayed.map { $0 ? " · 当前经 Relay" : " · 当前直连" } ?? "") + " · \(paired.host.addrs.count) 个直连地址").font(.system(size: 11)).lined(16, of: 11).foregroundStyle(Theme.textDim)
+          HStack(spacing: 7) {
             Text("Relay").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
             Text(paired.host.relay?.url ?? "未配置 · 重新扫码可添加凭证").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
           }
@@ -140,8 +141,8 @@ struct SettingsScreen: View {
         Text("\(size)").font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text).frame(maxWidth: .infinity).accessibilityLabel("对话字号 \(size)")
         step("A+", 21, off: size >= 22, label: "放大对话字体") { model.settings.chatSize = Double(size + 1) }
       }.background(Theme.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-      Text("让每一段对话，都清晰易读。").font(.system(size: Double(size))).lineSpacing(Double(size) * 0.25).foregroundStyle(Theme.textDim)
-      Text("应用于所有对话，自动保存。").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+      Text("让每一段对话，都清晰易读。").font(.system(size: Double(size))).lined((Double(size) * 1.5).rounded(), of: Double(size)).foregroundStyle(Theme.textDim)
+      Text("应用于所有对话，自动保存。").font(.system(size: 11)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
     }.padding(14)
   }
   private func step(_ title: String, _ points: Double, off: Bool, label: String, action: @escaping () -> Void) -> some View {
@@ -151,47 +152,90 @@ struct SettingsScreen: View {
 
   // MARK: Quick replies
 
-  private var changed: Bool { Self.parse(idle) != model.settings.idleReplies || Self.parse(busy) != model.settings.busyReplies }
+  /// Set by typing and by 恢复默认, cleared by saving, as the old page kept it.
+  private var changed: Bool { touched }
 
   @ViewBuilder private var replies: some View {
     Button {
-      if !editing { idle = model.settings.idleReplies.joined(separator: "\n"); busy = model.settings.busyReplies.joined(separator: "\n") }
+      // What was typed stays while the editor is folded, and the row says that it is not saved.
+      if !editing, !touched { idle = model.settings.idleReplies.joined(separator: "\n"); busy = model.settings.busyReplies.joined(separator: "\n") }
       editing.toggle()
     } label: {
       HStack {
-        Text((editing ? "收起编辑" : "编辑快捷指令") + (editing && changed ? " · 未保存" : "")).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
+        Text((editing ? "收起编辑" : "编辑快捷指令") + (changed ? " · 未保存" : "")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
         Spacer()
-        Sym(editing ? "chevron.down" : "chevron.right", 15).foregroundStyle(Theme.textFaint)
+        Sym(editing ? "chevron.down" : "chevron.right", 15).foregroundStyle(Theme.textDim)
       }.padding(.horizontal, 14).frame(minHeight: 52)
     }.buttonStyle(PressRow())
     if editing {
       line
       box("空闲时", $idle)
+      line
       box("运行中", $busy)
       line
-      HStack(spacing: 12) {
+      HStack(spacing: 8) {
         Button {
           model.settings.idleReplies = Self.parse(idle); model.settings.busyReplies = Self.parse(busy)
-          typing = false; Haptics.success(); model.say("快捷指令已保存")
+          idle = model.settings.idleReplies.joined(separator: "\n"); busy = model.settings.busyReplies.joined(separator: "\n")
+          touched = false; typing = false; Haptics.success(); model.say("快捷指令已保存")
         } label: {
           Text("保存").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, minHeight: 40)
             .background(Theme.accentBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-        }.buttonStyle(PressFade(to: 0.7)).disabled(!changed).opacity(changed ? 1 : 0.45)
-        Button { idle = Settings.defaultIdle.joined(separator: "\n"); busy = Settings.defaultBusy.joined(separator: "\n") } label: {
-          Text("恢复默认").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(.horizontal, 8).frame(minHeight: 40)
-        }.buttonStyle(PressFade())
+        }.buttonStyle(PressFade(to: 0.7)).disabled(!changed).opacity(changed ? 1 : 0.45).accessibilityLabel("保存快捷指令")
+        Button { touched = true; idle = Settings.defaultIdle.joined(separator: "\n"); busy = Settings.defaultBusy.joined(separator: "\n") } label: {
+          Text("恢复默认").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(.horizontal, 14).frame(minHeight: 40)
+        }.buttonStyle(PressFade()).accessibilityLabel("恢复默认快捷指令")
       }.padding(.horizontal, 12).padding(.vertical, 10)
     }
   }
   private func box(_ title: String, _ text: Binding<String>) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
-      TextField("", text: text, prompt: Text("每行填写一条快捷指令").foregroundStyle(Theme.textFaint), axis: .vertical)
-        .font(.system(size: 14)).lineSpacing(5).foregroundStyle(Theme.text).lineLimit(4...12).focused($typing)
-        .frame(minHeight: 88, alignment: .top)
-    }.padding(.horizontal, 14).padding(.vertical, 10)
+      TextField("", text: Binding { text.wrappedValue } set: { if $0 != text.wrappedValue { touched = true; text.wrappedValue = $0 } }, prompt: Text("每行填写一条快捷指令").foregroundStyle(Theme.textFaint), axis: .vertical)
+        .font(.system(size: 14)).lineSpacing(5.3).foregroundStyle(Theme.text).focused($typing)
+        .autocorrectionDisabled().padding(.top, 6.65).padding(.bottom, 4).frame(minHeight: 88, alignment: .top)
+        .accessibilityLabel("\(title)的快捷指令，每行一条")
+    }.padding(.horizontal, 14).padding(.vertical, 12)
   }
   private static func parse(_ text: String) -> [String] {
     text.split(separator: "\n").map { String($0.trimmingCharacters(in: .whitespaces).prefix(500)) }.filter { !$0.isEmpty }.prefix(24).map { $0 }
+  }
+}
+
+private extension Text {
+  /// The old page gave its small texts a fixed line height; this spreads the same height around each line.
+  func lined(_ height: Double, of size: Double) -> some View {
+    let extra = max(0, height - (size * 1.1934 * 3).rounded(.up) / 3)
+    return lineSpacing(extra).padding(.vertical, extra / 2)
+  }
+}
+
+/// The system switch with the old page's colours: a dim track, and a knob that takes the accent when on.
+private struct TintedSwitch: UIViewRepresentable {
+  @Binding var isOn: Bool
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+  func makeUIView(context: Context) -> UISwitch {
+    let view = UISwitch()
+    view.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+    return view
+  }
+  func updateUIView(_ view: UISwitch, context: Context) {
+    context.coordinator.parent = self
+    if view.isOn != isOn { view.setOn(isOn, animated: true) }
+    view.onTintColor = UIColor(Theme.accentDim)
+    let knob = UIColor(isOn ? Theme.accent : Theme.textDim)
+    view.thumbTintColor = knob
+    // Before the switch is on screen it drops the knob's colour, so it is given once more afterwards.
+    if view.window == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { view.thumbTintColor = knob } }
+    // The track of a switch that is off has no colour of its own to set; the view behind it shows through.
+    view.tintColor = UIColor(Theme.border)
+    view.backgroundColor = UIColor(Theme.border)
+    view.layer.cornerRadius = view.bounds.height / 2
+    view.layer.masksToBounds = true
+  }
+  @MainActor final class Coordinator: NSObject {
+    var parent: TintedSwitch
+    init(_ parent: TintedSwitch) { self.parent = parent }
+    @objc func changed(_ view: UISwitch) { parent.isOn = view.isOn }
   }
 }

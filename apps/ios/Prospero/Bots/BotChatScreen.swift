@@ -209,7 +209,7 @@ struct BotProfilePage: View {
           Text(bot.avatar).font(.system(size: 30)).frame(width: 60, height: 60).background(Theme.surface, in: Circle())
           VStack(alignment: .leading, spacing: 4) {
             Text(bot.name).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
-            if !bot.description.isEmpty { Text(bot.description).font(.system(size: 15)).lineSpacing(1).foregroundStyle(Theme.textDim) }
+            if !bot.description.isEmpty { Text(bot.description).lines(15, 20).foregroundStyle(Theme.textDim) }
           }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.bottom, 4)
 

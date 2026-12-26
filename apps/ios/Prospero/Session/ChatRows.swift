@@ -30,15 +30,52 @@ struct ChatRowView: View, Equatable {
   var root: String?
   /// Codex: the thinking is shown open and the files an answer made are listed.
   var codex = false
+  /// Set when the row is one part of a long answer.
+  var piece: ReplyPiece?
 
-  nonisolated static func == (a: ChatRowView, b: ChatRowView) -> Bool { a.row == b.row && a.live == b.live && a.root == b.root && a.codex == b.codex }
+  nonisolated static func == (a: ChatRowView, b: ChatRowView) -> Bool { a.row == b.row && a.live == b.live && a.root == b.root && a.codex == b.codex && a.piece == b.piece }
 
   var body: some View {
     switch row {
-    case .item(let item): ChatItemView(item: item, actions: actions, live: live, root: root, codex: codex)
+    case .item(let item): ChatItemView(item: item, actions: actions, live: live, root: root, codex: codex, piece: piece)
     case .group(_, let items, let done, _):
       if row.isTurn { TurnView(items: items, done: done, actions: actions, root: root) } else { ActivityGroup(items: items, actions: actions) }
     }
+  }
+}
+
+/// A long answer is drawn as several rows, so that the list keeps only those on the screen and an answer
+/// that is still arriving changes only its last one.
+struct ReplyPiece: Equatable {
+  var first, last: Bool
+  /// The whole answer, in its last part: what is copied and what its files are read from.
+  var whole = ""
+
+  /// The answer cut at empty lines, outside code and formulas and before a line that starts at the margin,
+  /// into parts of at least `least` bytes. The same text gives the same first parts however much follows.
+  static func cut(_ text: String, least: Int = 3000) -> [Substring] {
+    let bytes = text.utf8
+    guard bytes.count >= least * 2 else { return [Substring(text)] }
+    var parts: [Substring] = [], start = bytes.startIndex, line = bytes.startIndex, size = 0
+    var fenced = false, formula = false, afterBlank = false
+    while line < bytes.endIndex {
+      var end = line, blank = true, indented = false, head: [UInt8] = []
+      while end < bytes.endIndex, bytes[end] != 10 {
+        let byte = bytes[end]
+        if byte != 32, byte != 9, byte != 13 { blank = false; if head.count < 3 { head.append(byte) } } else if head.isEmpty, end == line { indented = true }
+        end = bytes.index(after: end)
+      }
+      let next = end < bytes.endIndex ? bytes.index(after: end) : end
+      if afterBlank, !blank, !indented, !fenced, !formula, size >= least {
+        parts.append(text[start..<line]); start = line; size = 0
+      }
+      if head == [96, 96, 96] || head == [126, 126, 126] { fenced.toggle() } else if !fenced, head.count == 2, head == [36, 36] { formula.toggle() }
+      afterBlank = blank
+      size += bytes.distance(from: line, to: next)
+      line = next
+    }
+    parts.append(text[start...])
+    return parts
   }
 }
 
@@ -139,11 +176,12 @@ private struct ChatItemView: View {
   var live: Bool
   var root: String?
   var codex = false
+  var piece: ReplyPiece?
 
   var body: some View {
     switch item.body {
     case .user(let text, let attachments): UserBubble(text: text, attachments: attachments, msgId: item.msgId ?? "", actions: actions)
-    case .assistant(let reply): ReplyView(reply: reply, actions: actions, live: live, root: root, codex: codex)
+    case .assistant(let reply): ReplyView(reply: reply, actions: actions, live: live, root: root, codex: codex, piece: piece)
     case .tool(let tool): ToolCard(tool: tool, actions: actions)
     case .permission(let permission): PermissionCard(permission: permission, actions: actions)
     case .question(let question): QuestionCard(question: question, actions: actions)
@@ -164,7 +202,7 @@ private struct UserBubble: View {
   @Environment(\.chatScale) private var scale
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if !text.isEmpty { Text(text).font(.system(size: 15.5 * scale)).lineHeight(.exact(points: 23 * scale)).foregroundStyle(Theme.text).textSelection(.enabled) }
+      if !text.isEmpty { Text(text).font(.system(size: 15.5 * scale)).lineHeight(.exact(points: 23 * scale)).foregroundStyle(Theme.text).textSelection(.enabled).offset(y: 1.7) }
       if !attachments.isEmpty {
         Flow(spacing: 7) { ForEach(attachments) { Thumb(msgId: msgId, attachment: $0, actions: actions) } }
       }
@@ -209,19 +247,22 @@ private struct ReplyView: View {
   var live: Bool
   var root: String?
   var codex: Bool
+  var piece: ReplyPiece?
   @State private var thinking = false
   @Environment(\.chatScale) private var scale
 
   var body: some View {
-    let files = codex && reply.done && !reply.text.isEmpty ? root.map { ResultFiles.named(in: reply.text, root: $0) } ?? [] : []
+    // Of a long answer the thinking stands over its first part, and what closes an answer under its last.
+    let head = piece?.first != false, tail = piece?.last != false, whole = piece?.last == true ? piece?.whole ?? reply.text : reply.text
+    let files = tail && codex && reply.done && !whole.isEmpty ? root.map { ResultFiles.named(in: whole, root: $0) } ?? [] : []
     VStack(alignment: .leading, spacing: 7) {
-      if !reply.reasoning.isEmpty, !codex {
+      if head, !reply.reasoning.isEmpty, !codex {
         Button { thinking.toggle() } label: {
           Text(thinking ? "▾ 收起思考" : "▸ 思考过程").font(.system(size: 12 * scale, weight: .medium)).foregroundStyle(Theme.accent)
             .padding(.horizontal, 9).padding(.vertical, 5).background(Theme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         }.buttonStyle(PressFade(to: 0.72))
       }
-      if !reply.reasoning.isEmpty, thinking || codex {
+      if head, !reply.reasoning.isEmpty, thinking || codex {
         Text(reply.reasoning).font(.system(size: 13 * scale)).lineHeight(.exact(points: 20 * scale)).foregroundStyle(Theme.textDim).textSelection(.enabled)
           .padding(.leading, 12).frame(maxWidth: .infinity, alignment: .leading)
           .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 2) }
@@ -242,19 +283,19 @@ private struct ReplyView: View {
           }
         }.padding(.top, 3)
       }
-      if !reply.done, reply.text.isEmpty, reply.reasoning.isEmpty {
+      if tail, !reply.done, reply.text.isEmpty, reply.reasoning.isEmpty {
         HStack(spacing: 8) { Circle().fill(Theme.accent).frame(width: 7, height: 7); Text("正在思考").font(.system(size: 13 * scale)).foregroundStyle(Theme.textDim) }.padding(.vertical, 4)
       }
-      if reply.done, let note = footer { Text(note).font(.system(size: 11 * scale)).monospacedDigit().foregroundStyle(Theme.textFaint) }
-      if !reply.text.isEmpty {
+      if tail, reply.done, let note = footer { Text(note).font(.system(size: 11 * scale)).monospacedDigit().foregroundStyle(Theme.textFaint) }
+      if tail, !reply.text.isEmpty {
         HStack(spacing: 12) {
-          Button { actions.select(reply.text) } label: {
+          Button { actions.select(whole) } label: {
             HStack(spacing: 4) {
               Image(systemName: "doc.on.doc").font(.system(size: 9)).foregroundStyle(Theme.accent)
               Text("选择复制").font(.system(size: 10.5 * scale, weight: .semibold)).foregroundStyle(Theme.accent)
             }.padding(.vertical, 3).padding(.trailing, 6)
           }.accessibilityLabel("选择回复中的一部分复制")
-          Button { actions.copy(reply.text, "完整回复") } label: {
+          Button { actions.copy(whole, "完整回复") } label: {
             Text("复制全文").font(.system(size: 10.5 * scale)).foregroundStyle(Theme.textFaint).padding(.vertical, 3).padding(.trailing, 6)
           }.accessibilityLabel("复制完整回复")
         }.buttonStyle(PressFade(to: 0.72))
@@ -323,7 +364,7 @@ private struct ToolCard: View {
   var body: some View {
     let output = tool.fullOutput ?? tool.result ?? ""
     VStack(alignment: .leading, spacing: 6) {
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 8) {
           Circle().fill(tool.state == "running" ? Theme.warn : tool.state == "failed" ? Theme.danger : Theme.success).frame(width: 7, height: 7)
           Text(tool.tool).font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
@@ -332,7 +373,7 @@ private struct ToolCard: View {
         }
         if !tool.input.isEmpty {
           Text(tool.input).font(.custom("Menlo", size: 12 * scale)).lineHeight(.exact(points: 18 * scale)).foregroundStyle(Theme.textDim).lineLimit(open ? nil : 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading).offset(y: 1.5)
         }
       }
       .contentShape(Rectangle())
@@ -355,7 +396,7 @@ private struct ToolCard: View {
       }
       if open, tool.outputTruncated { Text("完整输出因大小限制已截断").font(.system(size: 10.5 * scale)).foregroundStyle(Theme.warn).padding(.top, 1) }
     }
-    .padding(.horizontal, 13).padding(.vertical, 11)
+    .padding(.horizontal, 13).padding(.vertical, 11 + Theme.hairline)
     .frame(maxWidth: .infinity, alignment: .leading)
     .card(15)
   }
@@ -414,7 +455,7 @@ private struct PermissionCard: View {
           }.buttonStyle(PressFade(to: 0.72)).padding(.top, 2)
         }
       }
-      .padding(13)
+      .padding(14)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(Theme.warnBg, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
       .overlay { RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).strokeBorder(resolved == nil ? Theme.warn : Theme.border, lineWidth: 1) }
@@ -444,7 +485,7 @@ private struct QuestionCard: View {
       ForEach(question.questions) { item in
         VStack(alignment: .leading, spacing: 8) {
           if !item.header.isEmpty { Text(item.header).font(.system(size: 10 * scale, weight: .semibold)).foregroundStyle(Theme.textDim) }
-          Text(item.question).font(.system(size: 14 * scale, weight: .semibold)).lineHeight(.exact(points: 20 * scale)).foregroundStyle(Theme.text)
+          Text(item.question).font(.system(size: 14 * scale, weight: .semibold)).lineHeight(.exact(points: 20 * scale)).foregroundStyle(Theme.text).offset(y: 1)
           if resolved {
             let answer = question.answers?.first { $0.questionId == item.id }?.values.joined(separator: "、") ?? ""
             Text(question.cancelled ? "已取消" : answer.isEmpty ? "已回答" : answer).font(.system(size: 12 * scale)).foregroundStyle(Theme.success).textSelection(.enabled)
@@ -458,7 +499,7 @@ private struct QuestionCard: View {
                 if item.secret == true { SecureField("", text: text, prompt: Text("其他答案…").foregroundStyle(Theme.textFaint)) }
                 else { TextField("", text: text, prompt: Text("其他答案…").foregroundStyle(Theme.textFaint), axis: .vertical).lineLimit(1...4) }
               }
-              .font(.system(size: 12.5 * scale)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never)
+              .font(.system(size: 12.5 * scale)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).offset(y: -2)
               .padding(.horizontal, 10).padding(.vertical, 9).frame(minHeight: 38)
               .background(Theme.bg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
               .accessibilityLabel("其他答案")
@@ -479,7 +520,7 @@ private struct QuestionCard: View {
         }.buttonStyle(PressFade(to: 0.72))
       }
     }
-    .padding(13)
+    .padding(14)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
     .overlay { RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).strokeBorder(resolved ? Theme.border : Theme.accentDim, lineWidth: 1) }
@@ -497,7 +538,7 @@ private struct QuestionCard: View {
           Circle().strokeBorder(on ? Theme.accent : Theme.textFaint, lineWidth: on ? 4 : 1).frame(width: 14, height: 14).padding(.top, 2)
           VStack(alignment: .leading, spacing: 2) {
             Text(option.label).font(.system(size: 12.5 * scale, weight: .medium)).foregroundStyle(Theme.text)
-            if let more = option.description, !more.isEmpty { Text(more).font(.system(size: 11 * scale)).lineSpacing(2).foregroundStyle(Theme.textDim).multilineTextAlignment(.leading) }
+            if let more = option.description, !more.isEmpty { Text(more).font(.system(size: 11 * scale)).lineHeight(.exact(points: 16 * scale)).foregroundStyle(Theme.textDim).multilineTextAlignment(.leading) }
           }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(9).contentShape(Rectangle())
       }

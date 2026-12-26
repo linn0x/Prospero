@@ -22,17 +22,37 @@ struct SessionScreen: View {
   @State private var following = true
   /// Something arrived while the user was reading further up.
   @State private var unread = false
+  @State private var dragged = false
   /// Nil when the conversation is not being searched.
   @State private var search: String?
+  @State private var kept = Kept()
+  /// The conversation as it is drawn. An answer arrives in hundreds of small pieces a second, and drawing
+  /// after each one keeps the page from doing anything else; it is drawn some thirty times a second.
+  @State private var log = ChatLog()
   @State private var sheet: SessionSheet?
+  /// The sheet to show once the one that is up has gone: one put straight in the place of another came up
+  /// as the system's own sheet, over a page that was pushed back and blank.
+  @State private var next: SessionSheet?
   @State private var failure: Failure?
   @State private var branching = false
   /// The quota that is nearest to its end, asked for once.
   @State private var tightest: UsageWindow?
   @FocusState private var searching: Bool
 
-  private var session: WireSession? { computer.sessions[sid] }
-  private var subagent: SubagentInfo? { agent.flatMap { id in session?.subagents?.first { $0.id == id } } }
+  /// What the computer said last about the model, the mode and the approvals. The state it sends when a
+  /// conversation is opened leaves them out, and the chips under the field must not come and go.
+  @State private var controls: AgentControls?
+  @State private var approvals: String?
+  /// A sub-agent as its own history describes it, for a computer that does not list sub-agents with the session.
+  @State private var told: SubagentInfo?
+
+  private var session: WireSession? {
+    guard var found = computer.sessions[sid] else { return nil }
+    if found.agentControls == nil { found.agentControls = controls }
+    if found.approvalPolicy == nil { found.approvalPolicy = approvals }
+    return found
+  }
+  private var subagent: SubagentInfo? { agent.flatMap { id in session?.subagents?.first { $0.id == id } ?? (told?.id == id ? told : nil) } }
   /// A bot's thread is shown inside the bot's own page, which has its header.
   private var embedded: Bool { readOnly || computer.bots?.contains { $0.threads.contains { $0.sessionId == sid } } == true }
   private var scale: Double { model.settings.chatSize / 15 }
@@ -45,33 +65,47 @@ struct SessionScreen: View {
   }
 
   var body: some View {
-    let session = session, rows = assistant == nil ? rows(session) : [], lines = assistant.map { BotLine.lines(feed?.log.items ?? [], title: $0.title) } ?? [], sending = agent == nil && search == nil ? feed?.sending ?? [] : []
+    let session = session, rows = assistant == nil ? rows(session) : [], lines = assistant.map { BotLine.lines(log.items, title: $0.title) } ?? [], sending = agent == nil && search == nil ? feed?.sending ?? [] : []
     let root = session?.cwd, codex = session?.agent == .codex, working = working
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 16) {
-        ForEach(rows) { row in ChatRowView(row: row, actions: actions, live: false, root: root, codex: codex).equatable() }
+      // Each row brings the room above it, which is not the same for all.
+      LazyVStack(alignment: .leading, spacing: 0) {
+        ForEach(assistant == nil ? kept.shown : []) { one in
+          ChatRowView(row: one.row, actions: actions, live: false, root: root, codex: codex, piece: one.piece).equatable()
+            // The parts of one answer stand as close as its paragraphs do.
+            .padding(.top, one.piece?.first == false ? 8 : 16)
+        }
         ForEach(lines) { line in
           switch line {
-          case .item(let item): ChatRowView(row: .item(item), actions: actions, live: false, root: nil).equatable()
-          case .reply(_, let text): BotReplyView(text: text, actions: actions).equatable()
+          case .item(let item): ChatRowView(row: .item(item), actions: actions, live: false, root: nil).equatable().padding(.top, 16)
+          case .reply(_, let text): BotReplyView(text: text, actions: actions).equatable().padding(.top, 16)
           }
         }
-        ForEach(sending) { SendingBubble(message: $0, online: computer.isOnline) }
+        if !sending.isEmpty { VStack(spacing: 4) { ForEach(sending) { SendingBubble(message: $0, online: computer.isOnline) } }.padding(.top, 17) }
         if assistant != nil {
           // What waits for the user says so itself.
-          if working != nil, !lines.contains(where: \.waits) { BotWorkingLine { Haptics.medium(); computer.interrupt(sid) } }
-        } else if let session, let working { WorkingLine(agent: session.agent.rawValue, status: working, stop: agent == nil ? { Haptics.medium(); computer.interrupt(sid) } : nil).padding(.top, -6) }
+          if working != nil, !lines.contains(where: \.waits) { BotWorkingLine { Haptics.medium(); computer.interrupt(sid) }.padding(.top, 16) }
+        } else if let session, let working { WorkingLine(agent: session.agent.rawValue, status: working, stop: agent == nil ? { Haptics.medium(); computer.interrupt(sid) } : nil).padding(.top, !sending.isEmpty ? 4 : afterReply(rows) ? 10 : 16) }
       }
-      .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, working == nil ? 36 : 20)
+      .padding(.horizontal, 16).padding(.bottom, working == nil ? 36 : 20)
       .frame(maxWidth: 880).frame(maxWidth: .infinity)
       .environment(\.chatScale, scale)
+      // Where the list rests is the list's own affair: the code and tables inside it scroll sideways from their start.
+      .defaultScrollAnchor(nil, for: .initialOffset).defaultScrollAnchor(nil, for: .alignment).defaultScrollAnchor(nil, for: .sizeChanges)
     }
     .background(Theme.bg)
     .scrollPosition($position)
-    .defaultScrollAnchor(.bottom)
+    .defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment)
+    // Not for a change of size: with rows whose heights the list only guesses, holding on to the end made
+    // it lay itself out without end. At its end the list is sent there each time the conversation grows.
     .scrollDismissesKeyboard(.interactively)
-    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 80 } action: { _, now in atEnd = now; if now { following = true; unread = false } }
-    .onScrollPhaseChange { _, phase in if phase == .interacting || phase == .decelerating { following = atEnd } }
+    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 60 } action: { _, now in atEnd = now; if now { unread = false; if !dragged { following = true } } }
+    // As the old list: a finger on it stops the following at once, and where it comes to rest decides.
+    .onScrollPhaseChange { before, phase in
+      let was = before == .interacting || before == .decelerating
+      dragged = phase == .interacting || phase == .decelerating
+      if dragged { following = false } else if was { following = atEnd }
+    }
     .onChange(of: stamp(rows) &+ sending.count &+ lines.count) { if following { position.scrollTo(edge: .bottom) } else { unread = true } }
     .overlay { empty(rows.isEmpty && lines.isEmpty && sending.isEmpty && working == nil) }
     .overlay(alignment: .bottom) {
@@ -79,7 +113,7 @@ struct SessionScreen: View {
         Button { following = true; unread = false; withAnimation { position.scrollTo(edge: .bottom) } } label: {
           Text("查看新内容 ↓").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.bg).padding(.horizontal, 15).padding(.vertical, 8)
             .background(Theme.text, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).shadow(color: .black.opacity(0.32), radius: 4, y: 3)
-        }.buttonStyle(.plain).padding(.bottom, 14).transition(.opacity).accessibilityLabel("跳到最新内容")
+        }.buttonStyle(JumpPress()).padding(.bottom, 14).transition(.opacity).accessibilityLabel("跳到最新内容")
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) { bottom(session) }
@@ -91,12 +125,35 @@ struct SessionScreen: View {
     .navigationTitle(subagent?.name ?? session?.title ?? "会话").navigationBarTitleDisplayMode(.inline)
     .toolbar(embedded ? .automatic : .hidden, for: .navigationBar)
     .background { if !embedded { SwipeBack() } }
-    .sheet(item: $sheet) { which in sheets(which) }
+    .sheet(item: $sheet, onDismiss: { if let following = next { next = nil; sheet = following } }) { which in sheets(which) }
     .failure($failure)
     .onAppear { if feed == nil { feed = computer.open(sid) }; model.opened(computer.id, sid) }
     .onDisappear { if let feed { computer.close(feed) }; feed = nil }
+    .task(id: feed?.sid) {
+      guard let feed else { return }
+      log = feed.log
+      while !Task.isCancelled {
+        // Not under a finger nor while the list still glides: a list that grows then lays itself out without end.
+        if !dragged, log.revision != feed.log.revision { log = feed.log }
+        await Self.changed(feed, since: log.revision)
+        try? await Task.sleep(for: .milliseconds(33))
+      }
+    }
+    // The switcher puts another conversation in place of this one without making the page anew.
+    // What is found is read from its end, as the conversation is.
+    .onChange(of: search) { following = true; unread = false; position.scrollTo(edge: .bottom) }
+    .onChange(of: sid) { _, now in
+      if let feed { computer.close(feed) }
+      feed = computer.open(now)
+      sub = ChatLog(); kept.subs += 1; told = nil; search = nil; tightest = nil; following = true; unread = false
+      controls = computer.sessions[now]?.agentControls; approvals = computer.sessions[now]?.approvalPolicy
+      model.opened(computer.id, now)
+      position.scrollTo(edge: .bottom)
+    }
     .task(id: agent) { await follow() }
-    .task(id: computer.isOnline) {
+    .onChange(of: computer.sessions[sid]?.agentControls, initial: true) { _, now in if let now { controls = now } }
+    .onChange(of: computer.sessions[sid]?.approvalPolicy, initial: true) { _, now in if let now { approvals = now } }
+    .task(id: sid + (computer.isOnline ? "+" : "-")) {
       guard agent == nil, tightest == nil, computer.isOnline, let usage = try? await computer.usage(sid) else { return }
       tightest = usage.windows?.max { $0.utilization < $1.utilization }
     }
@@ -147,13 +204,9 @@ struct SessionScreen: View {
       }
       .buttonStyle(PressFade()).disabled(others.count <= 1)
       .accessibilityLabel(others.count > 1 ? "当前会话 \(session?.title ?? "")，切换到其他会话" : subagent?.name ?? session?.title ?? "会话")
-      if agent == nil {
-        HStack(spacing: 2) {
-          icon("folder.fill", "浏览项目文件") { model.push(.files(host: computer.id, sid: sid, path: "")) }
-          icon("arrow.triangle.branch", "查看项目改动") { model.push(.git(host: computer.id, sid: sid)) }
-          icon("ellipsis.circle", "更多会话操作") { sheet = .menu }
-        }
-      } else {
+      HStack(spacing: 2) {
+        icon("folder.fill", "浏览项目文件") { model.push(.files(host: computer.id, sid: sid, path: "")) }
+        icon("arrow.triangle.branch", "查看项目改动") { model.push(.git(host: computer.id, sid: sid)) }
         icon("ellipsis.circle", "更多会话操作") { sheet = .menu }
       }
     }
@@ -174,7 +227,9 @@ struct SessionScreen: View {
 
   /// The other conversations of this computer, newest first.
   private var switchable: [WireSession] {
-    computer.sessions.values.filter { !$0.isArchived && $0.kind == .structured }.sorted { $0.createdAt > $1.createdAt }
+    // As the old list: every session, what waits for approval first, then what runs, each the newest first.
+    func rank(_ it: WireSession) -> Int { it.status.rawValue == "waiting_approval" ? 0 : ["running", "starting"].contains(it.status.rawValue) ? 1 : 2 }
+    return computer.sessions.values.sorted { (rank($0), $1.createdAt, $0.id) < (rank($1), $0.createdAt, $1.id) }
   }
 
   private var reconnect: some View {
@@ -229,7 +284,31 @@ struct SessionScreen: View {
 
   // MARK: The conversation
 
+  /// An answer ends with its own row of small buttons, which already keeps the line of the working agent away.
+  private func afterReply(_ rows: [ChatLog.Row]) -> Bool {
+    if case .item(let item)? = rows.last, case .assistant = item.body { true } else { false }
+  }
+
   /// Changes whenever the conversation grows.
+  /// Returns when the conversation is no longer the one that was drawn, or when the task ends.
+  private static func changed(_ feed: ChatFeed, since revision: Int) async {
+    let once = Waiting()
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { (wait: CheckedContinuation<Void, Never>) in
+        once.set(wait)
+        if feed.log.revision != revision || Task.isCancelled { once.go(); return }
+        withObservationTracking { _ = feed.log.revision } onChange: { once.go() }
+      }
+    } onCancel: { once.go() }
+  }
+  private final class Waiting: @unchecked Sendable {
+    private let lock = NSLock()
+    private var wait: CheckedContinuation<Void, Never>?
+    private var gone = false
+    func set(_ wait: CheckedContinuation<Void, Never>) { lock.withLock { if gone { wait.resume() } else { self.wait = wait } } }
+    func go() { lock.withLock { gone = true; wait?.resume(); wait = nil } }
+  }
+
   private func stamp(_ rows: [ChatLog.Row]) -> Int {
     var hasher = Hasher()
     hasher.combine(rows.count)
@@ -238,13 +317,49 @@ struct SessionScreen: View {
     return hasher.finalize()
   }
 
+  /// The rows as they were last made. The page is drawn again for much that leaves the conversation as
+  /// it was, and making its rows anew takes longer the longer it is.
+  private final class Kept {
+    var key: [String] = []
+    var rows: [ChatLog.Row] = []
+    var shown: [Shown] = []
+    /// Counts the histories of a sub-agent that were taken: each is made anew and counts its changes from nothing.
+    var subs = 0
+  }
+  /// A row as the list draws it: a long answer is several of them.
+  private struct Shown: Identifiable {
+    var row: ChatLog.Row
+    var piece: ReplyPiece?
+    var id: String { row.id }
+  }
+  private static func shown(_ rows: [ChatLog.Row]) -> [Shown] {
+    var all: [Shown] = []
+    all.reserveCapacity(rows.count)
+    for row in rows {
+      guard case .item(let item) = row, case .assistant(let reply) = item.body, case let parts = ReplyPiece.cut(reply.text), parts.count > 1 else { all.append(Shown(row: row)); continue }
+      for (place, part) in parts.enumerated() {
+        var one = item, text = reply
+        text.text = String(part)
+        if place > 0 { one.id += "#\(place)"; text.reasoning = "" }
+        one.body = .assistant(text)
+        let last = place == parts.count - 1
+        all.append(Shown(row: .item(one), piece: ReplyPiece(first: place == 0, last: last, whole: last ? reply.text : "")))
+      }
+    }
+    return all
+  }
+
   private func rows(_ session: WireSession?) -> [ChatLog.Row] {
-    let byTurn = session?.agent == .codex
-    let all = agent == nil ? feed?.log.rows(byTurn: byTurn) ?? [] : sub.items.isEmpty ? feed?.log.rows(agent: agent, byTurn: byTurn) ?? [] : sub.allRows(byTurn: byTurn)
-    guard let query = search?.trimmingCharacters(in: .whitespaces), !query.isEmpty else { return all }
+    let byTurn = session?.agent == .codex, own = agent != nil && !sub.items.isEmpty
+    let query = search?.trimmingCharacters(in: .whitespaces) ?? ""
+    let key = [sid, agent ?? "", own ? "own" : "", "\(own ? kept.subs : log.revision)", byTurn ? "turns" : "", query]
+    if kept.key == key { return kept.rows }
+    let all = agent == nil ? log.rows(byTurn: byTurn) : own ? sub.allRows(byTurn: byTurn) : log.rows(agent: agent, byTurn: byTurn)
     // Each step on its own: what is looked for may sit inside a folded group.
-    return all.flatMap { row -> [ChatLog.Item] in switch row { case .item(let item): [item]; case .group(_, let items, _, _): items } }
+    let found = query.isEmpty ? all : all.flatMap { row -> [ChatLog.Item] in switch row { case .item(let item): [item]; case .group(_, let items, _, _): items } }
       .filter { Self.text($0).localizedCaseInsensitiveContains(query) }.map(ChatLog.Row.item)
+    kept.key = key; kept.rows = found; kept.shown = Self.shown(found)
+    return found
   }
   private static func text(_ item: ChatLog.Item) -> String {
     switch item.body {
@@ -278,7 +393,7 @@ struct SessionScreen: View {
             .frame(width: 48, height: 48).background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.bottom, 4)
           Text(search != nil ? "没有找到消息" : "准备好了").font(.system(size: 16, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text)
           Text(search != nil ? "换个关键词试试" : "直接描述需求，或点击左下角 ＋ 使用快捷指令").font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
-        }.padding(.horizontal, 16).containerRelativeFrame(.vertical, alignment: .center) { height, _ in height * 0.47 }.frame(maxHeight: .infinity, alignment: .bottom)
+        }.padding(.horizontal, 16).frame(height: 260).padding(.bottom, 37).frame(maxHeight: .infinity, alignment: .bottom)
       }
     }
   }
@@ -313,10 +428,11 @@ struct SessionScreen: View {
   private func follow() async {
     guard let agent, computer.has("subagent.history.v1") || computer.has("subagents.history.v1") else { return }
     while !Task.isCancelled {
-      if computer.isOnline, let events = try? await computer.history(sid, subagent: agent) {
+      if computer.isOnline, let found = try? await computer.snapshot(sid, subagent: agent) {
         var log = ChatLog()
-        log.reset(events, seq: 0)
-        if log.items != sub.items { sub = log }
+        log.reset(found.events, seq: 0)
+        if log.items != sub.items { sub = log; kept.subs += 1 }
+        if found.info != told { told = found.info }
       }
       try? await Task.sleep(for: .milliseconds(1200))
     }
@@ -326,9 +442,7 @@ struct SessionScreen: View {
 
   @ViewBuilder private func bottom(_ session: WireSession?) -> some View {
     if let agent {
-      if subagent?.canMessage == true {
-        Composer(computer: computer, sid: sid, session: session, subagent: subagent?.name ?? "子 Agent", busy: working != nil) { text, _, _ in computer.tell(sid, subagent: agent, text) }
-      }
+      Composer(computer: computer, sid: sid, session: session, subagent: subagent?.name ?? "子 Agent", busy: working != nil) { text, _, _ in computer.tell(sid, subagent: agent, text) }
     } else if readOnly {
       Text("此对话仅供查看，请在飞书中回复。").font(.system(size: 12)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
         .background { Theme.surface.ignoresSafeArea(.all, edges: .bottom) }
@@ -360,6 +474,8 @@ struct SessionScreen: View {
     }
   }
 
+  private func go(_ which: SessionSheet) { next = which; sheet = nil }
+
   private func act(_ work: @escaping () async throws -> Void) { Task { do { try await work() } catch { failure = Failure(text: Words.error(error)) } } }
 
   // MARK: Sheets
@@ -367,26 +483,26 @@ struct SessionScreen: View {
   @ViewBuilder private func sheets(_ which: SessionSheet) -> some View {
     switch which {
     case .menu: menu
-    case .agent: AgentSheet(computer: computer, sid: sid)
+    case .agent: AgentSheet(computer: computer, sid: sid, known: controls)
     case .usage: UsageSheet(computer: computer, sid: sid)
     case .policy:
       SheetScaffold(title: "审批策略") {
-        SheetNote(text: "决定哪些操作需要你点头。")
+        SheetNote(text: "决定哪些操作需要你点头。").padding(.top, 14).padding(.bottom, 1)
         ActionRow(label: "逐条批准", detail: "文件修改、命令和联网操作均请求确认", symbol: "checkmark.circle.fill") { computer.setPolicy(sid, "strict"); sheet = nil }
         ActionRow(label: "半自动", detail: "只读操作自动放行，其余操作请求确认", symbol: "command") { computer.setPolicy(sid, "standard"); sheet = nil }
-        ActionRow(label: "YOLO", detail: "全部操作自动批准", symbol: "exclamationmark.triangle.fill", destructive: true) { sheet = .yolo }
+        ActionRow(label: "YOLO", detail: "全部操作自动批准", symbol: "exclamationmark.triangle.fill", destructive: true) { go(.yolo) }
       }
     case .yolo:
       SheetScaffold(title: "确认开启 YOLO") {
-        SheetNote(text: "Agent 修改文件、执行命令和联网都不再询问；Codex 沙箱也会切到完整访问。操作仍会记录在聊天里。")
+        SheetNote(text: "Agent 修改文件、执行命令和联网都不再询问；Codex 沙箱也会切到完整访问。操作仍会记录在聊天里。").padding(.top, 14).padding(.bottom, 1)
         ActionRow(label: "我明白，开启 YOLO", detail: "立即应用到当前会话", symbol: "exclamationmark.triangle.fill", destructive: true) { computer.setPolicy(sid, "yolo"); sheet = nil }
       }
     case .kill:
       SheetScaffold(title: "结束会话") {
-        SheetNote(text: "电脑端会话进程会被终止，未完成的工作可能丢失。")
+        SheetNote(text: "电脑端会话进程会被终止，未完成的工作可能丢失。").padding(.top, 14).padding(.bottom, 1)
         ActionRow(label: "结束电脑端会话", detail: "此操作无法撤销", symbol: "trash", destructive: true) { sheet = nil; computer.end(sid); dismiss() }
       }
-    case .switcher: SessionSwitcher(sessions: switchable, current: sid) { next in sheet = nil; if !model.path.isEmpty { model.path[model.path.count - 1] = .session(host: computer.id, sid: next) } }
+    case .switcher: SessionSwitcher(sessions: switchable, current: sid) { next in sheet = nil; if !model.path.isEmpty { model.path[model.path.count - 1] = computer.sessions[next]?.kind == .pty ? .terminal(host: computer.id, sid: next) : .session(host: computer.id, sid: next) } }
     case .lifecycle(let archive):
       LifecycleSheet(computer: computer, sid: sid, archive: archive) { sheet = nil; if archive { dismiss() } }
     case .select(let text): SelectionSheet(source: text, size: model.settings.chatSize) { text, what in UIPasteboard.general.string = text; Haptics.success(); model.say("已复制\(what)"); sheet = nil }
@@ -417,12 +533,12 @@ struct SessionScreen: View {
       FontControl(value: $model.settings.chatSize)
       if agent == nil, let session {
         if session.agentControls != nil {
-          ActionRow(label: session.agent.rawValue == "deepseek" ? "模型与推理强度" : "模型与 Plan 模式", detail: session.agent.rawValue == "deepseek" ? "切换当前会话的模型和推理强度" : "切换当前会话的模型、推理强度和工作模式", symbol: "command") { sheet = .agent }
+          ActionRow(label: session.agent.rawValue == "deepseek" ? "模型与推理强度" : "模型与 Plan 模式", detail: session.agent.rawValue == "deepseek" ? "切换当前会话的模型和推理强度" : "切换当前会话的模型、推理强度和工作模式", symbol: "command") { go(.agent) }
         }
       }
       if let session {
-        ActionRow(label: tightest.map { "用量与限流 · \($0.label) \(Int($0.utilization.rounded()))%" } ?? "用量与限流", detail: "查看套餐窗口、剩余额度和重置时间", symbol: "arrow.clockwise") { sheet = .usage }
-        ActionRow(label: "审批策略 · \(Policy.label(session.approvalPolicy ?? "standard"))", detail: "决定哪些操作需要你确认", symbol: "checkmark.circle.fill") { sheet = .policy }
+        ActionRow(label: tightest.map { "用量与限流 · \($0.label) \(Int($0.utilization.rounded()))%" } ?? "用量与限流", detail: "查看套餐窗口、剩余额度和重置时间", symbol: "arrow.clockwise") { go(.usage) }
+        ActionRow(label: "审批策略 · \(Policy.label(session.approvalPolicy ?? "strict"))", detail: "决定哪些操作需要你确认", symbol: "checkmark.circle.fill") { go(.policy) }
         ActionRow(label: "浏览项目文件", detail: "查看工作区目录结构与文件内容", symbol: "folder.fill") { sheet = nil; model.push(.files(host: host, sid: sid, path: "")) }
         ActionRow(label: "查看项目改动", detail: "查看 Git 分支、工作树状态与代码改动", symbol: "arrow.triangle.branch") { sheet = nil; model.push(.git(host: host, sid: sid)) }
         let shell = computer.sessions.values.first { $0.kind == .pty && $0.agent.rawValue == "shell" && $0.cwd == session.cwd && !$0.isOver && !$0.isArchived }
@@ -437,12 +553,17 @@ struct SessionScreen: View {
           }
         }
         if agent == nil {
-          ActionRow(label: session.isArchived ? "继续对话" : "停止并归档", detail: session.isArchived ? "恢复原生对话上下文" : "停止执行、释放资源并保留历史", symbol: "archivebox") { sheet = .lifecycle(archive: !session.isArchived) }
-          ActionRow(label: "结束会话", detail: "终止电脑端会话进程", symbol: "trash", destructive: true) { sheet = .kill }
+          ActionRow(label: session.isArchived ? "继续对话" : "停止并归档", detail: session.isArchived ? "恢复原生对话上下文" : "停止执行、释放资源并保留历史", symbol: "archivebox") { go(.lifecycle(archive: !session.isArchived)) }
+          ActionRow(label: "结束会话", detail: "终止电脑端会话进程", symbol: "trash", destructive: true) { go(.kill) }
         }
       }
     }
   }
+}
+
+/// The button that goes to the newest message shrinks a little while pressed.
+private struct JumpPress: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View { configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1) }
 }
 
 /// A button of the header: a soft square appears behind it while it is pressed.
@@ -472,7 +593,7 @@ private struct HeaderLine: View {
     if let subagent { parts += ["子 Agent", SubagentWords.short(subagent.status)] }
     else {
       if let account = session.accountName, !account.isEmpty { parts.append(account) }
-      parts.append((session.isArchived ? "已归档" : Self.states[status] ?? status) + (elapsed.isEmpty ? "" : " " + elapsed))
+      parts.append((Self.states[status] ?? status) + (elapsed.isEmpty ? "" : " " + elapsed))
       if session.pending > 0 { parts.append("\(session.pending) 项待处理") }
       if let tightest, tightest.utilization >= 80 { parts.append("\(tightest.label) \(Int(tightest.utilization.rounded()))%") }
     }

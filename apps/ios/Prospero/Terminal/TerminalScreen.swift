@@ -25,6 +25,7 @@ struct TerminalScreen: View {
   @State private var query = ""
   @State private var extract: TerminalText?
   @State private var composer = true
+  @AppStorage("prospero.perfHud.v1") private var reading = false
   @FocusState private var typing: Bool
   @FocusState private var finding: Bool
 
@@ -185,19 +186,42 @@ struct TerminalScreen: View {
 
   private var screen: some View {
     GeometryReader { space in
-      let inset = TerminalLook.inset
-      let width = max(40, space.size.width - inset.leading - inset.trailing), room = max(20, space.size.height - inset.top - inset.bottom)
       let chosen = size(space.size.width)
-      let points = pane.wide ? TerminalLook.fitting(TerminalLook.wideColumns, width: width, upTo: chosen) : pane.columns.map { TerminalLook.fitting($0, width: width, upTo: chosen) } ?? chosen
-      // Whole rows only, standing on the bottom edge as in the old terminal: what is left over stays above.
-      let row = TerminalLook.cell(size: points).height
+      let points = pane.wide ? TerminalLook.fitting(TerminalLook.wideColumns, width: space.size.width - 9, upTo: chosen)
+        : pane.columns.map { TerminalLook.fitting($0, width: space.size.width - TerminalLook.gutter, upTo: chosen) } ?? chosen
+      // The grid is counted the way the old terminal counted it, so that a program gets the same
+      // columns and rows. Whole rows stand on the bottom edge; what does not fit is cut off at the top.
+      let cell = TerminalLook.cell(size: points), grid = TerminalLook.grid(in: space.size, cell: cell)
       TerminalHost(pane: pane, size: points, dark: scheme == .dark, direct: !composer && !ended) { pane.wide = false; model.settings.terminalSize = $0 }
-        .frame(width: width, height: min(room, max(row, (room / row).rounded(.down) * row + 0.5)))
-        .padding(inset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .frame(width: Double(grid.cols) * cell.width + 0.5, height: Double(grid.rows) * cell.height + 0.5)
+        .padding(.leading, TerminalLook.inset.leading).padding(.bottom, TerminalLook.inset.bottom)
+        .frame(width: space.size.width, height: space.size.height, alignment: .bottomLeading)
+        .clipped()
     }
-    .background(TerminalLook.background)
+    .background(TerminalLook.background.ignoresSafeArea(.container, edges: .horizontal))
     .overlay { if ended { over } else if frozen { stopped } }
+    .overlay(alignment: .topTrailing) { if reading { gauge } }
+    .onAppear { pane.metered = reading }
+    .onChange(of: reading) { pane.metered = reading }
+  }
+
+  /// Frames, throughput and what draws the terminal, in its top right corner.
+  private var gauge: some View {
+    HStack(spacing: 10) {
+      if let perf = pane.perf {
+        Text(verbatim: "\(perf.fps) fps").foregroundStyle(perf.fps >= 50 ? Theme.success : perf.fps >= 40 ? Theme.warn : Theme.danger)
+        Text(verbatim: "\(perf.kb) KB/s").foregroundStyle(Theme.text)
+        Text(pane.renderer).foregroundStyle(pane.renderer == "metal" ? Theme.success : Theme.warn)
+      } else {
+        Text("等待终端输出…").foregroundStyle(Theme.textDim)
+      }
+    }
+    .font(.custom("Menlo", size: 11))
+    .padding(.horizontal, 10).padding(.vertical, 5)
+    .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+    .overlay { RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous).strokeBorder(Theme.border, lineWidth: 1 / UIScreen.main.scale) }
+    .padding(8).allowsHitTesting(false)
+    .accessibilityElement(children: .combine).accessibilityLabel("终端性能读数")
   }
 
   /// Over a terminal that takes no keys: why, and the way back.
@@ -215,7 +239,7 @@ struct TerminalScreen: View {
             .background(Theme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }.buttonStyle(PressFade(to: 0.7))
       }
-      .padding(16).frame(maxWidth: 340).card(14, fill: Theme.warnBg, border: Theme.warn.opacity(0.4)).padding(.horizontal, 20)
+      .padding(16).frame(maxWidth: 340).card(14, fill: Theme.warnBg).padding(24)
     }
   }
 
@@ -232,8 +256,8 @@ struct TerminalScreen: View {
         if !computer.isOnline { act("重连设备") { retry() } }
       }
     }
-    .padding(16).frame(maxWidth: 340).card(14, fill: Theme.warnBg, border: Theme.warn.opacity(0.4))
-    .padding(.top, 12).padding(.horizontal, 20)
+    .padding(16).frame(maxWidth: 340).card(14, fill: Theme.warnBg)
+    .padding(.top, 12).padding(.horizontal, 24)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
   }
   private func act(_ title: String, _ symbol: String? = nil, action: @escaping () -> Void) -> some View {
@@ -260,6 +284,7 @@ struct TerminalScreen: View {
         menu = false
         if searching { searching = false; query = ""; pane.search("") } else { searching = true; finding = true }
       }
+      ActionRow(label: reading ? "关闭性能读数" : "显示性能读数", detail: "终端右上角显示帧率、吞吐和实际渲染器", symbol: "speedometer") { menu = false; reading.toggle() }
       ActionRow(label: "浏览项目文件", detail: "查看工作区目录结构与文件内容", symbol: "folder.fill") { menu = false; model.push(.files(host: computer.id, sid: sid, path: "")) }
       ActionRow(label: "查看项目改动", detail: "查看 Git 分支、工作树状态与代码改动", symbol: "arrow.triangle.branch") { menu = false; model.push(.git(host: computer.id, sid: sid)) }
       if let session, NativePicker.needed(session, computer) {
@@ -355,13 +380,16 @@ private struct ExtractSheet: View {
           VStack(alignment: .leading, spacing: 8) {
             caption("识别到的链接（可一键打开登录或预览）")
             ForEach(text.links.prefix(6), id: \.self) { link in
-              HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 8) {
                 Text(link).font(.custom("Menlo", size: 12)).lineSpacing(3).foregroundStyle(Theme.accent).lineLimit(2).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                small("复制") { UIPasteboard.general.string = link; model.say("已复制链接") }.accessibilityLabel("复制链接 \(link)")
-                Button { if let url = ChatLink.url(link) { UIApplication.shared.open(url) } else { model.say("无法打开该链接") } } label: {
-                  Text("打开").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.bg).padding(.horizontal, 10).frame(minHeight: 32)
-                    .background(Theme.text, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }.buttonStyle(PressFade(to: 0.7)).accessibilityLabel("打开链接 \(link)")
+                HStack(spacing: 8) {
+                  Spacer(minLength: 0)
+                  small("复制") { UIPasteboard.general.string = link; model.say("已复制链接") }.accessibilityLabel("复制链接 \(link)")
+                  Button { if let url = ChatLink.url(link) { UIApplication.shared.open(url) } else { model.say("无法打开该链接") } } label: {
+                    Text("打开").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.bg).padding(.horizontal, 12).frame(minHeight: 32)
+                      .background(Theme.text, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                  }.buttonStyle(PressFade(to: 0.7)).accessibilityLabel("打开链接 \(link)")
+                }
               }
               .padding(10).card(10, fill: Theme.bg)
             }

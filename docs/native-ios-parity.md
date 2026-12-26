@@ -17,6 +17,13 @@ as it was at 07:29:
 
 Where one line of the React Native list was half done, it is split into two.
 
+> **The marks below are older than the app.** They describe the first native
+> build, which redesigned the screens (system tab bar, forms, menus). After
+> that the app was laid out again screen by screen from the React Native app,
+> with both running side by side in simulators against one test daemon; see
+> "State after the restore rounds" at the end, which is the current account.
+> Where the two disagree, that section is right.
+
 Facts that shape the work:
 
 - The text of the app is Simplified Chinese, written into the code. There is no
@@ -378,3 +385,53 @@ swipes but not with destructive menu items.
 Edge mode and the multi-device home, notification settings and the floating
 progress window, settings sub-pages, sorting of devices and directories, the
 device carousel, long press on the capsule, the toolbar collapse button, ntfy.
+
+## 17. State after the restore rounds (2026-12-25)
+
+How it was done: the React Native debug build and the native build were driven
+with the same steps against one isolated daemon (fake Claude agent, a sample
+git project), and the pictures were compared screen by screen, light and dark.
+Layout, wording, icons and controls follow `apps/mobile`; the tokens are in
+`apps/ios/Prospero/UI/Theme.swift`.
+
+Checked by `apps/ios/UITests/Flows.swift` (nine flows, light and dark): home,
+workspace picker, new session, conversation with Markdown, permission,
+question, the session menu, terminal, `vi`, files, edit and save, stage and
+commit (checked on disk), settings, accounts, assistant, and an orchestration
+run from the form to the history.
+
+Compared with pictures, not in the flows: pairing by link (lands on the
+computer's page), the computer's page with its chips, swipes and sheets,
+connecting and failed, pinned and archived, the progress card, the centred
+prompt, the composer with pictures, queueing while busy, agent settings,
+archived banner, sub-agent card, terminal colours, full-screen programs,
+key bar with the keyboard up, reconnecting, ended terminals, seven kinds of
+diff, settings, API model sources, account panels, the assistant's pages.
+
+Written from the old code and never seen, because the test daemon cannot make
+the state: the queued-messages panel and the sub-agent rail (the daemon sends
+no `messageQueue` / `subagents`), quota bars with real data (decoded from a
+sample of `usage.result`), sign-in for Codex / Pi / agy, speech recognition,
+the camera, the relay, and importing the old app's pairings on a real phone.
+
+Known differences from the React Native app:
+
+- Web links in answers are blue and open; they were plain text.
+- A picture opened from the file list is shown; the old app said "binary".
+- `$` in the composer answers at once with "没有匹配项"; the old app waited
+  about 8 s for a `chat.complete` the daemon does not have.
+- An API source of the chat protocol reads "由 OpenCode 运行" (what the daemon
+  does); the old app said Codex.
+- The terminal draws `░▒▓` as solid blocks and has one weight of the font.
+- The terminal's performance reading has frames and KB/s, not round trip and
+  echo.
+- Run templates of the old app (its own SQLite) are not carried over.
+- On an iPad the app shows a list beside a detail pane; it was not compared
+  with the old app there.
+- The bottom panels on a phone are drawn by the app over a UIKit probe
+  (`UI/Sheets.swift`); look at them again after a system update.
+
+Faster than before, measured in the simulator: an 8 MB coloured `cat` in the
+terminal ends at about 324 MB of memory against about 594 MB, and the
+conversation no longer redraws for every delta of a streamed answer (at most
+once in 33 ms, long answers in lazy pieces).

@@ -27,7 +27,7 @@ struct KeyBar: View {
       Rectangle().fill(Theme.border).frame(height: Theme.hairline)
       if frozen { notice }
       if composer { input; line }
-      if pane.control || pane.option { letters; line }
+      if !frozen, pane.control || pane.option { letters; line }
       HStack(spacing: 0) {
         ScrollView(.horizontal) { HStack(spacing: 4) { primary }.padding(.horizontal, 8).padding(.vertical, 4) }.scrollIndicators(.hidden)
         Button { Haptics.select(); expanded.toggle() } label: {
@@ -61,13 +61,14 @@ struct KeyBar: View {
     let filled = !text.isEmpty
     return HStack(alignment: .bottom, spacing: 5) {
       Button { pane.raw("\u{1b}") } label: { Text("Esc").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 9).frame(minHeight: 32).card(7) }
-        .buttonStyle(PressFade(to: 0.6)).disabled(frozen)
+        .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1).accessibilityLabel("发送 Esc 中断或取消")
       if !pane.history.isEmpty {
         Button {
-          recalled = (recalled + 1) % pane.history.count
+          recalled = min(recalled + 1, pane.history.count - 1)
           text = pane.history[recalled]
-        } label: { Text("↺").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 32, height: 32).card(7) }
-          .buttonStyle(PressFade(to: 0.6)).accessibilityLabel("上一条输入")
+        } label: { Text("↺").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 32, height: 32).card(7) }
+          .buttonStyle(PressFade(to: 0.6)).disabled(frozen || recalled >= pane.history.count - 1).opacity(frozen || recalled >= pane.history.count - 1 ? 0.38 : 1)
+          .accessibilityLabel("上一条已发送命令")
       }
       TextField("", text: $text, prompt: Text(agent == "shell" ? "输入 Shell 命令（支持中文与语音）…" : "发消息给 \(Agents.name(agent))（支持中文、多行与语音）…").foregroundStyle(Theme.textFaint), axis: .vertical)
         .font(.system(size: 13.5)).foregroundStyle(Theme.text).lineLimit(1...5)
@@ -75,17 +76,18 @@ struct KeyBar: View {
         .focused(typing)
         .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
         .card(7)
-        .accessibilityLabel(agent == "shell" ? "输入 Shell 命令" : "输入消息")
+        .accessibilityLabel("终端命令与提示词输入框")
+        .onChange(of: text) { _, now in if recalled >= 0, pane.history.indices.contains(recalled), pane.history[recalled] != now { recalled = -1 } }
       if filled {
-        Button { submit(enter: false) } label: { Text("填入").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 11).frame(minHeight: 32).card(7, fill: Theme.surfaceRaised) }
-          .buttonStyle(PressFade(to: 0.6)).disabled(frozen).accessibilityLabel("填入终端但不执行")
+        Button { submit(enter: false) } label: { Text("填入").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 9).frame(minHeight: 32).card(7) }
+          .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1).accessibilityLabel("仅填入终端不回车")
       }
       Button { submit(enter: true) } label: {
         Text(filled ? "发送 ⏎" : "回车 ⏎").font(.system(size: 12.5, weight: filled ? .bold : .semibold)).foregroundStyle(filled ? Theme.onAccent : Theme.text)
           .padding(.horizontal, 11).frame(minHeight: 32).card(7, fill: filled ? Theme.accent : Theme.surfaceRaised, border: filled ? Theme.accent : Theme.border)
       }
       .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1)
-      .accessibilityLabel(filled ? "发送到终端并执行" : "发送回车")
+      .accessibilityLabel("发送到终端并执行")
     }
     .padding(.horizontal, 8).padding(.vertical, 5)
   }
@@ -104,40 +106,40 @@ struct KeyBar: View {
 
   private var letters: some View {
     HStack(spacing: 0) {
-      Text(pane.control && pane.option ? "Ctrl + Opt +" : pane.control ? "Ctrl + " : "Opt + ").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.leading, 10)
+      Text(pane.control && pane.option ? "Ctrl + Opt +" : pane.control ? "Ctrl +" : "Opt +").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.leading, 10).padding(.trailing, 6)
       ScrollView(.horizontal) {
         HStack(spacing: 4) {
           ForEach(Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), id: \.self) { letter in
             Button { Haptics.light(); pane.key(pane.option && !pane.control ? letter.lowercased() : String(letter)) } label: {
               Text(String(letter)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 32, height: 30)
-            }.buttonStyle(KeyStyle(fixed: true))
+            }.buttonStyle(KeyStyle(fixed: true)).accessibilityLabel("\(pane.control ? "Control " : "")\(pane.option ? "Option " : "")\(letter)")
           }
-        }.padding(.horizontal, 6)
+        }.padding(.trailing, 10)
       }.scrollIndicators(.hidden)
     }.frame(minHeight: 36)
   }
 
   @ViewBuilder private var primary: some View {
-    toggle(composer ? "⌨ 输入栏" : "⌨ 输入", on: composer, raised: true, label: composer ? "收起输入栏" : "打开输入栏") {
+    toggle(composer ? "⌨ 输入栏" : "⌨ 输入", on: composer, raised: true, live: true, label: composer ? "收起命令输入栏" : "打开命令输入栏") {
       composer.toggle()
       if composer { typing.wrappedValue = true } else { typing.wrappedValue = false; pane.view?.takesKeyboard = true; _ = pane.view?.becomeFirstResponder() }
     }
     bar
-    toggle("Ctrl", on: pane.control, label: "Ctrl 修饰键") { pane.control.toggle() }
-    if expanded { toggle("Opt ⌥", on: pane.option, label: "Option 修饰键") { pane.option.toggle() } }
+    toggle("Ctrl", on: pane.control, live: true, label: "Control 组合键") { pane.control.toggle() }
+    if expanded { toggle("Opt ⌥", on: pane.option, live: true, label: "Option / Alt 组合键") { pane.option.toggle() } }
     bar
     if !composer { key("Esc") { pane.key("\u{1b}") } }
     key("Tab") { pane.key("\t") }
-    if let newline = Self.newline(agent) { key("↵ 换行", label: "换行不发送") { pane.raw(newline) } }
-    key("⇧Tab") { pane.raw("\u{1b}[Z") }
-    key("↑", repeats: true, label: "上") { pane.arrow("A") }
-    key("↓", repeats: true, label: "下") { pane.arrow("B") }
-    key("←", repeats: true, label: "左") { pane.arrow("D") }
-    key("→", repeats: true, label: "右") { pane.arrow("C") }
+    if let newline = Self.newline(agent) { key("↵ 换行", label: "在 Agent 中换行") { pane.raw(newline) } }
+    key("⇧Tab", label: "Shift Tab 切换模式") { pane.raw("\u{1b}[Z") }
+    key("↑", repeats: true) { pane.arrow("A") }
+    key("↓", repeats: true) { pane.arrow("B") }
+    key("←", repeats: true) { pane.arrow("D") }
+    key("→", repeats: true) { pane.arrow("C") }
     key("␣", label: "空格") { pane.key(" ") }
-    key("⏎", label: "回车") { pane.key("\r") }
+    key("⏎") { pane.key("\r") }
     if expanded {
-      key("⌫", repeats: true, label: "退格") { pane.key("\u{7f}") }
+      key("⌫", repeats: true) { pane.key("\u{7f}") }
       key("Del", repeats: true) { pane.key("\u{1b}[3~") }
       key("Home") { pane.key("\u{1b}[H") }
       key("End") { pane.key("\u{1b}[F") }
@@ -145,22 +147,22 @@ struct KeyBar: View {
       key("PgDn") { pane.key("\u{1b}[6~") }
       ForEach(["/", "-", "~", "|"], id: \.self) { sign in key(sign) { pane.key(sign) } }
     }
-    key("^O") { pane.raw("\u{0f}") }
-    key("粘贴") { pane.paste() }
-    key("选词/链接", live: false, action: extract)
+    key("^O", label: "Ctrl O 展开详情") { pane.raw("\u{0f}") }
+    key("粘贴", label: "粘贴剪贴板内容") { pane.paste() }
+    key("选词/链接", live: false, label: "提取终端文字与链接", action: extract)
   }
 
   @ViewBuilder private var secondary: some View {
     ForEach(Array("CODZLRAEWK"), id: \.self) { letter in
-      key("^\(letter)", label: "Ctrl \(letter)") { pane.raw(String(UnicodeScalar(letter.asciiValue! - 64))) }
+      key("^\(letter)", label: letter == "O" ? "Ctrl O 展开或收起详情" : "^\(letter)") { pane.raw(String(UnicodeScalar(letter.asciiValue! - 64))) }
     }
     bar
-    toggle("88列宽屏", on: pane.wide, label: "88 列宽屏") { pane.wide.toggle() }
-    key("复制全部", live: false) { pane.copyAll() }
-    key("查找", live: false, action: find)
-    key("A−", live: false, label: "缩小终端字号") { resize(-1) }
-    key("A+", live: false, label: "放大终端字号") { resize(1) }
-    toggle("跟随系统", on: system, label: "终端字号跟随系统") { resize(0) }
+    toggle("88列宽屏", on: pane.wide, label: pane.wide ? "关闭 88 列宽屏适配" : "开启 88 列宽屏适配") { pane.wide.toggle() }
+    key("复制全部", live: false, label: "复制终端全部内容") { pane.copyAll() }
+    key("查找", live: false, label: "搜索终端内容", action: find)
+    key("A−", live: false, label: "缩小终端文字") { resize(-1) }
+    key("A+", live: false, label: "放大终端文字") { resize(1) }
+    toggle("跟随系统", on: system, quiet: true, label: system ? "终端字号已跟随系统" : "将终端字号重置为跟随系统") { resize(0) }
     key("⌄ 键盘", live: false, label: "收起键盘") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
     key("↧ 底部", live: false, label: "滚动到底部") { pane.scrollToBottom() }
   }
@@ -173,9 +175,11 @@ struct KeyBar: View {
       .disabled(live && frozen).opacity(live && frozen ? 0.38 : 1)
       .accessibilityLabel(label ?? title)
   }
-  private func toggle(_ title: String, on: Bool, raised: Bool = false, label: String, action: @escaping () -> Void) -> some View {
-    Button { Haptics.select(); action() } label: { Text(title).font(.system(size: 12.5, weight: on ? .bold : .regular)).foregroundStyle(on ? Theme.accent : Theme.text) }
-      .buttonStyle(KeyStyle(fill: on ? Theme.accentBg : raised ? Theme.surfaceRaised : Theme.surface, border: on ? Theme.accent : Theme.border))
+  /// `quiet` is the "follows the system" key: lit, but in plain letters and a fainter edge.
+  private func toggle(_ title: String, on: Bool, raised: Bool = false, quiet: Bool = false, live: Bool = false, label: String, action: @escaping () -> Void) -> some View {
+    Button { Haptics.select(); action() } label: { Text(title).font(.system(size: 12.5, weight: on && !quiet ? .bold : raised ? .semibold : .regular)).foregroundStyle(on ? Theme.accent : Theme.text).padding(.horizontal, quiet ? 1 : 0) }
+      .buttonStyle(KeyStyle(fill: on ? Theme.accentBg : raised ? Theme.surfaceRaised : Theme.surface, border: on ? (quiet ? Theme.accentDim : Theme.accent) : Theme.border))
+      .disabled(live && frozen).opacity(live && frozen ? 0.38 : 1)
       .accessibilityLabel(label).accessibilityAddTraits(on ? [.isSelected] : [])
   }
 

@@ -81,7 +81,7 @@ struct PairScreen: View {
   @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
   @State private var nearby: [String] = []
   @State private var looked = false
-  @State private var failure: Failure?
+  @State private var refusal: (title: String, message: String)?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -95,7 +95,7 @@ struct PairScreen: View {
     }
     .background(Theme.bg)
     .navigationTitle("配对电脑").navigationBarTitleDisplayMode(.inline)
-    .alert("配对失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }), presenting: failure) { _ in Button("好", role: .cancel) {} } message: { Text($0.text) }
+        .alert(refusal?.title ?? "", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })) { Button("OK", role: .cancel) {} } message: { Text(refusal?.message ?? "") }
     .task { await look() }
   }
 
@@ -212,7 +212,7 @@ struct PairScreen: View {
 
   private func paste() {
     if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty { code = text }
-    else { failure = Failure(text: "剪贴板为空，请先在电脑端复制配对串。") }
+    else { refusal = ("剪贴板为空", "请先在电脑端复制配对串。") }
   }
 
   private func pair(_ text: String, address: String?) {
@@ -220,10 +220,18 @@ struct PairScreen: View {
       try model.pair(code: text, address: address)
       Haptics.success()
       model.paired()
-      model.say("已配对")
     } catch {
       Haptics.warning()
-      failure = Failure(text: Self.words(error))
+      refusal = Self.notice(error)
+    }
+  }
+
+  /// The old app's alert for a code that was not taken: what kind of trouble, then the trouble.
+  static func notice(_ error: any Error) -> (title: String, message: String) {
+    switch error {
+    case PairingProblem.badAddress: ("设备地址无效", words(error))
+    case PairingProblem.wouldLoseRelay: ("中继凭证缺失", "这个配对码不含中继凭证。请在电脑运行 prosperod pair 后重新扫码配对。")
+    default: ("配对码无效", words(error))
     }
   }
 

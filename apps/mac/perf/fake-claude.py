@@ -92,12 +92,41 @@ while True:
     if "ASKME" in text:
         q = {"questions": [{"header": "方案", "question": "用哪种方案？", "multiSelect": False, "options": [{"label": "方案 A", "description": "更快"}, {"label": "方案 B", "description": "更稳"}]}]}
         use(f"ask{turn}", "AskUserQuestion", q); ask(f"asked{turn}", "AskUserQuestion", q); answer(f"ask{turn}", "answered"); block("text", "thanks"); done()
+    # A worker of an orchestrated run: hands its task in, or fails it when the task asks for that.
+    elif "prospero task done --id " in text:
+        import pathlib, subprocess
+        task = text.split("prospero task done --id ")[1].split()[0]; bad = "要求:\nfail" in text
+        if "slowly" in text: time.sleep(14)
+        block("text", "working on the task")
+        tool = pathlib.Path(__file__).resolve().parents[3] / "target/release/prospero"
+        out = subprocess.run([str(tool), "task", "fail" if bad else "done", "--id", task, "--body", "could not do it" if bad else "已完成并验证：12 passed"], capture_output=True, text=True)
+        block("text", "handed in" if out.returncode == 0 else "hand-in failed: " + (out.stderr or out.stdout)[-400:]); done()
     # The steps of a blackboard, and the members of a swarm.
     elif "Reason step of a Blackboard" in text:
         facts = [w.strip(" ,") for w in text.split("## Valid Fact IDs")[1].split("```")[1].split()]
         block("text", json.dumps({"accepted": True, "data": {"intents": [{"from": [facts[-1]], "description": f"look further than {facts[-1]}"}, {"from": [facts[0]], "description": f"another way {len(facts)}"}]} if len(facts) < 5 else {}})); done()
     elif "Explore worker task" in text or "Bootstrap phase" in text: time.sleep(.5); block("text", json.dumps({"accepted": True, "data": {"fact": {"description": f"found something in {turn}"}}})); done()
     elif "Prospero Swarm" in text or "[swarm:" in text: block("text", "on it"); done()
+    elif "subagent" in text:
+        # A Task tool call that starts a sub-agent: its own thinking, tool call and answer carry the parent's id.
+        tid, held = f"task{turn}", 150 if "subagent-long" in text else 6
+        def child(value): emit({**value, "parent_tool_use_id": tid})
+        def say(index, words):
+            child({"type": "stream_event", "event": {"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}}})
+            child({"type": "stream_event", "event": {"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": words}}})
+            child({"type": "stream_event", "event": {"type": "content_block_stop", "index": index}})
+        block("text", "交给子 Agent 去查。")
+        use(tid, "Task", {"description": "查找登录跳转", "prompt": "找出 redirectAfterLogin 的所有调用处", "subagent_type": "Explore"})
+        emit({"type": "system", "subtype": "task_started", "task_id": f"native-{tid}", "tool_use_id": tid, "subagent_type": "Explore", "task_type": "local_agent", "description": "查找登录跳转", "prompt": "找出 redirectAfterLogin 的所有调用处"})
+        say(100, "先搜索一下调用处。")
+        child({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": f"grep{turn}", "name": "Grep", "input": {"pattern": "redirectAfterLogin", "path": "src"}}]}})
+        child({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"grep{turn}", "is_error": False, "content": "src/login.ts:1\nsrc/app.ts:14\n"}]}})
+        emit({"type": "system", "subtype": "task_progress", "task_id": f"native-{tid}", "tool_use_id": tid, "description": "正在阅读 src/app.ts", "summary": "正在阅读 src/app.ts"})
+        time.sleep(held)
+        say(101, "一共两处调用：`src/login.ts` 和 `src/app.ts`。")
+        emit({"type": "system", "subtype": "task_notification", "task_id": f"native-{tid}", "tool_use_id": tid, "status": "completed", "summary": "找到两处调用"})
+        answer(tid, "两处调用：src/login.ts:1、src/app.ts:14")
+        block("text", "子 Agent 找到了两处调用。"); done()
     elif "guide" in text:
         block("thinking", "先看看跳转发生在哪里，再确认会话写入的顺序。")
         use(f"read{turn}", "Read", {"file_path": "src/login.ts"}); answer(f"read{turn}", "export function redirectAfterLogin() {}\n" * 3)
