@@ -123,10 +123,8 @@ struct TerminalScreen: View {
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(others ? "当前会话 \(name)，切换到其他会话" : "\(name)，\(meta)")
       HStack(spacing: 2) {
-        if shell, !ended { tool("xmark", 15, Theme.danger, "关闭终端") { closing = true } }
+        // Files, changes and closing are in the menu: the bar keeps what is used while reading.
         tool("arrow.up.left.and.arrow.down.right", 14, Theme.textDim, "终端全屏") { full = true }
-        tool("folder.fill", 15, Theme.textDim, "浏览项目文件") { model.push(.files(host: computer.id, sid: sid, path: "")) }
-        tool("arrow.triangle.branch", 15, Theme.textDim, "查看项目改动") { model.push(.git(host: computer.id, sid: sid)) }
         tool("ellipsis.circle", 15, Theme.textDim, "更多会话操作") { menu = true }
       }
     }

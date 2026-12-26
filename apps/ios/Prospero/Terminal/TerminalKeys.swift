@@ -2,7 +2,7 @@ import ProsperoKit
 import SwiftUI
 
 /// The keys a phone's keyboard lacks, and a row to write a whole line in before it is sent.
-/// From the top: a notice while keys go nowhere, the input row, the letters for Ctrl and Opt, the keys,
+/// From the top: a notice while keys go nowhere, the input row while it is written in, the letters for Ctrl and Opt, the keys,
 /// and a second row of keys once "···" is pressed.
 struct KeyBar: View {
   var pane: Pane
@@ -26,7 +26,9 @@ struct KeyBar: View {
     VStack(spacing: 0) {
       Rectangle().fill(Theme.border).frame(height: Theme.hairline)
       if frozen { notice }
-      if composer { input; line }
+      // The row to write in is there only while it is written in: reading a terminal shows one row of keys.
+      input.frame(height: writing ? nil : 0, alignment: .top).clipped().opacity(writing ? 1 : 0).accessibilityHidden(!writing)
+      if writing { line }
       if !frozen, pane.control || pane.option { letters; line }
       HStack(spacing: 0) {
         ScrollView(.horizontal) { HStack(spacing: 4) { primary }.padding(.horizontal, 8).padding(.vertical, 4) }.scrollIndicators(.hidden)
@@ -44,6 +46,7 @@ struct KeyBar: View {
     .background(Theme.bg)
   }
 
+  private var writing: Bool { composer && (typing.wrappedValue || !text.isEmpty) }
   private var line: some View { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
   private var bar: some View { Rectangle().fill(Theme.border).frame(width: 1, height: 18).padding(.horizontal, 2) }
 
@@ -60,8 +63,6 @@ struct KeyBar: View {
   private var input: some View {
     let filled = !text.isEmpty
     return HStack(alignment: .bottom, spacing: 5) {
-      Button { pane.raw("\u{1b}") } label: { Text("Esc").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 9).frame(minHeight: 32).card(7) }
-        .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1).accessibilityLabel("发送 Esc 中断或取消")
       if !pane.history.isEmpty {
         Button {
           recalled = min(recalled + 1, pane.history.count - 1)
@@ -120,25 +121,23 @@ struct KeyBar: View {
   }
 
   @ViewBuilder private var primary: some View {
-    toggle(composer ? "⌨ 输入栏" : "⌨ 输入", on: composer, raised: true, live: true, label: composer ? "收起命令输入栏" : "打开命令输入栏") {
-      composer.toggle()
-      if composer { typing.wrappedValue = true } else { typing.wrappedValue = false; pane.view?.takesKeyboard = true; _ = pane.view?.becomeFirstResponder() }
+    toggle("⌨", on: writing, raised: true, live: true, label: writing ? "收起命令输入栏" : "打开命令输入栏") {
+      if writing { typing.wrappedValue = false } else { composer = true; typing.wrappedValue = true }
     }
     bar
-    toggle("Ctrl", on: pane.control, live: true, label: "Control 组合键") { pane.control.toggle() }
-    if expanded { toggle("Opt ⌥", on: pane.option, live: true, label: "Option / Alt 组合键") { pane.option.toggle() } }
-    bar
-    if !composer { key("Esc") { pane.key("\u{1b}") } }
+    key("Esc", label: "发送 Esc 中断或取消") { pane.key("\u{1b}") }
+    key("⏎") { pane.key("\r") }
     key("Tab") { pane.key("\t") }
-    if let newline = Self.newline(agent) { key("↵ 换行", label: "在 Agent 中换行") { pane.raw(newline) } }
     key("⇧Tab", label: "Shift Tab 切换模式") { pane.raw("\u{1b}[Z") }
     key("↑", repeats: true) { pane.arrow("A") }
     key("↓", repeats: true) { pane.arrow("B") }
     key("←", repeats: true) { pane.arrow("D") }
     key("→", repeats: true) { pane.arrow("C") }
-    key("␣", label: "空格") { pane.key(" ") }
-    key("⏎") { pane.key("\r") }
+    toggle("Ctrl", on: pane.control, live: true, label: "Control 组合键") { pane.control.toggle() }
     if expanded {
+      toggle("Opt ⌥", on: pane.option, live: true, label: "Option / Alt 组合键") { pane.option.toggle() }
+      if let newline = Self.newline(agent) { key("↵ 换行", label: "在 Agent 中换行") { pane.raw(newline) } }
+      key("␣", label: "空格") { pane.key(" ") }
       key("⌫", repeats: true) { pane.key("\u{7f}") }
       key("Del", repeats: true) { pane.key("\u{1b}[3~") }
       key("Home") { pane.key("\u{1b}[H") }
@@ -147,9 +146,6 @@ struct KeyBar: View {
       key("PgDn") { pane.key("\u{1b}[6~") }
       ForEach(["/", "-", "~", "|"], id: \.self) { sign in key(sign) { pane.key(sign) } }
     }
-    key("^O", label: "Ctrl O 展开详情") { pane.raw("\u{0f}") }
-    key("粘贴", label: "粘贴剪贴板内容") { pane.paste() }
-    key("选词/链接", live: false, label: "提取终端文字与链接", action: extract)
   }
 
   @ViewBuilder private var secondary: some View {
@@ -157,6 +153,12 @@ struct KeyBar: View {
       key("^\(letter)", label: letter == "O" ? "Ctrl O 展开或收起详情" : "^\(letter)") { pane.raw(String(UnicodeScalar(letter.asciiValue! - 64))) }
     }
     bar
+    key("粘贴", label: "粘贴剪贴板内容") { pane.paste() }
+    key("选词/链接", live: false, label: "提取终端文字与链接", action: extract)
+    toggle("直连键盘", on: !composer, live: true, label: composer ? "键盘直接输入终端" : "改用命令输入栏") {
+      composer.toggle()
+      if composer { typing.wrappedValue = true } else { typing.wrappedValue = false; pane.view?.takesKeyboard = true; _ = pane.view?.becomeFirstResponder() }
+    }
     toggle("88列宽屏", on: pane.wide, label: pane.wide ? "关闭 88 列宽屏适配" : "开启 88 列宽屏适配") { pane.wide.toggle() }
     key("复制全部", live: false, label: "复制终端全部内容") { pane.copyAll() }
     key("查找", live: false, label: "搜索终端内容", action: find)

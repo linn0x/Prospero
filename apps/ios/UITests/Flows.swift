@@ -84,6 +84,7 @@ final class Flows: XCTestCase {
     sleep(2)
   }
   @MainActor private func run(_ command: String) {
+    if app.buttons["打开命令输入栏"].waitForExistence(timeout: 3) { tap("打开命令输入栏") }
     fill("终端命令与提示词输入框", command); tap("发送到终端并执行"); sleep(2)
   }
 
