@@ -62,8 +62,8 @@ struct TerminalScreen: View {
                retry: retry)
       }
     }
-    .background(Theme.bg)
-    .background { if full { TerminalLook.background.ignoresSafeArea(edges: .top) } }
+    // One colour to every edge: the bars are part of the terminal, not frames around it.
+    .background { TerminalLook.background.ignoresSafeArea() }
     .overlay(alignment: .topTrailing) {
       // In full screen the two controls float where the status bar was.
       if full {
@@ -132,9 +132,7 @@ struct TerminalScreen: View {
         tool("ellipsis.circle", 15, Theme.textDim, "更多会话操作") { menu = true }
       }
     }
-    .padding(.horizontal, 10).frame(minHeight: 40)
-    .background(Theme.surface)
-    .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
+    .padding(.horizontal, 10).frame(minHeight: 36)
   }
   /// Every session of the computer, as the old title's switcher listed them: those that wait or run first, then the newest.
   private var switchable: [WireSession] {

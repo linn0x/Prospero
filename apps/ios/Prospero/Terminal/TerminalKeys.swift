@@ -24,12 +24,10 @@ struct KeyBar: View {
   var body: some View {
     @Bindable var pane = pane
     VStack(spacing: 0) {
-      Rectangle().fill(Theme.border).frame(height: Theme.hairline)
       if frozen { notice }
       // The row to write in is there only while it is written in: reading a terminal shows one row of keys.
       input.frame(height: writing ? nil : 0, alignment: .top).clipped().opacity(writing ? 1 : 0).accessibilityHidden(!writing)
-      if writing { line }
-      if !frozen, pane.control || pane.option { letters; line }
+      if !frozen, pane.control || pane.option { letters }
       HStack(spacing: 0) {
         ScrollView(.horizontal) { HStack(spacing: 4) { primary }.padding(.horizontal, 8).padding(.vertical, 3) }.scrollIndicators(.hidden)
         Button { Haptics.select(); expanded.toggle() } label: {
@@ -37,17 +35,14 @@ struct KeyBar: View {
             .frame(width: 40).frame(minHeight: 34).contentShape(Rectangle())
         }
         .buttonStyle(PressFade(to: 0.5)).accessibilityLabel(expanded ? "收起终端工具" : "展开终端工具")
-        .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: Theme.hairline) }
       }
       if expanded {
         ScrollView(.horizontal) { HStack(spacing: 4) { secondary }.padding(.horizontal, 8).padding(.vertical, 4) }.scrollIndicators(.hidden)
       }
     }
-    .background(Theme.bg)
   }
 
   private var writing: Bool { composer && (typing.wrappedValue || !text.isEmpty) }
-  private var line: some View { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
   private var bar: some View { Rectangle().fill(Theme.border).frame(width: 1, height: 18).padding(.horizontal, 2) }
 
   private var notice: some View {
@@ -67,7 +62,7 @@ struct KeyBar: View {
         Button {
           recalled = min(recalled + 1, pane.history.count - 1)
           text = pane.history[recalled]
-        } label: { Text("↺").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 32, height: 32).card(7) }
+        } label: { Text("↺").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 32, height: 32).card(7, fill: Theme.text.opacity(0.06), border: .clear) }
           .buttonStyle(PressFade(to: 0.6)).disabled(frozen || recalled >= pane.history.count - 1).opacity(frozen || recalled >= pane.history.count - 1 ? 0.38 : 1)
           .accessibilityLabel("上一条已发送命令")
       }
@@ -76,16 +71,16 @@ struct KeyBar: View {
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .focused(typing)
         .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
-        .card(7)
+        .card(7, fill: Theme.text.opacity(0.06), border: .clear)
         .accessibilityLabel("终端命令与提示词输入框")
         .onChange(of: text) { _, now in if recalled >= 0, pane.history.indices.contains(recalled), pane.history[recalled] != now { recalled = -1 } }
       if filled {
-        Button { submit(enter: false) } label: { Text("填入").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 9).frame(minHeight: 32).card(7) }
+        Button { submit(enter: false) } label: { Text("填入").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 9).frame(minHeight: 32).card(7, fill: Theme.text.opacity(0.06), border: .clear) }
           .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1).accessibilityLabel("仅填入终端不回车")
       }
       Button { submit(enter: true) } label: {
         Text(filled ? "发送 ⏎" : "回车 ⏎").font(.system(size: 12.5, weight: filled ? .bold : .semibold)).foregroundStyle(filled ? Theme.onAccent : Theme.text)
-          .padding(.horizontal, 11).frame(minHeight: 32).card(7, fill: filled ? Theme.accent : Theme.surfaceRaised, border: filled ? Theme.accent : Theme.border)
+          .padding(.horizontal, 11).frame(minHeight: 32).card(7, fill: filled ? Theme.accent : Theme.text.opacity(0.06), border: .clear)
       }
       .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1)
       .accessibilityLabel("发送到终端并执行")
@@ -180,7 +175,7 @@ struct KeyBar: View {
   /// `quiet` is the "follows the system" key: lit, but in plain letters and a fainter edge.
   private func toggle(_ title: String, on: Bool, raised: Bool = false, quiet: Bool = false, live: Bool = false, label: String, action: @escaping () -> Void) -> some View {
     Button { Haptics.select(); action() } label: { Text(title).font(.system(size: 12.5, weight: on && !quiet ? .bold : raised ? .semibold : .regular)).foregroundStyle(on ? Theme.accent : Theme.text).padding(.horizontal, quiet ? 1 : 0) }
-      .buttonStyle(KeyStyle(fill: on ? Theme.accentBg : raised ? Theme.surfaceRaised : Theme.surface, border: on ? (quiet ? Theme.accentDim : Theme.accent) : Theme.border))
+      .buttonStyle(KeyStyle(fill: on ? Theme.accentBg : Theme.text.opacity(0.06), border: .clear))
       .disabled(live && frozen).opacity(live && frozen ? 0.38 : 1)
       .accessibilityLabel(label).accessibilityAddTraits(on ? [.isSelected] : [])
   }
@@ -195,10 +190,10 @@ struct KeyBar: View {
   }
 }
 
-/// A key of the bar: a small card that darkens and shrinks a little while it is pressed.
+/// A key of the bar: a faint patch on the terminal's own colour that darkens and shrinks a little while it is pressed.
 private struct KeyStyle: ButtonStyle {
-  var fill = Theme.surface
-  var border = Theme.border
+  var fill = Theme.text.opacity(0.06)
+  var border = Color.clear
   var fixed = false
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
