@@ -181,7 +181,8 @@ struct SessionScreen: View {
   }
 
   private func header(_ session: WireSession?) -> some View {
-    let others = agent == nil ? switchable : []
+    // Only whether there is another one to go to: the list itself is made when the switcher opens.
+    let others = agent == nil ? computer.sessions.count : 0
     return HStack(spacing: 8) {
       if pushed {
         Button { dismiss() } label: { Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -10)) }
@@ -191,7 +192,7 @@ struct SessionScreen: View {
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 5) {
             Text(subagent?.name ?? session?.title ?? "会话").font(.system(size: 13.5, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
-            if others.count > 1 { Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
+            if others > 1 { Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
           }
           if let session {
             HStack(spacing: 4) {
@@ -202,8 +203,8 @@ struct SessionScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }
-      .buttonStyle(PressFade()).disabled(others.count <= 1)
-      .accessibilityLabel(others.count > 1 ? "当前会话 \(session?.title ?? "")，切换到其他会话" : subagent?.name ?? session?.title ?? "会话")
+      .buttonStyle(PressFade()).disabled(others <= 1)
+      .accessibilityLabel(others > 1 ? "当前会话 \(session?.title ?? "")，切换到其他会话" : subagent?.name ?? session?.title ?? "会话")
       HStack(spacing: 2) {
         icon("folder.fill", "浏览项目文件") { model.push(.files(host: computer.id, sid: sid, path: "")) }
         icon("arrow.triangle.branch", "查看项目改动") { model.push(.git(host: computer.id, sid: sid)) }
@@ -442,7 +443,7 @@ struct SessionScreen: View {
 
   @ViewBuilder private func bottom(_ session: WireSession?) -> some View {
     if let agent {
-      Composer(computer: computer, sid: sid, session: session, subagent: subagent?.name ?? "子 Agent", busy: working != nil) { text, _, _ in computer.tell(sid, subagent: agent, text) }
+      Composer(computer: computer, sid: sid, session: session, subagent: subagent?.name ?? "子 Agent", busy: working != nil) { text, _, _ in computer.tell(sid, subagent: agent, text) }.equatable()
     } else if readOnly {
       Text("此对话仅供查看，请在飞书中回复。").font(.system(size: 12)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
         .background { Theme.surface.ignoresSafeArea(.all, edges: .bottom) }
@@ -459,7 +460,7 @@ struct SessionScreen: View {
         computer.send(sid, text, pictures: pictures, delivery: delivery)
         following = true
         withAnimation { position.scrollTo(edge: .bottom) }
-      } settings: { sheet = .agent } policy: { sheet = .policy }
+      } settings: { sheet = .agent } policy: { sheet = .policy }.equatable()
     }
   }
 

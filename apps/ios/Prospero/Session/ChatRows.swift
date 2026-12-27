@@ -53,7 +53,7 @@ struct ReplyPiece: Equatable {
 
   /// The answer cut at empty lines, outside code and formulas and before a line that starts at the margin,
   /// into parts of at least `least` bytes. The same text gives the same first parts however much follows.
-  static func cut(_ text: String, least: Int = 3000) -> [Substring] {
+  static func cut(_ text: String, least: Int = 1500) -> [Substring] {
     let bytes = text.utf8
     guard bytes.count >= least * 2 else { return [Substring(text)] }
     var parts: [Substring] = [], start = bytes.startIndex, line = bytes.startIndex, size = 0

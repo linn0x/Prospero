@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Where a message is written, as the app before this one drew it: a rounded card with the text on top and, under it,
 /// the tools, what will happen to the message, and the button that sends it. Above the card: commands, files, the queue, pictures.
-struct Composer: View {
+struct Composer: View, Equatable {
   var computer: Computer
   var sid: String
   var session: WireSession?
@@ -42,6 +42,10 @@ struct Composer: View {
   /// A picture that will be sent, with what is shown of it: decoded once, not each time the page is drawn.
   struct Picture: Identifiable, Sendable { var id = UUID(); var picture: Computer.Picture; var thumb: UIImage }
   static let most = 6
+
+  /// What it sends with stays the same for one conversation; an answer that streams above it draws the
+  /// page thirty times a second and must not draw the field with it.
+  nonisolated static func == (a: Composer, b: Composer) -> Bool { a.computer === b.computer && a.sid == b.sid && a.session == b.session && a.subagent == b.subagent && a.busy == b.busy }
 
   private var plain: Bool { subagent != nil }
   private var archived: Bool { session?.isArchived == true }
