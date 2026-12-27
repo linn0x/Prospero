@@ -4,7 +4,7 @@ import XCTest
 /// code and a folder for pictures come from the environment.
 final class Flows: XCTestCase {
   private var app: XCUIApplication!
-  private static let names = ["testBot", "testComputerAndSettings", "testConversation", "testFilesAndChanges", "testFullScreenProgram", "testNewSessionLook", "testOtherAreas", "testTerminal"]
+  private static let names = ["testBot", "testComputerAndSettings", "testConversation", "testFilesAndChanges", "testFullScreenProgram", "testAgentTerminal", "testNewSessionLook", "testOtherAreas", "testTerminal"]
   private let shots = ProcessInfo.processInfo.environment["SHOTS"] ?? NSTemporaryDirectory()
 
   @MainActor override func setUp() async throws {
@@ -106,6 +106,15 @@ final class Flows: XCTestCase {
     terminal()
     run("vi projects/webshop/README.md"); sleep(2); shot("70-vi")
     leave(); sees("运行中"); tapHolding("运行中"); sleep(5); shot("71-vi-reopened"); at(0.5, 0.3); sleep(1); shot("72-vi-bars")
+  }
+
+  /// An agent in its own terminal, started from the form.
+  @MainActor func testAgentTerminal() {
+    home()
+    tap("新建会话"); tapHolding("工作区"); tap("projects"); tap("webshop"); tap("选择当前文件夹")
+    sees("webshop"); tapHolding("高级设置"); tapHolding("Agent TUI"); shot("80-agent-terminal-form")
+    tap("新建会话"); sleep(8); shot("81-agent-terminal")
+    at(0.5, 0.3); sees("Control 组合键", 20); shot("82-agent-terminal-bars")
   }
 
   @MainActor func testFilesAndChanges() {
