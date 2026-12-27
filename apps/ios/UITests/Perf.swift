@@ -7,15 +7,16 @@ final class Perf: XCTestCase {
   private var app: XCUIApplication!
   private let folder = ProcessInfo.processInfo.environment["SHOTS"] ?? NSTemporaryDirectory()
   private var marks = "", launches = 0
+  private var kind: String { name.contains("Terminal") ? "terminal" : name.contains("Chat") ? "chat" : name.contains("Home") ? "home" : "start" }
 
   @MainActor private func launch(_ arguments: [String]) {
     app = XCUIApplication()
-    app.launchArguments = arguments + ["--meter=\(folder)/frames-\(name.contains("Terminal") ? "terminal" : name.contains("Chat") ? "chat" : "start")\(launches).txt"]; launches += 1
+    app.launchArguments = arguments + ["--meter=\(folder)/frames-\(kind)\(launches).txt"]; launches += 1
     app.launch()
   }
   private func mark(_ name: String, _ from: Date) {
     marks += "\(name) \(from.timeIntervalSince1970) \(Date().timeIntervalSince1970)\n"
-    try? marks.write(toFile: folder + "/marks-\(self.name.contains("Terminal") ? "terminal" : self.name.contains("Chat") ? "chat" : "start").txt", atomically: true, encoding: .utf8)
+    try? marks.write(toFile: folder + "/marks-\(kind).txt", atomically: true, encoding: .utf8)
   }
   @MainActor private func sees(_ text: String, _ seconds: Double = 30, file: StaticString = #filePath, line: UInt = #line) {
     let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
@@ -56,6 +57,16 @@ final class Perf: XCTestCase {
       from = Date(); row.tap(); sleep(3); mark("open-\(round)", from)
       try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent("opened-\(round).png"))
     }
+  }
+
+  /// The list of sessions under the finger, and the way to the terminals and back.
+  @MainActor func testHome() {
+    launch(["--fresh", "--pair=\(code)"]); sees("搜索会话"); sleep(2)
+    var from = Date(); for _ in 1...6 { drag(0.75, 0.3) }; for _ in 1...6 { drag(0.3, 0.75) }; mark("scroll", from)
+    // By place and with pauses: looking for a button asks the app for everything on screen, which is work of its own.
+    let terminals = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "终端", "终端,")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    from = Date(); for _ in 1...3 { terminals.tap(); sleep(2); at(0.07, 0.095); sleep(2) }; mark("tabs", from)
+    try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent("home-after-tabs.png"))
   }
 
   /// A long answer as it comes, then the conversation under the finger.
