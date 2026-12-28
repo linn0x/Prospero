@@ -20,6 +20,8 @@ public final class Preferences {
     public var unreadSessions: Set<String> = []
     public var collapsed: Set<String> = []
     public var sortByName = false
+    /// The sidebar lists the Bots in place of the workspaces.
+    public var assistantMode = false
     public var sidebarWidth = 240.0
     public var sidebarHidden = false
     public var focusMode = false

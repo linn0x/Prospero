@@ -19,7 +19,7 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
         a.press(T("Show Work", "查看过程")); worker = jobs()[0]["worker"]; a.until(lambda: tabs() == ["bot:master", worker], f"a tab of its own, now {tabs()}"); a.sees(words); a.gone("one two" if len(jobs()) > 1 else T("Working on it", "处理中"))
         a.run("key", a.app.pid, 13, "c"); a.until(lambda: tabs() == ["bot:master"], "closed again")
 
-    a.press("!" + name + "|" + T("Open", "打开")); a.offers(T("Chat", "对话"), T("Memory", "记忆")); a.until(lambda: tabs() == ["bot:master"], f"one tab of the Bot, now {tabs()}"); a.shot("empty"); a.ok("open")
+    a.press(T("Assistant", "助理")); a.press("!" + name + "|" + T("Open", "打开")); a.offers(T("Chat", "对话"), T("Memory", "记忆")); a.until(lambda: tabs() == ["bot:master"], f"one tab of the Bot, now {tabs()}"); a.shot("empty"); a.ok("open")
     say("wait first"); a.sees(T("Working on it", "处理中")); a.until(lambda: jobs()[0].get("worker"), "a worker"); work("wait first"); say("one two"); a.sees("echo", "one two", seconds=20)
     a.until(lambda: [j["state"] for j in jobs()] == ["running", "done"], f"side by side {[j['state'] for j in jobs()]}"); a.shot("requests")
     a.press(T("Stop", "停止")); a.until(lambda: jobs()[0]["state"] == "cancelled", "stopped", 20); a.sees(T("Stopped", "已停止")); a.offers(T("Try Again", "重试")); work("wait first")
@@ -51,7 +51,7 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     a.press(T("Save", "保存")); a.until(lambda: master()["systemPrompt"] == "Be brief.", "saved"); assert master()["description"] == "from elsewhere" and master()["name"] == name; a.gone(T("Not saved yet", "有未保存的修改"))
     a.press(T("Change…", "更换…")); a.offers(T("Change", "更换")); time.sleep(1); a.shot("model"); a.press(T("Cancel", "取消")); a.ok("settings")
 
-    a.press("!Bots|" + T("New Bot", "新建 Bot")); a.press("🔍 " + T("Researcher", "深度调研")); a.shot("new-bot"); a.press(T("Create", "创建")); a.until(lambda: len(bot(a, kind="list")["bots"]) == 2, "a second Bot"); made = next(b for b in bot(a, kind="list")["bots"] if b["id"] != "master")
+    a.press(T("New Bot", "新建 Bot")); a.press("🔍 " + T("Researcher", "深度调研")); a.shot("new-bot"); a.press(T("Create", "创建")); a.until(lambda: len(bot(a, kind="list")["bots"]) == 2, "a second Bot"); made = next(b for b in bot(a, kind="list")["bots"] if b["id"] != "master")
     a.until(lambda: tabs() == ["bot:master", "bot:" + made["id"]], "its tab"); say("hello there"); a.sees("echo", seconds=20); assert a.call("/v1/bots/work")["jobs"] and all(j["parent"] == chat or j["parent"] == side["sessionId"] for j in a.call("/v1/bots/work")["jobs"]), "only the master has a queue"; a.shot("bot")
     tab("Settings", "设置"); a.press(T("Delete…", "删除…")); a.press(T("Delete", "删除")); a.until(lambda: tabs() == ["bot:master"], "its tab is closed"); a.ok("another Bot")
 

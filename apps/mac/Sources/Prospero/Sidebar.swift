@@ -70,13 +70,22 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     scroll.scrollerStyle = .overlay
     let ink = Theme.text
     view = SidebarFrame(search: search, scroll: scroll,
-      new: IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 15, font: .ui(ofSize: 13, weight: .medium), radius: 8, tint: ink) { [weak self] in self?.controller?.newSession(nil) },
+      new: IconButton("plus", L("New Session", "新建会话"), title: L("New Session", "新建会话"), size: 15, font: .ui(ofSize: 13, weight: .medium), radius: 8, tint: ink) { [weak self] in if let self { if app.preferences.values.assistantMode { controller?.newBot(nil) } else { controller?.newSession(nil) } } },
+      coding: IconButton(nil, L("Coding", "编码"), title: L("Coding", "编码"), font: .ui(ofSize: 12, weight: .medium), radius: 7, tint: ink) { [weak self] in self?.setMode(assistant: false) },
+      assistant: IconButton(nil, L("Assistant", "助理"), title: L("Assistant", "助理"), font: .ui(ofSize: 12, weight: .medium), radius: 7, tint: ink) { [weak self] in self?.setMode(assistant: true) },
       toggle: IconButton("panel-left", L("Toggle Sidebar (⌘B)", "收起或展开侧边栏 (⌘B)"), radius: 8) { [weak self] in self?.controller?.switchSidebar(nil) },
       find: IconButton("search", L("Search sessions", "搜索会话"), radius: 8) { [weak self] in if let self { if frame.searching { endSearch() } else { focusSearch() } } },
       add: IconButton("folder-plus", L("Add Workspace", "新增工作区")) { [weak self] in if let self { app.chooseProject(in: view.window) } },
       more: IconButton("ellipsis", L("Workspace Actions", "工作区更多操作")) { [weak self] in self?.showMore() },
       daemon: IconButton(nil, "Daemon", title: "Daemon", font: .ui(ofSize: 12), radius: 8) { [weak self] in self?.daemonClicked() },
       settings: IconButton("settings", L("Settings (⌘,)", "设置 (⌘,)"), title: L("Settings", "设置"), size: 16, font: .ui(ofSize: 13), radius: 8, tint: ink) { [weak self] in if let self { if model.page == nil { controller?.showSettings(nil) } else { model.page = nil } } })
+  }
+
+  private func setMode(assistant: Bool) {
+    guard app.preferences.values.assistantMode != assistant else { return }
+    if !query.isEmpty { endSearch() }
+    app.preferences.values.assistantMode = assistant
+    rebuild()
   }
 
   private func showMore() {
@@ -132,12 +141,19 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     let values = app.preferences.values, sessions = app.store.sessions
     let live = app.sorted(sessions.values.filter { !$0.isArchived })
     var next: [Node] = []
-    if !query.isEmpty {
+    if values.assistantMode {
+      // The assistant's side: only the Bots, as the phone keeps them apart from coding.
+      let bots = app.bots.items.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+      next = bots.map { node("bot/\($0.id)", .bot($0.id)) }
+      if next.isEmpty {
+        let text = !query.isEmpty ? L("No Bots found", "没有找到 Bot") : app.bots.problem != nil && app.store.link == .online ? L("Bots could not be loaded", "无法加载 Bot") : app.bots.loaded ? L("Create a Bot to begin", "新建一个 Bot 开始使用") : ""
+        if !text.isEmpty { next = [node("bots", .note(text))] }
+      }
+    } else if !query.isEmpty {
       let local = app.sorted(sessions.values.filter { matches($0) })
       var seen = Set<String>()
       let hits = (local + found).filter { seen.insert($0.id).inserted }.prefix(120)
-      next = app.bots.items.filter { $0.name.localizedCaseInsensitiveContains(query) }.map { node("find/\($0.id)", .bot($0.id)) }
-        + app.swarms.items.filter { $0.title.localizedCaseInsensitiveContains(query) }.map { node("find/\($0.id)", .swarm($0.id)) }
+      next = app.swarms.items.filter { $0.title.localizedCaseInsensitiveContains(query) }.map { node("find/\($0.id)", .swarm($0.id)) }
         + hits.map { node("find/\($0.id)", .session($0.id)) }
       if searchFailed { next.append(node("act/search", .act(L("Older sessions could not be searched. Try again", "未能搜索较早的会话，点击重试")))) }
       else if next.isEmpty { next = [node("none", .note(L("No sessions found", "没有找到会话")))] }
@@ -156,8 +172,6 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       if !next.isEmpty { next.append(node("h/projects", .header(L("Workspaces", "工作区")))) }
       let byProject = Dictionary(grouping: live.filter { !app.isInner($0) }) { $0.workspace }
       let projects = app.places
-      if !app.bots.items.isEmpty || app.bots.loaded && app.bots.problem == nil { next.append(node("project/" + Bot.place, .project(Bot.place), app.bots.items.map { node("project/\(Bot.place)/\($0.id)", .bot($0.id)) })) }
-      else if app.bots.problem != nil, app.store.link == .online { next.append(node("bots", .note(L("Bots could not be loaded", "无法加载 Bot")))) }
       next += projects.map { path in
         if let remote = app.remotes.workspace(path) {
           return node("project/\(path)", .project(path), app.remotes.terminals(in: remote).map { node("project/\(path)/\($0.id)", .session(RemoteSession.id($0.id, on: remote.host))) })
@@ -186,7 +200,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     }
     markSelection()
     let link = app.store.link, starting = link != .online && (app.daemonState == .starting || link == .connecting)
-    frame.update(rail: model.rail, settings: model.page != nil, pages: { [model] in PageList.make(model) }, daemon: link == .online ? Theme.green : starting ? Theme.yellow : Theme.red,
+    frame.update(assistant: values.assistantMode, rail: model.rail, settings: model.page != nil, pages: { [model] in PageList.make(model) }, daemon: link == .online ? Theme.green : starting ? Theme.yellow : Theme.red,
       online: link == .online, status: app.daemonStatus, problem: app.daemonProblem)
   }
 
@@ -472,12 +486,14 @@ final class SidebarFrame: NSView {
   private let card = Surface(Theme.sidebar, line: Theme.glass ? nil : Theme.edge, radius: 16)
   private let pane = Theme.glass ? Glass(radius: 16) : nil
   private let pill = Surface(Theme.field, radius: 15)
+  /// Behind the two modes.
+  private let track = Surface(Theme.field, radius: 9)
   private let glass = NSImageView(image: Icon.image("search", 13))
   private let search: NSTextField, scroll: NSScrollView
-  private let new, toggle, find, add, daemon, settings: IconButton
+  private let new, toggle, find, add, daemon, settings, coding, assistant: IconButton
   let more: IconButton
   private let dot = Surface(Theme.red, radius: 3.5), halo = Surface(Theme.red.withAlphaComponent(0.12), radius: 6.5)
-  private var rail = false
+  private var rail = false, mode = false
   /// From 0, only the buttons, to 1. `full` is the width when it is open: the
   /// list keeps it on the way, so its names are not cut anew on every frame.
   private var open: CGFloat = 1, full: CGFloat = 0, top: CGFloat = 8
@@ -496,25 +512,30 @@ final class SidebarFrame: NSView {
   /// The search field is there only while it is used.
   var searching = false { didSet { if searching != oldValue { update() } } }
 
-  init(search: NSTextField, scroll: NSScrollView, new: IconButton, toggle: IconButton, find: IconButton, add: IconButton, more: IconButton, daemon: IconButton, settings: IconButton) {
+  init(search: NSTextField, scroll: NSScrollView, new: IconButton, coding: IconButton, assistant: IconButton, toggle: IconButton, find: IconButton, add: IconButton, more: IconButton, daemon: IconButton, settings: IconButton) {
     self.search = search; self.scroll = scroll; self.new = new; self.toggle = toggle; self.find = find
-    self.add = add; self.more = more; self.daemon = daemon; self.settings = settings
+    self.add = add; self.more = more; self.daemon = daemon; self.settings = settings; self.coding = coding; self.assistant = assistant
     super.init(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
     glass.contentTintColor = Theme.muted
     new.leftAligned = true
     if let pane { addSubview(pane) }
     drawer.clipsToBounds = true
     drawer.addSubview(scroll)
-    ([card, drawer, pill, glass, search, new, toggle, find, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
+    ([card, drawer, track, pill, glass, search, coding, assistant, new, toggle, find, add, more, daemon, settings, halo, dot] as [NSView]).forEach(addSubview)
     update()
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
   override var mouseDownCanMoveWindow: Bool { true }
 
-  func update(rail: Bool, settings open: Bool, pages make: () -> NSView, daemon color: NSColor, online: Bool, status: String, problem: String?) {
+  func update(assistant mode: Bool, rail: Bool, settings open: Bool, pages make: () -> NSView, daemon color: NSColor, online: Bool, status: String, problem: String?) {
     self.rail = rail
     settings.chosen = open
+    coding.chosen = !mode; assistant.chosen = mode
+    new.label = mode ? L("New Bot", "新建 Bot") : L("New Session", "新建会话")
+    new.toolTip = new.label; new.setAccessibilityLabel(new.label)
+    for item in [add, more] as [NSView] { item.isHidden = mode }
+    self.mode = mode
     if open, !rail, pages == nil { let list = make(); pages = list; drawer.addSubview(list); window?.makeFirstResponder(list) }
     else if !open || rail, let list = pages { list.removeFromSuperview(); pages = nil }
     // A service that runs is only a dot; anything else says what is wrong.
@@ -529,7 +550,10 @@ final class SidebarFrame: NSView {
   private func update() {
     // On its way it is neither: the list fades.
     let list = open > 0 && pages == nil && !(rail && settings.chosen)
-    for item in [scroll, add, more, find] as [NSView] { item.isHidden = !list }
+    for item in [scroll, find] as [NSView] { item.isHidden = !list }
+    for item in [add, more] as [NSView] { item.isHidden = !list || mode }
+    // The modes go with the names: the rail has no room for them.
+    for item in [track, coding, assistant] as [NSView] { item.isHidden = pages != nil || open < 0.6 }
     drawer.isHidden = open == 0
     if drawer.alphaValue != open { drawer.alphaValue = open }
     // Gone before there is no room for them.
@@ -556,7 +580,11 @@ final class SidebarFrame: NSView {
     let foot = height - 42, column = (8 + RootView.rail) / 2 - 14
     func button(_ y: CGFloat) -> NSRect { NSRect(x: column, y: y, width: 28, height: 28) }
     toggle.frame = between(button(top + 8), NSRect(x: width - 38, y: 6, width: 28, height: 28))
-    new.frame = between(button(top + 40), NSRect(x: 17, y: 46, width: max(28, width - 27), height: 32))
+    let half = ((max(28, width - 27) - 4) / 2).rounded(.down)
+    track.frame = NSRect(x: 17, y: 44, width: half * 2 + 4, height: 28)
+    coding.frame = NSRect(x: 19, y: 46, width: half, height: 24)
+    assistant.frame = NSRect(x: 19 + half, y: 46, width: half, height: 24)
+    new.frame = between(button(top + 40), NSRect(x: 17, y: 80, width: max(28, width - 27), height: 32))
     settings.frame = between(button(height - 44), NSRect(x: 15, y: foot, width: 28, height: 28))
     let room = max(28, width - 68 - 47 - 4)
     daemon.frame = between(button(height - 76), NSRect(x: 47, y: foot, width: daemon.label.isEmpty ? 28 : min(room, daemon.wantedWidth), height: 28))
@@ -564,13 +592,13 @@ final class SidebarFrame: NSView {
     more.frame = NSRect(x: width - 38, y: foot, width: 28, height: 28)
     add.frame = NSRect(x: width - 68, y: foot, width: 28, height: 28)
     let under: CGFloat = searching ? 38 : 0
-    pill.frame = NSRect(x: 17, y: 84, width: max(0, width - 27), height: 30)
-    glass.frame = NSRect(x: 26, y: 92, width: 14, height: 14)
-    search.frame = NSRect(x: 45, y: 91, width: max(0, width - 27 - 28 - 10), height: 16)
+    pill.frame = NSRect(x: 17, y: 118, width: max(0, width - 27), height: 30)
+    glass.frame = NSRect(x: 26, y: 126, width: 14, height: 14)
+    search.frame = NSRect(x: 45, y: 125, width: max(0, width - 27 - 28 - 10), height: 16)
     // Closed, the list keeps its size for the next time.
     drawer.frame = NSRect(x: 9, y: 0, width: max(0, width - 11), height: height)
     let whole = full > 0 ? full : width
-    scroll.frame = NSRect(x: 0, y: new.frame.maxY + 8 + under, width: whole - 11, height: max(0, height - 46 - 86 - under))
+    scroll.frame = NSRect(x: 0, y: new.frame.maxY + 8 + under, width: whole - 11, height: max(0, height - 46 - 120 - under))
     pages?.frame = NSRect(x: 8, y: toggle.frame.maxY + 12, width: whole - 27, height: max(0, foot - 46 - 8))
     let center = NSPoint(x: daemon.frame.minX + 14, y: daemon.frame.midY)
     halo.frame = NSRect(x: center.x - 6.5, y: center.y - 6.5, width: 13, height: 13)
