@@ -21,6 +21,8 @@ struct TerminalScreen: View {
   /// Where the page ends and where the keys begin, on the screen: what lies between is covered.
   @State private var bottom = 0.0
   @State private var keysTop = 0.0
+  /// How far the terminal is moved up under the keyboard.
+  @State private var lift = 0.0
   @State private var binding = false
   @State private var menu = false
   @State private var switching = false
@@ -218,14 +220,23 @@ struct TerminalScreen: View {
       // The grid is counted the way the old terminal counted it, so that a program gets the same
       // columns and rows. Whole rows stand on the bottom edge; what does not fit is cut off at the top.
       let cell = TerminalLook.cell(size: points), grid = TerminalLook.grid(in: space.size, cell: cell)
-      // Up by what the keyboard covers, less the rows at the foot that hold nothing.
-      let lift = keyboard && !ended && !pane.whole ? max(0, cover - Double(pane.empty) * cell.height) : 0
+      // Up by what the keyboard covers, less the rows at the foot that hold nothing. Only ever further up
+      // while the keyboard stays: a program that draws its last lines again and again, now more of them
+      // and now fewer, would otherwise move the whole picture each time.
+      let need = keyboard && !ended && !pane.whole ? max(0, cover - Double(pane.empty) * cell.height) : 0
+      let active = keyboard && !ended && !pane.whole
       TerminalHost(pane: pane, size: points, dark: scheme == .dark, direct: !composer && !ended) { pane.wide = false; model.settings.terminalSize = $0 }
         .frame(width: Double(grid.cols) * cell.width + 0.5, height: Double(grid.rows) * cell.height + 0.5)
         .padding(.leading, TerminalLook.inset.leading).padding(.bottom, TerminalLook.inset.bottom)
         .offset(y: -lift).animation(.easeOut(duration: 0.2), value: lift)
         .frame(width: space.size.width, height: space.size.height, alignment: .bottomLeading)
         .clipped()
+        .onChange(of: need, initial: true) { _, need in
+          // Back down only when the keyboard has gone, or when so little is left (a cleared screen) that
+          // half of what can be seen would be empty.
+          if !active || need > lift || lift - need > (space.size.height - cover) / 2 { lift = need }
+        }
+        .onChange(of: active) { _, active in if !active { lift = 0 } }
     }
     .background(TerminalLook.background.ignoresSafeArea(.container, edges: .horizontal))
     .overlay { if ended { over } else if frozen { stopped } }
