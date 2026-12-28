@@ -430,7 +430,10 @@ struct SessionsHome: View {
     ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
       let pinned = prefs.pinnedSessions.contains(session.id)
       if index > 0 { Rectangle().fill(Theme.border).frame(height: Theme.hairline).padding(.leading, 38) }
-      SwipeRow(actions: [SwipeAction(id: "pin-session", label: pinned ? "取消置顶" : "置顶", symbol: pinned ? "pin.fill" : "pin", color: pinned ? Theme.surfaceRaised : Theme.accent, foreground: pinned ? Theme.text : Theme.onAccent) { pin(session, computer) }]) {
+      let pinning = SwipeAction(id: "pin-session", label: pinned ? "取消置顶" : "置顶", symbol: pinned ? "pin.fill" : "pin", color: pinned ? Theme.surfaceRaised : Theme.accent, foreground: pinned ? Theme.text : Theme.onAccent) { pin(session, computer) }
+      // Beside the pin, one swipe away: what the long-press menu calls 归档.
+      let archiving = SwipeAction(id: "archive-session", label: "归档", symbol: "archivebox", color: Theme.warn) { Haptics.medium(); act { try await computer.archive(session.id) } }
+      SwipeRow(actions: session.kind == .structured && !session.isArchived ? [pinning, archiving] : [pinning]) {
         Button { before(); open(session, computer) } label: {
           SessionRow(session: session, pinned: pinned, workspace: outside ? title(RemoteWorkspace.normal(session.cwd), prefs) : nil)
         }

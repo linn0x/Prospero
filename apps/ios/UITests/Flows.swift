@@ -4,7 +4,7 @@ import XCTest
 /// code and a folder for pictures come from the environment.
 final class Flows: XCTestCase {
   private var app: XCUIApplication!
-  private static let names = ["testBot", "testComputerAndSettings", "testConversation", "testFilesAndChanges", "testFullScreenProgram", "testAgentTerminal", "testNewSessionLook", "testOtherAreas", "testTerminal"]
+  private static let names = ["testBot", "testComputerAndSettings", "testConversation", "testFilesAndChanges", "testFullScreenProgram", "testAgentTerminal", "testNewSessionLook", "testOtherAreas", "testTerminal", "testSwipeArchive"]
   private let shots = ProcessInfo.processInfo.environment["SHOTS"] ?? NSTemporaryDirectory()
 
   @MainActor override func setUp() async throws {
@@ -54,7 +54,7 @@ final class Flows: XCTestCase {
   @MainActor private func begin(pictures: Bool = false) {
     home(); if pictures { shot("01-home") }
     tap("新建会话")
-    tap("更换工作区"); if pictures { shot("02-folders") }
+    tapHolding("工作区"); if pictures { shot("02-folders") }
     tap("projects"); tap("webshop"); tap("选择当前文件夹")
     sees("webshop"); if pictures { shot("03-new-session") }
     tap("新建会话")
@@ -154,6 +154,15 @@ final class Flows: XCTestCase {
     home()
     tap("助理模式")
     tapHolding("Prospero Bot"); sleep(6); shot("50-bot-chat")
+  }
+
+  /// A swipe on a session's row shows 归档 beside 置顶, and it archives the session.
+  @MainActor func testSwipeArchive() {
+    begin(); back(); home(); sees("已归档 0")
+    // The rows sit under their sliding cover, out of the accessibility tree's buttons: by place, the first row of the only workspace.
+    let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.428)), to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.428))
+    from.press(forDuration: 0.05, thenDragTo: to); sleep(1); shot("90-swipe")
+    tap("归档"); sees("已归档 1"); shot("91-archived")
   }
 
   @MainActor func testNewSessionLook() {
