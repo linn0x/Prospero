@@ -41,15 +41,15 @@ struct PreviewScreen: View {
       if close == nil {
         HStack(spacing: 8) {
           Sym("doc.fill", 14).foregroundStyle(Theme.accent)
-          Text(path).font(.custom("Menlo", size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-          if let content { Text(FilesScreen.size(content.size)).font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+          Text(path).font(.custom("Menlo", size: 13.5)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+          if let content { Text(FilesScreen.size(content.size)).font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
         }
         .padding(.horizontal, 14).frame(minHeight: 42).background(Theme.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
       }
       if let line, isText { reference(line) }
       if content?.truncated == true {
-        Text(mode == .edit || readOnly && isText ? "文件超过 1MB,只显示前 1MB —— 只读,保存已禁用" : "文件超过 1 MB，只预览前 1 MB。").font(.system(size: 11)).foregroundStyle(Theme.warn)
+        Text(mode == .edit || readOnly && isText ? "文件超过 1MB,只显示前 1MB —— 只读,保存已禁用" : "文件超过 1 MB，只预览前 1 MB。").font(.system(size: 12.5)).foregroundStyle(Theme.warn)
           .padding(.horizontal, 14).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading).background(Theme.warnBg)
       }
       body(of: kind)
@@ -59,14 +59,14 @@ struct PreviewScreen: View {
     .navigationBarBackButtonHidden(dirty || close != nil)
     .toolbar {
       if dirty || close != nil {
-        ToolbarItem(placement: .topBarLeading) { Button("返回") { if dirty { leaving = true } else { close?(false) } }.font(.system(size: 16)).foregroundStyle(Theme.accent) }
+        ToolbarItem(placement: .topBarLeading) { Button("返回") { if dirty { leaving = true } else { close?(false) } }.font(.system(size: 17.5)).foregroundStyle(Theme.accent) }
       }
       ToolbarItem(placement: .topBarTrailing) {
         if mode == .edit || close != nil, isText || close != nil {
           if saving { ProgressView().tint(Theme.accent) }
-          else { Button("保存") { save() }.font(.system(size: 16, weight: .medium)).foregroundStyle(dirty ? Theme.accent : Theme.textFaint).disabled(!dirty) }
+          else { Button("保存") { save() }.font(.system(size: 17.5, weight: .medium)).foregroundStyle(dirty ? Theme.accent : Theme.textFaint).disabled(!dirty) }
         } else if isText {
-          Button("复制") { UIPasteboard.general.string = draft; Haptics.success(); model.say("已复制文件内容") }.font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.accent).accessibilityLabel("复制文件内容")
+          Button("复制") { UIPasteboard.general.string = draft; Haptics.success(); model.say("已复制文件内容") }.font(.system(size: 17.5, weight: .medium)).foregroundStyle(Theme.accent).accessibilityLabel("复制文件内容")
         }
       }
     }
@@ -82,9 +82,9 @@ struct PreviewScreen: View {
     if let problem {
       VStack(spacing: 12) {
         Sym("exclamationmark.triangle.fill", 25).foregroundStyle(Theme.warn)
-        Text(problem).font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+        Text(problem).font(.system(size: 14.5)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
         Button { self.problem = nil; Task { await load() } } label: {
-          Text("重试").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 18).padding(.vertical, 9).background(Theme.accentDim, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          Text("重试").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 18).padding(.vertical, 9).background(Theme.accentDim, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }.buttonStyle(PressFade(to: 0.7))
       }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if let kind {
@@ -94,14 +94,14 @@ struct PreviewScreen: View {
       case .binary:
         VStack(spacing: 12) {
           Sym("doc.fill", 30).foregroundStyle(Theme.textFaint)
-          Text("这是二进制文件，暂不支持内嵌预览。").font(.system(size: 13)).foregroundStyle(Theme.textDim)
+          Text("这是二进制文件，暂不支持内嵌预览。").font(.system(size: 14.5)).foregroundStyle(Theme.textDim)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
       case .text: text
       }
     } else {
       VStack(spacing: 12) {
         ProgressView().tint(Theme.accent)
-        Text("正在从电脑读取…").font(.system(size: 13)).foregroundStyle(Theme.textDim)
+        Text("正在从电脑读取…").font(.system(size: 14.5)).foregroundStyle(Theme.textDim)
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
@@ -110,8 +110,8 @@ struct PreviewScreen: View {
   private func reference(_ line: Int) -> some View {
     let lines = saved.split(separator: "\n", omittingEmptySubsequences: false)
     return HStack(alignment: .top, spacing: 10) {
-      Text("L\(line)").font(.custom("Menlo-Bold", size: 11)).foregroundStyle(Theme.accent)
-      Text(line >= 1 && line <= lines.count ? String(lines[line - 1]).trimmingCharacters(in: .whitespaces) : "").font(.custom("Menlo", size: 11)).lineSpacing(3).foregroundStyle(Theme.text).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+      Text("L\(line)").font(.custom("Menlo-Bold", size: 12.5)).foregroundStyle(Theme.accent)
+      Text(line >= 1 && line <= lines.count ? String(lines[line - 1]).trimmingCharacters(in: .whitespaces) : "").font(.custom("Menlo", size: 12.5)).lineSpacing(3).foregroundStyle(Theme.text).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(.horizontal, 14).padding(.vertical, 9).background(Theme.accentBg)
     .overlay(alignment: .bottom) { Rectangle().fill(Theme.accentDim).frame(height: Theme.hairline) }
@@ -132,7 +132,7 @@ struct PreviewScreen: View {
           ForEach(modes, id: \.0) { item in
             let on = item.0 == mode
             Button { Haptics.select(); typing = false; mode = item.0 } label: {
-              Text(item.1).font(.system(size: 12, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.textDim)
+              Text(item.1).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.textDim)
                 .padding(.horizontal, 10).frame(minWidth: 54, minHeight: 38)
                 .background(on ? Theme.accentBg : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous)).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : [])
@@ -140,7 +140,7 @@ struct PreviewScreen: View {
         }
         .padding(3).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         Spacer(minLength: 0)
-        if (content?.size ?? 0) > 200_000, !isMarkdown { Text("文件较大，已使用原文模式以保持流畅。").font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(2) }
+        if (content?.size ?? 0) > 200_000, !isMarkdown { Text("文件较大，已使用原文模式以保持流畅。").font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(2) }
       }
       .padding(.horizontal, 12).padding(.vertical, 8)
       .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }

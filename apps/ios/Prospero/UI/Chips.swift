@@ -19,7 +19,7 @@ struct Chips<Value: Hashable, Label: View>: View {
           Haptics.select()
           withAnimation(.snappy(duration: 0.18)) { selection = option }
         } label: {
-          label(option).font(.system(size: 13, weight: on ? .semibold : .regular)).lineLimit(1)
+          label(option).font(.system(size: 14.5, weight: on ? .semibold : .regular)).lineLimit(1)
             .padding(.horizontal, Theme.Space.md).padding(.vertical, 7).frame(minHeight: 32)
             .foregroundStyle(on ? Theme.text : Theme.textDim)
             .background(on ? Theme.accentDim : fill, in: .capsule)
@@ -47,7 +47,7 @@ struct ChipRow<Content: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Theme.Space.sm) {
       HStack(alignment: .firstTextBaseline) {
-        Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.textDim)
+        Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
         Spacer()
         if !note.isEmpty { Text(note).font(Theme.meta).foregroundStyle(Theme.textFaint).lineLimit(1) }
       }

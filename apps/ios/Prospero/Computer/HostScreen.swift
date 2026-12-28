@@ -81,7 +81,7 @@ struct HostScreen: View {
     .toolbar {
       ToolbarItem(placement: .principal) { HostTitle(name: computer.paired.host.name) }
       ToolbarItemGroup(placement: .topBarTrailing) {
-        Button { model.push(.create(host: computer.id, cwd: current.first?.cwd)) } label: { Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.accent) }
+        Button { model.push(.create(host: computer.id, cwd: current.first?.cwd)) } label: { Image(systemName: "plus").font(.system(size: 17.5, weight: .semibold)).foregroundStyle(Theme.accent) }
           .disabled(model.creating != nil).accessibilityLabel("新建会话")
         Button { tools = true } label: { Image(systemName: "ellipsis.circle").font(.system(size: 17)).foregroundStyle(Theme.accent) }.accessibilityLabel("更多主机功能")
       }
@@ -179,7 +179,7 @@ struct HostScreen: View {
     return VStack(alignment: .leading, spacing: 4) {
       Text(text).font(Theme.sub).lineHeight(.exact(points: 18)).foregroundStyle(failed ? Theme.danger : Theme.textDim).lineLimit(failed ? 3 : 1)
       if failed || state.phase == .reconnecting {
-        Button("重试") { computer.connect(); computer.wake() }.font(.system(size: 13)).foregroundStyle(Theme.accent).buttonStyle(PressFade())
+        Button("重试") { computer.connect(); computer.wake() }.font(.system(size: 14.5)).foregroundStyle(Theme.accent).buttonStyle(PressFade())
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,7 +204,7 @@ struct HostScreen: View {
   }
   private func chip(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      Text(label).font(.system(size: 13, weight: on ? .semibold : .regular)).foregroundStyle(on ? Theme.text : Theme.textDim)
+      Text(label).font(.system(size: 14.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? Theme.text : Theme.textDim)
         .padding(.horizontal, Theme.Space.md).frame(minHeight: 36).background(on ? Theme.accentDim : Theme.surface, in: Capsule()).contentShape(Capsule())
     }
     .buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : [])
@@ -218,13 +218,13 @@ struct HostScreen: View {
         HStack(spacing: Theme.Space.sm) {
           FolderGlyph(open: !collapsed, size: 17, color: Theme.accent).frame(width: 30, height: 30).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 9))
           VStack(alignment: .leading, spacing: 2) {
-            Text(name).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+            Text(name).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
             Text(project.path).font(Theme.meta).foregroundStyle(Theme.textFaint).lineLimit(1)
           }.frame(maxWidth: .infinity, alignment: .leading)
-          if project.pending > 0 { Text("\(project.pending) 待处理").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.warn) }
-          else if project.running > 0 { Text("\(project.running) 运行").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.success) }
-          Text("\(project.sessions.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textDim).frame(minWidth: 20, alignment: .trailing)
-          Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+          if project.pending > 0 { Text("\(project.pending) 待处理").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.warn) }
+          else if project.running > 0 { Text("\(project.running) 运行").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.success) }
+          Text("\(project.sessions.count)").font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.textDim).frame(minWidth: 20, alignment: .trailing)
+          Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
         }
         .padding(.horizontal, Theme.Space.md).padding(.vertical, Theme.Space.sm).frame(minHeight: 66)
       }
@@ -247,7 +247,7 @@ struct HostScreen: View {
               Text(session.title).font(Theme.body).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
               Text(goal != nil ? "Goal 编排者" : session.kind == .structured ? "对话" : "终端").font(Theme.meta).foregroundStyle(goal != nil ? Theme.accent : Theme.textDim)
                 .padding(.horizontal, 6).padding(.vertical, 2).background(goal != nil ? Theme.accentBg : Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm)).fixedSize()
-              Text(Self.word(session) + (stale ? "(离线前)" : "")).font(.system(size: 12, weight: .semibold)).foregroundStyle(color).fixedSize()
+              Text(Self.word(session) + (stale ? "(离线前)" : "")).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(color).fixedSize()
             }
             if let preview = session.preview, !preview.isEmpty {
               Text(preview).font(Theme.sub).lineHeight(.exact(points: 18)).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading)
@@ -275,10 +275,10 @@ struct HostScreen: View {
         line
         Button { workersShown[goal.run.id] = !shown } label: {
           HStack(spacing: 8) {
-            Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 12)).foregroundStyle(active ? Theme.accent : Theme.textDim)
-            Text(active ? "Goal 工作会话" : "已完成 Goal 会话").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text("\(workers.count)").font(.system(size: 10)).monospacedDigit().foregroundStyle(Theme.textFaint)
-            Image(systemName: shown ? "chevron.down" : "chevron.right").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+            Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 13.5)).foregroundStyle(active ? Theme.accent : Theme.textDim)
+            Text(active ? "Goal 工作会话" : "已完成 Goal 会话").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text("\(workers.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textFaint)
+            Image(systemName: shown ? "chevron.down" : "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
           }
           .padding(.leading, 31).padding(.trailing, Theme.Space.lg).padding(.vertical, 8).frame(minHeight: 44)
         }
@@ -312,12 +312,12 @@ struct HostScreen: View {
         Circle().fill(rail).frame(width: 6, height: 6)
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 8) {
-            Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(status).font(.system(size: 9.5)).foregroundStyle(lit ? Theme.accent : Theme.textFaint)
+            Text(name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(status).font(.system(size: 10.5)).foregroundStyle(lit ? Theme.accent : Theme.textFaint)
           }
-          if let preview { Text(preview).font(.system(size: 10.5)).foregroundStyle(Theme.textDim).lineLimit(1) }
+          if let preview { Text(preview).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1) }
         }
-        Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+        Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
       }
       .padding(.leading, 31).padding(.trailing, Theme.Space.lg).padding(.vertical, 8).frame(minHeight: 52)
     }
@@ -376,7 +376,7 @@ struct HostScreen: View {
 /// The computer's name in the bar of its page and of the form on it, in the old app's weight.
 struct HostTitle: View {
   var name: String
-  var body: some View { Text(name).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle).accessibilityAddTraits(.isHeader) }
+  var body: some View { Text(name).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle).accessibilityAddTraits(.isHeader) }
 }
 
 /// What a page has to say once, on the warning color; a touch takes it away.
@@ -385,7 +385,7 @@ struct Notice: View {
   var close: () -> Void
   var body: some View {
     Button(action: close) {
-      Text(text + "(点击关闭)").font(.system(size: 12)).foregroundStyle(Theme.warn).multilineTextAlignment(.leading)
+      Text(text + "(点击关闭)").font(.system(size: 13.5)).foregroundStyle(Theme.warn).multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.sm).background(Theme.warnBg)
     }.buttonStyle(.plain)
   }
@@ -403,18 +403,18 @@ struct CreateProgress: View {
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: Theme.Space.sm) {
           ProgressView().controlSize(.small).tint(Theme.accent)
-          Text("请求已发送，等待电脑返回会话").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
-          Text("\(seconds)s").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.textDim).accessibilityLabel("已等待 \(seconds) 秒")
+          Text("请求已发送，等待电脑返回会话").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
+          Text("\(seconds)s").font(.system(size: 13.5)).monospacedDigit().foregroundStyle(Theme.textDim).accessibilityLabel("已等待 \(seconds) 秒")
         }
         Text(seconds >= 12 ? "等待比平时久，可以先查看其他会话。停止等待不会撤销电脑上的创建请求，请先查看列表再重试。" : "可以继续浏览会话；打开其他会话后，将停止本次自动跳转。")
-          .font(.system(size: 12)).lineHeight(.exact(points: 18)).foregroundStyle(Theme.textDim).padding(.top, Theme.Space.sm)
+          .font(.system(size: 13.5)).lineHeight(.exact(points: 18)).foregroundStyle(Theme.textDim).padding(.top, Theme.Space.sm)
         HStack(spacing: Theme.Space.sm) {
           Spacer(minLength: 0)
           if let browse {
-            Button(action: browse) { Text("查看会话列表").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, Theme.Space.sm).frame(minHeight: 44) }
+            Button(action: browse) { Text("查看会话列表").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, Theme.Space.sm).frame(minHeight: 44) }
               .buttonStyle(PressRow(radius: Theme.Radius.sm))
           }
-          Button(action: stop) { Text("停止等待").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(.horizontal, Theme.Space.sm).frame(minHeight: 44) }
+          Button(action: stop) { Text("停止等待").font(.system(size: 14.5)).foregroundStyle(Theme.textDim).padding(.horizontal, Theme.Space.sm).frame(minHeight: 44) }
             .buttonStyle(PressRow(radius: Theme.Radius.sm)).accessibilityHint("停止手机等待，不撤销电脑上的创建请求")
         }
       }
@@ -455,9 +455,9 @@ private struct HostSummary: View {
           HStack(spacing: 7) {
             StatusDot(color: online ? Theme.success : Theme.textFaint, size: 7)
             Text((online ? "已连接" : "未连接") + (online ? (computer.latency.map { " · \($0)ms" } ?? "") + (way.map { " · " + $0 } ?? "") : ""))
-              .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            if let free = info.memFree, let total = info.memTotal, total > 0 { Text(Self.bytes(free) + " 可用").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Theme.textFaint).lineLimit(1) }
-            Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
+              .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if let free = info.memFree, let total = info.memTotal, total > 0 { Text(Self.bytes(free) + " 可用").font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.textFaint).lineLimit(1) }
+            Image(systemName: "chevron.right").font(.system(size: 13.5)).foregroundStyle(Theme.textFaint)
           }
           if !accounts.isEmpty || harness {
             Flow(spacing: 6) {
@@ -490,8 +490,8 @@ private struct HostSummary: View {
   private func pill(_ agent: String, _ value: String?, _ color: Color) -> some View {
     HStack(spacing: 5) {
       AgentGlyph(agent: agent, size: 12)
-      Text(agent).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim)
-      if let value { Text(value).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(color) }
+      Text(agent).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textDim)
+      if let value { Text(value).font(.system(size: 12.5, weight: .semibold)).monospacedDigit().foregroundStyle(color) }
     }
     .padding(.horizontal, 8).padding(.vertical, 4).background(Theme.surfaceRaised, in: Capsule())
   }
@@ -613,7 +613,7 @@ private struct GoalPanel: View {
     if !ordered.isEmpty {
       VStack(alignment: .leading, spacing: Theme.Space.sm) {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
-          Text("Goal 编排").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+          Text("Goal 编排").font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text)
           Spacer(minLength: 0)
           Text("\(ordered.count) 个进行中 · \(waiting.values.reduce(0) { $0 + $1.count }) 个待处理 Gate").font(Theme.meta).foregroundStyle(Theme.accent).multilineTextAlignment(.trailing)
         }
@@ -625,10 +625,10 @@ private struct GoalPanel: View {
             Button { if let lead { open(lead) } } label: {
               HStack(spacing: Theme.Space.sm) {
                 VStack(alignment: .leading, spacing: 3) {
-                  Text(run.objective).font(.system(size: 13, weight: .semibold)).lineHeight(.exact(points: 18)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
+                  Text(run.objective).font(.system(size: 14.5, weight: .semibold)).lineHeight(.exact(points: 18)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
                   Text("任务 \(done)/\(tasks.count) 已完成" + (busy > 0 ? " · \(busy) 处理中" : "")).font(Theme.meta).foregroundStyle(Theme.textDim)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                if run.coordinatorSessionId != nil { Image(systemName: "chevron.right").font(.system(size: 11.5)).foregroundStyle(Theme.textFaint) }
+                if run.coordinatorSessionId != nil { Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Theme.textFaint) }
               }
               .padding(.horizontal, Theme.Space.md).padding(.vertical, Theme.Space.sm).frame(minHeight: 62)
             }
@@ -636,11 +636,11 @@ private struct GoalPanel: View {
             ForEach(waiting[run.id] ?? []) { gate in
               Rectangle().fill(Theme.border).frame(height: Theme.hairline)
               VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                Text(gate.question).font(.system(size: 13, weight: .semibold)).lineHeight(.exact(points: 18)).foregroundStyle(Theme.text)
+                Text(gate.question).font(.system(size: 14.5, weight: .semibold)).lineHeight(.exact(points: 18)).foregroundStyle(Theme.text)
                 if let options = gate.options, !options.isEmpty {
                   Flow(spacing: Theme.Space.sm) {
                     ForEach(options, id: \.self) { option in
-                      Button { resolve(gate.id, option) } label: { Text(option).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, Theme.Space.md).frame(minHeight: 34) }
+                      Button { resolve(gate.id, option) } label: { Text(option).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, Theme.Space.md).frame(minHeight: 34) }
                         .buttonStyle(PressRow(radius: 17, fill: Theme.surface)).accessibilityLabel("选择 \(option)")
                     }
                   }
@@ -648,11 +648,11 @@ private struct GoalPanel: View {
                   let text = (typed[gate.id] ?? "").trimmingCharacters(in: .whitespaces)
                   HStack(spacing: Theme.Space.sm) {
                     TextField("", text: Binding(get: { typed[gate.id] ?? "" }, set: { typed[gate.id] = $0 }), prompt: Text("输入决定").foregroundStyle(Theme.textFaint))
-                      .font(.system(size: 13)).foregroundStyle(Theme.text).tint(Theme.accent)
+                      .font(.system(size: 14.5)).foregroundStyle(Theme.text).tint(Theme.accent)
                       .padding(.horizontal, Theme.Space.md).frame(minHeight: 38).background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
                       .accessibilityLabel("输入 Gate 决定")
                     Button { resolve(gate.id, text) } label: {
-                      Text("确认").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent).frame(minWidth: 54, minHeight: 38).background(Theme.accentDim, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+                      Text("确认").font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.accent).frame(minWidth: 54, minHeight: 38).background(Theme.accentDim, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
                     }.buttonStyle(PressFade()).disabled(text.isEmpty)
                   }
                 }

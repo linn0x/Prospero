@@ -230,7 +230,7 @@ extension View {
   func toast(_ toast: Binding<AppModel.Toast?>) -> some View {
     overlay(alignment: .bottom) {
       if let shown = toast.wrappedValue {
-        Text(shown.text).font(.system(size: 13)).foregroundStyle(Theme.bg).multilineTextAlignment(.center)
+        Text(shown.text).font(.system(size: 14.5)).foregroundStyle(Theme.bg).multilineTextAlignment(.center)
           .padding(.horizontal, 16).padding(.vertical, 9)
           .background(Theme.text, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
           .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
@@ -312,9 +312,9 @@ struct PromptSheet: View {
     let invalid = prompt.validate?(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)), problem = problem ?? (touched ? invalid : nil)
     return VStack(alignment: .leading, spacing: 0) {
       Text(prompt.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
-      if !prompt.message.isEmpty { Text(prompt.message).font(.system(size: 13)).lineSpacing(2).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
+      if !prompt.message.isEmpty { Text(prompt.message).font(.system(size: 14.5)).lineSpacing(2).foregroundStyle(Theme.textDim).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
       TextField(prompt.placeholder, text: $prompt.text, selection: $chosen, prompt: Text(prompt.placeholder).foregroundStyle(Theme.textFaint))
-        .font(.system(size: 16)).foregroundStyle(Theme.text).tint(Theme.accent)
+        .font(.system(size: 17.5)).foregroundStyle(Theme.text).tint(Theme.accent)
         .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).onSubmit { finish(close) }.disabled(busy)
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10))
@@ -322,13 +322,13 @@ struct PromptSheet: View {
         .padding(.top, 14)
         .onChange(of: prompt.text) { self.problem = nil; touched = true }
         .onChange(of: focused) { if focused { Task { Keyboard.plain() } } }
-      Text(problem ?? " ").font(.system(size: 12)).foregroundStyle(Theme.danger).frame(minHeight: 17).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
+      Text(problem ?? " ").font(.system(size: 13.5)).foregroundStyle(Theme.danger).frame(minHeight: 17).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
         .accessibilityHidden(problem == nil)
       HStack(spacing: 10) {
         Spacer()
-        Button("取消", action: close).font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
+        Button("取消", action: close).font(.system(size: 16.5)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
         Button { finish(close) } label: {
-          Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text(prompt.action).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
+          Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text(prompt.action).font(.system(size: 16.5, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
             .padding(.horizontal, 16).frame(minWidth: 78, minHeight: 40).background(Theme.accent, in: RoundedRectangle(cornerRadius: 9))
         }.buttonStyle(PressFade(to: 0.72)).disabled(busy || invalid != nil).opacity(busy || invalid != nil ? 0.42 : 1)
       }.padding(.top, 6)
@@ -370,8 +370,8 @@ struct Empty: View {
   var body: some View {
     VStack(spacing: Theme.Space.sm) {
       Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(Theme.textFaint)
-      Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
-      if !text.isEmpty { Text(text).font(.system(size: 12.5)).lineSpacing(3).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: 320) }
+      Text(title).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+      if !text.isEmpty { Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: 320) }
     }
     .padding(Theme.Space.lg).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
   }

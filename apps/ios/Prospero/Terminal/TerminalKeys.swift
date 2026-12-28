@@ -47,8 +47,8 @@ struct KeyBar: View {
 
   private var notice: some View {
     HStack(spacing: 8) {
-      Text("主机未连接；快捷键和粘贴已冻结，不会自动重放。").font(.system(size: 11.5)).foregroundStyle(Theme.warn).frame(maxWidth: .infinity, alignment: .leading)
-      Button("重试", action: retry).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text).buttonStyle(PressFade())
+      Text("主机未连接；快捷键和粘贴已冻结，不会自动重放。").font(.system(size: 13)).foregroundStyle(Theme.warn).frame(maxWidth: .infinity, alignment: .leading)
+      Button("重试", action: retry).font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.text).buttonStyle(PressFade())
     }
     .padding(.horizontal, 12).frame(minHeight: 34).background(Theme.warnBg)
   }
@@ -62,12 +62,12 @@ struct KeyBar: View {
         Button {
           recalled = min(recalled + 1, pane.history.count - 1)
           text = pane.history[recalled]
-        } label: { Text("↺").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 32, height: 32).card(7, fill: Theme.text.opacity(0.06), border: .clear) }
+        } label: { Text("↺").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 32, height: 32).card(7, fill: Theme.text.opacity(0.06), border: .clear) }
           .buttonStyle(PressFade(to: 0.6)).disabled(frozen || recalled >= pane.history.count - 1).opacity(frozen || recalled >= pane.history.count - 1 ? 0.38 : 1)
           .accessibilityLabel("上一条已发送命令")
       }
       TextField("", text: $text, prompt: Text(agent == "shell" ? "输入 Shell 命令（支持中文与语音）…" : "发消息给 \(Agents.name(agent))（支持中文、多行与语音）…").foregroundStyle(Theme.textFaint), axis: .vertical)
-        .font(.system(size: 13.5)).foregroundStyle(Theme.text).lineLimit(1...5)
+        .font(.system(size: 15)).foregroundStyle(Theme.text).lineLimit(1...5)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .focused(typing)
         .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
@@ -75,11 +75,11 @@ struct KeyBar: View {
         .accessibilityLabel("终端命令与提示词输入框")
         .onChange(of: text) { _, now in if recalled >= 0, pane.history.indices.contains(recalled), pane.history[recalled] != now { recalled = -1 } }
       if filled {
-        Button { submit(enter: false) } label: { Text("填入").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 9).frame(minHeight: 32).card(7, fill: Theme.text.opacity(0.06), border: .clear) }
+        Button { submit(enter: false) } label: { Text("填入").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 9).frame(minHeight: 32).card(7, fill: Theme.text.opacity(0.06), border: .clear) }
           .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1).accessibilityLabel("仅填入终端不回车")
       }
       Button { submit(enter: true) } label: {
-        Text(filled ? "发送 ⏎" : "回车 ⏎").font(.system(size: 12.5, weight: filled ? .bold : .semibold)).foregroundStyle(filled ? Theme.onAccent : Theme.text)
+        Text(filled ? "发送 ⏎" : "回车 ⏎").font(.system(size: 14, weight: filled ? .bold : .semibold)).foregroundStyle(filled ? Theme.onAccent : Theme.text)
           .padding(.horizontal, 11).frame(minHeight: 32).card(7, fill: filled ? Theme.accent : Theme.text.opacity(0.06), border: .clear)
       }
       .buttonStyle(PressFade(to: 0.6)).disabled(frozen).opacity(frozen ? 0.38 : 1)
@@ -102,12 +102,12 @@ struct KeyBar: View {
 
   private var letters: some View {
     HStack(spacing: 0) {
-      Text(pane.control && pane.option ? "Ctrl + Opt +" : pane.control ? "Ctrl +" : "Opt +").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.leading, 10).padding(.trailing, 6)
+      Text(pane.control && pane.option ? "Ctrl + Opt +" : pane.control ? "Ctrl +" : "Opt +").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent).padding(.leading, 10).padding(.trailing, 6)
       ScrollView(.horizontal) {
         HStack(spacing: 4) {
           ForEach(Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), id: \.self) { letter in
             Button { Haptics.light(); pane.key(pane.option && !pane.control ? letter.lowercased() : String(letter)) } label: {
-              Text(String(letter)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 32, height: 30)
+              Text(String(letter)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 32, height: 30)
             }.buttonStyle(KeyStyle(fixed: true)).accessibilityLabel("\(pane.control ? "Control " : "")\(pane.option ? "Option " : "")\(letter)")
           }
         }.padding(.trailing, 10)
@@ -166,7 +166,7 @@ struct KeyBar: View {
 
   /// A key. Those that send to the terminal are dimmed while it takes nothing.
   private func key(_ title: String, repeats: Bool = false, live: Bool = true, label: String? = nil, action: @escaping () -> Void) -> some View {
-    Button { Haptics.light(); action() } label: { Text(title).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.text) }
+    Button { Haptics.light(); action() } label: { Text(title).font(.system(size: 14)).monospacedDigit().foregroundStyle(Theme.text) }
       .buttonStyle(KeyStyle())
       .buttonRepeatBehavior(repeats ? .enabled : .disabled)
       .disabled(live && frozen).opacity(live && frozen ? 0.38 : 1)
@@ -174,7 +174,7 @@ struct KeyBar: View {
   }
   /// `quiet` is the "follows the system" key: lit, but in plain letters and a fainter edge.
   private func toggle(_ title: String, on: Bool, raised: Bool = false, quiet: Bool = false, live: Bool = false, label: String, action: @escaping () -> Void) -> some View {
-    Button { Haptics.select(); action() } label: { Text(title).font(.system(size: 12.5, weight: on && !quiet ? .bold : raised ? .semibold : .regular)).foregroundStyle(on ? Theme.accent : Theme.text).padding(.horizontal, quiet ? 1 : 0) }
+    Button { Haptics.select(); action() } label: { Text(title).font(.system(size: 14, weight: on && !quiet ? .bold : raised ? .semibold : .regular)).foregroundStyle(on ? Theme.accent : Theme.text).padding(.horizontal, quiet ? 1 : 0) }
       .buttonStyle(KeyStyle(fill: on ? Theme.accentBg : Theme.text.opacity(0.06), border: .clear))
       .disabled(live && frozen).opacity(live && frozen ? 0.38 : 1)
       .accessibilityLabel(label).accessibilityAddTraits(on ? [.isSelected] : [])

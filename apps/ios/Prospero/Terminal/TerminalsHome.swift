@@ -60,12 +60,12 @@ struct TerminalsHome: View {
       create(computer)
       if let problem { warning(problem) }
       HStack(spacing: 8) {
-        Text("已有终端 · \(all.count)").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text)
+        Text("已有终端 · \(all.count)").font(.system(size: 15.5, weight: .bold)).foregroundStyle(Theme.text)
         Spacer(minLength: 0)
         if running > 0 {
           HStack(spacing: 5) {
             Circle().fill(Theme.success).frame(width: 6, height: 6)
-            Text("\(running) 运行中").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.success)
+            Text("\(running) 运行中").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.success)
           }.padding(.horizontal, 9).padding(.vertical, 4).background(Theme.successBg, in: Capsule())
         }
       }.padding(.top, 4)
@@ -74,8 +74,8 @@ struct TerminalsHome: View {
     if all.isEmpty {
       VStack(spacing: 8) {
         Sym("terminal", 22).foregroundStyle(Theme.textFaint)
-        Text(computer.isOnline || computer.info != nil ? "还没有打开的 Shell 终端" : "正在读取设备上的终端…").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-        Text("点击上方「新建终端」即可在主目录或所选工作区启动；离开页面会保留后台进程。").font(.system(size: 12)).lineSpacing(3).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
+        Text(computer.isOnline || computer.info != nil ? "还没有打开的 Shell 终端" : "正在读取设备上的终端…").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text)
+        Text("点击上方「新建终端」即可在主目录或所选工作区启动；离开页面会保留后台进程。").font(.system(size: 13.5)).lineSpacing(3).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
       }
       .padding(.vertical, 32).padding(.horizontal, 20).frame(maxWidth: .infinity).card(Theme.Radius.lg)
     }
@@ -85,9 +85,9 @@ struct TerminalsHome: View {
   private func connecting(_ computer: Computer) -> some View {
     HStack(spacing: 10) {
       Circle().fill(Theme.warn).frame(width: 7, height: 7)
-      Text("正在连接设备，连接后可新建或进入终端。").font(.system(size: 12.5)).lineSpacing(2).foregroundStyle(Theme.warn).frame(maxWidth: .infinity, alignment: .leading)
+      Text("正在连接设备，连接后可新建或进入终端。").font(.system(size: 14)).lineSpacing(2).foregroundStyle(Theme.warn).frame(maxWidth: .infinity, alignment: .leading)
       Button { computer.wake(); computer.connect() } label: {
-        Text("重连").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6).background(Theme.surface, in: Capsule())
+        Text("重连").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6).background(Theme.surface, in: Capsule())
       }.buttonStyle(PressFade(to: 0.6))
     }
     .padding(.horizontal, 14).padding(.vertical, 10).card(Theme.Radius.md, fill: Theme.warnBg, border: Theme.warn.opacity(0.5))
@@ -96,7 +96,7 @@ struct TerminalsHome: View {
   private func warning(_ text: String) -> some View {
     HStack(alignment: .top, spacing: 10) {
       Sym("exclamationmark.triangle.fill", 16).foregroundStyle(Theme.warn)
-      Text(text).font(.system(size: 12.5)).lineSpacing(2).foregroundStyle(Theme.warn).frame(maxWidth: .infinity, alignment: .leading)
+      Text(text).font(.system(size: 14)).lineSpacing(2).foregroundStyle(Theme.warn).frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(.horizontal, 14).padding(.vertical, 10).card(Theme.Radius.md, fill: Theme.warnBg, border: Theme.warn.opacity(0.5))
   }
@@ -109,12 +109,12 @@ struct TerminalsHome: View {
       HStack(spacing: 12) {
         Sym("terminal", 18).foregroundStyle(Theme.text).frame(width: 38, height: 38).card(11, fill: Theme.surfaceRaised)
         VStack(alignment: .leading, spacing: 2) {
-          Text("新建 Shell 终端").font(.system(size: 15.5, weight: .bold)).foregroundStyle(Theme.text)
-          Text("电脑默认 Shell · 支持中文输入栏、方向键连发、88 列宽屏与链接提取").font(.system(size: 12)).lineSpacing(3).foregroundStyle(Theme.textFaint)
+          Text("新建 Shell 终端").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
+          Text("电脑默认 Shell · 支持中文输入栏、方向键连发、88 列宽屏与链接提取").font(.system(size: 13.5)).lineSpacing(3).foregroundStyle(Theme.textFaint)
         }
       }
       VStack(alignment: .leading, spacing: 10) {
-        Text("工作区与起始目录").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+        Text("工作区与起始目录").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim)
         ScrollView(.horizontal) {
           HStack(spacing: 8) {
             chip("主目录 (~)", "house.fill", 13, on: atHome) { path = "" }
@@ -124,7 +124,7 @@ struct TerminalsHome: View {
         }.scrollIndicators(.hidden).scrollClipDisabled()
         HStack(spacing: 4) {
           TextField("", text: $path, prompt: Text(home.map { "\($0)（主目录）" } ?? "留空使用电脑的用户主目录").foregroundStyle(Theme.textFaint))
-            .font(.custom("Menlo", size: 12.5)).foregroundStyle(Theme.text).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
+            .font(.custom("Menlo", size: 14)).foregroundStyle(Theme.text).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
             .onSubmit { start(computer) }
             .accessibilityLabel("终端起始目录")
           if !path.isEmpty {
@@ -139,7 +139,7 @@ struct TerminalsHome: View {
       Button { start(computer) } label: {
         HStack(spacing: 8) {
           if starting { ProgressView().tint(Theme.bg) } else { Sym("plus", 17, .semibold) }
-          Text(starting ? "正在启动终端…" : "新建终端").font(.system(size: 14.5, weight: .bold))
+          Text(starting ? "正在启动终端…" : "新建终端").font(.system(size: 16, weight: .bold))
         }
         .foregroundStyle(Theme.bg).frame(maxWidth: .infinity, minHeight: 46).background(Theme.text, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
       }
@@ -152,7 +152,7 @@ struct TerminalsHome: View {
     Button { Haptics.select(); action() } label: {
       HStack(spacing: 6) {
         Sym(symbol, points)
-        Text(title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+        Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
       }
       .foregroundStyle(on ? Theme.bg : Theme.text).padding(.horizontal, 11).frame(minHeight: 34).frame(maxWidth: 210)
       .background(on ? Theme.text : Theme.surfaceRaised, in: Capsule())
@@ -194,13 +194,13 @@ struct TerminalsHome: View {
           Sym("terminal", 18).foregroundStyle(Theme.text).frame(width: 36, height: 36).card(10, fill: Theme.surfaceRaised).opacity(over ? 0.65 : 1)
           VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-              Text(session.title.isEmpty ? "Shell 终端" : session.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+              Text(session.title.isEmpty ? "Shell 终端" : session.title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
               HStack(spacing: 4) {
                 if !over { Circle().fill(Theme.success).frame(width: 5, height: 5) }
-                Text(over ? "已结束" : "运行中").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(over ? Theme.textFaint : Theme.success)
+                Text(over ? "已结束" : "运行中").font(.system(size: 12, weight: .semibold)).foregroundStyle(over ? Theme.textFaint : Theme.success)
               }.padding(.horizontal, 7).padding(.vertical, 2).background(over ? Theme.surfaceRaised : Theme.successBg, in: Capsule()).fixedSize()
             }
-            Text("\(Self.plain(session.cwd) == home ? "主目录" : Words.name(session.cwd)) · \(session.cwd)").font(.custom("Menlo", size: 11.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
+            Text("\(Self.plain(session.cwd) == home ? "主目录" : Words.name(session.cwd)) · \(session.cwd)").font(.custom("Menlo", size: 13)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           Sym("chevron.right", 16).foregroundStyle(Theme.textFaint)
@@ -237,7 +237,7 @@ struct TerminalsHome: View {
       Button { Haptics.warning(); run() } label: {
         HStack(spacing: 8) {
           Sym(symbol, 17)
-          Text(action).font(.system(size: 14, weight: .bold))
+          Text(action).font(.system(size: 15.5, weight: .bold))
         }
         .foregroundStyle(Theme.danger).frame(maxWidth: .infinity, minHeight: 46)
         .card(Theme.Radius.md, fill: Theme.dangerBg, border: Theme.danger)
@@ -248,10 +248,10 @@ struct TerminalsHome: View {
   private func unsupported(_ computer: Computer) -> some View {
     VStack(spacing: 10) {
       Sym("terminal", 22).foregroundStyle(Theme.textFaint)
-      Text(computer.info == nil ? "正在确认设备类型…" : "这台电脑没有终端服务").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-      Text("连接支持终端的电脑后可新建和管理 Shell 终端。").font(.system(size: 12)).lineSpacing(3).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
+      Text(computer.info == nil ? "正在确认设备类型…" : "这台电脑没有终端服务").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text)
+      Text("连接支持终端的电脑后可新建和管理 Shell 终端。").font(.system(size: 13.5)).lineSpacing(3).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
       Button { computer.wake(); computer.connect() } label: {
-        Text("重连设备").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 16).padding(.vertical, 8).background(Theme.accentBg, in: Capsule())
+        Text("重连设备").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 16).padding(.vertical, 8).background(Theme.accentBg, in: Capsule())
       }.buttonStyle(PressFade(to: 0.6))
     }
     .padding(.vertical, 32).padding(.horizontal, 20).frame(maxWidth: .infinity).card(Theme.Radius.lg)

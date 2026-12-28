@@ -34,10 +34,10 @@ struct GitScreen: View {
       VStack(spacing: 0) {
         if let state, isRepo {
           HStack(spacing: 10) {
-            Text(state.branch ?? "(无分支)").font(.system(size: 14)).foregroundStyle(Theme.accent).lineLimit(1)
-            if state.ahead > 0 || state.behind > 0 { Text(verbatim: (state.ahead > 0 ? "↑\(state.ahead)" : "") + (state.behind > 0 ? " ↓\(state.behind)" : "")).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.warn) }
+            Text(state.branch ?? "(无分支)").font(.system(size: 15.5)).foregroundStyle(Theme.accent).lineLimit(1)
+            if state.ahead > 0 || state.behind > 0 { Text(verbatim: (state.ahead > 0 ? "↑\(state.ahead)" : "") + (state.behind > 0 ? " ↓\(state.behind)" : "")).font(.system(size: 13.5)).monospacedDigit().foregroundStyle(Theme.warn) }
             Spacer(minLength: 0)
-            Text("\(rows.count) 处改动").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+            Text("\(rows.count) 处改动").font(.system(size: 13.5)).foregroundStyle(Theme.textDim)
           }
           .padding(.horizontal, Theme.Space.lg).padding(.vertical, 10)
           .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
@@ -85,7 +85,7 @@ struct GitScreen: View {
   }
 
   private func note(_ text: String) -> some View {
-    Text(text).font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).padding(28).frame(maxWidth: .infinity)
+    Text(text).font(.system(size: 14.5)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).padding(28).frame(maxWidth: .infinity)
   }
 
   private func row(_ row: Row) -> some View {
@@ -98,9 +98,9 @@ struct GitScreen: View {
     return SwipeRow(actions: actions) {
       Button { shown = on ? nil : Shown(path: file.path, staged: row.staged) } label: {
         HStack(spacing: 10) {
-          Text(letter.isEmpty ? "M" : letter).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.onAccent)
+          Text(letter.isEmpty ? "M" : letter).font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.onAccent)
             .frame(width: 22).padding(.vertical, 2).background(row.staged ? Theme.success : Theme.warn, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-          Text(file.path).font(.system(size: 13)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
+          Text(file.path).font(.system(size: 14.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minHeight: 17.67).padding(.horizontal, Theme.Space.lg).padding(.vertical, 12)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
@@ -114,11 +114,11 @@ struct GitScreen: View {
     VStack(spacing: 0) {
       Rectangle().fill(Theme.border).frame(height: Theme.hairline)
       HStack {
-        Text(shown.path).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
-        Button("关闭") { self.shown = nil }.font(.system(size: 13)).foregroundStyle(Theme.accent).buttonStyle(PressFade())
+        Text(shown.path).font(.system(size: 13.5)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
+        Button("关闭") { self.shown = nil }.font(.system(size: 14.5)).foregroundStyle(Theme.accent).buttonStyle(PressFade())
       }.padding(.horizontal, 14).padding(.vertical, 8)
       if let patch {
-        if patch.isEmpty { Text("没有可显示的差异。").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(28).frame(maxWidth: .infinity) }
+        if patch.isEmpty { Text("没有可显示的差异。").font(.system(size: 14.5)).foregroundStyle(Theme.textDim).padding(28).frame(maxWidth: .infinity) }
         else {
           ScrollView { view(patch, of: shown.path) }
         }
@@ -144,11 +144,11 @@ struct GitScreen: View {
           .buttonStyle(PressFade(to: 0.7)).accessibilityLabel("收起键盘")
       }
       TextField("", text: $message, prompt: Text(staged ? "提交信息" : "先暂存一些改动").foregroundStyle(Theme.textFaint), axis: .vertical)
-        .font(.system(size: 14)).foregroundStyle(Theme.text).lineLimit(1...4).focused($typing).disabled(!staged)
+        .font(.system(size: 15.5)).foregroundStyle(Theme.text).lineLimit(1...4).focused($typing).disabled(!staged)
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       Button { commit() } label: {
-        Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text("提交").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
+        Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text("提交").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
           .padding(.horizontal, 18).padding(.vertical, 11).background(ready ? Theme.accent : Theme.pressed, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       }.buttonStyle(PressFade(to: 0.7)).disabled(!ready)
     }

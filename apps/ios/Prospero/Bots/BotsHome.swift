@@ -87,11 +87,11 @@ struct BotsHome: View {
           row(link, computer, main: true, divider: index > (masterFirst ? 1 : 0))
         }
         if !found.recent.isEmpty {
-          Text("最近对话").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.top, 24).padding(.bottom, 5).accessibilityAddTraits(.isHeader)
+          Text("最近对话").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.top, 24).padding(.bottom, 5).accessibilityAddTraits(.isHeader)
           ForEach(Array(found.recent.enumerated()), id: \.element.id) { index, link in row(link, computer, main: false, divider: index > 0) }
         }
         if found.assistants.isEmpty, found.recent.isEmpty {
-          Text(query.trimmingCharacters(in: .whitespaces).isEmpty ? "暂无对话" : "没有匹配的助理或对话").font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity).padding(.top, 60)
+          Text(query.trimmingCharacters(in: .whitespaces).isEmpty ? "暂无对话" : "没有匹配的助理或对话").font(.system(size: 16.5)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity).padding(.top, 60)
         }
       }
       .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 24)
@@ -107,13 +107,13 @@ struct BotsHome: View {
         HStack(spacing: 8) {
           Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(Theme.textFaint)
           TextField("搜索助理和对话", text: $query, prompt: Text("搜索助理和对话").foregroundStyle(Theme.textFaint))
-            .font(.system(size: 16)).foregroundStyle(Theme.text).tint(BotTheme.accent)
+            .font(.system(size: 17.5)).foregroundStyle(Theme.text).tint(BotTheme.accent)
             .focused($typing).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
             .frame(minHeight: 46)
         }
         .padding(.horizontal, 12).background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         Button { query = ""; searching = false } label: {
-          Text("取消").font(.system(size: 15)).foregroundStyle(Theme.textDim).padding(.leading, 10).frame(minWidth: 46, minHeight: 46)
+          Text("取消").font(.system(size: 16.5)).foregroundStyle(Theme.textDim).padding(.leading, 10).frame(minWidth: 46, minHeight: 46)
         }.buttonStyle(PressFade(to: 0.58))
       } else {
         Text("对话").font(.system(size: 30, weight: .bold)).tracking(-0.6).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
@@ -150,12 +150,12 @@ struct BotsHome: View {
         VStack(alignment: .leading, spacing: 5) {
           HStack(spacing: 10) {
             Text(link.title).font(.system(size: master ? 18 : 16, weight: master ? .bold : .semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            if link.updated > 0 { Text(BotWords.dayClock(link.updated)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.textFaint) }
+            if link.updated > 0 { Text(BotWords.dayClock(link.updated)).font(.system(size: 13.5)).monospacedDigit().foregroundStyle(Theme.textFaint) }
           }
           HStack(spacing: 10) {
-            Text((!main && !link.bot.isMaster ? link.bot.name + " · " : "") + summary).font(.system(size: 14)).foregroundStyle(live == nil ? Theme.textDim : BotTheme.accent).lineLimit(1).frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+            Text((!main && !link.bot.isMaster ? link.bot.name + " · " : "") + summary).font(.system(size: 15.5)).foregroundStyle(live == nil ? Theme.textDim : BotTheme.accent).lineLimit(1).frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
             if link.unread > 0 {
-              Text(link.unread > 99 ? "99+" : "\(link.unread)").font(.system(size: 11, weight: .bold)).foregroundStyle(BotTheme.onAccent)
+              Text(link.unread > 99 ? "99+" : "\(link.unread)").font(.system(size: 12.5, weight: .bold)).foregroundStyle(BotTheme.onAccent)
                 .padding(.horizontal, 5).frame(minWidth: 19, minHeight: 19).background(BotTheme.accent, in: Capsule())
             }
           }

@@ -172,7 +172,7 @@ struct WelcomeHome: View {
       .navigationTitle("Prospero").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button { model.push(.settings) } label: { Image(systemName: "gearshape.fill").font(.system(size: 13)).foregroundStyle(Theme.text) }
+          Button { model.push(.settings) } label: { Image(systemName: "gearshape.fill").font(.system(size: 14.5)).foregroundStyle(Theme.text) }
             .accessibilityLabel("设置").accessibilityHint("打开应用、首页和设备连接设置")
         }
       }

@@ -39,7 +39,7 @@ struct HostsSheet: View {
         HStack(spacing: Theme.Space.md) {
           StatusDot(color: state.color)
           VStack(alignment: .leading, spacing: 2) {
-            Text(paired.host.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+            Text(paired.host.name).font(.system(size: 16.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
             Text(state.detail).font(Theme.meta).foregroundStyle(Theme.textFaint).lineLimit(1)
           }.frame(maxWidth: .infinity, alignment: .leading)
           if selected { Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(Theme.accent) }
@@ -49,10 +49,10 @@ struct HostsSheet: View {
       .buttonStyle(PressRow(radius: Theme.Radius.md))
       .accessibilityLabel("\(paired.host.name)，\(state.detail)").accessibilityAddTraits(selected ? [.isSelected] : [])
       Button { dismiss(); model.current = paired.id; model.push(.computer(host: paired.id)) } label: {
-        Image(systemName: "pencil").font(.system(size: 16)).foregroundStyle(Theme.textDim).frame(width: 42, height: 42)
+        Image(systemName: "pencil").font(.system(size: 17.5)).foregroundStyle(Theme.textDim).frame(width: 42, height: 42)
       }.buttonStyle(PressRow(radius: Theme.Radius.sm)).accessibilityLabel("编辑 \(paired.host.name)")
       Button { Haptics.warning(); removing = paired } label: {
-        Image(systemName: "trash").font(.system(size: 16)).foregroundStyle(Theme.danger).frame(width: 42, height: 42)
+        Image(systemName: "trash").font(.system(size: 17.5)).foregroundStyle(Theme.danger).frame(width: 42, height: 42)
       }.buttonStyle(PressRow(radius: Theme.Radius.sm)).accessibilityLabel("删除 \(paired.host.name)")
     }
     .padding(.trailing, 4)

@@ -23,7 +23,7 @@ struct ComputerScreen: View {
           radio(.direct, "直连", "只连接电脑地址")
           radio(.relay, "中继", "只通过中继连接")
         }.padding(.top, 2)
-        Text("当前实际路径：" + path).font(.system(size: 12)).lineHeight(.exact(points: 18)).foregroundStyle(Theme.accent)
+        Text("当前实际路径：" + path).font(.system(size: 13.5)).lineHeight(.exact(points: 18)).foregroundStyle(Theme.accent)
 
         title("连接地址")
         note("连接时会并发尝试全部地址,最先握手成功的胜出。切换网络后通常仍是同一条, 所以多留几条不会变慢。")
@@ -32,12 +32,12 @@ struct ComputerScreen: View {
         }
         ForEach(paired.host.addrs, id: \.self) { item in
           HStack(spacing: Theme.Space.md) {
-            Text(item + (paired.host.lastGoodAddr == item ? "  · 上次成功" : "")).font(.system(size: 14)).monospacedDigit().foregroundStyle(Theme.text)
+            Text(item + (paired.host.lastGoodAddr == item ? "  · 上次成功" : "")).font(.system(size: 15.5)).monospacedDigit().foregroundStyle(Theme.text)
               .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             Button {
               change { host in host.addrs.removeAll { $0 == item }; if host.lastGoodAddr == item { host.lastGoodAddr = nil } }
               model.say("已移除 " + item)
-            } label: { Image(systemName: "trash").font(.system(size: 14)).foregroundStyle(Theme.danger).frame(width: 16, height: 16).contentShape(Rectangle().inset(by: -8)) }
+            } label: { Image(systemName: "trash").font(.system(size: 15.5)).foregroundStyle(Theme.danger).frame(width: 16, height: 16).contentShape(Rectangle().inset(by: -8)) }
               .buttonStyle(PressFade()).accessibilityLabel("删除地址 \(item)")
           }
           .padding(.vertical, 11).overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
@@ -63,11 +63,11 @@ struct ComputerScreen: View {
         } else {
           VStack(alignment: .leading, spacing: 8) {
             warn("这台主机没有中继凭证，不能保存中继模式。")
-            Button { model.push(.pair(manual: false)) } label: { Text("重新扫码配对").font(.system(size: 14)).foregroundStyle(Theme.accent).padding(.horizontal, 12).padding(.vertical, 10) }
+            Button { model.push(.pair(manual: false)) } label: { Text("重新扫码配对").font(.system(size: 15.5)).foregroundStyle(Theme.accent).padding(.horizontal, 12).padding(.vertical, 10) }
               .buttonStyle(PressFade()).accessibilityLabel("重新扫码配对以设置中继")
           }.padding(.vertical, 4)
         }
-        Text("改地址、端口或 URL 不影响配对凭证。缺少中继 ticket 时必须重新扫码，不能手动补填。").font(.system(size: 11)).lineHeight(.exact(points: 16)).foregroundStyle(Theme.textFaint).padding(.top, 18)
+        Text("改地址、端口或 URL 不影响配对凭证。缺少中继 ticket 时必须重新扫码，不能手动补填。").font(.system(size: 12.5)).lineHeight(.exact(points: 16)).foregroundStyle(Theme.textFaint).padding(.top, 18)
       }
       .padding(16).frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -89,17 +89,17 @@ struct ComputerScreen: View {
     return relay ? "中继" : "直连" + (reached.map { " · " + $0 } ?? "")
   }
 
-  private func title(_ text: String) -> some View { Text(text).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).padding(.top, 12).accessibilityAddTraits(.isHeader) }
-  private func note(_ text: String) -> some View { Text(text).font(.system(size: 12)).lineHeight(.exact(points: 17)).foregroundStyle(Theme.textDim) }
-  private func warn(_ text: String) -> some View { Text(text).font(.system(size: 13)).foregroundStyle(Theme.danger).padding(.vertical, 6) }
+  private func title(_ text: String) -> some View { Text(text).font(.system(size: 16.5, weight: .semibold)).foregroundStyle(Theme.text).padding(.top, 12).accessibilityAddTraits(.isHeader) }
+  private func note(_ text: String) -> some View { Text(text).font(.system(size: 13.5)).lineHeight(.exact(points: 17)).foregroundStyle(Theme.textDim) }
+  private func warn(_ text: String) -> some View { Text(text).font(.system(size: 14.5)).foregroundStyle(Theme.danger).padding(.vertical, 6) }
   private func input(_ placeholder: String, text: Binding<String>) -> some View {
     TextField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.textFaint))
-      .font(.system(size: 14)).foregroundStyle(Theme.text).tint(Theme.accent).autocorrectionDisabled().textInputAutocapitalization(.never)
+      .font(.system(size: 15.5)).foregroundStyle(Theme.text).tint(Theme.accent).autocorrectionDisabled().textInputAutocapitalization(.never)
       .padding(.horizontal, 12).frame(height: 37).background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
       .accessibilityLabel(placeholder)
   }
   private func small(_ label: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) { Text(label).font(.system(size: 14)).foregroundStyle(Theme.accent).padding(.horizontal, 16).padding(.vertical, 10).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 8)) }
+    Button(action: action) { Text(label).font(.system(size: 15.5)).foregroundStyle(Theme.accent).padding(.horizontal, 16).padding(.vertical, 10).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 8)) }
       .buttonStyle(PressFade())
   }
   private func radio(_ way: RemoteLink.Options.Way, _ label: String, _ hint: String) -> some View {
@@ -113,8 +113,8 @@ struct ComputerScreen: View {
         Circle().strokeBorder(on ? Theme.accent : Theme.textFaint, lineWidth: 2).frame(width: 18, height: 18)
           .background { if on { Circle().fill(Theme.accent) } }
         VStack(alignment: .leading, spacing: 2) {
-          Text(label).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-          Text(hint).font(.system(size: 11)).foregroundStyle(Theme.textDim)
+          Text(label).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text)
+          Text(hint).font(.system(size: 12.5)).foregroundStyle(Theme.textDim)
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
       .padding(.horizontal, 12).frame(minHeight: 48)

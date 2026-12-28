@@ -111,7 +111,7 @@ struct SessionScreen: View {
     .overlay(alignment: .bottom) {
       if unread, !atEnd {
         Button { following = true; unread = false; withAnimation { position.scrollTo(edge: .bottom) } } label: {
-          Text("查看新内容 ↓").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.bg).padding(.horizontal, 15).padding(.vertical, 8)
+          Text("查看新内容 ↓").font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.bg).padding(.horizontal, 15).padding(.vertical, 8)
             .background(Theme.text, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).shadow(color: .black.opacity(0.32), radius: 4, y: 3)
         }.buttonStyle(JumpPress()).padding(.bottom, 14).transition(.opacity).accessibilityLabel("跳到最新内容")
       }
@@ -174,7 +174,7 @@ struct SessionScreen: View {
       if search != nil { searchBar }
       if let session, session.isArchived, !readOnly {
         Button { sheet = .lifecycle(archive: false) } label: {
-          Text("已归档 · 查看历史不会运行任务 · 点击继续对话").font(.system(size: 14)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+          Text("已归档 · 查看历史不会运行任务 · 点击继续对话").font(.system(size: 15.5)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, alignment: .leading).padding(12)
         }.buttonStyle(PressRow(fill: Theme.surface))
       }
     }
@@ -185,14 +185,14 @@ struct SessionScreen: View {
     let others = agent == nil ? computer.sessions.count : 0
     return HStack(spacing: 8) {
       if pushed {
-        Button { dismiss() } label: { Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -10)) }
+        Button { dismiss() } label: { Image(systemName: "chevron.left").font(.system(size: 17.5, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -10)) }
           .buttonStyle(HeaderPress()).accessibilityLabel("返回项目会话列表")
       }
       Button { sheet = .switcher } label: {
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 5) {
-            Text(subagent?.name ?? session?.title ?? "会话").font(.system(size: 13.5, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
-            if others > 1 { Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
+            Text(subagent?.name ?? session?.title ?? "会话").font(.system(size: 15, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
+            if others > 1 { Image(systemName: "chevron.down").font(.system(size: 12.5)).foregroundStyle(Theme.textDim) }
           }
           if let session {
             HStack(spacing: 4) {
@@ -217,7 +217,7 @@ struct SessionScreen: View {
   }
 
   private func icon(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-    Button(action: action) { Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(Theme.textDim).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -8)) }
+    Button(action: action) { Image(systemName: symbol).font(.system(size: 14.5)).foregroundStyle(Theme.textDim).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -8)) }
       .buttonStyle(HeaderPress()).accessibilityLabel(label)
   }
 
@@ -238,9 +238,9 @@ struct SessionScreen: View {
       HStack(spacing: 8) {
         Circle().fill(Theme.warn).frame(width: 7, height: 7)
         Text({ if case .failed(let problem) = computer.state { "连接失败 · " + Words.problem(problem) } else { "连接已中断 · 正在自动恢复" } }())
-          .font(.system(size: 12)).lineSpacing(1).foregroundStyle(Theme.warn).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+          .font(.system(size: 13.5)).lineSpacing(1).foregroundStyle(Theme.warn).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
       }
-      Button("重试") { computer.connect() }.buttonStyle(PressFade()).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+      Button("重试") { computer.connect() }.buttonStyle(PressFade()).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
     }
     .padding(.horizontal, 12).padding(.vertical, 8).background(Theme.warnBg)
   }
@@ -253,8 +253,8 @@ struct SessionScreen: View {
           Button { model.push(.subagent(host: computer.id, sid: sid, agent: child.id)) } label: {
             HStack(spacing: 6) {
               Circle().fill(active ? Theme.accent : Theme.textFaint).frame(width: 7, height: 7)
-              Text(child.name).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
-              Text(SubagentWords.short(child.status)).font(.system(size: 9.5)).foregroundStyle(active ? Theme.accent : Theme.textFaint)
+              Text(child.name).font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+              Text(SubagentWords.short(child.status)).font(.system(size: 10.5)).foregroundStyle(active ? Theme.accent : Theme.textFaint)
             }
             .padding(.horizontal, 10).frame(minHeight: 30).frame(maxWidth: 220)
             .background(active ? Theme.accentBg : Theme.surface, in: Capsule())
@@ -270,11 +270,11 @@ struct SessionScreen: View {
 
   private var searchBar: some View {
     HStack(spacing: 9) {
-      Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(Theme.textFaint)
+      Image(systemName: "magnifyingglass").font(.system(size: 14.5)).foregroundStyle(Theme.textFaint)
       TextField("", text: Binding(get: { search ?? "" }, set: { search = $0 }), prompt: Text("在本会话中搜索…").foregroundStyle(Theme.textFaint))
-        .font(.system(size: 14)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).focused($searching)
+        .font(.system(size: 15.5)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).focused($searching)
         .padding(.horizontal, 11).padding(.vertical, 7).frame(minHeight: 36).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-      Button { search = nil } label: { Text("取消").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.accent).frame(minWidth: 44, minHeight: 44) }
+      Button { search = nil } label: { Text("取消").font(.system(size: 15.5, weight: .medium)).foregroundStyle(Theme.accent).frame(minWidth: 44, minHeight: 44) }
         .buttonStyle(PressFade()).accessibilityLabel("关闭消息搜索")
     }
     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -385,15 +385,15 @@ struct SessionScreen: View {
       } else if let assistant {
         VStack(spacing: 8) {
           Image(systemName: "sparkles").font(.system(size: 26)).foregroundStyle(BotTheme.accent).frame(height: 32)
-          Text("有什么想聊的？").font(.system(size: 16, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text)
-          Text("给 \(assistant.name) 发消息，开始对话。").font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+          Text("有什么想聊的？").font(.system(size: 17.5, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text)
+          Text("给 \(assistant.name) 发消息，开始对话。").font(.system(size: 14.5)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
         }.padding(.horizontal, 16).frame(height: 260).padding(.bottom, 37).frame(maxHeight: .infinity, alignment: .bottom)
       } else {
         VStack(spacing: 8) {
-          Image(systemName: search != nil ? "magnifyingglass" : "bubble.left.and.text.bubble.right").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
+          Image(systemName: search != nil ? "magnifyingglass" : "bubble.left.and.text.bubble.right").font(.system(size: 15.5)).foregroundStyle(Theme.textFaint)
             .frame(width: 48, height: 48).background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.bottom, 4)
-          Text(search != nil ? "没有找到消息" : "准备好了").font(.system(size: 16, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text)
-          Text(search != nil ? "换个关键词试试" : "直接描述需求，或点击左下角 ＋ 使用快捷指令").font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+          Text(search != nil ? "没有找到消息" : "准备好了").font(.system(size: 17.5, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text)
+          Text(search != nil ? "换个关键词试试" : "直接描述需求，或点击左下角 ＋ 使用快捷指令").font(.system(size: 14.5)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
         }.padding(.horizontal, 16).frame(height: 260).padding(.bottom, 37).frame(maxHeight: .infinity, alignment: .bottom)
       }
     }
@@ -445,7 +445,7 @@ struct SessionScreen: View {
     if let agent {
       Composer(computer: computer, sid: sid, session: session, subagent: subagent?.name ?? "子 Agent", busy: working != nil) { text, _, _ in computer.tell(sid, subagent: agent, text) }.equatable()
     } else if readOnly {
-      Text("此对话仅供查看，请在飞书中回复。").font(.system(size: 12)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
+      Text("此对话仅供查看，请在飞书中回复。").font(.system(size: 13.5)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
         .background { Theme.surface.ignoresSafeArea(.all, edges: .bottom) }
         .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
     } else if let assistant {
@@ -598,7 +598,7 @@ private struct HeaderLine: View {
       if session.pending > 0 { parts.append("\(session.pending) 项待处理") }
       if let tightest, tightest.utilization >= 80 { parts.append("\(tightest.label) \(Int(tightest.utilization.rounded()))%") }
     }
-    return Text(parts.joined(separator: " · ")).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Theme.textDim).lineLimit(1)
+    return Text(parts.joined(separator: " · ")).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.textDim).lineLimit(1)
   }
 
   private static func elapsed(since: Int64, now: Date) -> String {
@@ -623,13 +623,13 @@ private struct WorkingLine: View {
         .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
       if !waiting { ProgressView().tint(tint) }
-      Text(label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(waiting ? Theme.warn : tint).lineLimit(1).layoutPriority(1)
-      Text(waiting ? "处理后自动继续" : "可继续排队或引导").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).frame(maxWidth: .infinity, alignment: .trailing)
+      Text(label).font(.system(size: 14, weight: .semibold)).foregroundStyle(waiting ? Theme.warn : tint).lineLimit(1).layoutPriority(1)
+      Text(waiting ? "处理后自动继续" : "可继续排队或引导").font(.system(size: 12)).foregroundStyle(Theme.textFaint).lineLimit(1).frame(maxWidth: .infinity, alignment: .trailing)
       if let stop {
         Button(action: stop) {
           HStack(spacing: 4) {
-            Image(systemName: "stop.circle").font(.system(size: 13)).foregroundStyle(Theme.danger)
-            Text("停止").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.danger)
+            Image(systemName: "stop.circle").font(.system(size: 14.5)).foregroundStyle(Theme.danger)
+            Text("停止").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.danger)
           }.padding(.horizontal, 7).padding(.vertical, 5).background(Theme.dangerBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous)).contentShape(Rectangle().inset(by: -8))
         }.buttonStyle(PressFade(to: 0.68)).accessibilityLabel("停止 \(name) 当前任务")
       }

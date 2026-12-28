@@ -37,17 +37,17 @@ struct FilesScreen: View {
   private var list: some View {
     VStack(spacing: 0) {
       HStack(spacing: Theme.Space.md) {
-        Button { up() } label: { Text("← 上级").font(.system(size: 14)).foregroundStyle(dir.isEmpty ? Theme.textFaint : Theme.accent) }
+        Button { up() } label: { Text("← 上级").font(.system(size: 15.5)).foregroundStyle(dir.isEmpty ? Theme.textFaint : Theme.accent) }
           .buttonStyle(PressFade(to: 0.5)).disabled(dir.isEmpty)
-        Text("/" + dir).font(.system(size: 13)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
+        Text("/" + dir).font(.system(size: 14.5)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
       }
       .padding(.horizontal, Theme.Space.lg).padding(.vertical, 10)
       .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
-      if let problem { Text(problem).font(.system(size: 13)).foregroundStyle(Theme.danger).padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading) }
+      if let problem { Text(problem).font(.system(size: 14.5)).foregroundStyle(Theme.danger).padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading) }
       ScrollView {
         LazyVStack(spacing: 0) {
           ForEach(entries ?? []) { entry in row(entry) }
-          if entries?.isEmpty == true { Text("这个目录是空的").font(.system(size: 14)).foregroundStyle(Theme.textDim).padding(.top, 12).frame(maxWidth: .infinity) }
+          if entries?.isEmpty == true { Text("这个目录是空的").font(.system(size: 15.5)).foregroundStyle(Theme.textDim).padding(.top, 12).frame(maxWidth: .infinity) }
           if entries == nil, problem == nil { ProgressView().tint(Theme.accent).padding(28).frame(maxWidth: .infinity) }
         }
       }
@@ -59,11 +59,11 @@ struct FilesScreen: View {
     .navigationBarBackButtonHidden(!dir.isEmpty)
     .toolbar {
       if !dir.isEmpty {
-        ToolbarItem(placement: .topBarLeading) { Button("上一级") { up() }.font(.system(size: 16)).foregroundStyle(Theme.accent) }
+        ToolbarItem(placement: .topBarLeading) { Button("上一级") { up() }.font(.system(size: 17.5)).foregroundStyle(Theme.accent) }
       }
       ToolbarItemGroup(placement: .topBarTrailing) {
-        Button("新建夹") { makeFolder() }.font(.system(size: 16)).foregroundStyle(Theme.accent).accessibilityLabel("新建文件夹")
-        Button("上传") { importing = true }.font(.system(size: 16)).foregroundStyle(Theme.accent).disabled(moving != nil).accessibilityLabel("上传文件")
+        Button("新建夹") { makeFolder() }.font(.system(size: 17.5)).foregroundStyle(Theme.accent).accessibilityLabel("新建文件夹")
+        Button("上传") { importing = true }.font(.system(size: 17.5)).foregroundStyle(Theme.accent).disabled(moving != nil).accessibilityLabel("上传文件")
       }
     }
     .task(id: dir) { await load() }
@@ -92,9 +92,9 @@ struct FilesScreen: View {
       } label: {
         HStack(spacing: Theme.Space.md) {
           Sym(Self.symbol(entry), 17).foregroundStyle(entry.isFolder ? Theme.accent : Theme.textDim)
-          Text(entry.isFolder ? entry.name + "/" : entry.name).font(.system(size: 15)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+          Text(entry.isFolder ? entry.name + "/" : entry.name).font(.system(size: 16.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
           if moving == entry.name { ProgressView().controlSize(.small).tint(Theme.accent) }
-          else if !entry.isFolder { Text(Self.size(entry.size)).font(.system(size: 12)).foregroundStyle(Theme.textFaint) }
+          else if !entry.isFolder { Text(Self.size(entry.size)).font(.system(size: 13.5)).foregroundStyle(Theme.textFaint) }
         }
         .frame(minHeight: 18.4).padding(.horizontal, Theme.Space.lg).padding(.vertical, 13)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }

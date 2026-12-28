@@ -38,10 +38,10 @@ enum Theme {
 
   /// title 19 bold, body 15 medium, sub 13 (line 18), meta 11.5, mono 12 Menlo.
   static let title = Font.system(size: 19, weight: .bold)
-  static let body = Font.system(size: 15, weight: .medium)
-  static let sub = Font.system(size: 13)
-  static let meta = Font.system(size: 11.5)
-  static let mono = Font.custom("Menlo", size: 12)
+  static let body = Font.system(size: 16.5, weight: .medium)
+  static let sub = Font.system(size: 14.5)
+  static let meta = Font.system(size: 13)
+  static let mono = Font.custom("Menlo", size: 13.5)
 
   /// The color of a session's or a connection's state, by its name on the wire.
   static func status(_ name: String) -> Color {

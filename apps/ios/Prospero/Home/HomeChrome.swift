@@ -18,7 +18,7 @@ struct ModeSwitch: View {
   private func segment(_ title: String, on: Bool, color: Color, dot: Bool, action: @escaping () -> Void) -> some View {
     Button { if !on { Haptics.select(); action() } } label: {
       HStack(spacing: 5) {
-        Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(on ? color : Theme.textDim)
+        Text(title).font(.system(size: 16.5, weight: .semibold)).foregroundStyle(on ? color : Theme.textDim)
         if dot { Circle().fill(Theme.danger).frame(width: 6, height: 6) }
       }
       .padding(.horizontal, 11).frame(minWidth: 58, minHeight: 38)
@@ -42,8 +42,8 @@ struct HostPill: View {
     } label: {
       HStack(spacing: 6) {
         Circle().fill(state.color).frame(width: 6.5, height: 6.5)
-        Text(name).font(.system(size: 15)).foregroundStyle(Theme.text).lineLimit(1)
-        Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.textDim)
+        Text(name).font(.system(size: 16.5)).foregroundStyle(Theme.text).lineLimit(1)
+        Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textDim)
       }
       .padding(.horizontal, 8).frame(maxWidth: 122, minHeight: 36)
     }
@@ -70,7 +70,7 @@ private struct HomeHeader: ViewModifier {
       if shown { ToolbarItem(placement: .topBarLeading) { ModeSwitch() } }
       ToolbarItemGroup(placement: .topBarTrailing) {
         HostPill()
-        Button { model.sheet = .more } label: { Image(systemName: "ellipsis.circle").font(.system(size: 14)).foregroundStyle(Theme.text) }
+        Button { model.sheet = .more } label: { Image(systemName: "ellipsis.circle").font(.system(size: 15.5)).foregroundStyle(Theme.text) }
           .accessibilityLabel("更多功能").accessibilityHint("打开终端、账号与设置菜单")
       }
     }
@@ -99,13 +99,13 @@ struct ModeTabBar<Key: Hashable>: View {
               .frame(width: 30, height: 22)
               .overlay(alignment: .topTrailing) {
                 if item.badge > 0 {
-                  Text(item.badge > 99 ? "99+" : "\(item.badge)").font(.system(size: 9.5, weight: .bold)).monospacedDigit().foregroundStyle(.white)
+                  Text(item.badge > 99 ? "99+" : "\(item.badge)").font(.system(size: 10.5, weight: .bold)).monospacedDigit().foregroundStyle(.white)
                     .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16).background(Theme.danger, in: Capsule()).offset(x: 6, y: -4)
                 } else if item.dot {
                   Circle().fill(Theme.success).frame(width: 7, height: 7).overlay { Circle().strokeBorder(Theme.bg, lineWidth: 1.5).padding(-1.5) }.offset(x: -1, y: -1)
                 }
               }
-            Text(item.label).font(.system(size: 10.5, weight: on ? .bold : .semibold)).foregroundStyle(color).lineLimit(1)
+            Text(item.label).font(.system(size: 12, weight: on ? .bold : .semibold)).foregroundStyle(color).lineLimit(1)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(on ? Theme.pressed.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
@@ -180,11 +180,11 @@ struct NoticeCard: View {
   var body: some View {
     VStack(spacing: Theme.Space.sm) {
       Image(systemName: symbol).font(.system(size: 21)).foregroundStyle(tint)
-      Text(title).font(.system(size: 15, weight: .bold)).tracking(-0.3).foregroundStyle(Theme.text).multilineTextAlignment(.center)
-      Text(detail).font(.system(size: 12.5)).lineSpacing(3).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: 320)
+      Text(title).font(.system(size: 16.5, weight: .bold)).tracking(-0.3).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+      Text(detail).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).frame(maxWidth: 320)
       if let action {
         Button(action: run) {
-          Text(action).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent)
+          Text(action).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.accent)
             .padding(.horizontal, Theme.Space.lg).frame(minHeight: 38)
         }.buttonStyle(PressRow(radius: 8, fill: Theme.accentBg))
       }

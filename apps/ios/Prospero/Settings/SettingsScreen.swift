@@ -17,7 +17,7 @@ struct SettingsScreen: View {
     let computers = model.computers.list
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        Text("外观、阅读字号、常用设备与快捷指令统一在此配置。").font(.system(size: 12)).lined(19, of: 12).foregroundStyle(Theme.textDim).padding(.horizontal, 2)
+        Text("外观、阅读字号、常用设备与快捷指令统一在此配置。").font(.system(size: 13.5)).lined(19, of: 12).foregroundStyle(Theme.textDim).padding(.horizontal, 2)
 
         group("设备管理 · \(computers.count)", note: computers.isEmpty ? nil : "点击已配对设备可编辑直连地址、端口与 Relay。") {
           link("添加设备", "扫码或输入 IP 与配对码连接一台电脑", "plus", last: computers.isEmpty) { model.push(.pair(manual: false)) }
@@ -37,8 +37,8 @@ struct SettingsScreen: View {
         group("操作反馈", note: nil) {
           HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-              Text("设备切换震动").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-              Text("长按进入快速切换、滑过设备时提供轻微反馈").font(.system(size: 11)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
+              Text("设备切换震动").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text)
+              Text("长按进入快速切换、滑过设备时提供轻微反馈").font(.system(size: 12.5)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
             }.frame(maxWidth: .infinity, alignment: .leading)
             TintedSwitch(isOn: $switchHaptics).fixedSize().accessibilityLabel("设备切换震动")
           }.padding(14).frame(minHeight: 72)
@@ -59,12 +59,12 @@ struct SettingsScreen: View {
 
   private func group<Content: View>(_ title: String, note: String?, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 9) {
-      Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 3)
+      Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.horizontal, 3)
       VStack(spacing: 0) { content() }
         .frame(maxWidth: .infinity)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-      if let note { Text(note).font(.system(size: 11)).lined(17, of: 11).foregroundStyle(Theme.textFaint).padding(.horizontal, 3) }
+      if let note { Text(note).font(.system(size: 12.5)).lined(17, of: 11).foregroundStyle(Theme.textFaint).padding(.horizontal, 3) }
     }
   }
   private var line: some View { Rectangle().fill(Theme.border).frame(height: Theme.hairline) }
@@ -74,8 +74,8 @@ struct SettingsScreen: View {
       HStack(spacing: 12) {
         Sym(symbol, 18).foregroundStyle(Theme.accent).frame(width: 34, height: 34).background(Theme.accentBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         VStack(alignment: .leading, spacing: 4) {
-          Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-          Text(detail).font(.system(size: 11)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
+          Text(title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text)
+          Text(detail).font(.system(size: 12.5)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
         }.frame(maxWidth: .infinity, alignment: .leading)
         Sym("chevron.right", 16).foregroundStyle(Theme.textFaint)
       }
@@ -93,16 +93,16 @@ struct SettingsScreen: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
           Circle().fill(state.color).frame(width: 7, height: 7)
-          Text(paired.host.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+          Text(paired.host.name).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
           Spacer(minLength: 0)
-          Text(status).font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+          Text(status).font(.system(size: 12)).foregroundStyle(Theme.textDim)
           Sym("chevron.right", 16).foregroundStyle(Theme.textFaint)
         }
         Group {
-          Text(way + (relayed.map { $0 ? " · 当前经 Relay" : " · 当前直连" } ?? "") + " · \(paired.host.addrs.count) 个直连地址").font(.system(size: 11)).lined(16, of: 11).foregroundStyle(Theme.textDim)
+          Text(way + (relayed.map { $0 ? " · 当前经 Relay" : " · 当前直连" } ?? "") + " · \(paired.host.addrs.count) 个直连地址").font(.system(size: 12.5)).lined(16, of: 11).foregroundStyle(Theme.textDim)
           HStack(spacing: 7) {
-            Text("Relay").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
-            Text(paired.host.relay?.url ?? "未配置 · 重新扫码可添加凭证").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
+            Text("Relay").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+            Text(paired.host.relay?.url ?? "未配置 · 重新扫码可添加凭证").font(.system(size: 12)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
           }
         }.padding(.leading, 15)
       }
@@ -119,7 +119,7 @@ struct SettingsScreen: View {
       ForEach(values, id: \.self) { value in
         let on = value == selection.wrappedValue
         Button { if !on { Haptics.select(); selection.wrappedValue = value } } label: {
-          Text(title(value)).font(.system(size: 13, weight: .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim)
+          Text(title(value)).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim)
             .frame(maxWidth: .infinity, minHeight: 44).background(on ? Theme.accentDim : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous)).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : [])
       }
@@ -131,18 +131,18 @@ struct SettingsScreen: View {
     let size = Int(model.settings.chatSize)
     return VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("对话字体大小").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+        Text("对话字体大小").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text)
         Spacer()
-        Button { model.settings.chatSize = 15 } label: { Text("恢复默认").font(.system(size: 12)).foregroundStyle(size == 15 ? Theme.textFaint : Theme.accent).padding(.leading, 12).frame(minHeight: 44) }
-          .buttonStyle(PressFade()).disabled(size == 15).accessibilityLabel("恢复默认对话字号")
+        Button { model.settings.chatSize = Settings.chat } label: { Text("恢复默认").font(.system(size: 13.5)).foregroundStyle(size == Int(Settings.chat) ? Theme.textFaint : Theme.accent).padding(.leading, 12).frame(minHeight: 44) }
+          .buttonStyle(PressFade()).disabled(size == Int(Settings.chat)).accessibilityLabel("恢复默认对话字号")
       }
       HStack(spacing: 0) {
         step("A−", 15, off: size <= 12, label: "缩小对话字体") { model.settings.chatSize = Double(size - 1) }
-        Text("\(size)").font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text).frame(maxWidth: .infinity).accessibilityLabel("对话字号 \(size)")
+        Text("\(size)").font(.system(size: 16.5, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text).frame(maxWidth: .infinity).accessibilityLabel("对话字号 \(size)")
         step("A+", 21, off: size >= 22, label: "放大对话字体") { model.settings.chatSize = Double(size + 1) }
       }.background(Theme.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       Text("让每一段对话，都清晰易读。").font(.system(size: Double(size))).lined((Double(size) * 1.5).rounded(), of: Double(size)).foregroundStyle(Theme.textDim)
-      Text("应用于所有对话，自动保存。").font(.system(size: 11)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
+      Text("应用于所有对话，自动保存。").font(.system(size: 12.5)).lined(16, of: 11).foregroundStyle(Theme.textFaint)
     }.padding(14)
   }
   private func step(_ title: String, _ points: Double, off: Bool, label: String, action: @escaping () -> Void) -> some View {
@@ -162,7 +162,7 @@ struct SettingsScreen: View {
       editing.toggle()
     } label: {
       HStack {
-        Text((editing ? "收起编辑" : "编辑快捷指令") + (changed ? " · 未保存" : "")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+        Text((editing ? "收起编辑" : "编辑快捷指令") + (changed ? " · 未保存" : "")).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim)
         Spacer()
         Sym(editing ? "chevron.down" : "chevron.right", 15).foregroundStyle(Theme.textDim)
       }.padding(.horizontal, 14).frame(minHeight: 52)
@@ -179,20 +179,20 @@ struct SettingsScreen: View {
           idle = model.settings.idleReplies.joined(separator: "\n"); busy = model.settings.busyReplies.joined(separator: "\n")
           touched = false; typing = false; Haptics.success(); model.say("快捷指令已保存")
         } label: {
-          Text("保存").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, minHeight: 40)
+          Text("保存").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, minHeight: 40)
             .background(Theme.accentBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
         }.buttonStyle(PressFade(to: 0.7)).disabled(!changed).opacity(changed ? 1 : 0.45).accessibilityLabel("保存快捷指令")
         Button { touched = true; idle = Settings.defaultIdle.joined(separator: "\n"); busy = Settings.defaultBusy.joined(separator: "\n") } label: {
-          Text("恢复默认").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(.horizontal, 14).frame(minHeight: 40)
+          Text("恢复默认").font(.system(size: 14.5)).foregroundStyle(Theme.textDim).padding(.horizontal, 14).frame(minHeight: 40)
         }.buttonStyle(PressFade()).accessibilityLabel("恢复默认快捷指令")
       }.padding(.horizontal, 12).padding(.vertical, 10)
     }
   }
   private func box(_ title: String, _ text: Binding<String>) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+      Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim)
       TextField("", text: Binding { text.wrappedValue } set: { if $0 != text.wrappedValue { touched = true; text.wrappedValue = $0 } }, prompt: Text("每行填写一条快捷指令").foregroundStyle(Theme.textFaint), axis: .vertical)
-        .font(.system(size: 14)).lineSpacing(5.3).foregroundStyle(Theme.text).focused($typing)
+        .font(.system(size: 15.5)).lineSpacing(5.3).foregroundStyle(Theme.text).focused($typing)
         .autocorrectionDisabled().padding(.top, 6.65).padding(.bottom, 4).frame(minHeight: 88, alignment: .top)
         .accessibilityLabel("\(title)的快捷指令，每行一条")
     }.padding(.horizontal, 14).padding(.vertical, 12)

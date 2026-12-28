@@ -70,12 +70,12 @@ struct BotTasksPage: View {
         Button { route = .action(task.id) } label: {
           VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-              Text(BotText.taskLabel(task.name)).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-              Text(task.status == "enabled" ? "运行中" : task.status == "paused" ? "已暂停" : "已完成").font(.system(size: 11, weight: .semibold)).foregroundStyle(BotTheme.accent)
+              Text(BotText.taskLabel(task.name)).font(.system(size: 15.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+              Text(task.status == "enabled" ? "运行中" : task.status == "paused" ? "已暂停" : "已完成").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(BotTheme.accent)
             }
             Text(BotWords.schedule(task) + (task.status == "enabled" && task.nextRunAt != nil ? " · 下次: " + BotWords.next(task.nextRunAt) : "")).botMeta().lineLimit(1)
-            if let error = task.lastError, !error.isEmpty { Text("上次异常：" + BotText.plain(error)).font(.system(size: 12)).lineSpacing(2).foregroundStyle(Theme.danger).lineLimit(2).multilineTextAlignment(.leading) }
-            else if let summary = task.lastSummary, !summary.isEmpty { Text(BotText.plain(summary)).font(.system(size: 12)).lineSpacing(2).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading) }
+            if let error = task.lastError, !error.isEmpty { Text("上次异常：" + BotText.plain(error)).font(.system(size: 13.5)).lineSpacing(2).foregroundStyle(Theme.danger).lineLimit(2).multilineTextAlignment(.leading) }
+            else if let summary = task.lastSummary, !summary.isEmpty { Text(BotText.plain(summary)).font(.system(size: 13.5)).lineSpacing(2).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading) }
           }.botCard()
         }.buttonStyle(PressFade(to: 0.72))
       }

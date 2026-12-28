@@ -10,9 +10,9 @@ struct BotCenter<Content: View>: View {
 }
 
 extension Text {
-  func botEmptyTitle() -> some View { font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center) }
-  func botEmptySub() -> some View { font(.system(size: 13)).lineSpacing(3.5).padding(.vertical, 1.75).foregroundStyle(Theme.textDim).multilineTextAlignment(.center) }
-  func botMeta() -> some View { font(.system(size: 12)).foregroundStyle(Theme.textDim) }
+  func botEmptyTitle() -> some View { font(.system(size: 17.5, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center) }
+  func botEmptySub() -> some View { font(.system(size: 14.5)).lineSpacing(3.5).padding(.vertical, 1.75).foregroundStyle(Theme.textDim).multilineTextAlignment(.center) }
+  func botMeta() -> some View { font(.system(size: 13.5)).foregroundStyle(Theme.textDim) }
 }
 
 /// The filled capsule button: "+ 新建任务", "确认创建".
@@ -20,7 +20,7 @@ struct BotPrimaryLabel: View {
   var text: String
   var wide = false
   var body: some View {
-    Text(text).font(.system(size: 13, weight: .bold)).foregroundStyle(BotTheme.onAccent)
+    Text(text).font(.system(size: 14.5, weight: .bold)).foregroundStyle(BotTheme.onAccent)
       .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: wide ? .infinity : nil)
       .background(BotTheme.accent, in: Capsule())
   }
@@ -33,8 +33,8 @@ struct BotBack: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 4) {
-        Image(systemName: "chevron.left").font(.system(size: 12, weight: .medium))
-        Text(title).font(.system(size: 13, weight: .semibold))
+        Image(systemName: "chevron.left").font(.system(size: 13.5, weight: .medium))
+        Text(title).font(.system(size: 14.5, weight: .semibold))
       }.foregroundStyle(BotTheme.accent).padding(.vertical, 4).contentShape(Rectangle().inset(by: -8))
     }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel(title)
   }
@@ -47,7 +47,7 @@ struct BotChip<Label: View>: View {
   @ViewBuilder var label: Label
   var body: some View {
     Button(action: action) {
-      label.font(.system(size: 12, weight: on ? .bold : .medium)).foregroundStyle(on ? BotTheme.onAccent : Theme.textDim).lineLimit(1)
+      label.font(.system(size: 13.5, weight: on ? .bold : .medium)).foregroundStyle(on ? BotTheme.onAccent : Theme.textDim).lineLimit(1)
         .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: 25)
         .background(on ? BotTheme.accent : Theme.surface, in: Capsule())
         .overlay { Capsule().strokeBorder(on ? BotTheme.accent : Theme.border, lineWidth: Theme.hairline) }
@@ -65,7 +65,7 @@ struct BotPreset: View {
   var action: () -> Void
   var body: some View {
     Button(action: action) {
-      Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+      Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
         .padding(.horizontal, 11).padding(.vertical, 7)
         .background(Theme.surfaceRaised, in: Capsule())
         .overlay { Capsule().strokeBorder(Theme.border, lineWidth: Theme.hairline) }
@@ -82,7 +82,7 @@ struct BotChipRow<Content: View>: View {
 extension View {
   /// The bordered field of the assistant's forms.
   func botInput(minHeight: Double = 38) -> some View {
-    font(.system(size: 13)).foregroundStyle(Theme.text).tint(BotTheme.accent)
+    font(.system(size: 14.5)).foregroundStyle(Theme.text).tint(BotTheme.accent)
       .padding(.horizontal, 11).padding(.vertical, 10).frame(minHeight: minHeight, alignment: .topLeading)
       .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
@@ -126,7 +126,7 @@ struct BotSwitchRow: View {
   var body: some View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 0) {
-        Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+        Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text)
         if !detail.isEmpty { Text(detail).botMeta() }
       }.frame(maxWidth: .infinity, alignment: .leading)
       Toggle(title, isOn: $isOn).labelsHidden().tint(.green)
@@ -149,13 +149,13 @@ struct BotAction: View {
     let tint = destructive ? Theme.danger : BotTheme.accent
     Button(action: action) {
       HStack(spacing: Theme.Space.md) {
-        Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(tint)
+        Image(systemName: symbol).font(.system(size: 16.5)).foregroundStyle(tint)
           .frame(width: 36, height: 36).background(destructive ? Theme.dangerBg : BotTheme.accentBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
         VStack(alignment: .leading, spacing: 2) {
-          Text(label).font(.system(size: 15, weight: .semibold)).foregroundStyle(destructive ? tint : Theme.text).multilineTextAlignment(.leading)
+          Text(label).font(.system(size: 16.5, weight: .semibold)).foregroundStyle(destructive ? tint : Theme.text).multilineTextAlignment(.leading)
           if !detail.isEmpty { Text(detail).font(Theme.meta).lineSpacing(2).foregroundStyle(Theme.textDim).multilineTextAlignment(.leading).lineLimit(2) }
         }.frame(maxWidth: .infinity, alignment: .leading)
-        Image(systemName: "chevron.right").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
+        Image(systemName: "chevron.right").font(.system(size: 15.5)).foregroundStyle(Theme.textFaint)
       }
       .padding(.vertical, 10).padding(.horizontal, Theme.Space.sm).frame(minHeight: 54)
     }
@@ -172,7 +172,7 @@ struct BotGroup<Content: View>: View {
   @ViewBuilder var content: Content
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
-      if !title.isEmpty { Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textFaint).padding(.horizontal, 16).accessibilityAddTraits(.isHeader) }
+      if !title.isEmpty { Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.textFaint).padding(.horizontal, 16).accessibilityAddTraits(.isHeader) }
       VStack(spacing: 0) { content }
         .background(Theme.surface).clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
     }
@@ -199,12 +199,12 @@ struct BotRow<Content: View>: View {
 struct BotTile: View {
   var symbol: String
   var body: some View {
-    Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(BotTheme.accent)
+    Image(systemName: symbol).font(.system(size: 16.5)).foregroundStyle(BotTheme.accent)
       .frame(width: 30, height: 30).background(BotTheme.accentBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous)).accessibilityHidden(true)
   }
 }
 struct BotChevron: View {
-  var body: some View { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textFaint).accessibilityHidden(true) }
+  var body: some View { Image(systemName: "chevron.right").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.textFaint).accessibilityHidden(true) }
 }
 struct BotRowTitle: View {
   var text: String

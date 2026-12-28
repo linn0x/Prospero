@@ -125,11 +125,11 @@ struct BotSheet: View {
             dismiss(); selectThread(item.isPrimary ? nil : item.id)
           }
           HStack(spacing: 6) {
-            Text(BotWords.channel(item)).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textDim)
+            Text(BotWords.channel(item)).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim)
               .padding(.horizontal, 6).padding(.vertical, 2).background(Theme.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
               .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }
             if item.unreadCount > 0 {
-              Text("\(item.unreadCount) 未读").font(.system(size: 10, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.danger, in: Capsule())
+              Text("\(item.unreadCount) 未读").font(.system(size: 11, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.danger, in: Capsule())
             }
           }.padding(.horizontal, 14)
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -142,7 +142,7 @@ struct BotSheet: View {
                 desk.model.say("已删除对话")
               }
             }
-          } label: { Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(Theme.danger).padding(10).contentShape(Rectangle()) }
+          } label: { Image(systemName: "trash").font(.system(size: 16.5)).foregroundStyle(Theme.danger).padding(10).contentShape(Rectangle()) }
             .buttonStyle(PressFade(to: 0.72)).disabled(busy).accessibilityLabel("删除对话 \(item.title)")
         }
       }
@@ -169,12 +169,12 @@ struct BotSheet: View {
         HStack(spacing: 8) {
           Text(bot.avatar).font(.system(size: 28))
           VStack(alignment: .leading, spacing: 0) {
-            Text(bot.name).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text)
+            Text(bot.name).font(.system(size: 15.5, weight: .bold)).foregroundStyle(Theme.text)
             Text(bot.agent + (bot.model.map { " · " + $0 } ?? "")).botMeta()
           }.frame(maxWidth: .infinity, alignment: .leading)
-          Button { route = .editor(bot.id) } label: { Text("编辑").font(.system(size: 12, weight: .semibold)).foregroundStyle(BotTheme.accent).padding(.vertical, 4).padding(.horizontal, 6) }.buttonStyle(PressFade(to: 0.72))
+          Button { route = .editor(bot.id) } label: { Text("编辑").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(BotTheme.accent).padding(.vertical, 4).padding(.horizontal, 6) }.buttonStyle(PressFade(to: 0.72))
         }
-        if !bot.description.isEmpty { Text(bot.description).font(.system(size: 13)).lineSpacing(3.5).padding(.vertical, 1.75).foregroundStyle(Theme.text) }
+        if !bot.description.isEmpty { Text(bot.description).font(.system(size: 14.5)).lineSpacing(3.5).padding(.vertical, 1.75).foregroundStyle(Theme.text) }
       }.botCard()
 
       VStack(spacing: 6) {
@@ -185,12 +185,12 @@ struct BotSheet: View {
 
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
-          Text("飞书外挂").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
-          Text(bot.feishu.enabled ? "已开启" : "未开启").font(.system(size: 11, weight: .semibold)).foregroundStyle(BotTheme.accent)
+          Text("飞书外挂").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
+          Text(bot.feishu.enabled ? "已开启" : "未开启").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(BotTheme.accent)
         }
         if bot.feishu.enabled {
           Button { desk.act("feishu.reconnect") { _ in desk.model.say("已触发飞书重连") } } label: {
-            Text("重连飞书长连接").font(.system(size: 12, weight: .semibold)).foregroundStyle(BotTheme.accent).padding(.vertical, 4).padding(.horizontal, 6)
+            Text("重连飞书长连接").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(BotTheme.accent).padding(.vertical, 4).padding(.horizontal, 6)
           }.buttonStyle(PressFade(to: 0.72))
         } else { Text("仅作为可选外挂渠道，可在桌面端配置密钥。").botMeta() }
       }.botCard()
@@ -205,7 +205,7 @@ struct BotSheet: View {
             }
           }
         } label: {
-          Text("删除子 Bot").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.danger).frame(maxWidth: .infinity).padding(.vertical, 11)
+          Text("删除子 Bot").font(.system(size: 14.5, weight: .bold)).foregroundStyle(Theme.danger).frame(maxWidth: .infinity).padding(.vertical, 11)
             .overlay { RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous).strokeBorder(Theme.danger, lineWidth: Theme.hairline) }
             .contentShape(Rectangle())
         }.buttonStyle(PressFade(to: 0.72)).disabled(busy)
@@ -237,10 +237,10 @@ struct BotSheet: View {
     do { sources = try await desk.computer.sources(.list).sources ?? []; sourcesProblem = nil } catch { sourcesProblem = "模型源读取失败：" + Words.error(error) }
   }
   private func label(_ text: String) -> some View {
-    Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textFaint).padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 4)
+    Text(text).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.textFaint).padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 4)
   }
   private func hint(_ text: String) -> some View {
-    Text(text).font(.system(size: 13)).lineSpacing(2).foregroundStyle(Theme.textFaint).padding(.horizontal, 4).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+    Text(text).font(.system(size: 14.5)).lineSpacing(2).foregroundStyle(Theme.textFaint).padding(.horizontal, 4).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
   }
   /// The model, effort and source of before belong to what it ran on, and go with it.
   private func change(_ bot: Bot, said: String, _ edit: @escaping @MainActor (inout BotDraft) async throws -> Void) {
@@ -364,7 +364,7 @@ struct BotEditorForm: View {
           }
         }
       }
-      BotChipRow { ForEach(BotWords.avatars, id: \.self) { sign in BotChip(on: avatar == sign) { avatar = sign } label: { Text(sign).font(.system(size: 16)) } } }
+      BotChipRow { ForEach(BotWords.avatars, id: \.self) { sign in BotChip(on: avatar == sign) { avatar = sign } label: { Text(sign).font(.system(size: 17.5)) } } }
       BotField(hint: "Bot 名称，例如：深度调研助理", text: $name)
       BotField(hint: "一句话定位说明（可选）", text: $about)
       BotTextBox(hint: "人设与系统提示词…", text: $prompt, minHeight: 84)

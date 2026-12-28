@@ -31,7 +31,9 @@ enum HomeTab: String, CaseIterable, Codable { case assistant, sessions, terminal
 struct Settings: Codable, Equatable {
   enum Theme: String, Codable, CaseIterable { case system, light, dark }
   var theme = Theme.system
-  var chatSize = 15.0
+  var chatSize = Settings.chat
+  /// The size chat text has until the user picks one.
+  static let chat = 17.0
   var recentCount = 5
   var idleReplies = Settings.defaultIdle
   var busyReplies = Settings.defaultBusy
@@ -108,7 +110,13 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
     computers = Computers(vault: vault)
     current = defaults.string(forKey: "prospero.currentHost")
     tab = defaults.string(forKey: "prospero.tab").flatMap(HomeTab.init) ?? .sessions
-    settings = Self.load("prospero.settings.v1", defaults) ?? Settings()
+    var kept: Settings = Self.load("prospero.settings.v1", defaults) ?? Settings()
+    // The size nobody chose grew from 15 to 17; one left at the old default follows it, once.
+    if !defaults.bool(forKey: "prospero.type.v2") {
+      defaults.set(true, forKey: "prospero.type.v2")
+      if kept.chatSize == 15 { kept.chatSize = Settings.chat; if let data = try? JSONEncoder().encode(kept) { defaults.set(data, forKey: "prospero.settings.v1") } }
+    }
+    settings = kept
     prefs = Self.load("prospero.hostPrefs.v1", defaults) ?? [:]
     let week = Date().timeIntervalSince1970 - 7 * 86400
     drafts = (Self.load("prospero.drafts.v1", defaults) ?? [:] as [String: Draft]).filter { $0.value.at > week }

@@ -55,7 +55,7 @@ struct TerminalScreen: View {
           if !computer.isOnline { lost }
           if searching { search }
           if session?.isArchived == true {
-            Text("已归档 · 终端历史只读").font(.system(size: 13)).foregroundStyle(Theme.accent)
+            Text("已归档 · 终端历史只读").font(.system(size: 14.5)).foregroundStyle(Theme.accent)
               .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).background(TerminalLook.background)
           }
         }
@@ -141,12 +141,12 @@ struct TerminalScreen: View {
       Button { switching = true } label: {
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 5) {
-            Text(name).font(.system(size: 13.5, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
-            if others { Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
+            Text(name).font(.system(size: 15, weight: .semibold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
+            if others { Image(systemName: "chevron.down").font(.system(size: 12.5)).foregroundStyle(Theme.textDim) }
           }
           HStack(spacing: 4) {
             Circle().fill(Theme.status(ended ? "done" : session?.status.rawValue ?? "starting")).frame(width: 5, height: 5)
-            Text(meta).font(.system(size: 10.5)).foregroundStyle(Theme.textDim).lineLimit(1)
+            Text(meta).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -182,8 +182,8 @@ struct TerminalScreen: View {
     HStack(spacing: 8) {
       Circle().fill(Theme.warn).frame(width: 7, height: 7)
       Text({ if case .failed(let problem) = computer.state { "连接失败 · \(Words.trouble(computer) ?? Words.problem(problem))" } else { "连接已中断 · 正在自动恢复" } }())
-        .font(.system(size: 12)).foregroundStyle(Theme.warn).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-      Button("重试") { retry() }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).buttonStyle(PressFade())
+        .font(.system(size: 13.5)).foregroundStyle(Theme.warn).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+      Button("重试") { retry() }.font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).buttonStyle(PressFade())
     }
     .padding(.horizontal, 12).padding(.vertical, 8).background(Theme.warnBg)
   }
@@ -191,11 +191,11 @@ struct TerminalScreen: View {
   private var search: some View {
     HStack(spacing: 8) {
       Sym("magnifyingglass", 16).foregroundStyle(Theme.textFaint)
-      TextField("查找终端内容", text: $query).font(.system(size: 14)).foregroundStyle(Theme.text).focused($finding)
+      TextField("查找终端内容", text: $query).font(.system(size: 15.5)).foregroundStyle(Theme.text).focused($finding)
         .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
         .onSubmit { pane.search(query, step: 1) }
         .onChange(of: query) { _, now in pane.search(now) }
-      if let found = pane.found { Text(found.of == 0 ? "无结果" : "\(found.at)/\(found.of)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textFaint) }
+      if let found = pane.found { Text(found.of == 0 ? "无结果" : "\(found.at)/\(found.of)").font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.textFaint) }
       HStack(spacing: 0) {
         glyph("↑", "上一个匹配") { pane.search(query, step: 1) }
         glyph("↓", "下一个匹配") { pane.search(query, step: -1) }
@@ -256,7 +256,7 @@ struct TerminalScreen: View {
         Text("等待终端输出…").foregroundStyle(Theme.textDim)
       }
     }
-    .font(.custom("Menlo", size: 11))
+    .font(.custom("Menlo", size: 12.5))
     .padding(.horizontal, 10).padding(.vertical, 5)
     .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
     .overlay { RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous).strokeBorder(Theme.border, lineWidth: 1 / UIScreen.main.scale) }
@@ -273,9 +273,9 @@ struct TerminalScreen: View {
     return ZStack {
       (scheme == .dark ? Color(red: 11 / 255, green: 13 / 255, blue: 18 / 255).opacity(0.72) : Color(red: 242 / 255, green: 244 / 255, blue: 247 / 255).opacity(0.82))
       VStack(spacing: 12) {
-        Text(text).font(.system(size: 13)).lineSpacing(3).foregroundStyle(Theme.warn).multilineTextAlignment(.center)
+        Text(text).font(.system(size: 14.5)).lineSpacing(3).foregroundStyle(Theme.warn).multilineTextAlignment(.center)
         Button(action: retry) {
-          Text("重试连接").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onAccent).padding(.horizontal, 13).padding(.vertical, 8)
+          Text("重试连接").font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.onAccent).padding(.horizontal, 13).padding(.vertical, 8)
             .background(Theme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }.buttonStyle(PressFade(to: 0.7))
       }
@@ -286,7 +286,7 @@ struct TerminalScreen: View {
   /// A terminal that has ended keeps its last screen; what can still be done with it stands at the top.
   private var over: some View {
     VStack(spacing: 12) {
-      Text("终端已结束。").font(.system(size: 13)).foregroundStyle(Theme.warn)
+      Text("终端已结束。").font(.system(size: 14.5)).foregroundStyle(Theme.warn)
       Wrap(spacing: 10) {
         act("选词/链接") { extract = pane.text() }
         act("复制全部") { pane.copyAll() }
@@ -304,7 +304,7 @@ struct TerminalScreen: View {
     Button(action: action) {
       HStack(spacing: 6) {
         if let symbol { Sym(symbol, 18) }
-        Text(title).font(.system(size: 14, weight: .semibold))
+        Text(title).font(.system(size: 15.5, weight: .semibold))
       }
       .foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44)
       .background(Color(red: 0x3A / 255, green: 0x5B / 255, blue: 0xA8 / 255), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -346,7 +346,7 @@ struct TerminalScreen: View {
     SheetScaffold(title: title) {
       SheetNote(text: note)
       Button { Haptics.warning(); run() } label: {
-        Text(action).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.danger)
+        Text(action).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.danger)
           .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
           .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
       }.buttonStyle(PressFade(to: 0.7)).accessibilityLabel("确认" + action)
@@ -421,12 +421,12 @@ private struct ExtractSheet: View {
             caption("识别到的链接（可一键打开登录或预览）")
             ForEach(text.links.prefix(6), id: \.self) { link in
               VStack(alignment: .leading, spacing: 8) {
-                Text(link).font(.custom("Menlo", size: 12)).lineSpacing(3).foregroundStyle(Theme.accent).lineLimit(2).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                Text(link).font(.custom("Menlo", size: 13.5)).lineSpacing(3).foregroundStyle(Theme.accent).lineLimit(2).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
                   Spacer(minLength: 0)
                   small("复制") { UIPasteboard.general.string = link; model.say("已复制链接") }.accessibilityLabel("复制链接 \(link)")
                   Button { if let url = ChatLink.url(link) { UIApplication.shared.open(url) } else { model.say("无法打开该链接") } } label: {
-                    Text("打开").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.bg).padding(.horizontal, 12).frame(minHeight: 32)
+                    Text("打开").font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.bg).padding(.horizontal, 12).frame(minHeight: 32)
                       .background(Theme.text, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                   }.buttonStyle(PressFade(to: 0.7)).accessibilityLabel("打开链接 \(link)")
                 }
@@ -442,7 +442,7 @@ private struct ExtractSheet: View {
           small("复制全部") { if !text.full.isEmpty { UIPasteboard.general.string = text.full; model.say("已复制全部输出") } }
         }
         ScrollView {
-          Text(text.recent.isEmpty ? "当前终端暂无可提取文字。" : text.recent).font(.custom("Menlo", size: 12)).lineSpacing(3.5).foregroundStyle(Theme.text)
+          Text(text.recent.isEmpty ? "当前终端暂无可提取文字。" : text.recent).font(.custom("Menlo", size: 13.5)).lineSpacing(3.5).foregroundStyle(Theme.text)
             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12)
         }
         .defaultScrollAnchor(.bottom)
@@ -450,10 +450,10 @@ private struct ExtractSheet: View {
       }
     }
   }
-  private func caption(_ text: String) -> some View { Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim) }
+  private func caption(_ text: String) -> some View { Text(text).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim) }
   private func small(_ title: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 10).frame(minHeight: 32).card(8, fill: Theme.surfaceRaised)
+      Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 10).frame(minHeight: 32).card(8, fill: Theme.surfaceRaised)
     }.buttonStyle(PressFade(to: 0.7))
   }
 }

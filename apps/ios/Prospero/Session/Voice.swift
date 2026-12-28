@@ -17,7 +17,7 @@ struct VoiceButton: View {
     let mixed = Dictation.mixed, language = mixed ? "中英混合" : "中文（普通话）"
     ZStack {
       if voice.phase == .starting { ProgressView().controlSize(.small).tint(Theme.textDim) }
-      else { Image(systemName: hearing ? "xmark" : "mic.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(recording || hearing ? Theme.onAccent : Theme.textDim) }
+      else { Image(systemName: hearing ? "xmark" : "mic.fill").font(.system(size: 16.5, weight: .semibold)).foregroundStyle(recording || hearing ? Theme.onAccent : Theme.textDim) }
     }
     .frame(width: 36, height: 36)
     .background(recording ? Theme.danger : hearing ? Theme.accent : Theme.surfaceRaised, in: Circle())
@@ -52,8 +52,8 @@ struct VoiceButton: View {
           } else { ProgressView().controlSize(.small).tint(Theme.accent) }
           VStack(alignment: .leading, spacing: 3) {
             Text(voice.phase == .starting ? "正在启动\(language)离线识别…" : recording ? (cancelling ? "松开取消" : "正在聆听 · \(language)") : "转写中 · 点按取消")
-              .font(.system(size: 13, weight: .semibold)).foregroundStyle(cancelling ? Theme.danger : Theme.text)
-            if recording { Text("松开转写 · 上滑取消").font(.system(size: 11)).foregroundStyle(Theme.textDim) }
+              .font(.system(size: 14.5, weight: .semibold)).foregroundStyle(cancelling ? Theme.danger : Theme.text)
+            if recording { Text("松开转写 · 上滑取消").font(.system(size: 12.5)).foregroundStyle(Theme.textDim) }
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 13).padding(.vertical, 10).frame(width: 238).frame(minHeight: 56)

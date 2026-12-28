@@ -33,7 +33,7 @@ struct SwipeRow<Content: View>: View {
               Button { close(); Haptics.medium(); action.action() } label: {
                 VStack(spacing: 4) {
                   Image(systemName: action.symbol).font(.system(size: 18))
-                  Text(action.label).font(.system(size: 11, weight: .semibold))
+                  Text(action.label).font(.system(size: 12.5, weight: .semibold))
                 }
                 .foregroundStyle(action.foreground).frame(width: 68).frame(maxHeight: .infinity).background(action.color)
               }.buttonStyle(PressFade(to: 0.75))

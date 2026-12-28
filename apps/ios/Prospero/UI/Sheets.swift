@@ -58,7 +58,7 @@ struct SheetScaffold<Content: View>: View {
       Text(title).font(.system(size: 17, weight: .bold)).tracking(-0.3).foregroundStyle(Theme.text).lineLimit(1)
       Spacer(minLength: 0)
       Button(action: close) {
-        Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim)
+        Image(systemName: "xmark").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.textDim)
           .frame(width: 30, height: 30).background(Theme.surfaceRaised, in: Circle()).contentShape(Circle().inset(by: -8))
       }.buttonStyle(.plain).accessibilityLabel("关闭")
     }.padding(.vertical, Theme.Space.md)
@@ -185,13 +185,13 @@ struct ActionRow: View {
     let tint = destructive ? Theme.danger : Theme.accent
     Button(action: action) {
       HStack(spacing: Theme.Space.md) {
-        Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(tint)
+        Image(systemName: symbol).font(.system(size: 16.5)).foregroundStyle(tint)
           .frame(width: 36, height: 36).background(destructive ? Theme.dangerBg : Theme.accentBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
         VStack(alignment: .leading, spacing: 2) {
-          Text(label).font(.system(size: 15, weight: .semibold)).foregroundStyle(destructive ? tint : Theme.text)
+          Text(label).font(.system(size: 16.5, weight: .semibold)).foregroundStyle(destructive ? tint : Theme.text)
           if !detail.isEmpty { Text(detail).font(Theme.meta).lineSpacing(2).foregroundStyle(Theme.textDim).multilineTextAlignment(.leading) }
         }.frame(maxWidth: .infinity, alignment: .leading)
-        Image(systemName: "chevron.right").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
+        Image(systemName: "chevron.right").font(.system(size: 15.5)).foregroundStyle(Theme.textFaint)
       }
       .padding(.vertical, 10).padding(.horizontal, Theme.Space.sm).frame(minHeight: 54)
     }
@@ -256,8 +256,8 @@ struct SegmentSwitch<Value: Hashable>: View {
           Haptics.select(); selection = option.value
         } label: {
           HStack(spacing: 7) {
-            if let symbol = option.symbol { Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(on && option.danger ? Theme.danger : on ? Theme.text : Theme.textDim) }
-            Text(option.title).font(.system(size: 13, weight: on ? .semibold : .medium)).foregroundStyle(on && option.danger ? Theme.danger : on ? Theme.text : Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
+            if let symbol = option.symbol { Image(systemName: symbol).font(.system(size: 13.5)).foregroundStyle(on && option.danger ? Theme.danger : on ? Theme.text : Theme.textDim) }
+            Text(option.title).font(.system(size: 14.5, weight: on ? .semibold : .medium)).foregroundStyle(on && option.danger ? Theme.danger : on ? Theme.text : Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
           }
           .frame(maxWidth: .infinity, minHeight: height)
           .background(on ? (option.danger ? Theme.dangerBg : Theme.pressed) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))

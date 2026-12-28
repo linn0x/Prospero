@@ -213,8 +213,8 @@ private struct Picture: View {
   var body: some View {
     Group {
       if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 420).background(Theme.surfaceRaised) }
-      else if failed { VStack(spacing: 8) { Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.textFaint); Text("图片无法显示").font(.system(size: 12)).foregroundStyle(Theme.warn) }.frame(maxWidth: .infinity, minHeight: 150) }
-      else { VStack(spacing: 8) { ProgressView(); Text("正在加载图片…").font(.system(size: 12)).foregroundStyle(Theme.textDim) }.frame(maxWidth: .infinity, minHeight: 150) }
+      else if failed { VStack(spacing: 8) { Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.textFaint); Text("图片无法显示").font(.system(size: 13.5)).foregroundStyle(Theme.warn) }.frame(maxWidth: .infinity, minHeight: 150) }
+      else { VStack(spacing: 8) { ProgressView(); Text("正在加载图片…").font(.system(size: 13.5)).foregroundStyle(Theme.textDim) }.frame(maxWidth: .infinity, minHeight: 150) }
     }
     .card(10)
     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -361,11 +361,11 @@ struct DiffView: View {
     VStack(alignment: .leading, spacing: 0) {
       if let name {
         HStack(spacing: 8) {
-          Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+          Text(name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
           Text("+\(additions)").foregroundStyle(Theme.success)
           Text("−\(deletions)").foregroundStyle(Theme.danger)
         }
-        .font(.system(size: 11)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 7).background(Theme.surfaceRaised)
+        .font(.system(size: 12.5)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 7).background(Theme.surfaceRaised)
       }
       if !all.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -393,9 +393,9 @@ struct DiffView: View {
           }.font(.custom("Menlo", size: size)).lineLimit(1).frame(minWidth: width, alignment: .leading).fixedSize(horizontal: true, vertical: false)
         }.onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
       }
-      if all.count > limit { Button(whole ? "收起" : "展开其余 \(all.count - limit) 行") { whole.toggle() }.buttonStyle(PressFade()).font(.system(size: 12)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 7) }
-      if truncated { Text("改动过大,已截断").font(.system(size: 11)).foregroundStyle(Theme.warn).padding(.horizontal, 10).padding(.bottom, 7) }
-      if all.isEmpty, name == nil { Text("没有可显示的改动").font(.system(size: 12)).foregroundStyle(Theme.textDim).padding(12) }
+      if all.count > limit { Button(whole ? "收起" : "展开其余 \(all.count - limit) 行") { whole.toggle() }.buttonStyle(PressFade()).font(.system(size: 13.5)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 7) }
+      if truncated { Text("改动过大,已截断").font(.system(size: 12.5)).foregroundStyle(Theme.warn).padding(.horizontal, 10).padding(.bottom, 7) }
+      if all.isEmpty, name == nil { Text("没有可显示的改动").font(.system(size: 13.5)).foregroundStyle(Theme.textDim).padding(12) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Theme.surface)

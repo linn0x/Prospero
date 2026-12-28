@@ -93,7 +93,7 @@ struct AccountEntrySheet: View {
       Group {
         if step.secure { SecureField("", text: $text) } else { TextField("", text: $text, selection: $selection).keyboardType(step.text.hasPrefix("http") ? .URL : .default) }
       }
-      .font(.system(size: 16)).foregroundStyle(Theme.text).tint(Theme.accent)
+      .font(.system(size: 17.5)).foregroundStyle(Theme.text).tint(Theme.accent)
       .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).onSubmit(finish).disabled(busy)
       .padding(.horizontal, 12).padding(.vertical, 10)
       .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -104,9 +104,9 @@ struct AccountEntrySheet: View {
       Text(shown ?? " ").lines(12, 17).foregroundStyle(Theme.danger).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 10) {
         Spacer()
-        Button("取消") { dismiss() }.font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
+        Button("取消") { dismiss() }.font(.system(size: 16.5)).foregroundStyle(Theme.textDim).frame(minWidth: 78, minHeight: 40).buttonStyle(PressFade(to: 0.72)).disabled(busy)
         Button(action: finish) {
-          Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text(step.action).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
+          Group { if busy { ProgressView().tint(Theme.onAccent) } else { Text(step.action).font(.system(size: 16.5, weight: .semibold)).foregroundStyle(Theme.onAccent) } }
             .padding(.horizontal, 16).frame(minWidth: 78, minHeight: 40).background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         }.buttonStyle(PressFade(to: 0.72)).disabled(busy || wrong != nil).opacity(busy || wrong != nil ? 0.42 : 1)
       }.padding(.top, 6)
@@ -149,7 +149,7 @@ struct AccountPill: View {
   var action: () -> Void
   var body: some View {
     Button { Haptics.select(); action() } label: {
-      Text(label).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(on ? Theme.bg : Theme.textDim).lineLimit(1)
+      Text(label).font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? Theme.bg : Theme.textDim).lineLimit(1)
         .padding(.horizontal, 13).padding(.vertical, 6).frame(minHeight: 34)
         .background(on ? Theme.text : Theme.surface, in: Capsule())
         .overlay { Capsule().strokeBorder(on ? Theme.text : Theme.border, lineWidth: Theme.hairline) }
@@ -167,7 +167,7 @@ struct AccountAction: View {
   var action: () -> Void
   var body: some View {
     Button(action: action) {
-      Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(danger ? Theme.danger : Theme.textDim).lineLimit(1)
+      Text(label).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(danger ? Theme.danger : Theme.textDim).lineLimit(1)
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
         .contentShape(Rectangle().inset(by: -4))
@@ -181,7 +181,7 @@ struct AccountBadge: View {
   var color: Color
   var fill: Color
   var body: some View {
-    Text(text).font(.system(size: 10, weight: .bold)).foregroundStyle(color).lineLimit(1).fixedSize()
+    Text(text).font(.system(size: 11, weight: .bold)).foregroundStyle(color).lineLimit(1).fixedSize()
       .padding(.horizontal, 6).padding(.vertical, 2).background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
   }
 }
@@ -201,7 +201,7 @@ struct AccountLink: View {
   var disabled = false
   var action: () -> Void
   var body: some View {
-    Button(action: action) { Text(text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.accent).contentShape(Rectangle().inset(by: -8)) }
+    Button(action: action) { Text(text).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.accent).contentShape(Rectangle().inset(by: -8)) }
       .buttonStyle(PressFade(to: 0.6)).disabled(disabled)
   }
 }

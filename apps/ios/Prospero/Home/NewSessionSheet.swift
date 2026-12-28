@@ -79,10 +79,10 @@ struct NewSessionSheet: View {
             Button { advanced.toggle() } label: {
               HStack(spacing: Theme.Space.sm) {
                 VStack(alignment: .leading, spacing: 2) {
-                  Text("高级设置").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
-                  if !summary.isEmpty { Text(summary).font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1) }
+                  Text("高级设置").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                  if !summary.isEmpty { Text(summary).font(.system(size: 13)).foregroundStyle(Theme.textDim).lineLimit(1) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 13)).foregroundStyle(Theme.textFaint)
+                Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 14.5)).foregroundStyle(Theme.textFaint)
               }
               .padding(.horizontal, Theme.Space.md).padding(.vertical, 10).frame(minHeight: 48)
             }
@@ -93,7 +93,7 @@ struct NewSessionSheet: View {
           Button(action: create) {
             HStack(spacing: Theme.Space.sm) {
               if busy { ProgressView().tint(Theme.bg) }
-              Text(busy ? "正在创建…" : asGoal && isChat ? "启动 Goal 协调者" : isChat && resume != nil ? "恢复并打开对话" : isChat && plan ? "新建 Plan 会话" : "新建会话").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.bg)
+              Text(busy ? "正在创建…" : asGoal && isChat ? "启动 Goal 协调者" : isChat && resume != nil ? "恢复并打开对话" : isChat && plan ? "新建 Plan 会话" : "新建会话").font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.bg)
             }
             .frame(maxWidth: .infinity, minHeight: 50).background(Theme.text, in: Capsule())
           }
@@ -111,7 +111,7 @@ struct NewSessionSheet: View {
       ToolbarItem(placement: .topBarTrailing) {
         Button(busy ? "停止等待" : "取消") {
           if busy { model.stopCreating("已停止等待；请求可能已在电脑完成，请先查看会话列表。") } else { dismiss() }
-        }.font(.system(size: 15)).foregroundStyle(Theme.accent)
+        }.font(.system(size: 16.5)).foregroundStyle(Theme.accent)
           .accessibilityHint(busy ? "停止手机等待并返回列表；电脑可能仍在创建会话" : "")
       }
     }
@@ -155,7 +155,7 @@ struct NewSessionSheet: View {
     [agent != "deepseek" ? (kind == "pty" ? "终端" : "对话") : nil, isChat || managedTerminal ? Self.policies.first { $0.value == shownPolicy }?.label : nil, isChat && plan ? "Plan" : nil].compactMap { $0 }.joined(separator: " · ")
   }
 
-  private func label(_ text: String) -> some View { Text(text).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.textDim) }
+  private func label(_ text: String) -> some View { Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim) }
   private func help(_ text: String, danger: Bool = false) -> some View { Text(text).font(Theme.meta).foregroundStyle(danger ? Theme.danger : Theme.textFaint).padding(.leading, 2) }
 
   private var status: some View {
@@ -163,7 +163,7 @@ struct NewSessionSheet: View {
     return VStack(alignment: .leading, spacing: 4) {
       Text(failed ? (Words.trouble(computer) ?? "连接失败") : LinkState(computer).detail.components(separatedBy: " · ").first ?? "未连接")
         .font(Theme.sub).foregroundStyle(failed ? Theme.danger : Theme.textDim).lineLimit(failed ? 3 : 1)
-      if !computer.isOnline { Button("重试") { computer.connect(); computer.wake() }.font(.system(size: 13)).foregroundStyle(Theme.accent).buttonStyle(PressFade()) }
+      if !computer.isOnline { Button("重试") { computer.connect(); computer.wake() }.font(.system(size: 14.5)).foregroundStyle(Theme.accent).buttonStyle(PressFade()) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.md)
@@ -174,7 +174,7 @@ struct NewSessionSheet: View {
     let path = folder.trimmingCharacters(in: .whitespaces), here = computer.sessions.values.filter { !$0.isArchived && RemoteWorkspace.normal($0.cwd) == RemoteWorkspace.normal(path) }.count
     return VStack(alignment: .leading, spacing: Theme.Space.sm) {
       HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
-        Text("工作区").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+        Text("工作区").font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text)
         Spacer()
         Text(here > 0 ? "\(here) 个已有会话" : "选择本次会话所在工作区").font(Theme.meta).foregroundStyle(Theme.textDim)
       }
@@ -183,9 +183,9 @@ struct NewSessionSheet: View {
           Image(systemName: "folder.fill").font(.system(size: 20)).foregroundStyle(Theme.accent)
             .frame(width: 40, height: 40).background(Theme.accentBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
           VStack(alignment: .leading, spacing: 3) {
-            Text(path.isEmpty ? "未选择工作区" : Words.name(path)).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+            Text(path.isEmpty ? "未选择工作区" : Words.name(path)).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
             Text(path.isEmpty ? "从电脑浏览选择工作区" : path).font(Theme.meta).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading)
-            Text("点按更换").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+            Text("点按更换").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.accent)
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(Theme.Space.md).frame(minHeight: 68)
@@ -193,18 +193,18 @@ struct NewSessionSheet: View {
       .buttonStyle(PressRow(radius: Theme.Radius.md, fill: Theme.surface)).disabled(!online || busy)
       .accessibilityLabel(path.isEmpty ? "选择工作区" : "更换工作区").accessibilityIdentifier("workspace")
       Button { typing.toggle() } label: {
-        Text(typing ? "收起路径输入" : "手动输入完整路径").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, minHeight: 36)
+        Text(typing ? "收起路径输入" : "手动输入完整路径").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, minHeight: 36)
       }.buttonStyle(PressRow(radius: Theme.Radius.sm, fill: Theme.surfaceRaised))
       if typing {
         HStack(spacing: Theme.Space.sm) {
           HStack(spacing: Theme.Space.sm) {
-            Image(systemName: "folder.fill").font(.system(size: 16)).foregroundStyle(Theme.textDim)
+            Image(systemName: "folder.fill").font(.system(size: 17.5)).foregroundStyle(Theme.textDim)
             TextField("", text: $folder, prompt: Text("工作区目录路径").foregroundStyle(Theme.textFaint))
-              .font(.system(size: 14)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).accessibilityLabel("工作区目录")
+              .font(.system(size: 15.5)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).accessibilityLabel("工作区目录")
           }
           .padding(.leading, Theme.Space.md).padding(.trailing, Theme.Space.sm).frame(minHeight: 46)
           .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-          Button { picking = true } label: { Text("浏览").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, Theme.Space.md).frame(minWidth: 62, minHeight: 46) }
+          Button { picking = true } label: { Text("浏览").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, Theme.Space.md).frame(minWidth: 62, minHeight: 46) }
             .buttonStyle(PressRow(radius: Theme.Radius.md, fill: Theme.surfaceRaised)).disabled(!online || busy).opacity(online ? 1 : 0.45)
             .accessibilityLabel("浏览电脑上的目录")
         }
@@ -232,28 +232,28 @@ struct NewSessionSheet: View {
   private var signIn: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: Theme.Space.sm) {
-        Text("模型与认证来源").font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.text)
+        Text("模型与认证来源").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
         Spacer()
-        Button("管理订阅与模型源") { model.push(.accounts(host: computer.id)) }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).disabled(busy)
+        Button("管理订阅与模型源") { model.push(.accounts(host: computer.id)) }.font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).disabled(busy)
       }
       SegmentSwitch(options: [
         .init(value: false, title: "订阅登录态" + (pool.filter { $0.runs == agent }.isEmpty ? "" : " (\(pool.filter { $0.runs == agent }.count))"), symbol: nil),
         .init(value: true, title: "API 模型源", symbol: nil, disabled: !computer.has("model.sources.v1") && sources.isEmpty),
       ], selection: Binding(get: { bySource }, set: { bySource = $0; if $0 { resume = nil; auth = routes.first?.tag ?? .standard } else { auth = .standard } }), height: 40)
       if bySource {
-        HStack { Text("API 模型源与已启用模型").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textDim); Spacer() }
+        HStack { Text("API 模型源与已启用模型").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim); Spacer() }
         selector(title: chosenRoute.map { "\($0.source.name) · \($0.route.name)" } ?? "从模型源选择模型", pill: false,
                  detail: chosenRoute.map { "\($0.route.model) · 点按切换模型源或从目录启用新模型" } ?? "\(Set(routes.map(\.source.id)).count) 个可用模型源 · 自动匹配 Agent", lines: 1) { choosingSource = true }
-        if routes.isEmpty { Text("请在「账号与模型源」页面的 API 模型源中添加并启用模型。").font(.system(size: 12)).lineSpacing(3).foregroundStyle(Theme.textDim) }
+        if routes.isEmpty { Text("请在「账号与模型源」页面的 API 模型源中添加并启用模型。").font(.system(size: 13.5)).lineSpacing(3).foregroundStyle(Theme.textDim) }
       } else {
-        HStack { Text("订阅账号").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textDim); Spacer() }
+        HStack { Text("订阅账号").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim); Spacer() }
         selector(title: chosenAccount?.name ?? "没有可用订阅账号（可切换到上方 API 模型源）", pill: chosenAccount?.isDefault == true,
                  detail: chosenAccount.map(words) ?? (pool.isEmpty ? "可在「账号与模型源」中添加官方订阅登录态，或切换到上方 API 模型源" : "共 \(pool.count) 个可选环境，点按切换或搜索"), lines: 2) { choosingAccount = true }
         if isChat, !isRoute {
           HStack {
             label("模型")
             Spacer()
-            Button(reading ? "读取中" : "刷新") { reload += 1 }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).disabled(reading).accessibilityLabel("刷新可选模型")
+            Button(reading ? "读取中" : "刷新") { reload += 1 }.font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).disabled(reading).accessibilityLabel("刷新可选模型")
           }.padding(.top, Theme.Space.xs)
           if reading, models == nil {
             HStack(spacing: Theme.Space.sm) { ProgressView().controlSize(.small).tint(Theme.accent); help("从 \(agent) 读取实时模型目录…") }.frame(minHeight: 34)
@@ -280,12 +280,12 @@ struct NewSessionSheet: View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 6) {
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-            if pill { Text("默认").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.accent).padding(.horizontal, 6).padding(.vertical, 1.5).background(Theme.accentBg, in: Capsule()) }
+            Text(title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+            if pill { Text("默认").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent).padding(.horizontal, 6).padding(.vertical, 1.5).background(Theme.accentBg, in: Capsule()) }
           }
-          Text(detail).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(lines).multilineTextAlignment(.leading)
+          Text(detail).font(.system(size: 13.5)).foregroundStyle(Theme.textDim).lineLimit(lines).multilineTextAlignment(.leading)
         }.frame(maxWidth: .infinity, alignment: .leading)
-        Image(systemName: "chevron.down").font(.system(size: 15)).foregroundStyle(Theme.textDim)
+        Image(systemName: "chevron.down").font(.system(size: 16.5)).foregroundStyle(Theme.textDim)
       }
       .padding(.horizontal, 12).padding(.vertical, 10).frame(minHeight: 60)
     }
@@ -299,11 +299,11 @@ struct NewSessionSheet: View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 6) {
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-            if pill { Text("默认").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.accent).padding(.horizontal, 6).padding(.vertical, 1.5).background(Theme.accentBg, in: Capsule()) }
+            Text(title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text)
+            if pill { Text("默认").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent).padding(.horizontal, 6).padding(.vertical, 1.5).background(Theme.accentBg, in: Capsule()) }
           }
-          Text(detail).font(.system(size: 12)).foregroundStyle(Theme.textDim).multilineTextAlignment(.leading)
-          if let warn { Text(warn).font(.system(size: 12)).foregroundStyle(Theme.warn) }
+          Text(detail).font(.system(size: 13.5)).foregroundStyle(Theme.textDim).multilineTextAlignment(.leading)
+          if let warn { Text(warn).font(.system(size: 13.5)).foregroundStyle(Theme.warn) }
         }.frame(maxWidth: .infinity, alignment: .leading)
         Image(systemName: on ? "checkmark.circle.fill" : "chevron.right").font(.system(size: on ? 18 : 15)).foregroundStyle(on ? Theme.accent : Theme.textDim)
       }
@@ -316,7 +316,7 @@ struct NewSessionSheet: View {
 
   private var accountSheet: some View {
     SheetScaffold(title: "选择订阅账号") {
-      Text("来自这台电脑 · \(pool.count) / \(pool.count) · 选择后自动匹配对应 Agent").font(.system(size: 12)).foregroundStyle(Theme.textDim).padding(.bottom, 10)
+      Text("来自这台电脑 · \(pool.count) / \(pool.count) · 选择后自动匹配对应 Agent").font(.system(size: 13.5)).foregroundStyle(Theme.textDim).padding(.bottom, 10)
       ForEach(pool) { account in
         option(title: account.name, pill: account.isDefault, detail: words(account), warn: account.status == "signed_in" ? nil : account.status == "signed_out" ? "尚未登录或配置密钥" : "运行环境不可用", on: chosenAccount?.id == account.id) {
           choosingAccount = false
@@ -325,21 +325,21 @@ struct NewSessionSheet: View {
           resume = nil
         }
       }
-      if pool.isEmpty { Text("暂无可用订阅账号，可切换到「API 模型源」或前往「账号与模型源」登录。").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(.vertical, 16) }
+      if pool.isEmpty { Text("暂无可用订阅账号，可切换到「API 模型源」或前往「账号与模型源」登录。").font(.system(size: 14.5)).foregroundStyle(Theme.textDim).padding(.vertical, 16) }
     }
   }
 
   private var sourceSheet: some View {
     SheetScaffold(title: "选择 API 模型源") {
       ForEach(sources.filter { source in routes.contains { $0.source.id == source.id } }) { source in
-        Text(source.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.vertical, 8)
+        Text(source.name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.vertical, 8)
         ForEach(routes.filter { $0.source.id == source.id }, id: \.tag) { item in
           option(title: item.route.name, pill: source.defaultRouteId == item.route.id, detail: "\(item.route.model) · \(agent) · \(source.credentials.first { $0.id == item.route.credentialId }?.name ?? "凭据")", warn: nil, on: auth == item.tag) {
             auth = item.tag; resume = nil; choosingSource = false
           }
         }
       }
-      if routes.isEmpty { Text("请在「账号与模型源」页面的 API 模型源中添加并启用模型。").font(.system(size: 13)).foregroundStyle(Theme.textDim).padding(.vertical, 16) }
+      if routes.isEmpty { Text("请在「账号与模型源」页面的 API 模型源中添加并启用模型。").font(.system(size: 14.5)).foregroundStyle(Theme.textDim).padding(.vertical, 16) }
     }
   }
 
@@ -378,9 +378,9 @@ struct NewSessionSheet: View {
         if !isRoute {
           label("接回本机对话").padding(.top, Theme.Space.xs)
           HStack(spacing: Theme.Space.sm) {
-            Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.textDim)
+            Image(systemName: "magnifyingglass").font(.system(size: 15.5)).foregroundStyle(Theme.textDim)
             TextField("", text: $query, prompt: Text("搜索标题、提示词或目录").foregroundStyle(Theme.textFaint))
-              .font(.system(size: 13)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).accessibilityLabel("搜索本机可恢复对话")
+              .font(.system(size: 14.5)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).accessibilityLabel("搜索本机可恢复对话")
               .onChange(of: query) { resume = nil }
             if searching { ProgressView().controlSize(.small).tint(Theme.accent) }
           }
@@ -395,9 +395,9 @@ struct NewSessionSheet: View {
                   Button { resume = on ? nil : item; if !on { folder = item.cwd } } label: {
                     HStack(spacing: Theme.Space.sm) {
                       VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        if let preview = item.preview, !preview.isEmpty { Text(preview).font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1) }
-                        Text(Date(timeIntervalSince1970: Double(item.updatedAt) / 1000).formatted(.dateTime.month().day().hour().minute()) + " · " + item.cwd).font(.system(size: 10)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        Text(item.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                        if let preview = item.preview, !preview.isEmpty { Text(preview).font(.system(size: 13)).foregroundStyle(Theme.textDim).lineLimit(1) }
+                        Text(Date(timeIntervalSince1970: Double(item.updatedAt) / 1000).formatted(.dateTime.month().day().hour().minute()) + " · " + item.cwd).font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
                       }.frame(maxWidth: .infinity, alignment: .leading)
                       if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(Theme.accent) }
                     }
@@ -414,7 +414,7 @@ struct NewSessionSheet: View {
       if isChat, asGoal {
         label("Goal").padding(.top, Theme.Space.xs)
         TextField("", text: $goal, prompt: Text("例如：完成移动端 iOS/Android 适配并验收").foregroundStyle(Theme.textFaint), axis: .vertical)
-          .lineLimit(4...8).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.text)
+          .lineLimit(4...8).font(.system(size: 15.5)).lineSpacing(3).foregroundStyle(Theme.text)
           .padding(Theme.Space.md).frame(minHeight: 92, alignment: .top).background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
           .accessibilityLabel("Goal 目标")
       }

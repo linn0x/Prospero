@@ -117,7 +117,7 @@ private struct TurnView: View {
       Button { open.toggle() } label: {
         HStack(spacing: 7) {
           if !done { ProgressView().controlSize(.small).tint(Theme.accent) }
-          Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+          Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 13.5)).foregroundStyle(Theme.textDim)
           Text("\(done ? "执行过程" : "正在执行") · \(items.count) 项").font(.system(size: 12 * scale, weight: .semibold)).foregroundStyle(Theme.textDim)
           Text(open ? "收起" : "展开").font(.system(size: 11 * scale)).foregroundStyle(Theme.textFaint)
         }
@@ -144,14 +144,14 @@ private struct ActivityGroup: View {
     VStack(alignment: .leading, spacing: 0) {
       Button { open.toggle() } label: {
         HStack(spacing: 9) {
-          Image(systemName: "terminal").font(.system(size: 13)).foregroundStyle(Theme.textDim)
+          Image(systemName: "terminal").font(.system(size: 14.5)).foregroundStyle(Theme.textDim)
             .frame(width: 28, height: 28).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           VStack(alignment: .leading, spacing: 2) {
             Text("已完成 \(items.count) 项操作").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(Theme.text)
             if !detail.isEmpty { Text(detail).font(.system(size: 11 * scale)).foregroundStyle(Theme.textFaint).lineLimit(1) }
           }.frame(maxWidth: .infinity, alignment: .leading)
           if added > 0 || removed > 0 { Text("+\(added) −\(removed)").font(.system(size: 11 * scale)).monospacedDigit().foregroundStyle(Theme.success) }
-          Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
+          Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 13.5)).foregroundStyle(Theme.textFaint)
         }
         .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 46)
       }
@@ -225,8 +225,8 @@ private struct UserBubble: View {
         else {
           Button { failed = false; attempt += 1 } label: {
             VStack(spacing: 6) {
-              if failed { Image(systemName: "photo").font(.system(size: 16)).foregroundStyle(Theme.text) } else { ProgressView().controlSize(.small).tint(Theme.text) }
-              Text(failed ? "图片加载失败\n点按重试" : attachment.name ?? "正在加载图片…").font(.system(size: 10.5)).lineSpacing(2).foregroundStyle(Theme.text).multilineTextAlignment(.center).lineLimit(2)
+              if failed { Image(systemName: "photo").font(.system(size: 17.5)).foregroundStyle(Theme.text) } else { ProgressView().controlSize(.small).tint(Theme.text) }
+              Text(failed ? "图片加载失败\n点按重试" : attachment.name ?? "正在加载图片…").font(.system(size: 12)).lineSpacing(2).foregroundStyle(Theme.text).multilineTextAlignment(.center).lineLimit(2)
             }
             .padding(.horizontal, 10).frame(width: 168, height: 92)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -274,9 +274,9 @@ private struct ReplyView: View {
           ForEach(files, id: \.self) { path in
             Button { actions.file(path) } label: {
               HStack(spacing: 8) {
-                Image(systemName: "doc.fill").font(.system(size: 15)).foregroundStyle(Theme.accent)
+                Image(systemName: "doc.fill").font(.system(size: 16.5)).foregroundStyle(Theme.accent)
                 Text(path).font(.system(size: 12 * scale)).foregroundStyle(Theme.accent).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                Image(systemName: "chevron.right").font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
               }
               .padding(.horizontal, 12).frame(minHeight: 40).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
             }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("打开文件产出 \(path)")
@@ -291,7 +291,7 @@ private struct ReplyView: View {
         HStack(spacing: 12) {
           Button { actions.select(whole) } label: {
             HStack(spacing: 4) {
-              Image(systemName: "doc.on.doc").font(.system(size: 9)).foregroundStyle(Theme.accent)
+              Image(systemName: "doc.on.doc").font(.system(size: 10)).foregroundStyle(Theme.accent)
               Text("选择复制").font(.system(size: 10.5 * scale, weight: .semibold)).foregroundStyle(Theme.accent)
             }.padding(.vertical, 3).padding(.trailing, 6)
           }.accessibilityLabel("选择回复中的一部分复制")
@@ -330,7 +330,7 @@ struct BotReplyView: View, Equatable {
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
       MarkdownView(text: text, size: 15 * scale)
-      Image(systemName: "doc.on.doc").font(.system(size: 13)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).contentShape(Rectangle())
+      Image(systemName: "doc.on.doc").font(.system(size: 14.5)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).contentShape(Rectangle())
         .onTapGesture { actions.copy(text, "完整回复") }
         .onLongPressGesture(minimumDuration: 0.4) { Haptics.select(); actions.select(text) }
         .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel("复制回复").accessibilityHint("长按选择部分内容")
@@ -347,7 +347,7 @@ struct BotWorkingLine: View {
   var body: some View {
     HStack(spacing: 10) {
       ProgressView().controlSize(.small).tint(Theme.textDim)
-      Text("正在回复…").font(.system(size: 14)).foregroundStyle(Theme.textDim)
+      Text("正在回复…").font(.system(size: 15.5)).foregroundStyle(Theme.textDim)
       Button(action: stop) {
         Image(systemName: "stop.circle").font(.system(size: 19)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).contentShape(Rectangle())
       }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("停止回复")
@@ -421,7 +421,7 @@ private struct PermissionCard: View {
       let resolved = permission.resolved
       VStack(alignment: .leading, spacing: 10) {
         HStack(alignment: .top, spacing: 10) {
-          Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 14.5)).foregroundStyle(Theme.warn)
+          Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 16)).foregroundStyle(Theme.warn)
           VStack(alignment: .leading, spacing: 2) {
             Text("需要你的批准").font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Theme.warn)
             Text(permission.summary.isEmpty ? permission.action : permission.summary).font(.system(size: 14 * scale, weight: .semibold)).lineHeight(.exact(points: 20 * scale)).foregroundStyle(Theme.text)
@@ -476,7 +476,7 @@ private struct QuestionCard: View {
     let resolved = !question.isOpen
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 9) {
-        Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 13)).foregroundStyle(Theme.accent)
+        Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 14.5)).foregroundStyle(Theme.accent)
         VStack(alignment: .leading, spacing: 1) {
           Text("Agent 需要你的回答").font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Theme.accent)
           Text("回答后会自动继续当前任务").font(.system(size: 10 * scale)).foregroundStyle(Theme.textFaint)
@@ -547,7 +547,7 @@ private struct QuestionCard: View {
       if let preview = option.preview, !preview.isEmpty {
         Button { if shown { previews.remove(key) } else { previews.insert(key) } } label: {
           HStack(spacing: 4) {
-            Image(systemName: shown ? "chevron.down" : "chevron.right").font(.system(size: 10)).foregroundStyle(Theme.accent)
+            Image(systemName: shown ? "chevron.down" : "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.accent)
             Text(shown ? "收起预览" : "查看预览").font(.system(size: 10.5 * scale, weight: .semibold)).foregroundStyle(Theme.accent)
           }.padding(.vertical, 3).padding(.trailing, 5)
         }
@@ -606,7 +606,7 @@ private struct SubagentCard: View {
           if let role = subagent.role, !role.isEmpty, role != subagent.name { Text(role).font(.system(size: 10 * scale)).foregroundStyle(Theme.textFaint).lineLimit(1) }
           Spacer(minLength: 0)
           Text(SubagentWords.state(subagent.status)).font(.system(size: 10 * scale)).foregroundStyle(active ? Theme.accent : Theme.textFaint)
-          Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
+          Image(systemName: "chevron.right").font(.system(size: 13.5)).foregroundStyle(Theme.textFaint)
         }
         if let text = [subagent.preview, subagent.task].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
           Text(text).font(.system(size: 11 * scale)).lineSpacing(2).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading)
@@ -636,7 +636,7 @@ private struct TrajectoryCard: View {
     let metrics = [record.durationMs.map { $0 < 1000 ? "\($0) ms" : String(format: $0 < 10_000 ? "%.1f s" : "%.0f s", Double($0) / 1000) }, record.inputTokens.map { "\($0) in" }, record.outputTokens.map { "\($0) out" }].compactMap { $0 }.joined(separator: " · ")
     HStack(spacing: 9) {
       Rectangle().fill(tint).frame(width: 3)
-      Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(tint).frame(width: 22)
+      Image(systemName: symbol).font(.system(size: 16.5)).foregroundStyle(tint).frame(width: 22)
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 8) {
           Text(record.title).font(.system(size: 12.5 * scale, weight: .bold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
@@ -644,7 +644,7 @@ private struct TrajectoryCard: View {
         }
         if let detail = record.detail, !detail.isEmpty { Text(detail).font(.system(size: 11 * scale)).lineSpacing(2).foregroundStyle(Theme.textDim).lineLimit(open ? nil : 2) }
       }.padding(.vertical, 9)
-      if record.detail?.isEmpty == false { Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
+      if record.detail?.isEmpty == false { Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 12.5)).foregroundStyle(Theme.textFaint) }
     }
     .padding(.trailing, 11).frame(minHeight: 50)
     .background(Theme.surface)
@@ -680,13 +680,13 @@ private struct ChangesCard: View {
     VStack(alignment: .leading, spacing: 0) {
       Button { open.toggle() } label: {
         HStack(spacing: 7) {
-          Image(systemName: "doc.on.doc").font(.system(size: 13)).foregroundStyle(Theme.success)
+          Image(systemName: "doc.on.doc").font(.system(size: 14.5)).foregroundStyle(Theme.success)
             .frame(width: 25, height: 25).background(Theme.successBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
           Text("本轮改动").font(.system(size: 12.5 * scale, weight: .semibold)).foregroundStyle(Theme.text)
           Text("\(files.count) 个文件").font(.system(size: 10.5 * scale)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity, alignment: .leading)
           Text("+\(files.reduce(0) { $0 + $1.additions })").font(.system(size: 11 * scale)).monospacedDigit().foregroundStyle(Theme.success)
           Text("−\(files.reduce(0) { $0 + $1.deletions })").font(.system(size: 11 * scale)).monospacedDigit().foregroundStyle(Theme.danger)
-          Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+          Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
         }.padding(.horizontal, 10).padding(.vertical, 7).frame(minHeight: 42)
       }.buttonStyle(PressFade(to: 0.72))
       if open {
@@ -699,7 +699,7 @@ private struct ChangesCard: View {
                 Text(path).font(.custom("Menlo", size: 10.5 * scale)).foregroundStyle(Theme.accent).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                 Text("+\(file.additions)").font(.system(size: 9.5 * scale)).foregroundStyle(Theme.success)
                 Text("−\(file.deletions)").font(.system(size: 9.5 * scale)).foregroundStyle(Theme.danger)
-                Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
               }.padding(.horizontal, 4).frame(minHeight: 34)
             }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("预览 \(path)")
             Rectangle().fill(Theme.border).frame(height: Theme.hairline)

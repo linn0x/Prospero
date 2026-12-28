@@ -135,7 +135,7 @@ struct Composer: View, Equatable {
         Button {
           expanded.toggle(); focused = true
         } label: {
-          Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
+          Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 15.5)).foregroundStyle(Theme.textFaint)
             .frame(width: 30, height: 30).background(expanded ? Theme.surfaceRaised : .clear, in: Circle()).contentShape(Circle().inset(by: -10))
         }
         .buttonStyle(Pressed(shape: Circle())).padding(.top, 2).padding(.trailing, 2)
@@ -162,7 +162,7 @@ struct Composer: View, Equatable {
         focused = false
         tools = true
       } label: {
-        Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 34, height: 34).background(Theme.surfaceRaised, in: Circle())
+        Image(systemName: "plus").font(.system(size: 17.5, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 34, height: 34).background(Theme.surfaceRaised, in: Circle())
       }.buttonStyle(Pressed(shape: Circle())).accessibilityLabel("添加图片或快捷操作")
       if !plain, let session {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -199,14 +199,14 @@ struct Composer: View, Equatable {
         if focused { dismissKey }
         if !plain {
           Button { if pictures.count >= Self.most { full = true } else { asking = true } } label: {
-            Image(systemName: "paperclip").font(.system(size: 16)).foregroundStyle(Theme.textDim).frame(width: 34, height: 34).background(Theme.surfaceRaised, in: Circle())
+            Image(systemName: "paperclip").font(.system(size: 17.5)).foregroundStyle(Theme.textDim).frame(width: 34, height: 34).background(Theme.surfaceRaised, in: Circle())
           }.buttonStyle(Pressed(shape: Circle())).accessibilityLabel("添加图片")
         }
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 7) {
             ForEach(Self.quick, id: \.label) { tool in
               Button { insert(tool.value, back: tool.back) } label: {
-                Text(tool.label).font(.custom("Menlo-Bold", size: 11.5)).foregroundStyle(Theme.text).padding(.horizontal, 11).frame(minWidth: 54, minHeight: 34).background(Theme.surfaceRaised, in: Capsule())
+                Text(tool.label).font(.custom("Menlo-Bold", size: 13)).foregroundStyle(Theme.text).padding(.horizontal, 11).frame(minWidth: 54, minHeight: 34).background(Theme.surfaceRaised, in: Capsule())
               }.buttonStyle(Pressed(shape: Capsule())).accessibilityLabel("插入\(tool.label)")
             }
           }.padding(.horizontal, 2)
@@ -227,7 +227,7 @@ struct Composer: View, Equatable {
 
   private var sendButton: some View {
     Button { deliver(busy && !plain ? delivery : nil) } label: {
-      Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(canSend ? Theme.bg : Theme.textFaint)
+      Image(systemName: "arrow.up").font(.system(size: 17.5, weight: .semibold)).foregroundStyle(canSend ? Theme.bg : Theme.textFaint)
         .frame(width: 34, height: 34).background(canSend ? Theme.text : Theme.surfaceRaised, in: Circle()).opacity(canSend ? 1 : 0.55)
     }
     .buttonStyle(Shrink()).disabled(!canSend)
@@ -241,8 +241,8 @@ struct Composer: View, Equatable {
     }
     return Button(action: action) {
       HStack(spacing: 4) {
-        Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
-        if chevron { Image(systemName: "chevron.down").font(.system(size: 9)).foregroundStyle(tone == .plain ? Theme.textFaint : ink) }
+        Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+        if chevron { Image(systemName: "chevron.down").font(.system(size: 10)).foregroundStyle(tone == .plain ? Theme.textFaint : ink) }
       }
       .padding(.horizontal, 10).padding(.vertical, 4).frame(minHeight: 28).background(ground, in: Capsule()).contentShape(Capsule().inset(by: -6))
     }.buttonStyle(PressFade(to: 0.68)).accessibilityLabel(label)
@@ -277,12 +277,12 @@ struct Composer: View, Equatable {
     return SheetScaffold(title: "快捷输入与附件") {
       if !replies.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
-          Text("快捷回复").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
+          Text("快捷回复").font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.textDim)
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
               ForEach(replies, id: \.self) { reply in
                 Button { tools = false; Haptics.light(); send(reply, [], busy && !plain ? delivery : nil) } label: {
-                  Text(reply).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textDim).padding(.horizontal, 14).padding(.vertical, 7).frame(minHeight: 32).background(Theme.surfaceRaised, in: Capsule())
+                  Text(reply).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.textDim).padding(.horizontal, 14).padding(.vertical, 7).frame(minHeight: 32).background(Theme.surfaceRaised, in: Capsule())
                 }.buttonStyle(Pressed(shape: Capsule())).accessibilityLabel("快速发送：\(reply)")
               }
             }.padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 3)
@@ -319,8 +319,8 @@ struct Composer: View, Equatable {
       ForEach(commands, id: \.cmd) { command in
         Button { text = command.cmd == "/skills" ? "$" : command.cmd; focused = true; Haptics.select() } label: {
           HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(command.cmd).font(.custom("Menlo", size: 13)).foregroundStyle(Theme.accent)
-            Text(command.desc).font(.system(size: 12)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity, alignment: .leading)
+            Text(command.cmd).font(.custom("Menlo", size: 14.5)).foregroundStyle(Theme.accent)
+            Text(command.desc).font(.system(size: 13.5)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity, alignment: .leading)
           }.padding(.vertical, 8).padding(.horizontal, 10)
         }.buttonStyle(PressRow(radius: 9, fill: Theme.surfaceRaised))
       }
@@ -370,11 +370,11 @@ struct Composer: View, Equatable {
   private func suggestions<Rows: View>(_ title: String, count: Int?, @ViewBuilder rows: () -> Rows) -> some View {
     VStack(spacing: 4) {
       HStack {
-        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim)
+        Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textDim)
         Spacer()
-        if let count { Text("\(count) 项").font(.system(size: 10)).foregroundStyle(Theme.textFaint) } else { ProgressView().controlSize(.small).tint(Theme.textFaint) }
+        if let count { Text("\(count) 项").font(.system(size: 11)).foregroundStyle(Theme.textFaint) } else { ProgressView().controlSize(.small).tint(Theme.textFaint) }
       }.padding(.horizontal, 7).frame(minHeight: 22)
-      if count == 0 { Text("没有匹配项").font(.system(size: 12)).foregroundStyle(Theme.textFaint).padding(.horizontal, 9).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading) }
+      if count == 0 { Text("没有匹配项").font(.system(size: 13.5)).foregroundStyle(Theme.textFaint).padding(.horizontal, 9).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading) }
       rows()
     }
     .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 6)
@@ -385,10 +385,10 @@ struct Composer: View, Equatable {
   private func suggestion(_ sigil: String, _ name: String, _ detail: String?, head: Bool = false, skill: Bool = false, label: String, choose: @escaping () -> Void) -> some View {
     Button { choose(); Haptics.select() } label: {
       HStack(spacing: 9) {
-        Text(sigil).font(.custom("Menlo-Bold", size: 13)).foregroundStyle(Theme.accent).frame(width: 25, height: 25).background(skill ? Theme.warnBg : Theme.accentBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        Text(sigil).font(.custom("Menlo-Bold", size: 14.5)).foregroundStyle(Theme.accent).frame(width: 25, height: 25).background(skill ? Theme.warnBg : Theme.accentBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         VStack(alignment: .leading, spacing: 2) {
-          Text(name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-          if let detail, !detail.isEmpty { Text(detail).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(head ? .head : .tail) }
+          Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+          if let detail, !detail.isEmpty { Text(detail).font(.system(size: 12)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(head ? .head : .tail) }
         }.frame(maxWidth: .infinity, alignment: .leading)
       }.padding(.horizontal, 9).padding(.vertical, 5).frame(minHeight: 43)
     }
@@ -403,7 +403,7 @@ struct Composer: View, Equatable {
           Image(uiImage: picture.thumb).resizable().scaledToFill().frame(width: 58, height: 58).background(Theme.surfaceRaised).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(alignment: .topTrailing) {
               Button { pictures.removeAll { $0.id == picture.id } } label: {
-                Text("×").font(.system(size: 14)).foregroundStyle(Theme.text).frame(width: 18, height: 18).background(Theme.pressed, in: Circle())
+                Text("×").font(.system(size: 15.5)).foregroundStyle(Theme.text).frame(width: 18, height: 18).background(Theme.pressed, in: Circle())
                   .padding(2).background(Theme.surface, in: Circle()).frame(width: 44, height: 44, alignment: .topTrailing).contentShape(Rectangle())
               }.buttonStyle(.plain).accessibilityLabel("移除第 \(index + 1) 张图片")
             }
@@ -417,18 +417,18 @@ struct Composer: View, Equatable {
   private func queued(_ queue: [WireQueued]) -> some View {
     VStack(spacing: 5) {
       HStack {
-        Text("待发送 · \(queue.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+        Text("待发送 · \(queue.count)").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
         Spacer()
-        Text("当前任务结束后自动继续").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+        Text("当前任务结束后自动继续").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
       }
       ForEach(Array(queue.prefix(4).enumerated()), id: \.element.id) { index, item in
         HStack(spacing: 8) {
-          Text(item.kind == "guide" ? "引导" : "#\(index + 1)").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textDim)
+          Text(item.kind == "guide" ? "引导" : "#\(index + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
             .padding(.horizontal, 5).padding(.vertical, 2).frame(minWidth: 28).background(item.kind == "guide" ? Theme.warnBg : Theme.accentBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-          Text(item.text.isEmpty ? "\(item.attachmentCount) 张图片" : item.text).font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+          Text(item.text.isEmpty ? "\(item.attachmentCount) 张图片" : item.text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
           if item.kind == "queue", busy {
             Button { Haptics.select(); computer.steer(sid, queued: item.id) } label: {
-              Text("改为引导").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.warn).padding(.horizontal, 7).padding(.vertical, 4).background(Theme.warnBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).contentShape(Rectangle().inset(by: -5))
+              Text("改为引导").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.warn).padding(.horizontal, 7).padding(.vertical, 4).background(Theme.warnBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).contentShape(Rectangle().inset(by: -5))
             }.buttonStyle(PressFade(to: 0.68)).accessibilityLabel("把排队消息 \(index + 1) 改为引导")
           }
           Button { computer.unqueue(sid, item.id) } label: {
@@ -437,7 +437,7 @@ struct Composer: View, Equatable {
         }
         .padding(.horizontal, 8).frame(minHeight: 30).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       }
-      if queue.count > 4 { Text("另有 \(queue.count - 4) 条").font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+      if queue.count > 4 { Text("另有 \(queue.count - 4) 条").font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
     }
     .padding(.horizontal, 12).padding(.vertical, 8)
     .background(Theme.surface)

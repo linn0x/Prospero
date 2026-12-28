@@ -25,8 +25,8 @@ struct FolderPicker: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack {
-        Button("取消") { dismiss() }.font(.system(size: 15)).foregroundStyle(Theme.accent).frame(width: 64, alignment: .leading).buttonStyle(PressFade())
-        Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity)
+        Button("取消") { dismiss() }.font(.system(size: 16.5)).foregroundStyle(Theme.accent).frame(width: 64, alignment: .leading).buttonStyle(PressFade())
+        Text(title).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity)
         Button {
           prompt = Prompt(title: "新建文件夹", message: folder?.cwd ?? "", action: "创建并进入") { name in
             guard !name.isEmpty else { return "请输入文件夹名称" }
@@ -43,11 +43,11 @@ struct FolderPicker: View {
       Rectangle().fill(Theme.border).frame(height: Theme.hairline)
 
       HStack(spacing: Theme.Space.sm) {
-        Image(systemName: "folder.fill").font(.system(size: 15)).foregroundStyle(Theme.accent)
+        Image(systemName: "folder.fill").font(.system(size: 16.5)).foregroundStyle(Theme.accent)
           .frame(width: 38, height: 38).background(Theme.accentBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
         VStack(alignment: .leading, spacing: 2) {
           Text("当前位置").font(Theme.meta).foregroundStyle(Theme.textDim)
-          Text(here).font(.custom("Menlo", size: 15)).foregroundStyle(Theme.text).lineLimit(2)
+          Text(here).font(.custom("Menlo", size: 16.5)).foregroundStyle(Theme.text).lineLimit(2)
         }.frame(maxWidth: .infinity, alignment: .leading)
         round("house.fill", "返回主目录", off: loading || place == RemotePlace()) { go(RemotePlace()) }
         round("arrow.up", "上一级目录", off: loading || top) { if let parent = place.parent { go(parent) } }
@@ -61,10 +61,10 @@ struct FolderPicker: View {
           state {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 26)).foregroundStyle(Theme.warn)
             Text(problem).font(Theme.sub).lineSpacing(3).foregroundStyle(Theme.warn).multilineTextAlignment(.center)
-            Button { go(place) } label: { Text("重新加载").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, Theme.Space.lg).padding(.vertical, 9) }
+            Button { go(place) } label: { Text("重新加载").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, Theme.Space.lg).padding(.vertical, 9) }
               .buttonStyle(PressRow(radius: 20, fill: Theme.surfaceRaised))
             if let typed {
-              Button { dismiss(); typed() } label: { Text("手动输入完整路径").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, Theme.Space.lg).frame(minHeight: 42) }
+              Button { dismiss(); typed() } label: { Text("手动输入完整路径").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, Theme.Space.lg).frame(minHeight: 42) }
                 .buttonStyle(PressRow(radius: Theme.Radius.sm, fill: Theme.surfaceRaised))
             }
           }
@@ -80,13 +80,13 @@ struct FolderPicker: View {
               if index > 0 { Rectangle().fill(Theme.border).frame(height: Theme.hairline).padding(.leading, 62) }
               Button { go(place.entering(name)) } label: {
                 HStack(spacing: Theme.Space.md) {
-                  Image(systemName: "folder.fill").font(.system(size: 15)).foregroundStyle(Theme.accent)
+                  Image(systemName: "folder.fill").font(.system(size: 16.5)).foregroundStyle(Theme.accent)
                     .frame(width: 38, height: 38).background(Theme.accentBg, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
                   VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(Theme.body).foregroundStyle(Theme.text).lineLimit(1)
                     Text("文件夹").font(Theme.meta).foregroundStyle(Theme.textFaint)
                   }.frame(maxWidth: .infinity, alignment: .leading)
-                  Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                  Image(systemName: "chevron.right").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
                 }
                 .padding(.horizontal, Theme.Space.md).padding(.vertical, 9).frame(minHeight: 62)
               }
@@ -109,7 +109,7 @@ struct FolderPicker: View {
         Text(folder?.cwd ?? "文件仅作预览，只有文件夹可选择").font(Theme.meta).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
         let off = folder == nil || place.root == "computer"
         Button { if let folder { chosen(folder.cwd); dismiss() } } label: {
-          Text(action).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, minHeight: 50)
+          Text(action).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, minHeight: 50)
             .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
         }
         .buttonStyle(PressFade(to: 0.82)).disabled(off).opacity(off ? 0.4 : 1)
@@ -122,7 +122,7 @@ struct FolderPicker: View {
   }
 
   private func round(_ symbol: String, _ label: String, off: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) { Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(off ? Theme.textFaint : Theme.textDim).frame(width: 38, height: 38) }
+    Button(action: action) { Image(systemName: symbol).font(.system(size: 15.5)).foregroundStyle(off ? Theme.textFaint : Theme.textDim).frame(width: 38, height: 38) }
       .buttonStyle(PressRow(radius: 19, fill: Theme.surfaceRaised)).disabled(off).accessibilityLabel(label)
   }
   private func state<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {

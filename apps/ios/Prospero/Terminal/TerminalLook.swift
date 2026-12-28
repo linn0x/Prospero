@@ -42,8 +42,8 @@ enum TerminalLook {
     let place = steps.firstIndex(of: snap(size)) ?? 4
     return steps[min(steps.count - 1, max(0, place + direction))]
   }
-  /// Without a size of the user's own: 10 points on a phone, 12 where there is room, times the system's text size.
-  static func standard(width: Double, scale: Double) -> Double { snap((width > 0 && width < 460 ? 10 : 12) * scale) }
+  /// Without a size of the user's own: 12 points on a phone, 14 where there is room, times the system's text size.
+  static func standard(width: Double, scale: Double) -> Double { snap((width > 0 && width < 460 ? 12 : 14) * scale) }
 
   /// The page leaves this much around the grid: 4 above and below, 6 before, 3 after.
   static let inset = EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 3)

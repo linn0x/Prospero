@@ -10,19 +10,19 @@ struct SourcesPane: View {
   var body: some View {
     let busy = store.busy != nil
     HStack(spacing: Theme.Space.sm) {
-      Text("共享模型源 · API 模型源").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
+      Text("共享模型源 · API 模型源").font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
       Spacer(minLength: 0)
       if !store.legacy.isEmpty, store.hasSources {
         Button { store.previewMigrations() } label: {
-          Text("整理旧版 API").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).fixedSize()
+          Text("整理旧版 API").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).fixedSize()
             .padding(.horizontal, 10).padding(.vertical, 7).background(Theme.surface, in: Capsule()).overlay { Capsule().strokeBorder(Theme.border, lineWidth: Theme.hairline) }
         }.buttonStyle(PressFade(to: 0.72)).disabled(busy)
       }
       if store.hasSources {
         Button(action: create) {
           HStack(spacing: 4) {
-            Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-            Text("添加模型源").font(.system(size: 12, weight: .bold))
+            Image(systemName: "plus").font(.system(size: 12.5, weight: .medium))
+            Text("添加模型源").font(.system(size: 13.5, weight: .bold))
           }
           .foregroundStyle(Theme.bg).fixedSize().padding(.horizontal, 12).padding(.vertical, 7).background(Theme.text, in: Capsule())
         }.buttonStyle(PressFade(to: 0.72)).disabled(busy)
@@ -33,7 +33,7 @@ struct SourcesPane: View {
 
     if let groups = store.migrations, !groups.isEmpty {
       VStack(alignment: .leading, spacing: Theme.Space.sm) {
-        Text("整理已有独立 API Profile").font(.system(size: 11.5, weight: .bold)).foregroundStyle(Theme.accent)
+        Text("整理已有独立 API Profile").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.accent)
         ForEach(groups) { group in
           SourceLine(name: "\(group.name) · \(AccountCard.label(group.protocol))", meta: "\(group.baseUrl) · \(group.accounts.count) 个 Profile") {
             PillButton(label: "归并", disabled: busy) {
@@ -114,7 +114,7 @@ private struct SourceCard: View {
     VStack(alignment: .leading, spacing: Theme.Space.md) {
       HStack(spacing: Theme.Space.sm) {
         VStack(alignment: .leading, spacing: 5) {
-          Text(source.name).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+          Text(source.name).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
           Text("连接版本 v\(source.revision) · \(source.enabled ? "允许新会话" : "已停用新会话")").font(Theme.meta).foregroundStyle(Theme.textDim)
         }.frame(maxWidth: .infinity, alignment: .leading)
         AccountAction(label: source.enabled ? "停用新会话" : "启用", disabled: busy) {
@@ -125,7 +125,7 @@ private struct SourceCard: View {
       VStack(spacing: 6) {
         ForEach(source.endpoints, id: \.protocol) { endpoint in
           VStack(alignment: .leading, spacing: 3) {
-            Text(AccountCard.label(endpoint.protocol)).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
+            Text(AccountCard.label(endpoint.protocol)).font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.textDim)
             Text(endpoint.baseUrl).lines(11.5, 16).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
           }
           .padding(9).frame(maxWidth: .infinity, alignment: .leading)
@@ -137,7 +137,7 @@ private struct SourceCard: View {
         heading("共享凭据") { AccountLink(text: "+ 添加凭据", disabled: busy) { setKey(nil) } }
         ForEach(source.credentials) { credential in
           HStack(spacing: Theme.Space.sm) {
-            Text("\(credential.name) · v\(credential.revision)").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+            Text("\(credential.name) · v\(credential.revision)").font(.system(size: 14.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
             Spacer(minLength: 0)
             AccountLink(text: "轮换 Key", disabled: busy) { setKey(credential) }
           }
@@ -184,7 +184,7 @@ private struct SourceCard: View {
 
   private func heading<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
     HStack(spacing: Theme.Space.sm) {
-      Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+      Text(title).font(.system(size: 14.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
       Spacer(minLength: 0)
       trailing()
     }
@@ -197,7 +197,7 @@ private struct SourceCard: View {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 2) {
           HStack(spacing: 6) {
-            Text(Self.label(route)).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+            Text(Self.label(route)).font(.system(size: 14.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
             if isDefault { AccountBadge(text: "默认", color: Theme.accent, fill: Theme.accentBg) }
             if !route.enabled { AccountBadge(text: "已停用", color: Theme.warn, fill: Theme.warnBg) }
           }
@@ -286,7 +286,7 @@ private struct SourceLine<Trailing: View>: View {
   var body: some View {
     HStack(spacing: Theme.Space.sm) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(name).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+        Text(name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
         Text(meta).font(Theme.meta).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
       }.frame(maxWidth: .infinity, alignment: .leading)
       trailing
@@ -300,7 +300,7 @@ private struct PillButton: View {
   var action: () -> Void
   var body: some View {
     Button(action: action) {
-      Text(label).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent).padding(.horizontal, 10).frame(minWidth: 56, minHeight: 34).background(Theme.accentBg, in: Capsule())
+      Text(label).font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.accent).padding(.horizontal, 10).frame(minWidth: 56, minHeight: 34).background(Theme.accentBg, in: Capsule())
     }.buttonStyle(PressFade(to: 0.72)).disabled(disabled).opacity(disabled ? 0.45 : 1)
   }
 }
@@ -310,7 +310,7 @@ private struct SourceSearch: View {
   @Binding var text: String
   var body: some View {
     TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(Theme.textFaint))
-      .font(.system(size: 13)).foregroundStyle(Theme.text).tint(Theme.accent).autocorrectionDisabled().textInputAutocapitalization(.never)
+      .font(.system(size: 14.5)).foregroundStyle(Theme.text).tint(Theme.accent).autocorrectionDisabled().textInputAutocapitalization(.never)
       .padding(.horizontal, 11).frame(minHeight: 40)
       .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: Theme.hairline) }

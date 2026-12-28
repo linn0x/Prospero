@@ -141,7 +141,7 @@ struct AccountsScreen: View {
     .navigationTitle("账号与模型源").navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        Button { if let store { store.loaded = false; Task { await store.load() } } } label: { Image(systemName: "arrow.clockwise").font(.system(size: 13)).foregroundStyle(Theme.accent) }
+        Button { if let store { store.loaded = false; Task { await store.load() } } } label: { Image(systemName: "arrow.clockwise").font(.system(size: 14.5)).foregroundStyle(Theme.accent) }
           .accessibilityLabel("刷新账号与模型源")
       }
     }
@@ -175,7 +175,7 @@ struct AccountsScreen: View {
 
   private func explainer(_ store: AccountsStore) -> some View {
     VStack(alignment: .leading, spacing: Theme.Space.sm) {
-      Text("官方订阅登录态与 API 模型源分开管理").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+      Text("官方订阅登录态与 API 模型源分开管理").font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text)
       Text("分开维护「多份官方 CLI 订阅登录态」与「第三方 / 自建共享模型源」；新建会话时可在两者间一键切换，共享同一工作区。")
         .lines(13, 19).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 4) {
@@ -191,7 +191,7 @@ struct AccountsScreen: View {
   private func tab(_ store: AccountsStore, _ page: AccountsStore.Page, _ title: String) -> some View {
     let on = store.page == page
     return Button { if !on { Haptics.select(); store.page = page } } label: {
-      Text(title).font(.system(size: 13, weight: on ? .bold : .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
+      Text(title).font(.system(size: 14.5, weight: on ? .bold : .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
         .frame(maxWidth: .infinity, minHeight: 38)
         .background(on ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .contentShape(Rectangle())
@@ -229,7 +229,7 @@ struct SubscriptionsPane: View {
       VStack(alignment: .leading, spacing: Theme.Space.sm) {
         Text("检测到 \(legacy.count) 个旧版独立 API Profile。所有第三方 API 现已统一在「API 模型源」中管理，可一键归并。").lines(12.5, 18).foregroundStyle(Theme.warn)
         Button { store.previewMigrations() } label: {
-          Text("前往 API 模型源整理").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6).background(Theme.surface, in: Capsule())
+          Text("前往 API 模型源整理").font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6).background(Theme.surface, in: Capsule())
         }.buttonStyle(PressFade(to: 0.72)).disabled(store.busy != nil)
       }
       .padding(Theme.Space.md).frame(maxWidth: .infinity, alignment: .leading)
@@ -247,10 +247,10 @@ struct SubscriptionsPane: View {
     if store.computer.has("agent.deepseek-harness.v1") {
       HStack(spacing: Theme.Space.sm) {
         AgentGlyph(agent: "deepseek", size: 20)
-        Text("DeepSeek Harness").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+        Text("DeepSeek Harness").font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text)
       }
       VStack(alignment: .leading, spacing: 5) {
-        Text("本机 Harness").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+        Text("本机 Harness").font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text)
         HStack(spacing: 5) { StatusDot(color: Theme.success, size: 7); Text("已接入").font(Theme.meta).foregroundStyle(Theme.textDim) }
         Text("模型与 API Key 由 DeepSeek Harness（dsh）管理").lines(11.5, 16).foregroundStyle(Theme.textFaint)
       }
@@ -260,14 +260,14 @@ struct SubscriptionsPane: View {
 
   private func count(_ accounts: [Account], _ engine: String) -> Int { accounts.filter { $0.runs == engine }.count }
 
-  private var createTitle: some View { Text("新增订阅登录态").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).fixedSize() }
+  private var createTitle: some View { Text("新增订阅登录态").font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).fixedSize() }
   private var createButtons: some View {
     HStack(spacing: 6) {
       ForEach(["codex", "claude", "pi"], id: \.self) { agent in
         Button { create(agent) } label: {
           HStack(spacing: 4) {
-            Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.accent)
-            Text(Agents.name(agent)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+            Image(systemName: "plus").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.accent)
+            Text(Agents.name(agent)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
           }
           .fixedSize().padding(.horizontal, 10).padding(.vertical, 7).background(Theme.surface, in: Capsule())
           .overlay { Capsule().strokeBorder(Theme.border, lineWidth: Theme.hairline) }
@@ -300,7 +300,7 @@ struct AccountCard: View {
         VStack(alignment: .leading, spacing: 5) {
           HStack(spacing: 6) {
             AgentGlyph(agent: account.runs, size: 17)
-            Text(account.name).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+            Text(account.name).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
             if account.isDefault { AccountBadge(text: "默认", color: Theme.accent, fill: Theme.accentBg) }
             if api { AccountBadge(text: "旧版 API", color: Theme.warn, fill: Theme.warnBg) }
           }

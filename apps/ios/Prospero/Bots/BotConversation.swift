@@ -84,7 +84,7 @@ struct BotComposer: View {
         Flow(spacing: 6) {
           ForEach(Self.phrases, id: \.self) { phrase in
             Button { text = phrase } label: {
-              Text(phrase).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 14).frame(minHeight: 44)
+              Text(phrase).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 14).frame(minHeight: 44)
                 .background(Theme.surface, in: Capsule()).overlay { Capsule().strokeBorder(Theme.border, lineWidth: Theme.hairline) }
             }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("填入「\(phrase)」")
           }
@@ -93,7 +93,7 @@ struct BotComposer: View {
       if !pictures.isEmpty { strip }
       HStack(alignment: .bottom, spacing: 8) {
         Button { focused = false; picking = true } label: {
-          Image(systemName: "photo").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).background(Theme.surfaceRaised, in: Circle())
+          Image(systemName: "photo").font(.system(size: 17.5, weight: .medium)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).background(Theme.surfaceRaised, in: Circle())
         }.buttonStyle(PressFade(to: 0.72)).accessibilityLabel("添加图片")
         HStack(alignment: .bottom, spacing: 0) {
           TextField("", text: $text, prompt: Text("给 \(name) 发消息").foregroundStyle(Theme.textFaint), axis: .vertical)
@@ -102,7 +102,7 @@ struct BotComposer: View {
             .padding(.vertical, 11).frame(maxWidth: .infinity)
           if !trimmed.isEmpty || !pictures.isEmpty {
             Button(action: deliver) {
-              Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(BotTheme.onAccent).frame(width: 32, height: 32).background(BotTheme.accent, in: Circle())
+              Image(systemName: "arrow.up").font(.system(size: 16.5, weight: .bold)).foregroundStyle(BotTheme.onAccent).frame(width: 32, height: 32).background(BotTheme.accent, in: Circle())
                 .contentShape(Circle().inset(by: -5))
             }.buttonStyle(PressFade(to: 0.72)).padding(3).padding(.bottom, 3).accessibilityLabel("发送")
           } else {
@@ -140,7 +140,7 @@ struct BotComposer: View {
           Image(uiImage: picture.thumb).resizable().scaledToFill().frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(alignment: .topTrailing) {
               Button { pictures.removeAll { $0.id == picture.id } } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white).frame(width: 18, height: 18).background(.black.opacity(0.7), in: Circle())
+                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white).frame(width: 18, height: 18).background(.black.opacity(0.7), in: Circle())
                   .contentShape(Circle().inset(by: -10))
               }.buttonStyle(.plain).offset(x: 4, y: -4).accessibilityLabel("移除第 \(index + 1) 张图片")
             }

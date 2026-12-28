@@ -183,8 +183,8 @@ struct RunPill: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 4) {
-        if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)) }
-        Text(title).font(.system(size: 12, weight: .bold))
+        if let symbol { Image(systemName: symbol).font(.system(size: 13.5, weight: .semibold)) }
+        Text(title).font(.system(size: 13.5, weight: .bold))
       }
       .foregroundStyle(tint).padding(.horizontal, Theme.Space.md).frame(minHeight: 34).background(fill, in: Capsule())
     }.buttonStyle(PressFade(to: 0.82))
@@ -202,7 +202,7 @@ struct RunChoice: View {
     Button { Haptics.select(); action() } label: {
       HStack(spacing: 5) {
         if let agent { AgentGlyph(agent: agent, size: 14) }
-        Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim).lineLimit(1)
+        Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim).lineLimit(1)
       }
       .padding(.horizontal, Theme.Space.md).frame(minHeight: 34).background(on ? Theme.accentDim : Theme.surfaceRaised, in: Capsule()).contentShape(Capsule())
     }
@@ -228,7 +228,7 @@ struct RunPrimaryButton: View {
   var action: () -> Void
   var body: some View {
     Button(action: action) {
-      Text(title).font(.system(size: 14, weight: .heavy)).foregroundStyle(Theme.onAccent)
+      Text(title).font(.system(size: 15.5, weight: .heavy)).foregroundStyle(Theme.onAccent)
         .padding(.horizontal, Theme.Space.lg).frame(maxWidth: .infinity, minHeight: 46).background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
         // Only the old 35% fade shows that it is off; the system's own dimming would add to it.
         .environment(\.isEnabled, true)
@@ -244,9 +244,9 @@ struct RunEditorCard<Content: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Theme.Space.md) {
       HStack {
-        Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(2)
+        Text(title).font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(2)
         Spacer(minLength: Theme.Space.sm)
-        Button(action: cancel) { Text("取消").font(.system(size: 13)).foregroundStyle(Theme.accent) }.buttonStyle(PressFade()).padding(8).padding(-8)
+        Button(action: cancel) { Text("取消").font(.system(size: 14.5)).foregroundStyle(Theme.accent) }.buttonStyle(PressFade()).padding(8).padding(-8)
       }
       content
     }
@@ -259,7 +259,7 @@ struct RunCount: View {
   var count: Int
   var fill = Theme.surface
   var body: some View {
-    Text("\(count)").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
+    Text("\(count)").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
       .padding(.horizontal, 6).padding(.vertical, 2).frame(minWidth: 24).background(fill, in: Capsule())
   }
 }
@@ -271,7 +271,7 @@ struct RunTextArea: View {
   var body: some View {
     TextField("", text: $text, axis: .vertical).lineSpacing(3)
       .background(alignment: .topLeading) {
-        if text.isEmpty { Text(placeholder).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true).allowsHitTesting(false).accessibilityHidden(true) }
+        if text.isEmpty { Text(placeholder).font(.system(size: 15.5)).lineSpacing(3).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true).allowsHitTesting(false).accessibilityHidden(true) }
       }
       .runInput(lines: true).accessibilityLabel(placeholder)
   }
@@ -285,7 +285,7 @@ extension View {
   }
   /// The grey field of the old forms: one line 46 high, or several from 92.
   func runInput(lines: Bool = false) -> some View {
-    font(.system(size: 14)).foregroundStyle(Theme.text).tint(Theme.accent)
+    font(.system(size: 15.5)).foregroundStyle(Theme.text).tint(Theme.accent)
       .padding(.horizontal, Theme.Space.md).padding(.vertical, lines ? Theme.Space.md : 0)
       .frame(maxWidth: .infinity, minHeight: lines ? 92 : 46, alignment: lines ? .topLeading : .leading)
       .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))

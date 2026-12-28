@@ -98,20 +98,20 @@ struct SessionRow: View {
       AgentMark(agent: session.agent.rawValue, size: 27)
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
-          Text(HomeWords.label(session)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-          Text(session.kind == .pty ? "TUI" : "对话").font(.custom("Menlo-Bold", size: 10)).foregroundStyle(Theme.textFaint)
+          Text(HomeWords.label(session)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+          Text(session.kind == .pty ? "TUI" : "对话").font(.custom("Menlo-Bold", size: 11)).foregroundStyle(Theme.textFaint)
             .padding(.horizontal, 5).padding(.vertical, 1).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 4)).fixedSize()
-          if pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+          if pinned { Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
         }
-        Text(HomeWords.subtitle(session, workspace: workspace)).font(.system(size: 11.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+        Text(HomeWords.subtitle(session, workspace: workspace)).font(.system(size: 13)).foregroundStyle(Theme.textFaint).lineLimit(1)
       }.frame(maxWidth: .infinity, alignment: .leading)
       HStack(spacing: 5) {
         StatusDot(color: Theme.status(session.status.rawValue))
-        Text(HomeWords.status(session)).font(.system(size: 11, weight: busy || waiting ? .semibold : .regular)).foregroundStyle(busy ? Theme.success : waiting ? Theme.warn : Theme.textDim)
+        Text(HomeWords.status(session)).font(.system(size: 12.5, weight: busy || waiting ? .semibold : .regular)).foregroundStyle(busy ? Theme.success : waiting ? Theme.warn : Theme.textDim)
       }
       .padding(.horizontal, 7).padding(.vertical, 2.5)
       .background(busy ? Theme.successBg : waiting ? Theme.warnBg : Theme.surfaceRaised, in: Capsule()).fixedSize()
-      Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+      Image(systemName: "chevron.right").font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
     }
     .padding(.horizontal, dense ? 10 : 12).padding(.vertical, dense ? 7 : 8).frame(minHeight: dense ? 44 : 48)
     .accessibilityElement(children: .combine)
@@ -237,9 +237,9 @@ struct SessionsHome: View {
     let groups = projects(live, prefs)
     let query = search.trimmingCharacters(in: .whitespaces), finding = !query.isEmpty
     LazyVStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: 8) {
         if !computer.isOnline { banner(computer) }
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 6) {
           heading(computer)
           field
           if finding {
@@ -293,9 +293,9 @@ struct SessionsHome: View {
     return HStack(spacing: 10) {
       HStack(spacing: 8) {
         StatusDot(color: state.color)
-        Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        Text(text).font(.system(size: 14)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
       }
-      Button("重试") { retry(computer) }.font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).accessibilityLabel("重新连接")
+      Button("重试") { retry(computer) }.font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).accessibilityLabel("重新连接")
     }
     .padding(.horizontal, 12).padding(.vertical, 8).card(8)
   }
@@ -306,28 +306,28 @@ struct SessionsHome: View {
 
   private func heading(_ computer: Computer) -> some View {
     HStack(spacing: 0) {
-      Text("工作区").font(.system(size: 30, weight: .bold)).tracking(-0.6).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
+      Text("工作区").font(.system(size: 24, weight: .bold)).tracking(-0.4).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityAddTraits(.isHeader)
-      Button { addWorkspace(computer) } label: { Image(systemName: "folder.badge.plus").font(.system(size: 17)).foregroundStyle(Theme.accent).frame(width: 46, height: 46) }
+      Button { addWorkspace(computer) } label: { Image(systemName: "folder.badge.plus").font(.system(size: 17)).foregroundStyle(Theme.accent).frame(width: 46, height: 40) }
         .buttonStyle(PressRow(radius: 23)).accessibilityLabel("添加工作区")
-      Button { options = true } label: { Image(systemName: "ellipsis.circle").font(.system(size: 17)).foregroundStyle(Theme.textDim).frame(width: 46, height: 46) }
+      Button { options = true } label: { Image(systemName: "ellipsis.circle").font(.system(size: 17)).foregroundStyle(Theme.textDim).frame(width: 46, height: 40) }
         .buttonStyle(PressRow(radius: 23)).accessibilityLabel("工作区更多操作")
-    }.frame(minHeight: 48)
+    }.frame(minHeight: 40)
   }
 
   private var field: some View {
     HStack(spacing: 8) {
-      Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
+      Image(systemName: "magnifyingglass").font(.system(size: 15.5)).foregroundStyle(Theme.textFaint)
       TextField("", text: $search, prompt: Text("搜索会话、状态或路径").foregroundStyle(Theme.textFaint))
-        .font(.system(size: 16)).foregroundStyle(Theme.text).tint(Theme.accent)
+        .font(.system(size: 17.5)).foregroundStyle(Theme.text).tint(Theme.accent)
         .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).focused($searching)
-        .frame(minHeight: 44).accessibilityLabel("搜索会话、状态或路径")
+        .frame(minHeight: 38).accessibilityLabel("搜索会话、状态或路径")
       if !search.isEmpty {
         Button { search = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(Theme.textFaint).frame(width: 28, height: 40) }
           .buttonStyle(.plain).accessibilityLabel("清空搜索")
       }
     }
-    .padding(.horizontal, 12).frame(minHeight: 46)
+    .padding(.horizontal, 12).frame(minHeight: 40)
     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     .contentShape(Rectangle()).onTapGesture { searching = true }
   }
@@ -335,8 +335,8 @@ struct SessionsHome: View {
   private func chip(_ title: String, _ value: Filter) -> some View {
     let on = filter == value
     return Button { filter = value } label: {
-      Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.textDim).lineLimit(1)
-        .padding(.horizontal, 14).frame(minHeight: 44)
+      Text(title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.textDim).lineLimit(1)
+        .padding(.horizontal, 14).frame(minHeight: 36)
     }
     .buttonStyle(PressRow(radius: 22, fill: on ? Theme.accentBg : .clear))
     .accessibilityAddTraits(on ? [.isSelected] : [])
@@ -344,10 +344,10 @@ struct SessionsHome: View {
 
   private func sectionHead(_ title: String, symbol: String? = nil, badge: Int? = nil) -> some View {
     HStack(spacing: 6) {
-      if let symbol { Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
-      Text(title).font(.system(size: 13, weight: .bold)).tracking(0.3).foregroundStyle(Theme.textDim)
+      if let symbol { Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
+      Text(title).font(.system(size: 14.5, weight: .bold)).tracking(0.3).foregroundStyle(Theme.textDim)
       if let badge {
-        Text("\(badge)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.warn).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.warnBg, in: Capsule())
+        Text("\(badge)").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.warn).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.warnBg, in: Capsule())
       }
     }.padding(.horizontal, 6).padding(.vertical, 2)
   }
@@ -361,10 +361,10 @@ struct SessionsHome: View {
           HStack(spacing: 8) {
             AgentMark(agent: session.agent.rawValue, size: 25)
             VStack(alignment: .leading, spacing: 1) {
-              Text(HomeWords.label(session)).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
-              Text(HomeWords.reason(session) + " · " + title(RemoteWorkspace.normal(session.cwd), prefs)).font(.system(size: 11, weight: .semibold)).foregroundStyle(approval ? Theme.warn : Theme.accent).lineLimit(1)
+              Text(HomeWords.label(session)).font(.system(size: 16.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+              Text(HomeWords.reason(session) + " · " + title(RemoteWorkspace.normal(session.cwd), prefs)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(approval ? Theme.warn : Theme.accent).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: approval ? "exclamationmark.triangle.fill" : "bubble.left.and.text.bubble.right").font(.system(size: 12)).foregroundStyle(approval ? Theme.warn : Theme.accent)
+            Image(systemName: approval ? "exclamationmark.triangle.fill" : "bubble.left.and.text.bubble.right").font(.system(size: 13.5)).foregroundStyle(approval ? Theme.warn : Theme.accent)
           }
           .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 38)
         }
@@ -382,8 +382,8 @@ struct SessionsHome: View {
         Button { open(session, computer) } label: {
           HStack(spacing: 6) {
             AgentGlyph(agent: session.agent.rawValue, size: 13)
-            Text(line.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            if !line.meta.isEmpty { Text(line.meta).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Theme.textFaint).lineLimit(1).layoutPriority(1) }
+            Text(line.title).font(.system(size: 16.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if !line.meta.isEmpty { Text(line.meta).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.textFaint).lineLimit(1).layoutPriority(1) }
             StatusDot(color: Theme.status(session.status.rawValue))
           }
           .padding(.horizontal, 7).padding(.vertical, 4).frame(minHeight: 44)
@@ -398,12 +398,12 @@ struct SessionsHome: View {
   private func recentStrip(_ sessions: [WireSession], _ computer: Computer, _ prefs: HostPrefs) -> some View {
     ScrollView(.horizontal) {
       HStack(spacing: 6) {
-        Text("最近").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textFaint).padding(.trailing, 2)
+        Text("最近").font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.textFaint).padding(.trailing, 2)
         ForEach(sessions) { session in
           Button { open(session, computer) } label: {
             HStack(spacing: 6) {
               AgentMark(agent: session.agent.rawValue, size: 21.6)
-              Text(title(RemoteWorkspace.normal(session.cwd), prefs) + " · " + HomeWords.label(session)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textDim).lineLimit(1)
+              Text(title(RemoteWorkspace.normal(session.cwd), prefs) + " · " + HomeWords.label(session)).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textDim).lineLimit(1)
               StatusDot(color: Theme.status(session.status.rawValue))
             }
             .padding(.horizontal, 8).frame(maxWidth: 190).frame(height: 26)
@@ -457,24 +457,24 @@ struct SessionsHome: View {
             if !expanded.insert(key).inserted { expanded.remove(key) }
           } label: {
             HStack(spacing: 8) {
-              Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textFaint).frame(width: 12)
+              Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 12.5)).foregroundStyle(Theme.textFaint).frame(width: 12)
               FolderGlyph(open: open)
               VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
-                  Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                  if pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
+                  Text(name).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                  if pinned { Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
                 }
-                Text(HomeWords.path(project.path)).font(.custom("Menlo", size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
+                Text(HomeWords.path(project.path)).font(.custom("Menlo", size: 12.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
               }.frame(maxWidth: .infinity, alignment: .leading)
               if project.pending > 0 || project.running > 0 { StatusDot(color: project.pending > 0 ? Theme.warn : Theme.success) }
-              Text("\(project.sessions.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textFaint)
+              Text("\(project.sessions.count)").font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.textFaint)
             }
             .padding(.leading, 10).padding(.vertical, 7).frame(minHeight: 44).contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityLabel("\(name)，\(project.sessions.count) 个会话，\(project.path)").accessibilityValue(open ? "已展开" : "已折叠")
           Button { model.sheet = .newSession(cwd: project.path) } label: {
-            Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 24, height: 24).contentShape(Rectangle().inset(by: -8))
+            Image(systemName: "plus").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.textDim).frame(width: 24, height: 24).contentShape(Rectangle().inset(by: -8))
           }
           .buttonStyle(PressRow(radius: 6)).padding(.trailing, 10)
           .accessibilityLabel("在 \(name) 中新建会话")
@@ -485,14 +485,14 @@ struct SessionsHome: View {
         Rectangle().fill(Theme.border).frame(height: Theme.hairline)
         if project.sessions.isEmpty {
           VStack(spacing: 8) {
-            Text("此工作区暂无活跃会话").font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
+            Text("此工作区暂无活跃会话").font(.system(size: 14)).foregroundStyle(Theme.textFaint)
             HStack(spacing: 8) {
               Button { model.sheet = .newSession(cwd: project.path) } label: {
-                HStack(spacing: 4) { Image(systemName: "plus").font(.system(size: 12, weight: .semibold)); Text("新建会话").font(.system(size: 12, weight: .semibold)) }
+                HStack(spacing: 4) { Image(systemName: "plus").font(.system(size: 13.5, weight: .semibold)); Text("新建会话").font(.system(size: 13.5, weight: .semibold)) }
                   .foregroundStyle(Theme.bg).padding(.horizontal, 12).frame(minHeight: 30).background(Theme.text, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
               }.buttonStyle(PressFade(to: 0.82))
               if saved {
-                Button { forget(project.path, host) } label: { Text("从列表移除").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textDim).padding(.horizontal, 12).frame(minHeight: 30) }
+                Button { forget(project.path, host) } label: { Text("从列表移除").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.textDim).padding(.horizontal, 12).frame(minHeight: 30) }
                   .buttonStyle(PressRow(radius: 8, fill: Theme.surfaceRaised))
               }
             }

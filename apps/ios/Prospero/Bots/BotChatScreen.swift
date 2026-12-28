@@ -80,7 +80,7 @@ struct BotChatScreen: View {
         VStack(spacing: 12) {
           Text(bot.avatar).font(.system(size: 38))
           Text(bot.name).font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.text)
-          Text(bot.description.isEmpty ? "有什么可以帮你？" : bot.description).font(.system(size: 13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+          Text(bot.description.isEmpty ? "有什么可以帮你？" : bot.description).font(.system(size: 14.5)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
         }.padding(24).frame(maxWidth: .infinity)
       }
       .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { topBar(bot, nil); banners(bot) } }
@@ -102,9 +102,9 @@ struct BotChatScreen: View {
           VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
               Text(bot.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-              Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
+              Image(systemName: "chevron.right").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
             }
-            Text(status).font(.system(size: 13)).foregroundStyle(Theme.textFaint).lineLimit(1)
+            Text(status).font(.system(size: 14.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
           }
         }
         .padding(.vertical, 3).padding(.trailing, 8).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -124,11 +124,11 @@ struct BotChatScreen: View {
     if bot.unreadProactiveCount > 0, let news = bot.latestProactiveNotice {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 2) {
-          Text("⏰ " + BotText.taskLabel(news.title)).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
-          Text(BotText.plain(news.summary)).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(2)
+          Text("⏰ " + BotText.taskLabel(news.title)).font(.system(size: 14.5, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+          Text(BotText.plain(news.summary)).font(.system(size: 13.5)).foregroundStyle(Theme.textDim).lineLimit(2)
         }.frame(maxWidth: .infinity, alignment: .leading)
         Button { banner { try await computer.bot("notices.ack", ["botId": .string(bot.id), "noticeId": .string(news.id)]) } } label: {
-          Text("知道了").font(.system(size: 12, weight: .semibold)).foregroundStyle(BotTheme.onAccent).padding(.horizontal, 10).padding(.vertical, 6).background(BotTheme.accent, in: Capsule())
+          Text("知道了").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(BotTheme.onAccent).padding(.horizontal, 10).padding(.vertical, 6).background(BotTheme.accent, in: Capsule())
         }.buttonStyle(PressFade(to: 0.72)).disabled(bannerBusy)
       }
       .padding(.horizontal, 14).padding(.vertical, 9).background(Theme.surfaceRaised)
@@ -138,9 +138,9 @@ struct BotChatScreen: View {
     TimelineView(.periodic(from: .now, by: 60)) { time in
       if let news = bot.remembered(at: time.date) {
         HStack(spacing: 8) {
-          Text("🧠 已记住：" + news.summary).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+          Text("🧠 已记住：" + news.summary).font(.system(size: 13.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
           Button { banner { try await computer.bot("memory.item.delete", ["botId": .string(bot.id), "itemId": .string(news.itemId)]) } } label: {
-            Text("撤销").font(.system(size: 12, weight: .bold)).foregroundStyle(BotTheme.accent)
+            Text("撤销").font(.system(size: 13.5, weight: .bold)).foregroundStyle(BotTheme.accent)
           }.buttonStyle(PressFade(to: 0.72)).disabled(bannerBusy)
         }
         .padding(.horizontal, 14).padding(.vertical, 7).background(Theme.surface)
@@ -200,7 +200,7 @@ struct BotProfilePage: View {
       VStack(alignment: .leading, spacing: 22) {
         Button(action: back) {
           HStack(spacing: 3) {
-            Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold))
+            Image(systemName: "chevron.left").font(.system(size: 16.5, weight: .semibold))
             Text("对话").font(.system(size: 17))
           }.foregroundStyle(BotTheme.accent).frame(minHeight: 44).contentShape(Rectangle().inset(by: -8))
         }.buttonStyle(PressFade(to: 0.5)).accessibilityLabel("返回对话")
@@ -223,7 +223,7 @@ struct BotProfilePage: View {
                 }.buttonStyle(PressFade(to: 0.5)).accessibilityLabel("完成提醒 \(task.name)")
                 VStack(alignment: .leading, spacing: 2) {
                   BotRowTitle(text: BotText.taskLabel(task.name), lines: 2)
-                  Text(BotWords.clock(due) + " · " + BotWords.next(due, now)).font(.system(size: 15)).monospacedDigit().foregroundStyle(BotTheme.accent)
+                  Text(BotWords.clock(due) + " · " + BotWords.next(due, now)).font(.system(size: 16.5)).monospacedDigit().foregroundStyle(BotTheme.accent)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Button { desk.act("task.update", ["taskId": .string(task.id), "input": ["runAt": .int(max(stamp, due) + 3_600_000)]]) { _ in desk.model.say("已推迟 1 小时") } } label: {
                   Text("推迟").font(.system(size: 17)).foregroundStyle(BotTheme.accent).contentShape(Rectangle().inset(by: -8))
@@ -243,9 +243,9 @@ struct BotProfilePage: View {
                 VStack(alignment: .leading, spacing: 2) {
                   HStack(alignment: .firstTextBaseline, spacing: 8) {
                     BotRowTitle(text: BotText.taskLabel(notice.title)).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(BotWords.dayClock(notice.createdAt)).font(.system(size: 15)).monospacedDigit().foregroundStyle(Theme.textFaint)
+                    Text(BotWords.dayClock(notice.createdAt)).font(.system(size: 16.5)).monospacedDigit().foregroundStyle(Theme.textFaint)
                   }
-                  Text(BotText.plain(notice.summary)).font(.system(size: 15)).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading)
+                  Text(BotText.plain(notice.summary)).font(.system(size: 16.5)).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 BotChevron()
               }
@@ -260,9 +260,9 @@ struct BotProfilePage: View {
                 VStack(alignment: .leading, spacing: 2) {
                   HStack(alignment: .firstTextBaseline, spacing: 8) {
                     BotRowTitle(text: BotWords.title(thread)).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(desk.computer.sessions[thread.sessionId]?.needsApproval == true ? "待确认" : "待回复").font(.system(size: 15)).foregroundStyle(Theme.textFaint)
+                    Text(desk.computer.sessions[thread.sessionId]?.needsApproval == true ? "待确认" : "待回复").font(.system(size: 16.5)).foregroundStyle(Theme.textFaint)
                   }
-                  Text(BotWords.preview(thread).replacingOccurrences(of: "\n", with: " ")).font(.system(size: 15)).foregroundStyle(Theme.textDim).lineLimit(1)
+                  Text(BotWords.preview(thread).replacingOccurrences(of: "\n", with: " ")).font(.system(size: 16.5)).foregroundStyle(Theme.textDim).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 BotChevron()
               }
@@ -276,7 +276,7 @@ struct BotProfilePage: View {
               BotTile(symbol: "clock.fill")
               VStack(alignment: .leading, spacing: 2) {
                 BotRowTitle(text: BotText.taskLabel(task.name))
-                Text(BotWords.schedule(task) + (task.status == "enabled" && task.nextRunAt != nil ? " · " + BotWords.next(task.nextRunAt, now) : "")).font(.system(size: 15)).foregroundStyle(Theme.textDim).lineLimit(1).frame(minHeight: 20)
+                Text(BotWords.schedule(task) + (task.status == "enabled" && task.nextRunAt != nil ? " · " + BotWords.next(task.nextRunAt, now) : "")).font(.system(size: 16.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(minHeight: 20)
               }.frame(maxWidth: .infinity, alignment: .leading)
               Toggle("\(task.name) 是否启用", isOn: Binding(get: { task.status == "enabled" }, set: { desk.act($0 ? "task.resume" : "task.pause", ["taskId": .string(task.id)]) })).labelsHidden().tint(Theme.success)
             }
@@ -296,7 +296,7 @@ struct BotProfilePage: View {
             BotRow(first: index == 0, action: openMemory) {
               VStack(alignment: .leading, spacing: 2) {
                 BotRowTitle(text: item.content, lines: 2)
-                Text(BotWords.category(item.category)).font(.system(size: 15)).foregroundStyle(Theme.textDim).frame(minHeight: 20)
+                Text(BotWords.category(item.category)).font(.system(size: 16.5)).foregroundStyle(Theme.textDim).frame(minHeight: 20)
               }.frame(maxWidth: .infinity, alignment: .leading)
             }
           }

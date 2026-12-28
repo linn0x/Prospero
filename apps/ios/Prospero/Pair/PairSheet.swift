@@ -14,7 +14,7 @@ struct Welcome: View {
       Illustration().frame(width: 228, height: 164).accessibilityHidden(true)
       Text("连接你的电脑").font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center).padding(.top, 24)
         .accessibilityAddTraits(.isHeader)
-      Text("在电脑上打开 Prospero 的配对页面，\n用手机扫描二维码。").font(.system(size: 16)).lineSpacing(6).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).padding(.top, 12)
+      Text("在电脑上打开 Prospero 的配对页面，\n用手机扫描二维码。").font(.system(size: 17.5)).lineSpacing(6).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).padding(.top, 12)
       Button(action: scan) {
         HStack(spacing: 10) {
           Image(systemName: "qrcode.viewfinder").font(.system(size: 21))
@@ -26,16 +26,16 @@ struct Welcome: View {
       .buttonStyle(PressFade()).padding(.top, 36).padding(.bottom, 6)
       .accessibilityHint("打开相机扫描电脑上的配对二维码")
       Button(action: manual) {
-        Text("手动输入配对码").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 10).frame(minHeight: 48)
+        Text("手动输入配对码").font(.system(size: 17.5, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 10).frame(minHeight: 48)
       }.buttonStyle(PressFade())
       Button { expanded.toggle() } label: {
         HStack(spacing: 6) {
-          Text("使用命令行配对").font(.system(size: 14)).foregroundStyle(Theme.textDim)
-          Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+          Text("使用命令行配对").font(.system(size: 15.5)).foregroundStyle(Theme.textDim)
+          Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 13.5)).foregroundStyle(Theme.textDim)
         }.padding(.horizontal, 10).frame(minHeight: 48)
       }.buttonStyle(PressFade())
       if expanded {
-        Text("prosperod start\nprosperod pair").font(.custom("Menlo", size: 14)).foregroundStyle(Theme.text).textSelection(.enabled)
+        Text("prosperod start\nprosperod pair").font(.custom("Menlo", size: 15.5)).foregroundStyle(Theme.text).textSelection(.enabled)
           .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       }
     }
@@ -101,7 +101,7 @@ struct PairScreen: View {
 
   private func tab(_ title: String, _ value: Bool) -> some View {
     Button { manual = value } label: {
-      Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(manual == value ? Theme.text : Theme.textDim)
+      Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(manual == value ? Theme.text : Theme.textDim)
         .frame(maxWidth: .infinity, minHeight: 44)
         .background(manual == value ? Theme.surfaceRaised : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
         .contentShape(Rectangle())
@@ -123,7 +123,7 @@ struct PairScreen: View {
         } else {
           VStack(spacing: Theme.Space.lg) {
             Text(camera == .denied || camera == .restricted ? "相机权限已关闭，可前往系统设置开启，或粘贴下方配对串。" : "允许相机后，对准电脑上的配对二维码即可连接。")
-              .font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+              .font(.system(size: 15.5)).lineSpacing(3).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
             Button {
               if camera == .notDetermined { Task { camera = await AVCaptureDevice.requestAccess(for: .video) ? .authorized : .denied } }
               else if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -133,7 +133,7 @@ struct PairScreen: View {
           .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
           .padding(Theme.Space.xl).frame(maxHeight: .infinity)
         }
-        Text(hint).font(.system(size: 12)).foregroundStyle(.white).multilineTextAlignment(.center)
+        Text(hint).font(.system(size: 13.5)).foregroundStyle(.white).multilineTextAlignment(.center)
           .padding(.horizontal, 12).padding(.vertical, 8)
           .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
           .padding(.horizontal, 16).padding(.bottom, 16).allowsHitTesting(false)
@@ -142,18 +142,18 @@ struct PairScreen: View {
       VStack(alignment: .leading, spacing: Theme.Space.sm) {
         HStack(spacing: Theme.Space.sm) {
           TextField("", text: $code, prompt: Text("粘贴 prospero://pair?d=… 配对串").foregroundStyle(Theme.textFaint))
-            .font(.system(size: 13)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.go)
+            .font(.system(size: 14.5)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.go)
             .onSubmit { if !trimmed.isEmpty { pair(code, address: nil) } }
             .padding(.horizontal, 12).frame(minHeight: 44).background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
             .accessibilityLabel("配对串")
           Button(action: paste) {
-            Text("粘贴").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent).frame(minWidth: 48, minHeight: 44)
+            Text("粘贴").font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.accent).frame(minWidth: 48, minHeight: 44)
               .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
           }.buttonStyle(PressFade(to: 0.82)).accessibilityLabel("从剪贴板粘贴配对串")
           Button { pair(code, address: nil) } label: { Text("添加").modifier(Filled()) }
             .buttonStyle(PressFade(to: 0.82)).disabled(trimmed.isEmpty).opacity(trimmed.isEmpty ? 0.45 : 1).accessibilityLabel("添加配对电脑")
         }
-        Text("首次连接请允许「本地网络」访问；若曾拒绝，可在系统设置中重新开启。").font(.system(size: 12)).lineSpacing(2).foregroundStyle(Theme.textDim)
+        Text("首次连接请允许「本地网络」访问；若曾拒绝，可在系统设置中重新开启。").font(.system(size: 13.5)).lineSpacing(2).foregroundStyle(Theme.textDim)
       }
       .padding(.horizontal, Theme.Space.md).padding(.top, Theme.Space.md).padding(.bottom, Theme.Space.sm)
       .background(Theme.surface.ignoresSafeArea(edges: .bottom))
@@ -165,25 +165,25 @@ struct PairScreen: View {
       VStack(alignment: .leading, spacing: Theme.Space.lg) {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
           Text("连接你的电脑").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
-          Text("在电脑打开配对页面，或运行 prosperod pair，复制二维码下方的完整配对码。").font(.system(size: 12)).lineSpacing(2).foregroundStyle(Theme.textDim)
+          Text("在电脑打开配对页面，或运行 prosperod pair，复制二维码下方的完整配对码。").font(.system(size: 13.5)).lineSpacing(2).foregroundStyle(Theme.textDim)
         }.padding(.vertical, Theme.Space.sm)
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
-          Text("IP 地址").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+          Text("IP 地址").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text)
           TextField("", text: $address, prompt: Text("192.168.1.20 或 192.168.1.20:7423").foregroundStyle(Theme.textFaint))
-            .font(.system(size: 13)).foregroundStyle(Theme.text).keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
+            .font(.system(size: 14.5)).foregroundStyle(Theme.text).keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
             .padding(.horizontal, 12).padding(.vertical, 12).modifier(Boxed())
             .accessibilityLabel("电脑 IP 地址，可包含端口")
-          Text("选填；留空使用配对码中的地址。未填写端口时使用配对码中的端口。").font(.system(size: 11)).lineSpacing(3).foregroundStyle(Theme.textDim)
+          Text("选填；留空使用配对码中的地址。未填写端口时使用配对码中的端口。").font(.system(size: 12.5)).lineSpacing(3).foregroundStyle(Theme.textDim)
         }
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
           HStack {
-            Text("配对码").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            Text("配对码").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.text)
             Spacer()
-            Button(action: paste) { Text("粘贴").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent).frame(minWidth: 52, minHeight: 44, alignment: .trailing) }
+            Button(action: paste) { Text("粘贴").font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.accent).frame(minWidth: 52, minHeight: 44, alignment: .trailing) }
               .buttonStyle(PressFade(to: 0.82)).accessibilityLabel("从剪贴板粘贴配对串")
           }
           TextField("", text: $code, prompt: Text("prospero://pair?d=…（电脑生成的完整配对码）").foregroundStyle(Theme.textFaint), axis: .vertical)
-            .lineLimit(5...9).font(.system(size: 12)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never)
+            .lineLimit(5...9).font(.system(size: 13.5)).foregroundStyle(Theme.text).autocorrectionDisabled().textInputAutocapitalization(.never)
             .padding(.horizontal, 12).padding(.vertical, 12).frame(minHeight: 112, alignment: .top).modifier(Boxed())
             .accessibilityLabel("电脑生成的完整配对码")
         }
@@ -197,7 +197,7 @@ struct PairScreen: View {
 
   private struct Filled: ViewModifier {
     func body(content: Content) -> some View {
-      content.font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.onAccent).padding(.horizontal, 16).frame(minHeight: 44)
+      content.font(.system(size: 16.5, weight: .bold)).foregroundStyle(Theme.onAccent).padding(.horizontal, 16).frame(minHeight: 44)
         .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
     }
   }
