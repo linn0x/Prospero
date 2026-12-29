@@ -131,6 +131,9 @@ describe("relay v1 independent data-plane contract", () => {
 
     expect(parseRelayClientControlMessage(clientOpen)).toEqual(clientOpen);
     expect(parseRelayClientControlMessage(pending)).toEqual(pending);
+    const early = { ...pending, earlyGreeting: true };
+    expect(parseRelayClientControlMessage(early)).toEqual(early);
+    expect(() => parseRelayClientControlMessage({ ...pending, earlyGreeting: "yes" })).toThrow();
     expect(parseRelayHostControlMessage(offer)).toEqual(offer);
     expect(parseRelayStreamControlMessage(accept)).toEqual(accept);
     // The same ready control is delivered to the client socket and the separate

@@ -9,6 +9,18 @@ import {
 } from "../src/index.js";
 
 describe("message schemas", () => {
+  it("preserves optional framing and terminal capabilities without enabling them for legacy clients", () => {
+    const clientInfo = { platform: "ios", appVersion: "test" };
+    const hello = { type: "hello", token: "0123456789abcdef", clientPubKey: generateKeyPairB64().publicKey, clientInfo };
+    expect(parseC2S(hello)).toEqual(hello);
+    const current = { ...hello, clientInfo: { ...clientInfo, binaryBox: true, terminalUtf8: true } };
+    expect(parseC2S(current)).toEqual(current);
+    const attach = { type: "session.attach", sid: "s", lastSeq: 5, compact: true, preferSnapshot: true, resume: true };
+    expect(parseC2S(attach)).toEqual(attach);
+    const output = { type: "term.output", sid: "s", seq: 6, baseSeq: 5, dataB64: "", ansi: "\u001b[31m你好\r\n" };
+    expect(parseS2C(output)).toEqual(output);
+  });
+
   it("接受合法 C2S", () => {
     expect(
       parseC2S({ type: "session.create", agent: "shell", cols: 80, rows: 24 }),
