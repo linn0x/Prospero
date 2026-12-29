@@ -394,6 +394,8 @@ export const C2SHelloSchema = z.object({
     appVersion: z.string(),
     /** After an encrypted hello.ok advertising box.binary.v1, send the same NaCl box as a binary WS message. */
     binaryBox: z.boolean().optional(),
+    /** After box.lanes.v1, binary frames carry the lane before the box. */
+    boxLanes: z.boolean().optional(),
     /** Accept lossless term.output.ansi when the daemon advertises terminal.utf8.v1. */
     terminalUtf8: z.boolean().optional(),
   }),
@@ -1879,6 +1881,8 @@ export const S2CHelloOkSchema = z.object({
 export const S2CConnectionPongSchema = z.object({
   type: z.literal("connection.pong"),
   id: z.string().min(1).max(128),
+  /** On split transports a handoff also waits for this many bulk replies. */
+  bulkThrough: z.number().int().nonnegative().optional(),
 });
 
 export const S2CSessionStateSchema = z.object({

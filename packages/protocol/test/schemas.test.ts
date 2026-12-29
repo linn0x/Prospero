@@ -13,7 +13,7 @@ describe("message schemas", () => {
     const clientInfo = { platform: "ios", appVersion: "test" };
     const hello = { type: "hello", token: "0123456789abcdef", clientPubKey: generateKeyPairB64().publicKey, clientInfo };
     expect(parseC2S(hello)).toEqual(hello);
-    const current = { ...hello, clientInfo: { ...clientInfo, binaryBox: true, terminalUtf8: true } };
+    const current = { ...hello, clientInfo: { ...clientInfo, binaryBox: true, terminalUtf8: true, boxLanes: true } };
     expect(parseC2S(current)).toEqual(current);
     const attach = { type: "session.attach", sid: "s", lastSeq: 5, compact: true, preferSnapshot: true, resume: true };
     expect(parseC2S(attach)).toEqual(attach);

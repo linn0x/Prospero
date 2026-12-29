@@ -408,6 +408,8 @@ export const RelayStreamOfferSchema = z
   .object({
     type: z.literal("stream.offer"),
     v: relayVersion,
+    /** Only for a QUIC client and a host advertising X-Prospero-Quic. */
+    quic: z.literal(true).optional(),
     streamId: RelayStreamIdSchema,
     ticket: RelayStreamTicketSchema,
     deviceId: RelayDeviceIdSchema,
