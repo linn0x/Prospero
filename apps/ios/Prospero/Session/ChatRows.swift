@@ -83,11 +83,16 @@ struct ReplyPiece: Equatable {
 struct SendingBubble: View {
   var message: ChatFeed.Sending
   var online: Bool
+  var dismiss: () -> Void
   @Environment(\.chatScale) private var scale
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
       Text(message.text.isEmpty ? "\(message.pictures) 张图片" : message.text).font(.system(size: 15 * scale)).lineHeight(.exact(points: 22 * scale)).foregroundStyle(Theme.text)
-      Text(online ? "发送中…" : "等待连接…").font(.system(size: 10.5 * scale)).foregroundStyle(Theme.textDim)
+        .textSelection(.enabled)
+      if let reason = message.failure {
+        Text("未发送 · " + reason).font(.system(size: 12 * scale)).foregroundStyle(Theme.danger)
+        Button("移除", action: dismiss).font(.system(size: 12 * scale)).accessibilityLabel("移除未发送的消息")
+      } else { Text(online ? "发送中…" : "等待连接…").font(.system(size: 10.5 * scale)).foregroundStyle(Theme.textDim) }
     }
     .padding(.horizontal, 16).padding(.vertical, 11)
     .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 20, style: .continuous)).opacity(0.78)
@@ -423,7 +428,7 @@ private struct PermissionCard: View {
         HStack(alignment: .top, spacing: 10) {
           Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 16)).foregroundStyle(Theme.warn)
           VStack(alignment: .leading, spacing: 2) {
-            Text("需要你的批准").font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Theme.warn)
+            Text(resolved == nil ? "需要你的批准" : "操作审批").font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Theme.warn)
             Text(permission.summary.isEmpty ? permission.action : permission.summary).font(.system(size: 14 * scale, weight: .semibold)).lineHeight(.exact(points: 20 * scale)).foregroundStyle(Theme.text)
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -435,22 +440,16 @@ private struct PermissionCard: View {
           }
         }
         if let resolved {
-          Text(resolved == "always" ? "已始终允许" : resolved == "reject" ? "已拒绝" : "已允许一次").font(.system(size: 12 * scale, weight: .medium)).foregroundStyle(Theme.textDim)
+          Text(resolved == "always" ? "已始终允许" : resolved == "reject" ? "已拒绝" : resolved == "once" ? "已允许一次" : "已处理").font(.system(size: 12 * scale, weight: .medium)).foregroundStyle(Theme.textDim)
         } else {
-          VStack(spacing: 8) {
-            HStack(spacing: 8) {
-              Button { Haptics.warning(); actions.permission(permission.reqId, "reject") } label: {
-                Text("拒绝").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(Theme.danger).frame(maxWidth: .infinity).padding(.vertical, 11)
-                  .background(Theme.dangerBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-              }
-              Button { Haptics.medium(); actions.permission(permission.reqId, "once") } label: {
-                Text("允许一次").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity).padding(.vertical, 11)
-                  .background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-              }
+          HStack(spacing: 8) {
+            Button { Haptics.warning(); actions.permission(permission.reqId, "reject") } label: {
+              Text("拒绝").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(Theme.danger).frame(maxWidth: .infinity).padding(.vertical, 11)
+                .background(Theme.dangerBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            Button { Haptics.medium(); actions.permission(permission.reqId, "always") } label: {
-              Text("始终允许此类操作").font(.system(size: 12 * scale, weight: .medium)).foregroundStyle(Theme.warn).frame(maxWidth: .infinity).padding(.vertical, 10)
-                .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.warn, lineWidth: Theme.hairline) }
+            Button { Haptics.medium(); actions.permission(permission.reqId, "once") } label: {
+              Text("允许一次").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity).padding(.vertical, 11)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
           }.buttonStyle(PressFade(to: 0.72)).padding(.top, 2)
         }
@@ -478,8 +477,8 @@ private struct QuestionCard: View {
       HStack(spacing: 9) {
         Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 14.5)).foregroundStyle(Theme.accent)
         VStack(alignment: .leading, spacing: 1) {
-          Text("Agent 需要你的回答").font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Theme.accent)
-          Text("回答后会自动继续当前任务").font(.system(size: 10 * scale)).foregroundStyle(Theme.textFaint)
+          Text(resolved ? "Agent 提问" : "Agent 需要你的回答").font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Theme.accent)
+          if !resolved { Text("回答后会自动继续当前任务").font(.system(size: 10 * scale)).foregroundStyle(Theme.textFaint) }
         }
       }
       ForEach(question.questions) { item in
@@ -488,7 +487,7 @@ private struct QuestionCard: View {
           Text(item.question).font(.system(size: 14 * scale, weight: .semibold)).lineHeight(.exact(points: 20 * scale)).foregroundStyle(Theme.text).offset(y: 1)
           if resolved {
             let answer = question.answers?.first { $0.questionId == item.id }?.values.joined(separator: "、") ?? ""
-            Text(question.cancelled ? "已取消" : answer.isEmpty ? "已回答" : answer).font(.system(size: 12 * scale)).foregroundStyle(Theme.success).textSelection(.enabled)
+            Text(!question.outcomeKnown ? "已处理" : question.cancelled ? "已取消" : answer.isEmpty || item.secret == true ? "已回答" : answer).font(.system(size: 12 * scale)).foregroundStyle(Theme.success).textSelection(.enabled)
               .padding(.horizontal, 9).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
               .background(Theme.successBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           } else {

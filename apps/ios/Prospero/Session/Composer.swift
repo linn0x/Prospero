@@ -173,7 +173,11 @@ struct Composer: View, Equatable {
                    tone: plan ? .accent : .plain, chevron: true, label: session.agent.rawValue == "deepseek" ? "模型与推理强度" : "模型与 Plan 模式", action: settings)
             }
             let policy = session.approvalPolicy ?? "strict"
-            pill(Policy.label(policy), tone: policy == "yolo" ? .danger : .plain, label: "审批策略：\(Policy.label(policy))", action: self.policy)
+            if !session.agent.chatApprovals {
+              Text("工具免审批").font(.caption).foregroundStyle(Theme.warn)
+            } else {
+              pill(Policy.label(policy), tone: policy == "yolo" ? .danger : .plain, label: "审批策略：\(Policy.label(policy))", action: self.policy)
+            }
             if busy {
               pill(delivery == "steer" ? "引导" : "排队", tone: delivery == "steer" ? .warn : .plain, label: "当前发送方式：\(delivery == "steer" ? "引导当前任务" : "排到队尾")，点按切换") {
                 Haptics.select(); delivery = delivery == "queue" ? "steer" : "queue"

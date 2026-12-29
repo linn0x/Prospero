@@ -6,19 +6,26 @@ import SwiftUI
 /// up a second keyboard target, so the view can be told not to take the keyboard.
 final class TermView: TerminalView {
   var takesKeyboard = true
+  weak var pane: Pane?
+  // A system paste (including Cmd-V) must use the same framing and error handling as the bar.
+  override func paste(_ sender: Any?) { pane?.paste() }
   override var canBecomeFirstResponder: Bool { takesKeyboard && super.canBecomeFirstResponder }
 }
 
 /// What the computer sent and the page has not drawn yet, in the order it came.
 final class Inbox: @unchecked Sendable {
-  enum Item { case bytes([UInt8]), grid(TerminalSize) }
+  enum Item: Sendable {
+    case bytes([UInt8]), replay([UInt8]), grid(TerminalSize)
+    case replace, applied(@Sendable () -> Void)
+  }
   private let lock = NSLock()
-  private var items: [Item] = []
+  private var items: [Item?] = []
   private var next = 0
   private var idle = true
   /// True when nobody is drawing, so the caller has to start it.
   func put(_ item: Item) -> Bool {
     lock.lock(); defer { lock.unlock() }
+    if case .replace = item { items.removeAll(keepingCapacity: true); next = 0 }
     items.append(item)
     defer { idle = false }
     return idle
@@ -26,7 +33,12 @@ final class Inbox: @unchecked Sendable {
   func take() -> Item? {
     lock.lock(); defer { lock.unlock() }
     guard next < items.count else { return nil }
-    defer { next += 1; if next == items.count { items.removeAll(keepingCapacity: true); next = 0 } }
+    // Release each buffer even if output never stops long enough to empty the queue.
+    defer {
+      items[next] = nil; next += 1
+      if next == items.count { items.removeAll(keepingCapacity: true); next = 0 }
+      else if next >= 256, next >= items.count / 2 { items.removeFirst(next); next = 0 }
+    }
     return items[next]
   }
   /// True when nothing is left, and then the next arrival has to start the drawing again.
@@ -35,7 +47,6 @@ final class Inbox: @unchecked Sendable {
     idle = next >= items.count
     return idle
   }
-  func clear() { lock.lock(); items.removeAll(); next = 0; idle = true; lock.unlock() }
 }
 
 /// What the terminal holds as text: the last screens, all of it, and the links in it.
@@ -67,29 +78,23 @@ struct TerminalText: Identifiable {
   @ObservationIgnored private var asked = 0
   @ObservationIgnored private var waiting: [Int: (Bool) -> Void] = [:]
   private static var lines: [String: [String]] = [:]
-  @ObservationIgnored private(set) var view: TermView?
+  @ObservationIgnored private(set) weak var view: TermView?
   @ObservationIgnored private var source: RemoteTerminal?
   /// The other computer keeps its own size while someone there uses the terminal.
   @ObservationIgnored private var granted: TerminalSize?
   /// What fits the view, and whether that was asked of the computer.
   @ObservationIgnored private var natural: TerminalSize?
-  @ObservationIgnored private var wanted: TerminalSize?
-  @ObservationIgnored private var forcing = false
-  @ObservationIgnored private var asks = 0
   @ObservationIgnored private var matches: [Int] = []
   @ObservationIgnored private var mark: UIView?
   /// Keeps letters readable on the page's background, as the old terminal did.
   @ObservationIgnored var legible = Legible()
-  /// The old terminal showed no cursor until it had been typed into, or a program asked for one; after
-  /// that an outline stayed while the keyboard was elsewhere.
-  @ObservationIgnored var caret = false
-  @ObservationIgnored var caretColor = UIColor.white
-  func paint() { view?.caretColor = caret ? caretColor : .clear }
   /// Frames drawn and kilobytes received in the last second that had output, while the reading is shown.
   private(set) var perf: (fps: Int, kb: Int)?
   var metered = false { didSet { if metered != oldValue { meter() } } }
   @ObservationIgnored private var ticker: CADisplayLink?
-  @ObservationIgnored private let inbox = Inbox()
+  @ObservationIgnored private var inbox = Inbox()
+  @ObservationIgnored private var replaying = false
+  private(set) var title = ""
   @ObservationIgnored private var pump: CADisplayLink?
   @ObservationIgnored private var frames = 0
   @ObservationIgnored private var received = 0
@@ -111,8 +116,9 @@ struct TerminalText: Identifiable {
     if received > 0 { perf = (Int((Double(frames) / span).rounded()), Int((Double(received) / 1024).rounded())) }
     frames = 0; received = 0; since = link.timestamp
   }
-  /// Columns the computer keeps that do not fit at the chosen size.
-  var columns: Int?
+  /// A Mac controller can keep its own grid. Drawing it never changes what the phone asks for.
+  private(set) var desktop: TerminalSize?
+  @ObservationIgnored private var feeding = false
   /// Rows at the foot of the screen with nothing in them and no cursor: the page moves the picture up
   /// by less when the keyboard covers only these.
   private(set) var empty = 0
@@ -147,44 +153,52 @@ struct TerminalText: Identifiable {
   func attach(_ view: TermView) {
     self.view = view
     view.terminalDelegate = self
-    // The old terminal had no menu under a resting finger: lifting it counted as a tap, and text was
-    // taken from the 选词/链接 sheet. SwiftTerm's own long press would put up Paste / Select instead.
-    for recognizer in view.gestureRecognizers ?? [] where recognizer is UILongPressGestureRecognizer { recognizer.isEnabled = false }
+    view.pane = self
+    // SwiftTerm's long press provides selection, copy and the system paste menu.
+    drain()
   }
 
   func open(_ computer: Computer, _ sid: String) {
     guard source == nil else { return }
     self.sid = sid
+    title = ""
     history = Self.lines[sid] ?? []
     status = TerminalStatus()
     legible.reset()
     meter()
-    let handlers = TerminalStream.Handlers(
-      feed: { [weak self, inbox] bytes in
-        if inbox.put(.bytes(Array(bytes))) { DispatchQueue.main.async { MainActor.assumeIsolated { self?.drain() } } }
-      },
-      grid: { [weak self, inbox] size in
-        if inbox.put(.grid(size)) { DispatchQueue.main.async { MainActor.assumeIsolated { self?.drain() } } }
-      },
-      status: { [weak self] status in DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(status) } } })
+    let enqueue: @Sendable (Inbox.Item) -> Void = { [weak self, inbox] item in
+      if inbox.put(item) { DispatchQueue.main.async { MainActor.assumeIsolated { if self?.inbox === inbox { self?.drain() } } } }
+    }
+    var handlers = TerminalStream.Handlers(
+      feed: { enqueue(.bytes(Array($0))) },
+      grid: { enqueue(.grid($0)) },
+      status: { [weak self, inbox] status in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.inbox === inbox { self?.took(status) } } } })
+    handlers.replay = { enqueue(.replay(Array($0))) }
+    handlers.replace = { enqueue(.replace) }
+    handlers.afterDraw = { enqueue(.applied($0)) }
     let terminal = computer.terminal(sid, handlers: handlers)
     source = terminal
-    granted = nil; columns = nil
-    if let natural { wanted = natural; terminal.resize(natural) }
+    granted = nil; desktop = nil
+    if let natural { terminal.resize(natural) }
     terminal.open()
   }
   /// Draws what has arrived, for a few milliseconds at a time: a program that floods the terminal
   /// would otherwise keep the main thread busy and the page would stop answering touches.
   private func drain() {
+    guard let view else { pump?.invalidate(); pump = nil; return }
     let until = CACurrentMediaTime() + 0.008
     while let item = inbox.take() {
       switch item {
       case .grid(let size): fit(size)
-      case .bytes(let bytes):
-        guard let view else { continue }
+      case .replace: legible.reset(); title = ""
+      case .applied(let done): done()
+      case .bytes(let bytes), .replay(let bytes):
+        if case .replay = item { replaying = true }
         if metered { received += bytes.count }
+        feeding = true
         view.feed(byteArray: legible.pass(bytes)[...])
-        if legible.cursor, !caret { caret = true; paint() }
+        feeding = false
+        replaying = false
       }
       if CACurrentMediaTime() > until { break }
     }
@@ -198,7 +212,16 @@ struct TerminalText: Identifiable {
   }
   @objc private func turn() { drain() }
 
-  func close() { source?.close {}; source = nil; control = false; option = false; ticker?.invalidate(); ticker = nil; pump?.invalidate(); pump = nil; inbox.clear(); settling?.cancel(); settling = nil; asking?.cancel(); asking = nil }
+  func close() {
+    source?.close {}; source = nil; control = false; option = false
+    ticker?.invalidate(); ticker = nil; pump?.invalidate(); pump = nil
+    // A detach is asynchronous. Late frames and the last status belong to the old pane.
+    inbox = Inbox()
+    settling?.cancel(); settling = nil; asking?.cancel(); asking = nil
+    let callbacks = waiting.values
+    waiting.removeAll()
+    callbacks.forEach { $0(false) }
+  }
 
   private func took(_ next: TerminalStatus) {
     status = next
@@ -206,27 +229,48 @@ struct TerminalText: Identifiable {
     if next.acceptsInput, let text = pending { pending = nil; send(Array(text.utf8)) }
   }
 
-  /// The phone shows what fits its own screen and asks the computer for that. Only when the computer
-  /// keeps a wider grid (someone uses the terminal there) do the letters shrink to show it whole.
+  /// Measure the available space independently of the emulator. SwiftTerm also
+  /// reports programmatic resizes on the next run loop, after a synchronous guard is gone.
+  func layout(_ size: TerminalSize) {
+    guard size.isAcceptable, natural != size else { return }
+    natural = size
+    asking?.cancel()
+    if granted == nil { source?.resize(size); return }
+    asking = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(160))
+      guard !Task.isCancelled, let self else { return }
+      self.source?.resize(size)
+      self.followDesktop()
+    }
+  }
+
   private func fit(_ size: TerminalSize) {
     granted = size
-    // What the computer sends next was drawn for this grid, so the view takes it first, as the old
-    // terminal did; drawn into another grid, the cursor lands on the wrong row and the shell wipes lines.
-    if let view, view.getTerminal().cols != Int(size.cols) || view.getTerminal().rows != Int(size.rows) {
-      forcing = true
-      view.resize(cols: Int(size.cols), rows: Int(size.rows))
-      forcing = false
+    // TerminalView.resize also sends a soft reset, losing application cursor mode.
+    // Resize the buffers and notify the view exactly as a normal layout pass does.
+    if let view {
+      let terminal = view.getTerminal()
+      if terminal.cols != Int(size.cols) || terminal.rows != Int(size.rows) {
+        terminal.resize(cols: Int(size.cols), rows: Int(size.rows))
+        view.sizeChanged(source: terminal)
+        view.setNeedsDisplay()
+      }
     }
-    guard let natural, size != natural else { return }
-    // What arrives first is the grid from before this phone asked; ask again a few times before giving in.
-    if !status.observing, wanted != natural || asks < 3 {
-      asks = wanted == natural ? asks + 1 : 0
-      wanted = natural
-      source?.resize(natural)
-      return
-    }
-    if size.cols > natural.cols { columns = Int(size.cols) }
+    followDesktop()
   }
+
+  private func followDesktop() {
+    guard let granted, let natural, granted != natural else { desktop = nil; return }
+    desktop = granted
+  }
+
+  func fitPhone() {
+    guard status.canSizePhone, status.acceptsInput, let natural else { return }
+    source?.resize(natural)
+    source?.takeControl()
+  }
+
+  func returnSize() { source?.release() }
 
   // MARK: Sending
 
@@ -235,7 +279,10 @@ struct TerminalText: Identifiable {
   /// A key of the bar or of the keyboard, with Ctrl and Opt applied when they are held; they let go after it.
   @discardableResult func key(_ sequence: String) -> Bool {
     guard status.acceptsInput else { say?(Self.offline); return false }
-    send(Array(Self.modified(sequence, control: control, option: option).utf8))
+    let terminal = view?.getTerminal()
+    let encoded = TerminalKey.bound(sequence, control: control, option: option,
+      application: terminal?.applicationCursor == true, kitty: terminal?.keyboardEnhancementFlags.rawValue ?? 0)
+    send(Array(encoded.utf8))
     control = false; option = false
     return true
   }
@@ -246,34 +293,7 @@ struct TerminalText: Identifiable {
     control = false; option = false
     return true
   }
-  /// An arrow or the like, as the program on the other side expects it now.
-  func arrow(_ letter: String) {
-    let application = view?.getTerminal().applicationCursor == true && !control && !option
-    key(application ? "\u{1b}O" + letter : "\u{1b}[" + letter)
-  }
-
   static let offline = "终端未连接，内容没有发送。"
-
-  /// Opt is the terminal's Alt: an escape before the key, or a word's step for the arrows.
-  static func modified(_ sequence: String, control: Bool, option: Bool) -> String {
-    guard control || option else { return sequence }
-    if option, !control, sequence == "\u{1b}[D" { return "\u{1b}b" }
-    if option, !control, sequence == "\u{1b}[C" { return "\u{1b}f" }
-    let code = 1 + (option ? 2 : 0) + (control ? 4 : 0)
-    if let found = sequence.wholeMatch(of: /\u{1b}\[([ABCDHF])/) { return "\u{1b}[1;\(code)\(found.1)" }
-    if let found = sequence.wholeMatch(of: /\u{1b}\[([2356])~/) { return "\u{1b}[\(found.1);\(code)~" }
-    // Pasted text and sequences that are modified already pass through untouched.
-    guard sequence.unicodeScalars.count == 1, let scalar = sequence.unicodeScalars.first else { return sequence }
-    var out = sequence
-    if control {
-      let lower = sequence.lowercased().unicodeScalars.first!.value
-      if (97...122).contains(lower) { out = String(UnicodeScalar(lower - 96)!) }
-      else if sequence == " " || sequence == "@" { out = "\u{0}" }
-      else if "[\\]^_".unicodeScalars.contains(scalar) { out = String(UnicodeScalar(scalar.value - 64)!) }
-      else if sequence == "?" { out = "\u{7f}" }
-    }
-    return option ? "\u{1b}" + out : out
-  }
 
   func paste() {
     guard let text = UIPasteboard.general.string, !text.isEmpty else { say?("剪贴板是空的"); return }
@@ -298,10 +318,10 @@ struct TerminalText: Identifiable {
     waiting[id] = done
     source.input(Data(bytes)) { [weak self] sent in
       DispatchQueue.main.async { MainActor.assumeIsolated {
-        guard let self else { return }
+        guard let self, let callback = self.waiting.removeValue(forKey: id) else { return }
         if sent == 0 { self.say?(Self.offline) }
         else if sent < count { self.say?("发送过程中连接中断，部分内容可能已送达；请检查终端后再操作。") }
-        self.waiting.removeValue(forKey: id)?(sent == count)
+        callback(sent == count)
       } }
     }
   }
@@ -317,7 +337,11 @@ struct TerminalText: Identifiable {
         Self.lines[sid] = history
       }
       guard enter else { return done(true) }
-      Task { try? await Task.sleep(for: .milliseconds(50)); done(self.raw("\r")) }
+      let original = source
+      Task {
+        try? await Task.sleep(for: .milliseconds(50))
+        done(original === self.source && self.raw("\r"))
+      }
     }
   }
 
@@ -378,30 +402,20 @@ struct TerminalText: Identifiable {
   nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
     let bytes = Array(data)
     MainActor.assumeIsolated {
+      guard !replaying, source === view else { return }
       // What the keyboard types takes Ctrl and Opt from the key bar; anything longer is pasted and goes as it is.
+      // A live device report or focus change is not a keystroke.
+      if feeding || bytes == [27, 91, 73] || bytes == [27, 91, 79] {
+        self.source?.reply(Data(bytes)); return
+      }
       if control || option, bytes.count <= 4, let text = String(bytes: bytes, encoding: .utf8) { key(text) } else { send(bytes) }
     }
   }
-  nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-    MainActor.assumeIsolated {
-      guard !forcing else { return }
-      let size = TerminalSize(cols: UInt16(clamping: newCols), rows: UInt16(clamping: newRows))
-      natural = size
-      asking?.cancel(); asking = nil
-      guard size != granted else { return }
-      wanted = size; asks = 0
-      // The first size goes at once. Later ones wait until the page has stopped changing, so that a
-      // keyboard coming up in steps makes the program draw itself again once and not three times.
-      if granted == nil { self.source?.resize(size); return }
-      asking = Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .milliseconds(160))
-        guard !Task.isCancelled, let self, let natural = self.natural, natural != self.granted else { return }
-        self.asking = nil; self.source?.resize(natural)
-      }
-    }
-  }
+  // GeometryReader owns the requested grid. This callback also runs for remote resizes.
+  nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
   nonisolated func clipboardCopy(source: TerminalView, content: Data) {
     MainActor.assumeIsolated {
+      guard !replaying, source === view else { return }
       let text = String(decoding: content, as: UTF8.self)
       guard !text.isEmpty else { return }
       UIPasteboard.general.string = text
@@ -411,7 +425,13 @@ struct TerminalText: Identifiable {
   nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
     MainActor.assumeIsolated { if let url = ChatLink.url(link) { UIApplication.shared.open(url) } }
   }
-  nonisolated func setTerminalTitle(source: TerminalView, title: String) {}
+  nonisolated func setTerminalTitle(source: TerminalView, title: String) {
+    MainActor.assumeIsolated {
+      guard source === view else { return }
+      let text = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(256))
+      if self.title != text { self.title = text }
+    }
+  }
   nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
   nonisolated func scrolled(source: TerminalView, position: Double) {}
   nonisolated func bell(source: TerminalView) { MainActor.assumeIsolated { Haptics.light() } }
@@ -432,6 +452,7 @@ struct TerminalHost: UIViewRepresentable {
   func makeUIView(context: Context) -> TermView {
     let view = TermView(frame: .zero)
     view.inputAccessoryView = nil
+    view.changeScrollback(3000)
     view.showsHorizontalScrollIndicator = false
     view.lineSpacing = TerminalLook.lineSpacing
     // Colors 16 to 255 stay the ones every terminal has, not ones derived from the theme.
@@ -448,6 +469,12 @@ struct TerminalHost: UIViewRepresentable {
     view.getTerminal().setCursorStyle(.blinkBar)
     return view
   }
+  static func dismantleUIView(_ view: TermView, coordinator: Coordinator) {
+    // Pausing SwiftTerm's display link still retains its target.
+    view.updateUiClosed()
+    view.terminalDelegate = nil
+    view.pane = nil
+  }
   func updateUIView(_ view: TermView, context: Context) {
     context.coordinator.resized = resized
     context.coordinator.size = size
@@ -456,9 +483,7 @@ struct TerminalHost: UIViewRepresentable {
 
   private func apply(_ view: TermView, _ coordinator: Coordinator) {
     view.takesKeyboard = direct
-    // Typed into, the cursor is the blinking bar whatever the view believes about the keyboard.
     view.caretViewTracksFocus = !direct
-    if direct, !pane.caret { pane.caret = true; pane.paint() }
     if !direct, view.isFirstResponder { _ = view.resignFirstResponder() }
     if view.font.pointSize != size || coordinator.fonted == nil {
       let base = TerminalLook.font(size), bold = TerminalLook.bold(size)
@@ -473,8 +498,7 @@ struct TerminalHost: UIViewRepresentable {
     view.nativeForegroundColor = TerminalLook.color(look.foreground)
     view.nativeBackgroundColor = TerminalLook.color(look.background)
     view.backgroundColor = TerminalLook.color(look.background)
-    pane.caretColor = TerminalLook.color(look.cursor)
-    pane.paint()
+    view.caretColor = TerminalLook.color(look.cursor)
     view.caretTextColor = TerminalLook.color(look.background)
     view.selectedTextBackgroundColor = TerminalLook.color(look.selection)
     view.indicatorStyle = dark ? .white : .black
@@ -512,7 +536,6 @@ struct TerminalHost: UIViewRepresentable {
     }
     @objc func tap(_ gesture: UITapGestureRecognizer) {
       guard gesture.state == .ended, let view else { return }
-      if !pane.caret { pane.caret = true; pane.paint() }
       let mouse = view.allowMouseReporting && view.getTerminal().mouseMode != .off
       pane.tapped?(mouse, view.bounds.height > 0 ? (gesture.location(in: view).y - view.bounds.minY) / view.bounds.height : 1)
     }

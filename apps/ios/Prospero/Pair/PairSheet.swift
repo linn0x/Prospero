@@ -231,7 +231,8 @@ struct PairScreen: View {
     switch error {
     case PairingProblem.badAddress: ("设备地址无效", words(error))
     case PairingProblem.wouldLoseRelay: ("中继凭证缺失", "这个配对码不含中继凭证。请在电脑运行 prosperod pair 后重新扫码配对。")
-    default: ("配对码无效", words(error))
+    case is RemoteHost.BadCode: ("配对码无效", words(error))
+    default: ("无法保存配对", words(error))
     }
   }
 

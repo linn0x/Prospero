@@ -108,7 +108,7 @@ struct KeyBar: View {
           ForEach(Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), id: \.self) { letter in
             Button { Haptics.light(); pane.key(pane.option && !pane.control ? letter.lowercased() : String(letter)) } label: {
               Text(String(letter)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 32, height: 30)
-            }.buttonStyle(KeyStyle(fixed: true)).accessibilityLabel("\(pane.control ? "Control " : "")\(pane.option ? "Option " : "")\(letter)")
+            }.buttonStyle(KeyStyle(fixed: true)).accessibilityLabel("\(pane.control ? "Control " : "")\(pane.option ? "Option " : "")\(String(letter))")
           }
         }.padding(.trailing, 10)
       }.scrollIndicators(.hidden)
@@ -124,28 +124,30 @@ struct KeyBar: View {
     key("⏎") { pane.key("\r") }
     key("Tab") { pane.key("\t") }
     key("⇧Tab", label: "Shift Tab 切换模式") { pane.raw("\u{1b}[Z") }
-    key("↑", repeats: true) { pane.arrow("A") }
-    key("↓", repeats: true) { pane.arrow("B") }
-    key("←", repeats: true) { pane.arrow("D") }
-    key("→", repeats: true) { pane.arrow("C") }
+    key("↑", repeats: true) { pane.key("\u{1b}[A") }
+    key("↓", repeats: true) { pane.key("\u{1b}[B") }
+    key("←", repeats: true) { pane.key("\u{1b}[D") }
+    key("→", repeats: true) { pane.key("\u{1b}[C") }
     toggle("Ctrl", on: pane.control, live: true, label: "Control 组合键") { pane.control.toggle() }
     if expanded {
       toggle("Opt ⌥", on: pane.option, live: true, label: "Option / Alt 组合键") { pane.option.toggle() }
       if let newline = Self.newline(agent) { key("↵ 换行", label: "在 Agent 中换行") { pane.raw(newline) } }
       key("␣", label: "空格") { pane.key(" ") }
       key("⌫", repeats: true) { pane.key("\u{7f}") }
+      key("Ins", label: "Insert") { pane.key("\u{1b}[2~") }
       key("Del", repeats: true) { pane.key("\u{1b}[3~") }
       key("Home") { pane.key("\u{1b}[H") }
       key("End") { pane.key("\u{1b}[F") }
       key("PgUp") { pane.key("\u{1b}[5~") }
       key("PgDn") { pane.key("\u{1b}[6~") }
+      ForEach(1...12, id: \.self) { n in key("F\(n)") { pane.key(TerminalKey.function(n)) } }
       ForEach(["/", "-", "~", "|"], id: \.self) { sign in key(sign) { pane.key(sign) } }
     }
   }
 
   @ViewBuilder private var secondary: some View {
     ForEach(Array("CODZLRAEWK"), id: \.self) { letter in
-      key("^\(letter)", label: letter == "O" ? "Ctrl O 展开或收起详情" : "^\(letter)") { pane.raw(String(UnicodeScalar(letter.asciiValue! - 64))) }
+      key("^\(letter)", label: letter == "O" ? "Ctrl O 展开或收起详情" : "^\(String(letter))") { pane.control = true; pane.key(String(letter)) }
     }
     bar
     key("粘贴", label: "粘贴剪贴板内容") { pane.paste() }

@@ -56,6 +56,21 @@ struct HostPrefs: Codable, Equatable {
   var sort = Sort.recent
   /// When each session was last opened here.
   var opened: [String: Double] = [:]
+  var readTurns: [String: Int64]?
+
+  func attention(_ session: WireSession) -> SessionAttention {
+    session.attention(readAt: readTurns?[session.id])
+  }
+
+  func ordered(_ sessions: [WireSession]) -> [WireSession] {
+    let ranked = sessions.map { (attention($0).rank, pinnedSessions.contains($0.id) ? 0 : 1, $0) }
+    return ranked.sorted { a, b in
+      if a.0 != b.0 { return a.0 < b.0 }
+      if a.1 != b.1 { return a.1 < b.1 }
+      if a.2.createdAt != b.2.createdAt { return a.2.createdAt > b.2.createdAt }
+      return a.2.id < b.2.id
+    }.map { $0.2 }
+  }
   /// Sessions deleted from the computer's page, which stay out of its list. Absent in what was saved before.
   var deleted: Set<String>?
 }
@@ -99,7 +114,7 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
 
   struct Creating: Equatable { var id = UUID(); var host: String; var started = Date() }
   struct Toast: Equatable { var text: String; var id = UUID() }
-  struct Launch { var browse = false; var agent, auth, account: String? }
+  struct Launch { var browse = false; var agent, auth, account: String?; var source: SourceChoice? }
   enum Sheet: Identifiable {
     case pair, hosts, newSession(cwd: String?), settings, more
     var id: String { switch self { case .pair: "pair"; case .hosts: "hosts"; case .newSession: "new"; case .settings: "settings"; case .more: "more" } }
@@ -130,10 +145,13 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
   /// The pairings the app before this one made are taken over the first time.
   private func adoptOldPairings() {
     guard !defaults.bool(forKey: "prospero.adoptedLegacy") else { return }
-    defaults.set(true, forKey: "prospero.adoptedLegacy")
+    guard computers.loadError == nil else { return }
     guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first, let bundle = Bundle.main.bundleIdentifier else { return }
     let folder = support.appendingPathComponent(bundle).appendingPathComponent("RCTAsyncLocalStorage_V1")
-    computers.adopt(Computers.Legacy.read(folder: folder, secret: Computers.Legacy.keychain))
+    do {
+      try computers.adopt(Computers.Legacy.read(folder: folder, secret: Computers.Legacy.keychain))
+      defaults.set(true, forKey: "prospero.adoptedLegacy")
+    } catch { say("无法保存旧配对，稍后重试。\(Words.error(error))") }
   }
 
   // MARK: Computers
@@ -143,7 +161,19 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
     for paired in computers.list {
       if let link = links[paired.id] { link.update(paired) } else {
         let link = Computer(paired)
-        link.onRoute = { [weak self] address in try? self?.computers.change(paired.id) { $0.host.lastGoodAddr = address; $0.host.lastConnectedAt = Date().timeIntervalSince1970 } }
+        link.onFailure = { [weak self, weak link] reason in
+          guard let self, let link, links[paired.id] === link else { return }
+          say(current == paired.id ? reason : link.paired.host.name + " · " + reason)
+        }
+        link.onRoute = { [weak self, weak link] address in
+          guard let self, let link, links[paired.id] === link else { return }
+          try? computers.change(paired.id) { value in
+            guard let actual = value.host.addrs.first(where: { $0 == address || "[\($0)]" == address }) else { return }
+            value.host.lastGoodAddr = actual
+            value.host.lastConnectedAt = Date().timeIntervalSince1970
+          }
+          if let value = computers.list.first(where: { $0.id == paired.id }) { link.update(value) }
+        }
         links[paired.id] = link
         link.connect()
       }
@@ -152,7 +182,12 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
     if current == nil || links[current!] == nil { current = computers.list.first?.id }
   }
   var computer: Computer? { current.flatMap { links[$0] } }
-  func wake() { links.values.forEach { $0.wake() } }
+  func wake() {
+    if computers.loadError != nil { computers.reload() }
+    adoptOldPairings()
+    sync()
+    links.values.forEach { $0.wake() }
+  }
 
   func pair(code: String, address: String? = nil) throws {
     let paired = try computers.pair(code: code, address: address)
@@ -167,7 +202,20 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
     paths[.sessions] = [.host(host: current)]
   }
   func remove(_ id: String) {
-    try? computers.remove(id)
+    do { try computers.remove(id) } catch { say("删除配对失败。\(Words.error(error))"); return }
+    let alerts = SessionAlerts.shared
+    if alerts.registered(id), let computer = links.removeValue(forKey: id) {
+      // Remove the pairing locally at once. Use only the still-open link
+      // to retire its registration, then close it even on failure.
+      Task {
+        defer { computer.disconnect() }
+        do {
+          guard computer.isOnline, computer.has("push.v1") else { throw PushNotice.Failure.invalid }
+          try await computer.stopAlerts()
+        } catch { say("手机已移除配对，请在电脑端撤销该设备以停止推送。") }
+      }
+    }
+    alerts.forget(id)
     prefs[id] = nil
     for tab in HomeTab.allCases { paths[tab] = [] }
     sync()
@@ -245,6 +293,40 @@ struct Draft: Codable, Equatable { var text: String; var at: Double }
 
   func prefs(_ host: String) -> HostPrefs { prefs[host] ?? HostPrefs() }
   func change(_ host: String, _ change: (inout HostPrefs) -> Void) { var value = prefs(host); change(&value); prefs[host] = value }
+  /// Like the Mac, avoid badging pre-existing results on the first sync.
+  /// Later connections keep the previous receipts so offline finishes count.
+  func importReadTurns() {
+    for (id, link) in links where link.listVersion > 0 && prefs(id).readTurns == nil {
+      var seen = [String: Int64]()
+      for session in link.sessions.values {
+        let turn = session.attention()
+        if turn.finished { seen[session.id] = turn.stamp }
+      }
+      change(id) { $0.readTurns = seen }
+    }
+  }
+
+  struct VisibleTurn: Equatable { let host, sid: String; let stamp: Int64 }
+  var visibleTurn: VisibleTurn? {
+    switch path.last {
+    case .session(let host, let sid), .terminal(let host, let sid):
+      guard let session = links[host]?.sessions[sid] else { return nil }
+      let state = session.attention()
+      guard state.finished || state.waiting else { return nil }
+      return VisibleTurn(host: host, sid: sid, stamp: state.stamp)
+    default: return nil
+    }
+  }
+
+  func read(_ turn: VisibleTurn?) {
+    guard let turn, prefs(turn.host).readTurns?[turn.sid] != turn.stamp else { return }
+    change(turn.host) { prefs in
+      var turns = prefs.readTurns ?? [:]
+      turns[turn.sid] = turn.stamp
+      prefs.readTurns = turns
+    }
+  }
+
   func opened(_ host: String, _ sid: String) {
     change(host) { prefs in
       prefs.opened[sid] = Date().timeIntervalSince1970

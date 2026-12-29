@@ -81,7 +81,7 @@ struct SessionScreen: View {
           case .reply(_, let text): BotReplyView(text: text, actions: actions).equatable().padding(.top, 16)
           }
         }
-        if !sending.isEmpty { VStack(spacing: 4) { ForEach(sending) { SendingBubble(message: $0, online: computer.isOnline) } }.padding(.top, 17) }
+        if !sending.isEmpty { VStack(spacing: 4) { ForEach(sending) { item in SendingBubble(message: item, online: computer.isOnline) { feed?.dismissFailure(item.id) } } }.padding(.top, 17) }
         if assistant != nil {
           // What waits for the user says so itself.
           if working != nil, !lines.contains(where: \.waits) { BotWorkingLine { Haptics.medium(); computer.interrupt(sid) }.padding(.top, 16) }
@@ -521,6 +521,7 @@ struct SessionScreen: View {
           sheet = nil
         }
       }
+      if agent == nil, assistant == nil, !readOnly, let session { LiveSessionAction(computer: computer, session: session) { sheet = nil } }
       ActionRow(label: search == nil ? "搜索会话内容" : "关闭搜索", detail: "在当前对话历史中查找关键词", symbol: "magnifyingglass") { sheet = nil; search = search == nil ? "" : nil }
       if agent == nil, let session, ["claude", "codex", "pi"].contains(session.agent.rawValue) {
         ActionRow(label: branching ? "正在创建分支…" : "创建会话分支", detail: forks ? "复制当前对话历史，在独立会话继续" : "需要更新电脑端才能使用会话分支", symbol: "doc.on.doc", disabled: branching || !computer.isOnline || !forks) {
@@ -539,7 +540,9 @@ struct SessionScreen: View {
       }
       if let session {
         ActionRow(label: tightest.map { "用量与限流 · \($0.label) \(Int($0.utilization.rounded()))%" } ?? "用量与限流", detail: "查看套餐窗口、剩余额度和重置时间", symbol: "arrow.clockwise") { go(.usage) }
-        ActionRow(label: "审批策略 · \(Policy.label(session.approvalPolicy ?? "strict"))", detail: "决定哪些操作需要你确认", symbol: "checkmark.circle.fill") { go(.policy) }
+        if session.agent.chatApprovals {
+          ActionRow(label: "审批策略 · \(Policy.label(session.approvalPolicy ?? "strict"))", detail: "决定哪些操作需要你确认", symbol: "checkmark.circle.fill") { go(.policy) }
+        } else { SheetNote(text: "Antigravity 对话在执行模式下直接调用工具。如需交互确认，请使用终端。") }
         ActionRow(label: "浏览项目文件", detail: "查看工作区目录结构与文件内容", symbol: "folder.fill") { sheet = nil; model.push(.files(host: host, sid: sid, path: "")) }
         ActionRow(label: "查看项目改动", detail: "查看 Git 分支、工作树状态与代码改动", symbol: "arrow.triangle.branch") { sheet = nil; model.push(.git(host: host, sid: sid)) }
         let shell = computer.sessions.values.first { $0.kind == .pty && $0.agent.rawValue == "shell" && $0.cwd == session.cwd && !$0.isOver && !$0.isArchived }

@@ -12,8 +12,6 @@ struct HostScreen: View {
   @State private var deleting: WireSession?
   @State private var lifecycle: Lifecycle?
   @State private var binding: WireSession?
-  @State private var next: String?
-  @State private var loading = false
   /// Whether the worker sessions of a goal are shown, where the user chose; otherwise while the goal runs.
   @State private var workersShown: [String: Bool] = [:]
 
@@ -34,14 +32,14 @@ struct HostScreen: View {
 
   var body: some View {
     let state = LinkState(computer), prefs = model.prefs(computer.id), board = RunsFeed.of(computer).board
-    let all = Self.sorted(computer.sessions.values.filter { prefs.deleted?.contains($0.id) != true })
+    let all = prefs.ordered(computer.sessions.values.filter { prefs.deleted?.contains($0.id) != true })
     let current = all.filter { !$0.isArchived }, old = all.filter(\.isArchived)
     let pool = archived ? old : current, shown = agent == nil ? pool : pool.filter { $0.agent.rawValue == agent }
     let goals = Self.goals(board), known = Dictionary(all.map { ($0.id, $0) }) { $1 }, visible = Set(shown.map(\.id))
     // A worker of a goal is listed under its coordinator, which is shown for it even when the filter leaves it out.
     let nested = Set(goals.flatMap { goal in visible.contains(goal.key) || known[goal.key] != nil ? goal.value.workers.map(\.sid).filter(visible.contains) : [] })
     let context = goals.filter { !visible.contains($0.key) && known[$0.key] != nil && $0.value.workers.contains { visible.contains($0.sid) } }.compactMap { known[$0.key] }
-    let top = Self.sorted(shown.filter { !nested.contains($0.id) } + context)
+    let top = prefs.ordered(shown.filter { !nested.contains($0.id) } + context.filter { !visible.contains($0.id) })
     let agents = Array(Set(pool.map(\.agent.rawValue))).sorted { a, b in (pool.firstIndex { $0.agent.rawValue == a } ?? 0) < (pool.firstIndex { $0.agent.rawValue == b } ?? 0) }
     VStack(spacing: 0) {
       if state.phase != .online { status(state) }
@@ -49,7 +47,7 @@ struct HostScreen: View {
       if let wait = model.creating, wait.host == computer.id {
         CreateProgress(started: wait.started, browse: nil) { model.stopCreating("已停止等待；电脑可能已创建会话，请先查看列表再重试。") }
       }
-      if !all.isEmpty { filters(current.count, old.count, agents) }
+      if !all.isEmpty || computer.hasMoreArchive || archived { filters(current.count, old.count, agents) }
       ScrollView {
         LazyVStack(spacing: 0) {
           HostSummary(computer: computer)
@@ -65,9 +63,9 @@ struct HostScreen: View {
             case .session(let session, let last): cell(session, last: last, stale: state.phase != .online, goal: goals[session.id], known: known, visible: visible)
             }
           }
-          if archived, next != nil || loading {
-            Button { more() } label: { Text(loading ? "正在读取…" : "显示更多归档").font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, Theme.Space.lg) }
-              .buttonStyle(.plain).disabled(loading)
+          if archived, computer.hasMoreArchive {
+            Button { more() } label: { Text(computer.readingArchive ? "正在读取…" : "显示更多归档").font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, Theme.Space.lg) }
+              .buttonStyle(.plain).disabled(computer.readingArchive)
           }
         }
         .padding(Theme.Space.lg).padding(.bottom, 32 - Theme.Space.lg)
@@ -107,20 +105,12 @@ struct HostScreen: View {
     .sheet(item: $binding) { session in NativePicker(computer: computer, sid: session.id) { _ in open(session) } }
     .sheet(isPresented: Binding(get: { model.conflict != nil }, set: { if !$0 { model.conflict = nil } })) { ConflictSheet(title: model.conflict ?? "") }
     .task { await RunsFeed.of(computer).refresh() }
-    .task(id: "\(archived)\(computer.isOnline)") {
-      guard archived, computer.isOnline, computer.has("session.lifecycle.v1"), !loading else { return }
-      next = nil; more()
+    .task(id: "\(archived)\(computer.isOnline)\(computer.listVersion)") {
+      if archived, !computer.readArchive { more() }
     }
   }
 
   // MARK: What is shown
-
-  /// What waits for an approval first, then what runs, then the newest.
-  private static func sorted(_ sessions: [WireSession]) -> [WireSession] {
-    func rank(_ session: WireSession) -> Int { session.status.rawValue == "waiting_approval" ? 0 : session.isBusy ? 1 : 2 }
-    var seen = Set<String>()
-    return sessions.filter { seen.insert($0.id).inserted }.sorted { (rank($0), $1.createdAt, $0.id) < (rank($1), $0.createdAt, $1.id) }
-  }
 
   /// Projects in the order their first session comes, each followed by its sessions unless it is shut.
   private static func items(_ sessions: [WireSession], collapsed: Set<String>) -> [Item] {
@@ -129,8 +119,8 @@ struct HostScreen: View {
       let path = RemoteWorkspace.normal(session.cwd.trimmingCharacters(in: .whitespaces))
       let place = places[path] ?? { projects.append(Project(path: path)); places[path] = projects.count - 1; return projects.count - 1 }()
       projects[place].sessions.append(session)
-      if ["running", "starting", "waiting_approval", "waiting_input"].contains(session.status.rawValue) { projects[place].running += 1 }
-      projects[place].pending += session.pending
+      if session.attention().working || session.needsAttention { projects[place].running += 1 }
+      projects[place].pending += session.needsAttention ? max(1, session.pending) : 0
     }
     return projects.flatMap { project -> [Item] in
       let shut = collapsed.contains(project.path)
@@ -159,14 +149,7 @@ struct HostScreen: View {
     }
   }
 
-  private static func word(_ session: WireSession) -> String {
-    switch session.status.rawValue {
-    case "starting": "启动中"; case "running": "运行中"; case "waiting_approval": "待审批"; case "waiting_input": "待回答"
-    case "idle": "空闲就绪"; case "completed": "运行完毕"; case "done": "会话结束"; case "died": "已退出"
-    default: session.isOver ? "会话结束" : "空闲就绪"
-    }
-  }
-  /// Waiting for an approval is the one state that waits for the user, so it is red here; idle is ready, so blue.
+  private static func word(_ session: WireSession) -> String { HomeWords.status(session) }
   private static func tint(_ session: WireSession) -> Color {
     switch session.status.rawValue { case "waiting_approval": Theme.danger; case "idle": Theme.accent; default: Theme.status(session.status.rawValue) }
   }
@@ -237,7 +220,8 @@ struct HostScreen: View {
   private func cell(_ session: WireSession, last: Bool, stale: Bool, goal: Goal?, known: [String: WireSession], visible: Set<String>) -> some View {
     let shape = UnevenRoundedRectangle(bottomLeadingRadius: last ? Theme.Radius.lg : 0, bottomTrailingRadius: last ? Theme.Radius.lg : 0, style: .continuous)
     let workers = (goal?.workers ?? []).compactMap { link in visible.contains(link.sid) ? known[link.sid].map { Worker(session: $0, title: link.title, status: link.status) } : nil }
-    let attention = ["waiting_approval", "waiting_input"].contains(session.status.rawValue), color = stale ? Theme.textFaint : Self.tint(session)
+    let turn = model.prefs(computer.id).attention(session), attention = turn.waiting
+    let color = stale ? Theme.textFaint : turn.waiting ? Theme.warn : turn.unread ? Theme.accent : Self.tint(session)
     return VStack(spacing: 0) {
       SwipeRow(actions: swipes(session)) {
         Button { open(session) } label: {
@@ -247,7 +231,7 @@ struct HostScreen: View {
               Text(session.title).font(Theme.body).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
               Text(goal != nil ? "Goal 编排者" : session.kind == .structured ? "对话" : "终端").font(Theme.meta).foregroundStyle(goal != nil ? Theme.accent : Theme.textDim)
                 .padding(.horizontal, 6).padding(.vertical, 2).background(goal != nil ? Theme.accentBg : Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm)).fixedSize()
-              Text(Self.word(session) + (stale ? "(离线前)" : "")).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(color).fixedSize()
+              Text((turn.unread && turn.finished ? "完成 · 未读" : Self.word(session)) + (stale ? "(离线前)" : "")).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(color).fixedSize()
             }
             if let preview = session.preview, !preview.isEmpty {
               Text(preview).font(Theme.sub).lineHeight(.exact(points: 18)).foregroundStyle(Theme.textDim).lineLimit(2).multilineTextAlignment(.leading)
@@ -364,11 +348,8 @@ struct HostScreen: View {
   }
 
   private func more() {
-    guard !loading, computer.isOnline else { return }
-    loading = true
     Task {
-      defer { loading = false }
-      do { next = try await computer.history(after: next).next } catch { model.banners[computer.id] = Words.error(error) }
+      do { try await computer.moreArchive() } catch { model.banners[computer.id] = Words.error(error) }
     }
   }
 }

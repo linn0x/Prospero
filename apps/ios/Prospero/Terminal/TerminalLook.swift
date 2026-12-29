@@ -68,16 +68,17 @@ enum TerminalLook {
   }
 
   /// One cell at a size, as the terminal view measures it.
-  static func cell(size: Double) -> CGSize {
+  static func cell(size: Double, scale: Double = 1) -> CGSize {
     let font = font(size)
     let width = ("W" as NSString).size(withAttributes: [.font: font]).width
     let height = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
-    return CGSize(width: max(1, width), height: max(1, ceil(height * lineSpacing)))
+    // Match SwiftTerm's pixel rounding before multiplying by the column count.
+    return CGSize(width: max(1, (width * scale).rounded() / scale), height: max(1, ceil(height * lineSpacing)))
   }
   /// The largest size, no larger than the given one and in half points, at which so many columns fit.
   static func fitting(_ columns: Int, width: Double, upTo size: Double) -> Double {
     guard width > 0, columns > 0 else { return size }
-    let ratio = cell(size: size).width / size
+    let ratio = ("W" as NSString).size(withAttributes: [.font: font(size)]).width / size
     return min(size, max(6, (width / (Double(columns) * ratio) * 2).rounded(.down) / 2))
   }
   /// The old terminal kept this much of the width free for its scroll bar when it counted columns.
@@ -93,7 +94,7 @@ enum TerminalLook {
     let screen = UIScreen.main.bounds.size
     let points = size ?? standard(width: screen.width, scale: UIFontMetrics.default.scaledValue(for: 1))
     // The status bar, the page's own bar, the input row and the key row take about this much.
-    let grid = grid(in: CGSize(width: screen.width, height: screen.height - 59 - 41 - 43 - 39 - 34), cell: cell(size: points))
+    let grid = grid(in: CGSize(width: screen.width, height: screen.height - 59 - 41 - 43 - 39 - 34), cell: cell(size: points, scale: UIScreen.main.scale))
     return (max(20, grid.cols), max(8, grid.rows))
   }
 }
@@ -117,10 +118,8 @@ struct Legible {
   }
   private var pen = Pen(), saved = Pen(), held: [UInt8] = []
   private var known: [UInt64: UInt32?] = [:]
-  /// A program asked for the cursor to be shown.
-  private(set) var cursor = false
 
-  mutating func reset() { pen = Pen(); saved = Pen(); held = []; cursor = false }
+  mutating func reset() { pen = Pen(); saved = Pen(); held = [] }
 
   mutating func pass(_ bytes: [UInt8]) -> [UInt8] {
     if held.isEmpty, !bytes.contains(0x1b), pen.overInk == nil, pen.overGround == nil { return bytes }
@@ -178,7 +177,6 @@ struct Legible {
       look(parameters)
       settle(&out)
     case 0x68, 0x6c:
-      if final == 0x68, parameters.elementsEqual("?25".utf8) { cursor = true }
       // The other screen keeps the pen of this one, and gives it back.
       guard parameters.elementsEqual("?1049".utf8) || parameters.elementsEqual("?1048".utf8) else { return }
       if final == 0x68 { saved = pen } else { pen = saved }

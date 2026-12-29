@@ -7,6 +7,10 @@ enum HomeWords {
 
   static func status(_ session: WireSession) -> String {
     if session.isArchived { return "已归档" }
+    let turn = session.attention()
+    if turn.waiting { return session.needsApproval ? "需要授权" : "需要输入" }
+    if turn.finished, !session.isOver { return "已完成" }
+    if session.kind == .pty, session.status == .running, !turn.working { return "空闲" }
     switch session.status.rawValue {
     case "starting": return "启动中"; case "running": return "运行中"; case "waiting_approval": return "需要授权"; case "waiting_input": return "需要输入"
     case "idle": return "空闲"; case "completed": return "已完成"; case "done": return "已结束"; case "died": return "已退出"
@@ -91,11 +95,12 @@ enum HomeWords {
 struct SessionRow: View {
   var session: WireSession
   var pinned = false
+  var unread = false
   /// The workspace's name, where the row is shown outside its workspace.
   var workspace: String?
   var dense = true
   var body: some View {
-    let busy = session.isBusy && !session.isArchived, waiting = ["waiting_approval", "waiting_input"].contains(session.status.rawValue) && !session.isArchived
+    let state = session.attention(), busy = state.working, waiting = state.waiting
     HStack(spacing: 10) {
       AgentMark(agent: session.agent.rawValue, size: 27)
       VStack(alignment: .leading, spacing: 2) {
@@ -108,8 +113,8 @@ struct SessionRow: View {
         Text(HomeWords.subtitle(session, workspace: workspace)).font(.system(size: 13)).foregroundStyle(Theme.textFaint).lineLimit(1)
       }.frame(maxWidth: .infinity, alignment: .leading)
       HStack(spacing: 5) {
-        StatusDot(color: Theme.status(session.status.rawValue))
-        Text(HomeWords.status(session)).font(.system(size: 12.5, weight: busy || waiting ? .semibold : .regular)).foregroundStyle(busy ? Theme.success : waiting ? Theme.warn : Theme.textDim)
+        StatusDot(color: waiting ? Theme.warn : unread ? Theme.accent : busy ? Theme.success : Theme.textFaint)
+        Text(unread && !waiting ? "完成 · 未读" : HomeWords.status(session)).font(.system(size: 12.5, weight: busy || waiting ? .semibold : .regular)).foregroundStyle(busy ? Theme.success : waiting ? Theme.warn : Theme.textDim)
       }
       .padding(.horizontal, 7).padding(.vertical, 2.5)
       .background(busy ? Theme.successBg : waiting ? Theme.warnBg : Theme.surfaceRaised, in: Capsule()).fixedSize()
@@ -126,10 +131,7 @@ struct SessionsHome: View {
   @Environment(AppModel.self) private var model
   @State private var search = ""
   @State private var filter = Filter.all
-  @State private var next: String?
   @State private var archives = false
-  @State private var loading = false
-  @State private var asked = false
   @State private var prompt: Prompt?
   @State private var picking = false
   @State private var options = false
@@ -170,15 +172,36 @@ struct SessionsHome: View {
     .sheet(isPresented: $options) { optionsSheet }
     .sheet(isPresented: $archives) { archivedSheet }
     .sheet(item: $binding) { session in
-      if let computer = model.computer { NativePicker(computer: computer, sid: session.id) { _ in model.open(.terminal(host: computer.id, sid: session.id)) } }
+      if let computer = model.computer {
+        if NativePicker.needed(session, computer) {
+          NativePicker(computer: computer, sid: session.id, archiving: !session.isArchived) { _ in
+            if session.isArchived { open(session, computer) }
+          }
+        } else {
+          LifecycleSheet(computer: computer, sid: session.id, archive: !session.isArchived) {
+            binding = nil
+            if session.isArchived { open(session, computer) }
+          }
+        }
+      }
     }
     .failure($failure)
     .confirmationDialog("结束“\(ending?.title ?? "")”？", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible) {
       Button("结束会话", role: .destructive) { if let ending, let computer = model.computer { computer.end(ending.id) } }
     } message: { Text("正在进行的工作会停止。") }
-    .onChange(of: model.current) { next = nil; asked = false; filter = .all; search = "" }
-    .onChange(of: filter) { _, now in if now == .archived, !asked, let computer = model.computer { more(computer) } }
-    .onChange(of: archives) { _, now in if now, !asked, let computer = model.computer { more(computer) } }
+    .onChange(of: model.current) { filter = .all; search = ""; expanded = [] }
+    .task(id: archiveLoad) {
+      guard let computer = model.computer, archiveLoad.wanted, !computer.readArchive else { return }
+      if filter != .archived && !archives { try? await Task.sleep(for: .milliseconds(300)) }
+      if !Task.isCancelled { more(computer) }
+    }
+  }
+
+  private struct ArchiveLoad: Equatable { let host: String?, version: Int?, wanted: Bool }
+  private var archiveLoad: ArchiveLoad {
+    let computer = model.computer
+    let wanted = archives || filter == .archived || !search.trimmingCharacters(in: .whitespaces).isEmpty
+    return ArchiveLoad(host: computer?.id, version: computer?.listVersion, wanted: wanted && computer?.isOnline == true)
   }
 
   private var bar: some View {
@@ -198,15 +221,9 @@ struct SessionsHome: View {
 
   // MARK: What is shown
 
-  private func rank(_ session: WireSession, _ pinned: Set<String>) -> Int {
-    session.pending > 0 || ["waiting_approval", "waiting_input"].contains(session.status.rawValue) ? 4 : session.isBusy ? 2 : pinned.contains(session.id) ? 1 : 0
-  }
-  /// What needs the user first, then what is running, then what is pinned, then the newest.
-  private func sorted(_ sessions: [WireSession], _ pinned: Set<String>) -> [WireSession] {
-    sessions.sorted { (rank($0, pinned), $0.createdAt) > (rank($1, pinned), $1.createdAt) }
-  }
   private func isLive(_ session: WireSession) -> Bool {
-    ["running", "starting", "waiting_approval", "waiting_input"].contains(session.status.rawValue) || session.pending > 0
+    let turn = session.attention()
+    return turn.working || turn.waiting
   }
   private func title(_ path: String, _ prefs: HostPrefs) -> String { prefs.aliases[path] ?? (Words.name(path).isEmpty ? path : Words.name(path)) }
 
@@ -215,12 +232,15 @@ struct SessionsHome: View {
     for session in live {
       let path = RemoteWorkspace.normal(session.cwd)
       found[path, default: Project(path: path)].sessions.append(session)
-      if ["running", "starting", "waiting_approval", "waiting_input"].contains(session.status.rawValue) { found[path]?.running += 1 }
-      found[path]?.pending += session.pending
+      if isLive(session) { found[path]?.running += 1 }
+      found[path]?.pending += session.needsAttention ? max(1, session.pending) : 0
     }
     for saved in prefs.workspaces where found[saved] == nil { found[saved] = Project(path: saved) }
     func latest(_ project: Project) -> Int64 { project.sessions.map(\.createdAt).max() ?? 0 }
     return found.values.sorted { a, b in
+      let rankA = a.sessions.first.map { prefs.attention($0).rank } ?? 3
+      let rankB = b.sessions.first.map { prefs.attention($0).rank } ?? 3
+      if prefs.sort != .name && rankA != rankB { return rankA < rankB }
       let pinA = prefs.pinned.contains(a.path), pinB = prefs.pinned.contains(b.path)
       if pinA != pinB { return pinA }
       if prefs.sort == .name { return title(a.path, prefs).compare(title(b.path, prefs), locale: Locale(identifier: "zh-Hans-CN")) == .orderedAscending }
@@ -232,10 +252,10 @@ struct SessionsHome: View {
   @ViewBuilder private func page(_ computer: Computer, height: Double) -> some View {
     let prefs = model.prefs(computer.id), pinned = prefs.pinnedSessions
     let all = Array(computer.sessions.values)
-    let live = sorted(all.filter { !$0.isArchived }, pinned)
+    let live = prefs.ordered(all.filter { !$0.isArchived })
     let running = live.filter(isLive)
     let old = all.filter(\.isArchived).sorted { $0.createdAt > $1.createdAt }
-    let inbox = live.filter { rank($0, []) == 4 }.sorted { ($0.pending, $0.createdAt, $0.id) > ($1.pending, $1.createdAt, $1.id) }
+    let inbox = live.filter { prefs.attention($0).rank < 2 }
     let groups = projects(live, prefs)
     let query = search.trimmingCharacters(in: .whitespaces), finding = !query.isEmpty
     LazyVStack(alignment: .leading, spacing: 0) {
@@ -246,19 +266,20 @@ struct SessionsHome: View {
           field
           if finding {
             let hits = all.filter { [$0.title, $0.preview ?? "", $0.agent.rawValue, $0.status.rawValue, $0.cwd].joined(separator: " ").localizedCaseInsensitiveContains(query) }.sorted { $0.createdAt > $1.createdAt }
-            table(hits, computer, prefs, empty: "没有匹配的会话")
+            table(hits, computer, prefs, empty: computer.hasMoreArchive ? "已加载的会话中没有匹配项" : "没有匹配的会话")
+            if computer.hasMoreArchive { moreButton(computer) }
           }
         }
         if !finding {
           HStack(spacing: 6) {
             chip("全部", .all)
-            chip("运行中 \(all.filter { ["running", "starting", "waiting_approval", "waiting_input"].contains($0.status.rawValue) }.count)", .running)
+            chip("运行中 \(running.count)", .running)
             chip("已归档 \(old.count)", .archived)
           }
           switch filter {
           case .all:
             if !inbox.isEmpty { inboxSection(inbox, computer, prefs) }
-            let pins = live.filter { pinned.contains($0.id) }
+            let pins = live.filter { pinned.contains($0.id) && prefs.attention($0).rank >= 2 }
             if !pins.isEmpty { pinnedSection(pins, computer, prefs) }
             let waiting = Set(inbox.map(\.id))
             let recent = live.filter { !waiting.contains($0.id) }.sorted { latest($0, prefs) > latest($1, prefs) }.prefix(model.settings.recentCount)
@@ -266,7 +287,7 @@ struct SessionsHome: View {
           case .running: table(running, computer, prefs, empty: "当前没有运行中的会话")
           case .archived:
             table(old, computer, prefs, empty: "当前没有已归档会话")
-            if next != nil { moreButton(computer) }
+            if computer.hasMoreArchive { moreButton(computer) }
           }
         }
       }
@@ -303,7 +324,7 @@ struct SessionsHome: View {
   }
   private func retry(_ computer: Computer) { computer.connect(); computer.wake() }
   private func moreButton(_ computer: Computer) -> some View {
-    Button(loading ? "正在读取…" : "显示更多归档") { more(computer) }.font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, 4).disabled(loading)
+    Button(computer.readingArchive ? "正在读取…" : computer.readArchive ? "显示更多归档" : "读取归档会话") { more(computer) }.font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).frame(minHeight: 44).disabled(computer.readingArchive)
   }
 
   private func heading(_ computer: Computer) -> some View {
@@ -358,20 +379,20 @@ struct SessionsHome: View {
     VStack(alignment: .leading, spacing: 2) {
       sectionHead("待处理", badge: sessions.count)
       ForEach(sessions) { session in
-        let approval = session.status.rawValue == "waiting_approval" || (session.pendingPermissions ?? 0) > 0
+        let approval = session.needsApproval, finished = prefs.attention(session).finished
         Button { open(session, computer) } label: {
           HStack(spacing: 8) {
             AgentMark(agent: session.agent.rawValue, size: 25)
             VStack(alignment: .leading, spacing: 1) {
               Text(HomeWords.label(session)).font(.system(size: 16.5, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
-              Text(HomeWords.reason(session) + " · " + title(RemoteWorkspace.normal(session.cwd), prefs)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(approval ? Theme.warn : Theme.accent).lineLimit(1)
+              Text((finished ? "完成 · 未读" : HomeWords.reason(session)) + " · " + title(RemoteWorkspace.normal(session.cwd), prefs)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(approval ? Theme.warn : Theme.accent).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: approval ? "exclamationmark.triangle.fill" : "bubble.left.and.text.bubble.right").font(.system(size: 13.5)).foregroundStyle(approval ? Theme.warn : Theme.accent)
+            Image(systemName: finished ? "checkmark.circle.fill" : approval ? "exclamationmark.triangle.fill" : "bubble.left.and.text.bubble.right").font(.system(size: 13.5)).foregroundStyle(approval ? Theme.warn : Theme.accent)
           }
           .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 38)
         }
         .buttonStyle(PressRow(radius: 8, fill: approval ? Theme.warnBg : Theme.accentBg))
-        .accessibilityLabel("打开收件箱会话 \(HomeWords.label(session))，\(HomeWords.reason(session))")
+        .accessibilityLabel("打开收件箱会话 \(HomeWords.label(session))，\(finished ? "完成，未读" : HomeWords.reason(session))")
       }
     }.padding(.top, 4)
   }
@@ -437,7 +458,7 @@ struct SessionsHome: View {
       let archiving = SwipeAction(id: "archive-session", label: "归档", symbol: "archivebox", color: Theme.warn) { Haptics.medium(); act { try await computer.archive(session.id) } }
       SwipeRow(actions: session.kind == .structured && !session.isArchived ? [pinning, archiving] : [pinning]) {
         Button { before(); open(session, computer) } label: {
-          SessionRow(session: session, pinned: pinned, workspace: outside ? title(RemoteWorkspace.normal(session.cwd), prefs) : nil)
+          SessionRow(session: session, pinned: pinned, unread: prefs.attention(session).unread, workspace: outside ? title(RemoteWorkspace.normal(session.cwd), prefs) : nil)
         }
         .buttonStyle(PressRow(fill: Theme.surface))
         .contextMenu { menu(session, computer, prefs) }
@@ -532,10 +553,10 @@ struct SessionsHome: View {
         let prefs = model.prefs(computer.id)
         VStack(spacing: 0) { rows(old, computer, prefs, outside: true) { archives = false } }
           .card(10).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        if next != nil { moreButton(computer).padding(.top, Theme.Space.sm) }
       } else {
         Text("当前电脑上没有已归档会话。在会话菜单中选择「停止并归档」后，历史记录会保存在这里。").font(Theme.sub).lineHeight(.exact(points: 20)).foregroundStyle(Theme.textDim).padding(.vertical, 16)
       }
+      if let computer, computer.hasMoreArchive { moreButton(computer).padding(.top, Theme.Space.sm) }
     }
   }
 
@@ -565,10 +586,14 @@ struct SessionsHome: View {
     let pinned = prefs.pinnedSessions.contains(session.id)
     Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") { pin(session, computer) }
     if session.isArchived {
-      Button("继续", systemImage: "arrow.uturn.backward") { if NativePicker.needed(session, computer) { binding = session } else { act { try await computer.resume(session.id) } } }
+      Button("继续", systemImage: "arrow.uturn.backward") {
+        if archives { archives = false; after { binding = session } }
+        else { binding = session }
+      }
     } else {
       Button("文件", systemImage: "folder") { model.open(.files(host: computer.id, sid: session.id, path: "")) }
       if session.kind == .structured { Button("归档", systemImage: "archivebox") { Haptics.medium(); act { try await computer.archive(session.id) } } }
+      else if computer.has("session.lifecycle.v1") { Button("停止并归档", systemImage: "archivebox") { binding = session } }
       Button("结束会话", systemImage: "stop.circle", role: .destructive) { Haptics.warning(); ending = session }
     }
   }
@@ -612,13 +637,9 @@ struct SessionsHome: View {
   private func act(_ work: @escaping () async throws -> Void) { Task { do { try await work() } catch { failure = Failure(text: Words.error(error)) } } }
 
   private func more(_ computer: Computer) {
-    guard !loading, computer.isOnline else { return }
-    loading = true; asked = true
     Task {
-      defer { loading = false }
-      do {
-        next = try await computer.history(after: next).next
-      } catch { failure = Failure(text: Words.error(error)) }
+      do { try await computer.moreArchive() }
+      catch { if model.computer === computer { failure = Failure(text: Words.error(error)) } }
     }
   }
 }

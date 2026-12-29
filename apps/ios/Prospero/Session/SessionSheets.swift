@@ -82,8 +82,11 @@ struct LifecycleSheet: View {
   @State private var problem: String?
 
   var body: some View {
-    SheetScaffold(title: archive ? "归档会话" : "继续对话") {
-      Text(archive ? "停止当前执行并释放运行资源，保留历史、工作目录和文件改动。以后可以继续原对话。" : "使用原来的原生对话 ID 恢复上下文。不会自动重发上次中断的指令。")
+    let session = computer.sessions[sid], terminal = session?.kind == .pty
+    let title = terminal ? "继续终端" : "继续对话"
+    let linked = session?.nativeSession?.nativeId != nil
+    return SheetScaffold(title: archive ? "归档会话" : title) {
+      Text(archive ? "停止当前执行并释放运行资源，保留历史、工作目录和文件改动。" : terminal && !linked ? "没有关联原生对话，将在原工作区重新启动终端，不会重发上次的指令。" : "使用原来的原生对话 ID 恢复上下文。不会自动重发上次中断的指令。")
         .font(.system(size: 15.5)).lineHeight(.exact(points: 22)).foregroundStyle(Theme.textDim).padding(.bottom, 12)
       if let problem { Text(problem).font(.system(size: 15.5)).foregroundStyle(Theme.warn).padding(.vertical, 12) }
       Button {
@@ -95,7 +98,7 @@ struct LifecycleSheet: View {
       } label: {
         HStack(spacing: 8) {
           if busy { ProgressView().tint(Theme.accent) }
-          Text(busy ? "正在处理…" : archive ? "停止并归档" : "继续对话").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.accent)
+          Text(busy ? "正在处理…" : archive ? "停止并归档" : title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.accent)
         }
         .frame(maxWidth: .infinity, minHeight: 48).background(Theme.accentBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       }

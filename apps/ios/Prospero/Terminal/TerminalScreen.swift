@@ -7,6 +7,7 @@ struct TerminalScreen: View {
   var computer: Computer
   var sid: String
   @Environment(AppModel.self) private var model
+  @Environment(\.displayScale) private var displayScale
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dismiss) private var dismiss
   /// Without a size of the user's own the terminal follows the system's text size.
@@ -27,6 +28,7 @@ struct TerminalScreen: View {
   @State private var menu = false
   @State private var switching = false
   @State private var archiving = false
+  @State private var resuming = false
   @State private var closing = false
   @State private var deleting = false
   @State private var restarting = false
@@ -105,7 +107,12 @@ struct TerminalScreen: View {
     .sheet(isPresented: $closing) { confirm(shell ? "关闭终端" : "结束会话", "电脑端会话进程会被终止，未完成的工作可能丢失。", shell ? "关闭终端" : "结束电脑端会话") { computer.end(sid); closing = false; dismiss() } }
     .sheet(isPresented: $deleting) { confirm("删除终端", "删除这个已结束的终端记录，工作目录中的文件会保留。", "删除终端") { computer.end(sid); computer.forget(sid); deleting = false; dismiss() } }
     .sheet(item: $extract) { ExtractSheet(text: $0) }
-    .sheet(isPresented: $archiving) { LifecycleSheet(computer: computer, sid: sid, archive: true) { archiving = false; dismiss() } }
+    .sheet(isPresented: $archiving) {
+      if let session, NativePicker.needed(session, computer) {
+        NativePicker(computer: computer, sid: sid, archiving: true) { _ in archiving = false; dismiss() }
+      } else { LifecycleSheet(computer: computer, sid: sid, archive: true) { archiving = false; dismiss() } }
+    }
+    .sheet(isPresented: $resuming) { LifecycleSheet(computer: computer, sid: sid, archive: false) { resuming = false; retry() } }
     .sheet(isPresented: $switching) {
       SessionSwitcher(sessions: switchable, current: sid) { next in
         switching = false
@@ -125,7 +132,7 @@ struct TerminalScreen: View {
       pane.pending = model.typing.removeValue(forKey: sid)
       pane.open(computer, sid)
     }
-    .onDisappear { pane.close() }
+    .onDisappear { pane.close(); pane.tapped = nil; pane.say = nil }
   }
 
   private var cover: Double { max(0, bottom - keysTop) }
@@ -133,11 +140,17 @@ struct TerminalScreen: View {
 
   // MARK: The bar at the top
 
+  private var displayTitle: String {
+    if !pane.title.isEmpty { return pane.title }
+    if let title = session?.title, !title.isEmpty { return title }
+    return shell ? "Shell 终端" : "终端"
+  }
+
   private var bar: some View {
     HStack(spacing: 8) {
       Button { dismiss() } label: { Sym("chevron.left", 16, .semibold).foregroundStyle(Theme.text).frame(width: 28, height: 28).contentShape(Rectangle().inset(by: -8)) }
         .buttonStyle(PressFade(to: 0.5)).accessibilityLabel("返回项目会话列表")
-      let name = session?.title.isEmpty == false ? session!.title : shell ? "Shell 终端" : "终端", others = switchable.count > 1
+      let name = displayTitle, others = switchable.count > 1
       Button { switching = true } label: {
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 5) {
@@ -215,18 +228,22 @@ struct TerminalScreen: View {
   private var screen: some View {
     GeometryReader { space in
       let chosen = size(space.size.width)
-      let points = pane.wide ? TerminalLook.fitting(TerminalLook.wideColumns, width: space.size.width - 9, upTo: chosen)
-        : pane.columns.map { TerminalLook.fitting($0, width: space.size.width - TerminalLook.gutter, upTo: chosen) } ?? chosen
-      // The grid is counted the way the old terminal counted it, so that a program gets the same
-      // columns and rows. Whole rows stand on the bottom edge; what does not fit is cut off at the top.
-      let cell = TerminalLook.cell(size: points), grid = TerminalLook.grid(in: space.size, cell: cell)
+      let points = pane.wide ? TerminalLook.fitting(TerminalLook.wideColumns, width: space.size.width - 9, upTo: chosen) : chosen
+      let cell = TerminalLook.cell(size: points, scale: displayScale)
+      let grid = TerminalLook.grid(in: space.size, cell: cell)
+      let proposed = TerminalSize(cols: UInt16(clamping: grid.cols), rows: UInt16(clamping: grid.rows))
+      let drawn = pane.desktop ?? proposed
+      let width = Double(drawn.cols) * cell.width + 0.5, height = Double(drawn.rows) * cell.height + 0.5
+      let zoom = pane.desktop == nil ? 1.0 : max(0.01, min(1, (space.size.width - TerminalLook.gutter) / width, space.size.height / height))
       // Up by what the keyboard covers, less the rows at the foot that hold nothing. Only ever further up
       // while the keyboard stays: a program that draws its last lines again and again, now more of them
       // and now fewer, would otherwise move the whole picture each time.
-      let need = keyboard && !ended && !pane.whole ? max(0, cover - Double(pane.empty) * cell.height) : 0
+      let need = keyboard && !ended && !pane.whole ? max(0, cover - Double(pane.empty) * cell.height * zoom) : 0
       let active = keyboard && !ended && !pane.whole
       TerminalHost(pane: pane, size: points, dark: scheme == .dark, direct: !composer && !ended) { pane.wide = false; model.settings.terminalSize = $0 }
-        .frame(width: Double(grid.cols) * cell.width + 0.5, height: Double(grid.rows) * cell.height + 0.5)
+        .frame(width: width, height: height)
+        .scaleEffect(zoom, anchor: .bottomLeading)
+        .onChange(of: proposed, initial: true) { _, size in pane.layout(size) }
         .padding(.leading, TerminalLook.inset.leading).padding(.bottom, TerminalLook.inset.bottom)
         .offset(y: -lift).animation(.easeOut(duration: 0.2), value: lift)
         .frame(width: space.size.width, height: space.size.height, alignment: .bottomLeading)
@@ -292,6 +309,9 @@ struct TerminalScreen: View {
         act("复制全部") { pane.copyAll() }
         act("查找") { searching = true; finding = true }
         if shell { act(restarting ? "正在重启…" : "重启终端", "arrow.clockwise") { restart() }.disabled(restarting) }
+        else if let session, session.isArchived, computer.has("session.lifecycle.v1") {
+          act("继续终端", "arrow.uturn.backward") { resume(session) }.disabled(!computer.isOnline)
+        }
         act("删除", "trash") { deleting = true }
         if !computer.isOnline { act("重连设备") { retry() } }
       }
@@ -320,6 +340,14 @@ struct TerminalScreen: View {
         model.change(computer.id) { if !$0.pinnedSessions.insert(sid).inserted { $0.pinnedSessions.remove(sid) } }
         menu = false
       }
+      if !ended, pane.status.canSizePhone, pane.status.acceptsInput {
+        let held = pane.status.phoneSizing
+        ActionRow(label: held ? "恢复电脑尺寸" : "适配手机", detail: held ? "继续按电脑的宽度查看" : "调整终端行列，离开时恢复", symbol: held ? "desktopcomputer" : "iphone") {
+          menu = false
+          if held { pane.returnSize() } else { pane.fitPhone() }
+        }
+      }
+      if !ended, let session { LiveSessionAction(computer: computer, session: session) { menu = false } }
       ActionRow(label: searching ? "关闭搜索" : "搜索会话内容", detail: "在终端缓冲区中查找内容", symbol: "magnifyingglass") {
         menu = false
         if searching { searching = false; query = ""; pane.search("") } else { searching = true; finding = true }
@@ -327,8 +355,8 @@ struct TerminalScreen: View {
       ActionRow(label: reading ? "关闭性能读数" : "显示性能读数", detail: "终端右上角显示帧率、吞吐和实际渲染器", symbol: "speedometer") { menu = false; reading.toggle() }
       ActionRow(label: "浏览项目文件", detail: "查看工作区目录结构与文件内容", symbol: "folder.fill") { menu = false; model.push(.files(host: computer.id, sid: sid, path: "")) }
       ActionRow(label: "查看项目改动", detail: "查看 Git 分支、工作树状态与代码改动", symbol: "arrow.triangle.branch") { menu = false; model.push(.git(host: computer.id, sid: sid)) }
-      if let session, NativePicker.needed(session, computer) {
-        ActionRow(label: "接回原生对话", detail: "选这个终端用过的那段对话，从它接着做", symbol: "link") { menu = false; binding = true }
+      if let session, session.isArchived, !shell, computer.has("session.lifecycle.v1") {
+        ActionRow(label: "继续终端", detail: "使用原来的工作区、账号和模型", symbol: "arrow.uturn.backward", disabled: !computer.isOnline) { menu = false; resume(session) }
       }
       if !shell, !ended { ActionRow(label: "重新启动", detail: "在同一目录重新打开这个终端", symbol: "arrow.clockwise") { menu = false; restart() } }
       if let session, !session.isArchived, !ended {
@@ -357,6 +385,10 @@ struct TerminalScreen: View {
     if computer.isOnline { pane.close(); pane.open(computer, sid) } else { computer.wake(); computer.connect() }
   }
 
+  private func resume(_ session: WireSession) {
+    if NativePicker.needed(session, computer) { binding = true } else { resuming = true }
+  }
+
   /// A new terminal in the same folder takes this one's place.
   private func restart() {
     guard let session, !restarting else { return }
@@ -366,6 +398,8 @@ struct TerminalScreen: View {
       do {
         var new = Computer.NewSession(agent: session.agent.rawValue, cwd: session.cwd)
         new.kind = .pty
+        new.accountId = session.accountId; new.approvalPolicy = session.approvalPolicy
+        new.model = session.model; new.effort = session.effort
         let grid = TerminalLook.grid(size: model.settings.terminalSize)
         new.cols = grid.cols; new.rows = grid.rows
         let made = try await computer.create(new)

@@ -35,7 +35,13 @@ struct ComputerScreen: View {
             Text(item + (paired.host.lastGoodAddr == item ? "  · 上次成功" : "")).font(.system(size: 15.5)).monospacedDigit().foregroundStyle(Theme.text)
               .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             Button {
-              change { host in host.addrs.removeAll { $0 == item }; if host.lastGoodAddr == item { host.lastGoodAddr = nil } }
+              guard paired.host.addrs.count > 1 || (paired.host.hasRelay && paired.way != .direct) else {
+                refusal = Refusal(title: "需要保留一个直连地址", message: "请先添加新地址，或切换到可用的中继。"); return
+              }
+              guard save({ value in
+                value.host.addrs.removeAll { $0 == item }
+                if value.host.lastGoodAddr == item { value.host.lastGoodAddr = nil }
+              }) else { return }
               model.say("已移除 " + item)
             } label: { Image(systemName: "trash").font(.system(size: 15.5)).foregroundStyle(Theme.danger).frame(width: 16, height: 16).contentShape(Rectangle().inset(by: -8)) }
               .buttonStyle(PressFade()).accessibilityLabel("删除地址 \(item)")
@@ -106,8 +112,8 @@ struct ComputerScreen: View {
     let on = paired.way == way
     return Button {
       guard way != .relay || paired.host.hasRelay else { refusal = Refusal(title: "中继凭证缺失", message: "中继 ticket 只会由配对二维码提供。请重新扫码配对。", rescan: true); return }
-      try? model.computers.change(computer.id) { $0.way = way }
-      model.sync(); model.say("已选择" + label)
+      guard way != .direct || !paired.host.addrs.isEmpty else { refusal = Refusal(title: "请先添加直连地址"); return }
+      if save({ $0.way = way }) { model.say("已选择" + label) }
     } label: {
       HStack(spacing: 10) {
         Circle().strokeBorder(on ? Theme.accent : Theme.textFaint, lineWidth: 2).frame(width: 18, height: 18)
@@ -129,27 +135,36 @@ struct ComputerScreen: View {
   private func add() {
     let text = address.trimmingCharacters(in: .whitespaces)
     guard !text.isEmpty else { return }
-    guard !text.contains(where: \.isWhitespace), let (name, port) = Computers.address(text) else { refusal = Refusal(title: "地址不能含空格"); return }
+    guard !text.contains(where: \.isWhitespace), let (name, port) = Computers.address(text) else { refusal = Refusal(title: "地址无效", message: "请输入 IP 或主机名，例如 studio.local:4343。"); return }
     guard paired.host.addrs.count < 64 else { return model.say("地址太多了，请先删掉不用的") }
-    change { host in if !host.addrs.contains(name) { host.addrs.append(name) }; if let port { host.port = port } }
+    guard save({ value in
+      if !value.host.addrs.contains(name) { value.host.addrs.append(name) }
+      if let port { value.host.port = port }
+    }) else { return }
     address = ""; model.say("已添加 " + name)
     self.port = String(paired.host.port)
   }
   private func savePort() {
     guard let value = UInt16(port.trimmingCharacters(in: .whitespaces)), value > 0 else { refusal = Refusal(title: "端口无效", message: "应为 1–65535 的整数。"); return }
-    change { $0.port = value }; model.say("端口已保存")
+    if save({ $0.host.port = value }) { model.say("端口已保存") }
   }
   private func saveRelay() {
     let text = relay.trimmingCharacters(in: .whitespaces)
     guard !text.isEmpty else { refusal = Refusal(title: "中继 URL 不能为空"); return }
     // Only an encrypted relay, or one on this device while developing, as the pairing code itself demands.
-    guard let url = URL(string: text), let host = url.host, url.scheme == "wss" || (url.scheme == "ws" && ["127.0.0.1", "localhost", "::1"].contains(host)) else {
+    guard RemoteHost.relayAddress(text) != nil else {
       refusal = Refusal(title: "中继 URL 无效", message: "中继地址必须以 wss:// 开头。"); return
     }
-    change { $0.relay?.url = text }; model.say("中继 URL 已保存")
+    if save({ $0.host.relay?.url = text }) { model.say("中继 URL 已保存") }
   }
-  private func change(_ change: (inout RemoteHost) -> Void) {
-    try? model.computers.change(computer.id) { change(&$0.host) }
-    model.sync()
+  private func save(_ change: (inout PairedComputer) -> Void) -> Bool {
+    do {
+      try model.computers.change(computer.id, change)
+      model.sync()
+      return true
+    } catch {
+      refusal = Refusal(title: "未能保存连接设置", message: Words.error(error))
+      return false
+    }
   }
 }

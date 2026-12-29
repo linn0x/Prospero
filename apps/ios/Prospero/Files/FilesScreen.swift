@@ -11,6 +11,7 @@ struct FilesScreen: View {
   @Environment(AppModel.self) private var model
   @State private var folder: String?
   @State private var entries: [FsEntry]?
+  @State private var listing = 0
   @State private var problem: String?
   @State private var prompt: Prompt?
   @State private var failure: Failure?
@@ -71,8 +72,9 @@ struct FilesScreen: View {
     .sheet(item: $shared) { ShareSheet(url: $0.url) }
     .sheet(item: $removing) { entry in
       DangerSheet(title: "删除「\(entry.name)」?", message: entry.isFolder ? "只能删空目录。此操作不可撤销,也没有回收站。" : "此操作不可撤销,也没有回收站。", action: "删除") {
+        let full = ProjectPath.join(dir, entry.name)
         removing = nil
-        act("删除失败") { try await computer.remove(sid, ProjectPath.join(dir, entry.name)) }
+        act("删除失败") { try await computer.remove(sid, full) }
       }
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in if case .success(let urls) = result { upload(urls) } }
@@ -83,7 +85,7 @@ struct FilesScreen: View {
   private func row(_ entry: FsEntry) -> some View {
     let full = ProjectPath.join(dir, entry.name)
     var actions: [SwipeAction] = []
-    if !entry.isFolder { actions.append(SwipeAction(id: "get", label: "下载", symbol: "arrow.up", color: Theme.accent) { download(entry) }) }
+    if !entry.isFolder, moving == nil { actions.append(SwipeAction(id: "get", label: "下载", symbol: "arrow.up", color: Theme.accent) { download(entry) }) }
     actions.append(SwipeAction(id: "name", label: "重命名", symbol: "doc.on.doc", color: Theme.surfaceRaised, foreground: Theme.text) { rename(entry) })
     actions.append(SwipeAction(id: "drop", label: "删除", symbol: "trash", color: Theme.danger) { removing = entry })
     return SwipeRow(actions: actions) {
@@ -93,7 +95,7 @@ struct FilesScreen: View {
         HStack(spacing: Theme.Space.md) {
           Sym(Self.symbol(entry), 17).foregroundStyle(entry.isFolder ? Theme.accent : Theme.textDim)
           Text(entry.isFolder ? entry.name + "/" : entry.name).font(.system(size: 16.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-          if moving == entry.name { ProgressView().controlSize(.small).tint(Theme.accent) }
+          if moving == full { ProgressView().controlSize(.small).tint(Theme.accent) }
           else if !entry.isFolder { Text(Self.size(entry.size)).font(.system(size: 13.5)).foregroundStyle(Theme.textFaint) }
         }
         .frame(minHeight: 18.4).padding(.horizontal, Theme.Space.lg).padding(.vertical, 13)
@@ -117,8 +119,17 @@ struct FilesScreen: View {
     folder = ProjectPath.parent(dir)
   }
   private func load() async {
+    // A late result must never supply the names for actions in a different folder.
+    listing += 1
+    let ticket = listing, target = dir
     problem = nil
-    do { entries = try await computer.files(sid, dir).sorted { ($0.isFolder ? 0 : 1, $0.name) < ($1.isFolder ? 0 : 1, $1.name) } } catch { problem = Words.error(error) }
+    do {
+      let files = try await computer.files(sid, target)
+      guard !Task.isCancelled, ticket == listing, dir == target else { return }
+      entries = files.sorted { ($0.isFolder ? 0 : 1, $0.name) < ($1.isFolder ? 0 : 1, $1.name) }
+    } catch {
+      if !Task.isCancelled, ticket == listing, dir == target { problem = Words.error(error) }
+    }
   }
   private func act(_ failed: String, _ work: @escaping @MainActor () async throws -> Void) {
     Task { do { try await work(); Haptics.success() } catch { failure = Failure(text: "\(failed)：\(Words.error(error))") }; await load() }
@@ -139,31 +150,34 @@ struct FilesScreen: View {
   }
   private func download(_ entry: FsEntry) {
     guard moving == nil else { return }
+    let full = ProjectPath.join(dir, entry.name)
+    moving = full
     Task {
-      moving = entry.name
       defer { moving = nil }
       do {
-        let data = try await computer.download(sid, ProjectPath.join(dir, entry.name)) { _ in }
+        let data = try await computer.download(sid, full) { _ in }
         shared = try Shared(name: entry.name, data: data)
       } catch { failure = Failure(text: "下载失败：\(Words.error(error))") }
     }
   }
   private func upload(_ urls: [URL]) {
+    let destination = dir
     Task {
       defer { moving = nil }
       for url in urls {
         let name = url.lastPathComponent
-        moving = name
+        let full = ProjectPath.join(destination, name)
+        moving = full
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
           let data = try await Task.detached { try Data(contentsOf: url) }.value
-          try await computer.upload(sid, ProjectPath.join(dir, name), data) { _ in }
+          try await computer.upload(sid, full, data) { _ in }
           model.say("已上传 \(name)")
+          Haptics.success()
         } catch { failure = Failure(text: "上传失败：\(Words.error(error))"); break }
       }
-      Haptics.success()
-      await load()
+      if dir == destination { await load() }
     }
   }
 }

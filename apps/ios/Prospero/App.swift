@@ -2,6 +2,7 @@ import ProsperoKit
 import SwiftUI
 
 @main struct ProsperoApp: App {
+  @UIApplicationDelegateAdaptor(AlertDelegate.self) private var delegate
   @State private var model: AppModel
 
   init() {
@@ -21,6 +22,7 @@ import SwiftUI
     if let tab = arguments.first(where: { $0.hasPrefix("--tab=") })?.dropFirst(6), let tab = HomeTab(rawValue: String(tab)) { model.tab = tab }
     if let theme = arguments.first(where: { $0.hasPrefix("--theme=") })?.dropFirst(8), let theme = Settings.Theme(rawValue: String(theme)) { model.settings.theme = theme }
     if let path = arguments.first(where: { $0.hasPrefix("--meter=") })?.dropFirst(8) { Meter.shared = Meter(String(path)) { [weak model] in "online=\(model?.computer?.isOnline == true) sessions=\(model?.computer?.sessions.count ?? 0) pages=\(model?.path.count ?? 0)" } }
+    if !fresh && !arguments.contains("--keep") { SessionAlerts.shared.model = model }
     _model = State(initialValue: model)
   }
 

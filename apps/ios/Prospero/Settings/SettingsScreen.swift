@@ -24,6 +24,19 @@ struct SettingsScreen: View {
           ForEach(computers) { paired in device(paired, last: paired.id == computers.last?.id) }
         }
 
+        if let computer = model.computer {
+          let alerts = SessionAlerts.shared
+          group("会话通知 · " + computer.paired.host.name, note: alerts.status(computer)) {
+            HStack {
+              Text("加密推送").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.text)
+              Spacer()
+              TintedSwitch(isOn: Binding(get: { alerts.enabled(computer.id) },
+                set: { value in Task { await alerts.set(value, computer: computer) } }))
+                .accessibilityLabel("加密推送")
+            }.padding(14)
+          }
+        }
+
         group("外观", note: "立即应用到整个应用；跟随系统会自动切换浅色与深色。") {
           options(Settings.Theme.allCases, selection: $model.settings.theme) { ["system": "跟随系统", "light": "浅色", "dark": "深色"][$0.rawValue] ?? $0.rawValue }
         }

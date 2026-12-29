@@ -53,7 +53,7 @@ struct TerminalsHome: View {
   }
 
   @ViewBuilder private func content(_ computer: Computer) -> some View {
-    let all = computer.sessions.values.filter { $0.agent == .shell && $0.kind == .pty }.sorted { $0.createdAt > $1.createdAt }
+    let all = model.prefs(computer.id).ordered(computer.sessions.values.filter { $0.agent == .shell && $0.kind == .pty })
     let running = all.filter { !$0.isOver }.count
     VStack(alignment: .leading, spacing: 14) {
       if !computer.isOnline { connecting(computer) }
@@ -263,6 +263,7 @@ struct TerminalsHome: View {
 struct NativePicker: View {
   var computer: Computer
   var sid: String
+  var archiving = false
   var done: (WireSession?) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var query = ""
@@ -271,8 +272,7 @@ struct NativePicker: View {
   @State private var busy = false
 
   static func needed(_ session: WireSession, _ computer: Computer) -> Bool {
-    session.isArchived && session.kind == .pty && ["claude", "codex", "pi", "agy"].contains(session.agent.rawValue)
-      && session.nativeSession?.managed != true && session.nativeSession?.nativeId == nil && computer.has("session.lifecycle.v1")
+    session.needsLink && computer.has("session.lifecycle.v1")
   }
 
   var body: some View {
@@ -282,7 +282,7 @@ struct NativePicker: View {
           if let found {
             if found.isEmpty { Text("没有匹配的对话，可以粘贴原生对话 ID 查询。").foregroundStyle(.secondary) }
             ForEach(found) { item in
-              Button { resume(item.id) } label: {
+              Button { submit(item.id) } label: {
                 VStack(alignment: .leading, spacing: 3) {
                   Text(item.title).foregroundStyle(.primary).lineLimit(2)
                   Text("\(item.id) · \(Words.ago(item.updatedAt))").font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -291,26 +291,40 @@ struct NativePicker: View {
             }
           } else if problem == nil { HStack { Spacer(); ProgressView(); Spacer() } }
         } footer: {
-          if let problem { Text(problem).foregroundStyle(.red) } else { Text("选这个终端用过的那段对话，会从它接着做；不会重发上次中断的指令。") }
+          if let problem { Text(problem).foregroundStyle(.red) }
+          else { Text(archiving ? "选择这个终端使用的对话，停止执行并归档，以后可以接着聊。" : "选择原生对话后会从它接着做，不会重发中断的指令。") }
+        }
+        Section {
+          Button(archiving ? "不关联，直接归档" : "不关联，重新开始") { submit(nil) }.disabled(busy)
         }
       }
-      .navigationTitle("接回原生对话").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(archiving ? "关联并归档" : "接回原生对话").navigationBarTitleDisplayMode(.inline)
       .searchable(text: $query, prompt: "搜索标题或粘贴原生对话 ID")
-      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+        if busy { ToolbarItem(placement: .confirmationAction) { ProgressView() } }
+      }
     }
     .interactiveDismissDisabled(busy)
     .task(id: query) {
+      found = nil; problem = nil
       try? await Task.sleep(for: .milliseconds(250))
-      guard !Task.isCancelled else { return }
-      do { found = try await computer.nativeCandidates(sid, query: query); problem = nil } catch { if !Task.isCancelled { found = nil; problem = Words.error(error) } }
+      guard !Task.isCancelled, !busy else { return }
+      do {
+        let matches = try await computer.nativeCandidates(sid, query: query)
+        if !Task.isCancelled, !busy { found = matches }
+      } catch { if !Task.isCancelled, !busy { problem = Words.error(error) } }
     }
   }
 
-  private func resume(_ native: String) {
+  private func submit(_ native: String?) {
     busy = true
     Task {
       defer { busy = false }
-      do { let session = try await computer.resume(sid, native: native); Haptics.success(); dismiss(); done(session) } catch { problem = Words.error(error) }
+      do {
+        let session = if archiving { try await computer.archive(sid, native: native) } else { try await computer.resume(sid, native: native) }
+        Haptics.success(); dismiss(); done(session)
+      } catch { problem = Words.error(error) }
     }
   }
 }

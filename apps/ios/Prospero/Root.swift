@@ -10,7 +10,11 @@ struct RootView: View {
   var body: some View {
     @Bindable var model = model
     Group {
-      if model.computers.list.isEmpty { WelcomeHome() } else { Shell() }
+      if let error = model.computers.loadError {
+        ContentUnavailableView {
+          Label("无法读取配对", systemImage: "lock")
+        } description: { Text(Words.error(error)) } actions: { Button("重试") { model.wake() } }
+      } else if model.computers.list.isEmpty { WelcomeHome() } else { Shell() }
     }
     .tint(Theme.accent)
     .preferredColorScheme(model.settings.scheme)
@@ -24,7 +28,13 @@ struct RootView: View {
     .toast($model.toast)
     .failure($failure)
     .alert(pairing?.title ?? "", isPresented: Binding(get: { pairing != nil }, set: { if !$0 { pairing = nil } })) { Button("OK", role: .cancel) {} } message: { Text(pairing?.message ?? "") }
+    .modifier(LiveSessionUpdates())
     .onOpenURL(perform: open)
+    .onChange(of: model.links.mapValues { $0.listVersion }, initial: true) { _, _ in
+      model.importReadTurns()
+      SessionAlerts.shared.syncAll()
+    }
+    .onChange(of: phase == .active ? model.visibleTurn : nil, initial: true) { _, turn in model.read(turn) }
     .onChange(of: phase) { _, now in if now == .active { model.wake() } }
   }
 

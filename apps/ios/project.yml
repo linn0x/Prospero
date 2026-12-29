@@ -21,13 +21,24 @@ targets:
     platform: iOS
     sources:
       - path: Prospero
+      - path: Shared
       - path: Resources
       - { path: ../mac/Resources/mathFonts.bundle, type: file, buildPhase: resources }
     dependencies:
       - { package: ProsperoKit, product: ProsperoKit }
       - { package: ProsperoKit, product: SwiftMath }
       - { package: SwiftTerm }
+      - { target: ProsperoNotification, embed: true }
+      - { target: ProsperoActivity, embed: true }
+    entitlements:
+      path: ProsperoPhone.entitlements
+      properties:
+        aps-environment: $(PROSPERO_APS_ENV)
+        com.apple.security.application-groups: [group.com.linn0x.prospero.remote]
     settings:
+      configs:
+        Debug: { PROSPERO_APS_ENV: development }
+        Release: { PROSPERO_APS_ENV: production }
       base:
         PRODUCT_NAME: Prospero
         # The same as the app this one replaces, so that its pairings in the Keychain stay readable.
@@ -40,6 +51,8 @@ targets:
     info:
       path: Resources/Info.plist
       properties:
+        NSSupportsLiveActivities: true
+        ProsperoAPNsEnvironment: $(PROSPERO_APS_ENV)
         CFBundleDisplayName: Prospero
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -59,6 +72,51 @@ targets:
         NSSpeechRecognitionUsageDescription: Prospero 使用设备端语音识别把口述内容填入聊天草稿，不会自动发送。
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         NSBonjourServices: [_prospero._tcp]
+  ProsperoNotification:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+      - path: Shared/PushKeys.swift
+      - path: ../mac/Sources/ProsperoKit/PushEnvelope.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.linn0x.prospero.remote.notification
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NOTIFICATION_SERVICE"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+    entitlements:
+      path: ProsperoNotification.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.linn0x.prospero.remote]
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Prospero
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  ProsperoActivity:
+    type: app-extension
+    platform: iOS
+    sources: [Activity, Shared/SessionAttributes.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.linn0x.prospero.remote.activity
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+    info:
+      path: Activity/Info.plist
+      properties:
+        CFBundleDisplayName: Prospero
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   ProsperoUITests:
     type: bundle.ui-testing
     platform: iOS

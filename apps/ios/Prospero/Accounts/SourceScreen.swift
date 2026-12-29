@@ -203,10 +203,9 @@ private struct SourceCard: View {
           }
           Text("\(route.model) · \(key)").font(Theme.meta).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
         }.frame(maxWidth: .infinity, alignment: .leading)
-        if let id = route.id, store.busy == "source:\(source.id):\(id)" { ProgressView().controlSize(.small).tint(Theme.accent) }
       }
       Flow(spacing: Theme.Space.sm) {
-        AccountAction(label: "新建会话", disabled: busy || !source.enabled || !route.works) { start(route) }
+        AccountAction(label: "新建会话", disabled: busy || !source.enabled || route.id == nil || !route.works) { start(route) }
         if !isDefault, route.enabled, let id = route.id {
           AccountAction(label: "设为默认", disabled: busy) { store.source("default:\(id)", .update(source, defaultRoute: id), note: "已将 \(route.name) 设为默认模型") }
         }
@@ -237,15 +236,11 @@ private struct SourceCard: View {
     return known.contains(last) ? name : "\(name) · \(engine)"
   }
 
-  /// Makes the connection for the agent this protocol belongs to, then opens the new-session page on it.
+  /// The session form binds the model once, when the user confirms the agent.
   private func start(_ route: ModelSource.Route) {
     guard let id = route.id else { return }
-    let agent = route.protocol == .anthropic ? "claude" : "codex"
-    store.source("source:\(source.id):\(id)", .bind(source, route: id, key: nil, agent: agent)) { result in
-      guard let account = result.accountId else { store.notice = "已绑定 \(source.name) / \(route.name)"; return }
-      model.launch = .init(auth: "source", account: account)
-      model.sheet = .newSession(cwd: nil)
-    }
+    model.launch = .init(agent: route.protocol.agents("structured").first, auth: "source", source: SourceChoice(sourceId: source.id, routeId: id))
+    model.sheet = .newSession(cwd: nil)
   }
 
   private func setKey(_ credential: ModelSource.Credential?) {

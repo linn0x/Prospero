@@ -14,9 +14,13 @@ struct NewSessionSheet: View {
   @State private var terminal = false
   @State private var plan = false
   @State private var policy = "strict"
-  @State private var shellPolicy = "yolo"
-  @State private var accounts: [Account] = []
+  @State private var shellPolicy = "standard"
+  @State private var accountList: AccountResult?
   @State private var sources: [ModelSource] = []
+  @State private var checking = false
+  @State private var providerProblem: String?
+  @State private var launch: AppModel.Launch?
+  @State private var started = false
   @State private var bySource = false
   @State private var auth = Auth.standard
   @State private var models: Computer.Models?
@@ -31,6 +35,7 @@ struct NewSessionSheet: View {
   @State private var query = ""
   @State private var found: [ResumableConversation]?
   @State private var searching = false
+  @State private var searchProblem: String?
   @State private var advanced = false
   @State private var picking = false
   @State private var choosingAccount = false
@@ -42,8 +47,7 @@ struct NewSessionSheet: View {
 
   enum Auth: Hashable { case standard, account(String), route(source: String, route: String) }
 
-  private static let structured: Set<String> = ["claude", "codex", "agy", "pi", "opencode", "deepseek"]
-  private static let resumable: Set<String> = ["claude", "codex", "pi", "deepseek"]
+  private static let resumable: Set<String> = ["claude", "codex", "pi", "agy", "deepseek"]
   private static let policies: [(value: String, label: String, symbol: String, help: String)] = [
     ("strict", "逐条", "checkmark.circle.fill", "工具操作需要时会请求确认。"),
     ("standard", "半自动", "command", "只读操作自动放行；修改文件、执行命令和联网仍需确认。"),
@@ -56,8 +60,28 @@ struct NewSessionSheet: View {
   private var online: Bool { computer.isOnline }
   private var wait: AppModel.Creating? { model.creating.flatMap { $0.host == computer.id ? $0 : nil } }
   private var busy: Bool { wait != nil }
+  private var choice: AgentKind { AgentKind(rawValue: agent) }
+  private var offersPolicy: Bool { isChat ? choice.chatApprovals : choice.terminalPolicy }
   private var shownPolicy: String { managedTerminal ? shellPolicy : policy }
+  private var policyHelp: String {
+    if isChat || shownPolicy == "yolo" { return Self.policies.first { $0.value == shownPolicy }?.help ?? "" }
+    if agent == "codex" {
+      return shownPolicy == "strict" ? "只读沙箱，执行不受信任的命令前请求确认。" : "Codex 可写入工作区，需要额外权限时请求确认。"
+    }
+    return shownPolicy == "strict" ? "使用 CLI 默认的操作确认模式。" : "CLI 自动接受文件编辑。"
+  }
   private var open: Bool { advanced || asGoal || resume != nil }
+  private var accounts: [Account] { accountList?.accounts ?? [] }
+  private func missing(_ name: String) -> Bool { accountList?.missingAgents.contains(name) == true }
+  private var blocked: String? {
+    if missing(agent) { return "电脑上找不到 \(Agents.name(agent))，请先安装或将它加入 PATH。" }
+    if bySource, chosenRoute == nil { return "请选择此会话可用的 API 模型。" }
+    if agent == "opencode", isChat, !bySource { return "OpenCode 对话需要 Chat Completions API 模型源，也可在高级设置中改用终端。" }
+    if case .account = auth, chosenAccount == nil { return "所选订阅账号已不可用，请重新选择。" }
+    if !bySource, chosenAccount?.opens(kind) == false { return "所选订阅账号不支持此会话类型。" }
+    return nil
+  }
+  private var canCreate: Bool { online && !busy && launch == nil && blocked == nil }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -70,11 +94,8 @@ struct NewSessionSheet: View {
       Rectangle().fill(Theme.border).frame(height: Theme.hairline)
       ScrollView {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
-          label("Agent")
-          Chips(options: agents, selection: $agent, fill: Theme.surface) { name in
-            HStack(spacing: 6) { AgentGlyph(agent: name, size: 14); Text(name) }
-          }
-          if Self.structured.contains(agent) {
+          agentChoices
+          if Agents.chat.contains(agent) {
             signIn
             Button { advanced.toggle() } label: {
               HStack(spacing: Theme.Space.sm) {
@@ -89,6 +110,9 @@ struct NewSessionSheet: View {
             .buttonStyle(PressRow(radius: Theme.Radius.md, fill: Theme.surface)).padding(.top, Theme.Space.xs)
             .accessibilityValue(open ? "已展开" : "已折叠")
             if open { more }
+            if isChat, !choice.chatApprovals {
+              help("Antigravity 对话在执行模式下直接调用工具。如需交互确认，请使用终端。", danger: true)
+            }
           }
           Button(action: create) {
             HStack(spacing: Theme.Space.sm) {
@@ -97,7 +121,7 @@ struct NewSessionSheet: View {
             }
             .frame(maxWidth: .infinity, minHeight: 50).background(Theme.text, in: Capsule())
           }
-          .buttonStyle(PressFade(to: 0.82)).disabled(!online || busy).opacity(!online || busy ? 0.45 : 1).padding(.top, Theme.Space.xs)
+          .buttonStyle(PressFade(to: 0.82)).disabled(!canCreate).opacity(canCreate ? 1 : 0.45).padding(.top, Theme.Space.xs)
         }
         .padding(.horizontal, Theme.Space.lg).padding(.top, Theme.Space.sm).padding(.bottom, Theme.Space.lg)
         .frame(maxWidth: 920).frame(maxWidth: .infinity)
@@ -120,29 +144,41 @@ struct NewSessionSheet: View {
     .sheet(isPresented: $choosingSource) { sourceSheet }
     .sheet(isPresented: $confirmYolo) {
       SheetScaffold(title: "新会话使用 YOLO？") {
-        SheetNote(text: "Agent 修改文件、执行命令和联网都不再询问；Codex 沙箱也会切到完整访问。操作仍会记录在聊天里。")
-        ActionRow(label: "我明白，选择 YOLO", detail: "仅应用到这次新建的结构化会话", symbol: "exclamationmark.triangle.fill", destructive: true) { policy = "yolo"; confirmYolo = false }
+        SheetNote(text: "Agent 修改文件、执行命令和联网都不再询问。Codex 沙箱也会切到完整访问。")
+        ActionRow(label: "我明白，选择 YOLO", detail: "仅应用到这次新建的会话", symbol: "exclamationmark.triangle.fill", destructive: true) {
+          if managedTerminal { shellPolicy = "yolo" } else { policy = "yolo" }
+          confirmYolo = false
+        }
       }
     }
     .sheet(isPresented: Binding(get: { model.conflict != nil }, set: { if !$0 { model.conflict = nil } })) { ConflictSheet(title: model.conflict ?? "") }
     .failure($failure)
-    .task {
-      folder = cwd ?? known.first ?? ""
-      let launch = model.launch
-      model.launch = nil
-      if launch?.browse == true { picking = true }
-      if let name = launch?.agent, Agents.all.contains(name) { agent = name }
-      accounts = (try? await computer.account("agent.accounts.list").accounts) ?? []
-      sources = (try? await computer.sources(.list).sources) ?? []
-      if let launch { apply(launch) }
+    .task(id: online) {
+      if !started {
+        started = true
+        folder = cwd ?? known.first ?? ""
+        launch = model.launch
+        model.launch = nil
+        if launch?.browse == true { picking = true }
+        if let name = launch?.agent, Agents.all.contains(name) { agent = name }
+        if launch?.account == nil, launch?.auth != "source" { launch = nil }
+      }
+      if online { await readProviders() }
     }
-    .task(id: agent + "\(auth)\(reload)") { await loadModels() }
-    .task(id: agent + query + "\(open)\(accountId ?? "")") { await search() }
+    .task(id: agent + "\(accountId ?? "")\(bySource)\(online)\(missing(agent))\(reload)") { await loadModels() }
+    .task(id: agent + query + "\(open)\(asGoal)\(bySource)\(isChat)\(online)\(accountId ?? "")") { await search() }
+    .onChange(of: auth) { chosenModel = ""; effort = ""; preset = ""; resume = nil }
     .onChange(of: agent) {
-      auth = wanted ?? .standard; bySource = { if case .route = auth { true } else { false } }(); wanted = nil
+      if let next = wanted {
+        auth = next
+        if case .route = next { bySource = true } else { bySource = false }
+      } else if !bySource || !Agents.chat.contains(agent) || agent == "deepseek" {
+        auth = .standard; bySource = false
+      }
+      wanted = nil
       chosenModel = ""; effort = ""; preset = ""; resume = nil; asGoal = false; goal = ""; plan = false; query = ""; found = nil
       terminal = false
-      if !Self.structured.contains(agent) { policy = "strict" }
+      if !Agents.chat.contains(agent) { policy = "strict" }
     }
   }
 
@@ -151,8 +187,51 @@ struct NewSessionSheet: View {
       (name != "agy" || accounts.contains { $0.runs == "agy" }) && (name != "deepseek" || computer.has("agent.deepseek-harness.v1") || computer.info == nil)
     }
   }
+  @ViewBuilder private var agentChoices: some View {
+    HStack {
+      label("Agent")
+      Spacer()
+      if online, providerProblem != nil || missing(agent) {
+        Button(checking ? "检查中…" : "重新检查") { Task { await readProviders() } }
+          .font(Theme.meta).foregroundStyle(Theme.accent).disabled(checking)
+      }
+    }
+    Chips(options: agents, selection: $agent, fill: Theme.surface) { name in
+      HStack(spacing: 6) {
+        AgentGlyph(agent: name, size: 14)
+        Text(name)
+        if missing(name) { Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.warn).accessibilityLabel("未找到") }
+      }
+    }
+    if let blocked { help(blocked, danger: true) }
+    if let providerProblem { help(providerProblem, danger: true) }
+  }
+
+  private func readProviders() async {
+    checking = true
+    defer { if !Task.isCancelled { checking = false } }
+    var problems: [String] = []
+    if computer.has("agent.accounts.v1") {
+      do {
+        let result = try await computer.account("agent.accounts.list")
+        guard !Task.isCancelled else { return }
+        accountList = result
+      } catch { problems.append("读取账号失败：" + Words.error(error)) }
+    }
+    guard !Task.isCancelled else { return }
+    if computer.has("model.sources.v1") {
+      do {
+        let result = try await computer.sources(.list)
+        guard !Task.isCancelled else { return }
+        sources = result.sources ?? []
+      } catch { problems.append("读取模型源失败：" + Words.error(error)) }
+    }
+    guard !Task.isCancelled else { return }
+    providerProblem = problems.isEmpty ? nil : problems.joined(separator: "\n")
+    if let launch { apply(launch); self.launch = nil }
+  }
   private var summary: String {
-    [agent != "deepseek" ? (kind == "pty" ? "终端" : "对话") : nil, isChat || managedTerminal ? Self.policies.first { $0.value == shownPolicy }?.label : nil, isChat && plan ? "Plan" : nil].compactMap { $0 }.joined(separator: " · ")
+    [agent != "deepseek" ? (kind == "pty" ? "终端" : "对话") : nil, offersPolicy ? Self.policies.first { $0.value == shownPolicy }?.label : nil, isChat && plan ? "Plan" : nil].compactMap { $0 }.joined(separator: " · ")
   }
 
   private func label(_ text: String) -> some View { Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim) }
@@ -215,13 +294,13 @@ struct NewSessionSheet: View {
 
   // MARK: Sign-in and model
 
-  private var pool: [Account] { accounts.subscriptions }
+  private var pool: [Account] { accounts.subscriptions.filter { Agents.chat.contains($0.runs) } }
   private var chosenAccount: Account? {
-    if case .account(let id) = auth { return accounts.first { $0.id == id } }
+    if case .account(let id) = auth { return pool.first { $0.id == id && $0.runs == agent } }
     return pool.first { $0.runs == agent && $0.isDefault } ?? pool.first { $0.runs == agent }
   }
   private func words(_ account: Account) -> String {
-    let state = ["signed_in": "已登录", "signed_out": "未登录", "unavailable": "CLI 未安装", "error": "状态异常"][account.status] ?? account.status
+    let state = ["signed_in": "已登录", "signed_out": "未登录", "unavailable": "CLI 暂不可用", "error": "状态异常"][account.status] ?? account.status
     return "\(account.runs) · \(account.managed == true ? "独立订阅登录态" : "本机订阅环境") · \(state)"
   }
   private var chosenRoute: (source: ModelSource, route: ModelSource.Route)? {
@@ -236,20 +315,31 @@ struct NewSessionSheet: View {
         Spacer()
         Button("管理订阅与模型源") { model.push(.accounts(host: computer.id)) }.font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.accent).buttonStyle(PressFade()).disabled(busy)
       }
-      SegmentSwitch(options: [
-        .init(value: false, title: "订阅登录态" + (pool.filter { $0.runs == agent }.isEmpty ? "" : " (\(pool.filter { $0.runs == agent }.count))"), symbol: nil),
-        .init(value: true, title: "API 模型源", symbol: nil, disabled: !computer.has("model.sources.v1") && sources.isEmpty),
-      ], selection: Binding(get: { bySource }, set: { bySource = $0; if $0 { resume = nil; auth = routes.first?.tag ?? .standard } else { auth = .standard } }), height: 40)
+      if agent != "deepseek" {
+        SegmentSwitch(options: [
+          .init(value: false, title: agent == "opencode" ? "本机环境" : "订阅登录态" + (pool.filter { $0.runs == agent }.isEmpty ? "" : " (\(pool.filter { $0.runs == agent }.count))"), symbol: nil),
+          .init(value: true, title: "API 模型源", symbol: nil, disabled: !computer.has("model.sources.v1") && sources.isEmpty),
+        ], selection: Binding(get: { bySource }, set: { source in
+          bySource = source
+          if source && agent == "opencode" { terminal = false }
+          resume = nil
+          auth = source ? defaultRoute ?? .standard : .standard
+        }), height: 40)
+      }
       if bySource {
         HStack { Text("API 模型源与已启用模型").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim); Spacer() }
         selector(title: chosenRoute.map { "\($0.source.name) · \($0.route.name)" } ?? "从模型源选择模型", pill: false,
                  detail: chosenRoute.map { "\($0.route.model) · 点按切换模型源或从目录启用新模型" } ?? "\(Set(routes.map(\.source.id)).count) 个可用模型源 · 自动匹配 Agent", lines: 1) { choosingSource = true }
         if routes.isEmpty { Text("请在「账号与模型源」页面的 API 模型源中添加并启用模型。").font(.system(size: 13.5)).lineSpacing(3).foregroundStyle(Theme.textDim) }
       } else {
-        HStack { Text("订阅账号").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim); Spacer() }
-        selector(title: chosenAccount?.name ?? "没有可用订阅账号（可切换到上方 API 模型源）", pill: chosenAccount?.isDefault == true,
-                 detail: chosenAccount.map(words) ?? (pool.isEmpty ? "可在「账号与模型源」中添加官方订阅登录态，或切换到上方 API 模型源" : "共 \(pool.count) 个可选环境，点按切换或搜索"), lines: 2) { choosingAccount = true }
-        if isChat, !isRoute {
+        if agent == "deepseek" { help("使用电脑上的 dsh 账号。") }
+        else if agent == "opencode" { help("终端使用电脑上的 OpenCode 配置。") }
+        else {
+          HStack { Text("订阅账号").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim); Spacer() }
+          selector(title: chosenAccount?.name ?? (checking ? "正在读取订阅账号…" : "没有可用订阅账号"), pill: chosenAccount?.isDefault == true,
+                   detail: chosenAccount.map(words) ?? (pool.isEmpty ? "可在「账号与模型源」中登录，或切换到上方 API 模型源" : "共 \(pool.count) 个可选环境，点按切换"), lines: 2) { choosingAccount = true }
+        }
+        if agent != "opencode", !missing(agent) {
           HStack {
             label("模型")
             Spacer()
@@ -266,7 +356,7 @@ struct NewSessionSheet: View {
             if let text = current?.description, !text.isEmpty { help(text).lineLimit(2) }
             if let efforts = current?.supportedEfforts, !efforts.isEmpty {
               label("推理强度").padding(.top, 2)
-              Chips(efforts, selection: Binding(get: { effort.isEmpty ? current?.defaultEffort ?? efforts[0] : effort }, set: { effort = $0 }), fill: Theme.surface) { $0 }
+              Chips(efforts, selection: Binding(get: { effort.isEmpty ? current?.defaultEffort ?? efforts[0] : effort }, set: { chosenModel = current?.id ?? ""; effort = $0 }), fill: Theme.surface) { $0 }
             }
           }
         }
@@ -349,7 +439,7 @@ struct NewSessionSheet: View {
     VStack(alignment: .leading, spacing: Theme.Space.sm) {
       if agent != "deepseek" {
         label("会话类型").padding(.top, Theme.Space.xs)
-        SegmentSwitch(options: [.init(value: false, title: "对话", symbol: "bubble.left.and.text.bubble.right"), .init(value: true, title: "终端 (Agent TUI)", symbol: "terminal", disabled: isRoute && !["claude", "codex"].contains(agent))],
+        SegmentSwitch(options: [.init(value: false, title: "对话", symbol: "bubble.left.and.text.bubble.right"), .init(value: true, title: "终端 (Agent TUI)", symbol: "terminal", disabled: bySource && agent == "opencode")],
                       selection: Binding(get: { terminal }, set: { terminal = $0; if $0 { policy = "strict"; asGoal = false; resume = nil } }))
         help(terminal ? "启动 \(agent) TUI，可直接操作完整终端" : "消息、工具调用和审批以卡片展示")
       }
@@ -364,18 +454,20 @@ struct NewSessionSheet: View {
         SegmentSwitch(options: [.init(value: false, title: "对话", symbol: "bubble.left.and.text.bubble.right"), .init(value: true, title: "Goal", symbol: "command")],
                       selection: Binding(get: { asGoal }, set: { asGoal = $0; if $0 { resume = nil } }))
       }
-      if isChat || managedTerminal {
+      if offersPolicy {
         label("审批策略").padding(.top, Theme.Space.xs)
         SegmentSwitch(options: Self.policies.map { .init(value: $0.value, title: $0.label, symbol: $0.symbol, danger: $0.value == "yolo", disabled: busy) },
-                      selection: Binding(get: { shownPolicy }, set: { if managedTerminal { shellPolicy = $0 } else if $0 == "yolo" { confirmYolo = true } else { policy = $0 } }))
-        help(managedTerminal && shownPolicy == "yolo" ? "终端默认免审批；Codex 同时关闭沙箱。" : Self.policies.first { $0.value == shownPolicy }?.help ?? "", danger: shownPolicy == "yolo")
+                      selection: Binding(get: { shownPolicy }, set: { if $0 == "yolo" { confirmYolo = true } else if managedTerminal { shellPolicy = $0 } else { policy = $0 } }))
+        help(policyHelp, danger: shownPolicy == "yolo")
+      } else if !isChat {
+        help("此终端的操作确认由 CLI 自身的配置决定。")
       }
       if isChat, !asGoal, Self.resumable.contains(agent) {
         if ["claude", "codex"].contains(agent) {
           label("启动模式").padding(.top, Theme.Space.xs)
           SegmentSwitch(options: [.init(value: false, title: "执行", symbol: "bubble.left.and.text.bubble.right"), .init(value: true, title: "Plan", symbol: "doc.on.doc")], selection: $plan)
         }
-        if !isRoute {
+        if !bySource {
           label("接回本机对话").padding(.top, Theme.Space.xs)
           HStack(spacing: Theme.Space.sm) {
             Image(systemName: "magnifyingglass").font(.system(size: 15.5)).foregroundStyle(Theme.textDim)
@@ -385,6 +477,7 @@ struct NewSessionSheet: View {
             if searching { ProgressView().controlSize(.small).tint(Theme.accent) }
           }
           .padding(.horizontal, Theme.Space.md).frame(minHeight: 42).background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+          if let searchProblem { help(searchProblem, danger: true) }
           if let found, !searching, found.isEmpty { Text(query.trimmingCharacters(in: .whitespaces).isEmpty ? "没有找到可恢复的本机对话" : "没有匹配的本机对话").font(Theme.meta).foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, 4) }
           if let found, !found.isEmpty {
             ScrollView {
@@ -432,41 +525,66 @@ struct NewSessionSheet: View {
   private var routes: [(source: ModelSource, route: ModelSource.Route, tag: Auth)] {
     sources.flatMap { source in source.routes(for: agent, kind).compactMap { route in route.id.map { (source, route, Auth.route(source: source.id, route: $0)) } } }
   }
-  private var isRoute: Bool { if case .route = auth { true } else { false } }
-  private var accountId: String? { if case .account(let id) = auth { id } else { nil } }
+  private var defaultRoute: Auth? {
+    SourceChoice.first(in: sources, for: agent, kind, preferred: nil).map { .route(source: $0.sourceId, route: $0.routeId) }
+  }
+  private var accountId: String? { bySource ? nil : chosenAccount?.id }
 
   /// The account a link named decides the agent and how it signs in; without
   /// one, `authMode=source` takes the first model source that fits.
   private func apply(_ launch: AppModel.Launch) {
     var name = agent, next: Auth?
-    if let account = accounts.first(where: { $0.id == launch.account }) {
+    if let source = launch.source {
+      if let route = source.find(in: sources, for: agent, "structured")?.route {
+        name = route.protocol.launchAgent(preferring: agent, missing: accountList?.missingAgents ?? [])
+      }
+      next = .route(source: source.sourceId, route: source.routeId)
+    } else if let account = accounts.first(where: { $0.id == launch.account }) {
       if let bound = account.modelSource { name = account.runs; next = .route(source: bound.sourceId, route: bound.routeId) }
-      else if account.isSubscription { name = account.agent.rawValue; next = .account(account.id) }
+      else { name = account.runs; next = .account(account.id) }
+    } else if let id = launch.account {
+      next = .account(id)
     } else if launch.auth == "source" {
-      next = sources.flatMap { source in source.routes(for: agent, kind).compactMap { route in route.id.map { Auth.route(source: source.id, route: $0) } } }.first
+      bySource = true
+      next = defaultRoute
     }
     guard let next, Agents.all.contains(name) else { return }
-    if name == agent { auth = next } else { wanted = next; agent = name }
+    if name == agent {
+      auth = next
+      if case .route = next { bySource = true }
+    } else { wanted = next; agent = name }
   }
 
   private func loadModels() async {
-    models = nil
-    guard Agents.chat.contains(agent), !isRoute else { return }
+    models = nil; reading = false
+    guard online, Agents.chat.contains(agent), agent != "opencode", !bySource, !missing(agent) else { return }
     reading = true
-    defer { reading = false }
-    models = try? await computer.launchModels(agent: agent, account: accountId)
+    defer { if !Task.isCancelled { reading = false } }
+    do {
+      let result = try await computer.launchModels(agent: agent, account: accountId)
+      guard !Task.isCancelled else { return }
+      models = result
+    } catch {
+      guard !Task.isCancelled else { return }
+      var failed = Computer.Models(); failed.error = Words.error(error); models = failed
+    }
   }
 
   private func search() async {
-    guard open, isChat, Self.resumable.contains(agent), !isRoute else { found = nil; return }
+    found = nil; searchProblem = nil; searching = false
+    guard online, open, isChat, !asGoal, Self.resumable.contains(agent), !bySource else { return }
     try? await Task.sleep(for: .milliseconds(250))
     guard !Task.isCancelled else { return }
     searching = true
-    defer { searching = false }
-    if let list = try? await computer.conversations(agent: agent, account: accountId, query: query.trimmingCharacters(in: .whitespaces)) { found = list }
+    defer { if !Task.isCancelled { searching = false } }
+    do {
+      let list = try await computer.conversations(agent: agent, account: accountId, query: query.trimmingCharacters(in: .whitespaces))
+      if !Task.isCancelled { found = list }
+    } catch { if !Task.isCancelled { searchProblem = Words.error(error) } }
   }
 
   private func create() {
+    guard canCreate else { return }
     let path = folder.trimmingCharacters(in: .whitespaces)
     guard !path.isEmpty else { model.banners[computer.id] = "请先选择工作区，再新建会话。"; picking = true; return }
     let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -474,21 +592,28 @@ struct NewSessionSheet: View {
     var new = Computer.NewSession(agent: agent, cwd: path)
     new.kind = kind == "pty" ? .pty : .structured
     let grid = TerminalLook.grid(size: model.settings.terminalSize); new.cols = grid.cols; new.rows = grid.rows
-    new.approvalPolicy = shownPolicy
-    if case .account(let id) = auth { new.accountId = id }
+    if offersPolicy { new.approvalPolicy = shownPolicy }
+    new.accountId = accountId
+    if !bySource, isChat || managedTerminal {
+      if !chosenModel.isEmpty { new.model = chosenModel }
+      if !effort.isEmpty { new.effort = effort }
+    }
     if isChat {
       if plan { new.mode = "plan" }
-      if !chosenModel.isEmpty, !isRoute { new.model = chosenModel }
-      if !effort.isEmpty, !isRoute { new.effort = effort }
       if !preset.isEmpty { new.agentPreset = preset }
       if let resume { new.resume = (resume.id, resume.title, false) }
-      if !text.isEmpty, resume == nil { new.goal = text }
+      if asGoal, !text.isEmpty, resume == nil { new.goal = text }
     }
     let saved = RemoteWorkspace.normal(path)
     model.change(computer.id) { if !$0.workspaces.contains(saved) { $0.workspaces.append(saved) } }
     // A model source becomes an account of the agent, made for this source and model, before the session is asked for.
-    guard case .route(let sourceId, let routeId) = auth, let source = sources.first(where: { $0.id == sourceId }) else { return model.create(new, on: computer) }
+    guard bySource else { return model.create(new, on: computer) }
+    guard let (source, route) = chosenRoute, let routeId = route.id else { return }
+    if !["opencode", "agy"].contains(agent), let effort = route.defaultEffort {
+      new.effort = effort
+      if managedTerminal { new.model = route.model }
+    }
     let computer = computer, agent = agent
-    model.create(new, on: computer) { try await computer.sources(.bind(source, route: routeId, key: nil, agent: agent)).accountId }
+    model.create(new, on: computer) { try await computer.sources(.bind(source, route: routeId, key: nil, agent: agent)).boundAccount() }
   }
 }
