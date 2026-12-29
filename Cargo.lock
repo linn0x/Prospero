@@ -1153,8 +1153,10 @@ dependencies = [
  "libc",
  "portable-pty",
  "prospero-protocol-rs",
+ "quinn",
  "reqwest",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -1169,6 +1171,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "webpki-roots 1.0.9",
  "windows-sys 0.61.2",
 ]
 

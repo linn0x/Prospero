@@ -16,10 +16,13 @@ use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use url::Url;
 
 use crate::error::{Error, Result};
 use crate::pairing::DeviceRecord;
+
+mod quic;
 
 pub const RELAY_PROTOCOL_VERSION: u8 = 1;
 pub const RELAY_HOST_PATH: &str = "/v1/host";
@@ -988,52 +991,23 @@ impl RelayHostSession {
             if value["type"].as_str() != Some("stream.offer") {
                 continue;
             }
-            if value["v"] != RELAY_PROTOCOL_VERSION {
-                return Err(Error::Invalid(
-                    "relay stream.offer version is invalid".into(),
-                ));
-            }
-            let stream_id = value["streamId"]
-                .as_str()
-                .ok_or_else(|| Error::Invalid("stream.offer missing streamId".into()))?
-                .to_owned();
-            let ticket = value["ticket"]
-                .as_str()
-                .ok_or_else(|| Error::Invalid("stream.offer missing ticket".into()))?
-                .to_owned();
-            let device_id = value["deviceId"]
-                .as_str()
-                .ok_or_else(|| Error::Invalid("stream.offer missing deviceId".into()))?
-                .to_owned();
-            let expires_at = value["expiresAt"]
-                .as_u64()
-                .ok_or_else(|| Error::Invalid("stream.offer missing expiresAt".into()))?;
-            validate_opaque_id(&stream_id, MAX_RELAY_STREAM_ID_CHARS, "streamId")?;
-            validate_opaque_id(&ticket, MAX_RELAY_TICKET_CHARS, "stream ticket")?;
-            validate_opaque_id(&device_id, MAX_RELAY_DEVICE_ID_CHARS, "deviceId")?;
-            if !self.ready_device_ids.contains(&device_id) {
-                self.revoke_stream(&stream_id, "revoked").await?;
+            let offer = parse_stream_offer(&value)?;
+            if !self.ready_device_ids.contains(&offer.device_id) {
+                self.revoke_stream(&offer.stream_id, "revoked").await?;
                 continue;
             }
-            if expires_at == 0
-                || expires_at > MAX_RELAY_EXPIRES_AT_MS
-                || expires_at <= crate::database::now() as u64
+            if offer.expires_at > MAX_RELAY_EXPIRES_AT_MS
+                || offer.expires_at <= crate::database::now() as u64
             {
-                self.revoke_stream(&stream_id, "expired").await?;
+                self.revoke_stream(&offer.stream_id, "expired").await?;
                 continue;
             }
             if self.active_stream_ids.len() >= MAX_ACTIVE_RELAY_STREAMS
-                || !self.active_stream_ids.insert(stream_id.clone())
+                || !self.active_stream_ids.insert(offer.stream_id.clone())
             {
-                self.revoke_stream(&stream_id, "normal").await?;
+                self.revoke_stream(&offer.stream_id, "normal").await?;
                 continue;
             }
-            let offer = RelayStreamOffer {
-                stream_id,
-                ticket,
-                device_id,
-                expires_at,
-            };
             let stream_id = offer.stream_id.clone();
             return match open_relay_stream(self.url.clone(), offer, self.timeouts).await {
                 Ok(stream) => Ok(stream),
@@ -1047,12 +1021,37 @@ impl RelayHostSession {
 
     pub async fn run<F, Fut>(
         &mut self,
-        mut stopping: tokio::sync::watch::Receiver<bool>,
+        stopping: tokio::sync::watch::Receiver<bool>,
         on_stream: F,
         on_status: impl Fn(RelayRuntimeStatus) + Clone + Send + Sync + 'static,
     ) -> Result<()>
     where
         F: Fn(RelayDataStream) -> Fut + Clone + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<()>> + Send + 'static,
+    {
+        let url = self.url.clone();
+        let timeouts = self.timeouts;
+        self.run_offers(
+            stopping,
+            move |offer| {
+                let url = url.clone();
+                let handler = on_stream.clone();
+                async move { handler(open_relay_stream(url, offer, timeouts).await?).await }
+            },
+            on_status,
+        )
+        .await
+    }
+
+    // Admission, status and revocation have one owner for both transports.
+    async fn run_offers<F, Fut>(
+        &mut self,
+        mut stopping: tokio::sync::watch::Receiver<bool>,
+        on_offer: F,
+        on_status: impl Fn(RelayRuntimeStatus) + Clone + Send + Sync + 'static,
+    ) -> Result<()>
+    where
+        F: Fn(RelayStreamOffer) -> Fut + Clone + Send + Sync + 'static,
         Fut: std::future::Future<Output = Result<()>> + Send + 'static,
     {
         use futures_util::{FutureExt, SinkExt, StreamExt};
@@ -1145,26 +1144,17 @@ impl RelayHostSession {
                                 self.revoke_stream(&offer.stream_id, "normal").await?;
                                 continue;
                             }
-                            let url = self.url.clone();
-                            let timeouts = self.timeouts;
-                            let handler = on_stream.clone();
+                            let handler = on_offer.clone();
                             let status_callback = on_status.clone();
                             let stream_id = offer.stream_id.clone();
                             status_callback(self.status());
                             streams.spawn(async move {
-                                let result = match open_relay_stream(url, offer, timeouts).await {
-                                    Ok(stream) => {
-                                        match std::panic::AssertUnwindSafe(handler(stream))
-                                            .catch_unwind()
-                                            .await
-                                        {
-                                            Ok(result) => result,
-                                            Err(_) => Err(Error::Invalid(
-                                                "relay stream task panicked".into(),
-                                            )),
-                                        }
-                                    }
-                                    Err(error) => Err(error),
+                                let result = match std::panic::AssertUnwindSafe(handler(offer))
+                                    .catch_unwind()
+                                    .await
+                                {
+                                    Ok(result) => result,
+                                    Err(_) => Err(Error::Invalid("relay stream task panicked".into())),
                                 };
                                 (stream_id, result)
                             });
@@ -1204,6 +1194,7 @@ impl RelayHostSession {
 
 #[derive(Clone)]
 struct RelayStreamOffer {
+    quic: bool,
     stream_id: String,
     ticket: String,
     device_id: String,
@@ -1217,6 +1208,11 @@ fn parse_stream_offer(value: &serde_json::Value) -> Result<RelayStreamOffer> {
         ));
     }
     let offer = RelayStreamOffer {
+        quic: match value.get("quic") {
+            Some(serde_json::Value::Bool(quic)) => *quic,
+            None => false,
+            _ => return Err(Error::Invalid("invalid stream transport".into())),
+        },
         stream_id: value["streamId"]
             .as_str()
             .ok_or_else(|| Error::Invalid("stream.offer missing streamId".into()))?
@@ -1251,7 +1247,7 @@ fn websocket_config(
 }
 
 async fn connect_relay_socket(
-    endpoint: String,
+    endpoint: impl IntoClientRequest + Unpin,
     max_payload: usize,
     timeout: Duration,
 ) -> Result<RelayDataStream> {
@@ -1277,6 +1273,11 @@ async fn open_relay_stream(
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
 
+    // An offer is bound to one transport. A fallback always requests a
+    // fresh ticket, even if this one has not been redeemed yet.
+    if offer.quic {
+        return Err(Error::Invalid("expected a WebSocket offer".into()));
+    }
     let accept = stream_accept_frame(&offer.stream_id, &offer.ticket)?;
     let endpoint = relay_endpoint(&url, RELAY_STREAM_PATH)?;
     let mut stream =
@@ -1292,17 +1293,25 @@ async fn open_relay_stream(
         return Err(Error::Invalid("relay stream closed before ready".into()));
     };
     let frame = frame.map_err(|error| Error::Invalid(format!("relay stream failed: {error}")))?;
-    let Message::Text(text) = frame else {
+    require_stream_ready(frame, &offer.stream_id)?;
+    Ok(stream)
+}
+
+fn require_stream_ready(
+    frame: tokio_tungstenite::tungstenite::Message,
+    stream_id: &str,
+) -> Result<()> {
+    let tokio_tungstenite::tungstenite::Message::Text(text) = frame else {
         return Err(Error::Invalid("relay stream control must be text".into()));
     };
     let ready: serde_json::Value = serde_json::from_str(&text)?;
     if ready["type"].as_str() != Some("stream.ready")
         || ready["v"] != RELAY_PROTOCOL_VERSION
-        || ready["streamId"].as_str() != Some(offer.stream_id.as_str())
+        || ready["streamId"].as_str() != Some(stream_id)
     {
         return Err(Error::Invalid("relay stream did not become ready".into()));
     }
-    Ok(stream)
+    Ok(())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1601,7 +1610,9 @@ pub async fn run_relay_supervisor(
             0,
             crate::database::now(),
         ));
-        let control = match relay_endpoint(&target.url, RELAY_HOST_PATH) {
+        // Only the supervisor knows how to handle two lanes. One-shot WS
+        // clients keep the old upgrade, without advertising QUIC support.
+        let control = match quic::host_request(&target.url) {
             Ok(endpoint) => {
                 connect_relay_socket(
                     endpoint,
@@ -1675,12 +1686,22 @@ pub async fn run_relay_supervisor(
         let proxy_url = local_ws_url.clone();
         let proxy_stop = stopping.clone();
         let status_update = status.clone();
-        let run = session.run(
+        let url = target.url.clone();
+        let quic = quic::Dialer::new(&session.control);
+        let run = session.run_offers(
             stopping.clone(),
-            move |stream| {
+            move |offer| {
                 let local_ws_url = proxy_url.clone();
                 let stopping = proxy_stop.clone();
-                async move { proxy_relay_stream(stream, local_ws_url, stopping).await }
+                let url = url.clone();
+                let quic = quic.clone();
+                async move {
+                    if offer.quic {
+                        return quic.proxy(&url, offer, local_ws_url, stopping).await;
+                    }
+                    let stream = open_relay_stream(url, offer, options.timeouts).await?;
+                    proxy_relay_stream(stream, local_ws_url, stopping).await
+                }
             },
             move |next| status_update.set(next),
         );
