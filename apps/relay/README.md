@@ -93,6 +93,14 @@ in a first `/v1/stream` `stream.accept`. Tickets are control-frame fields only,
 never URL query parameters. It emits `stream.ready` to both data sockets before
 either side becomes opaque.
 
+The optional `X-Prospero-Greeting: 1` upgrade header requests an earlier
+public key exchange. Only after the relay confirms `earlyGreeting: true`
+in `client.status` may a phone send its fresh public greeting during the
+host dial. The relay holds at most one text frame of 256 bytes and releases
+it after ticket redemption and both ready frames. No token or key is put
+in the header. Without confirmation the phone waits for `stream.ready`.
+The daemon proof and encrypted device authentication are unchanged.
+
 Routes are deleted after 30 days without a seen host/device activity, unless
 disabled. Disabled routes are tombstones and are retained. Disable/revoke is
 published via Redis and closes matching live sockets on every relay instance.
@@ -147,6 +155,9 @@ Validate reconnect and readiness with the fault harness before treating an
 upgrade procedure as reusable.
 
 ### Loopback forwarding benchmark
+
+For the complete phone, relay and daemon path, including the WireGuard
+comparison and loss tests, see [the end-to-end runner](bench/round3/README.md).
 
 From the repository root with workspace dependencies installed, build the
 protocol and run the isolated forwarding check:

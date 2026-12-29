@@ -581,6 +581,44 @@ describe("relay v1 independent data-plane service", () => {
     delayed.terminate();
   });
 
+  it("holds a negotiated public greeting until ticket redemption and sends it once after ready", async () => {
+    const { url } = await start({ ticketTimeoutMs: 5_000 });
+    const host = await hostOnline(url);
+    const client = new WebSocket(`${url}/v1/client`, { headers: { "X-Prospero-Greeting": "1" } });
+    await once(client, "open");
+    inbox(client);
+    client.send(JSON.stringify({ type: "client.open", v: 1, routeId, deviceId, token }));
+    expect(JSON.parse((await next(client)).data.toString())).toMatchObject({ type: "client.status", earlyGreeting: true });
+    const offer = JSON.parse((await next(host)).data.toString()) as { streamId: string; ticket: string };
+    client.send("public greeting");
+    const stream = await open(`${url}/v1/stream`);
+    expect(inbox(host).queue).toHaveLength(0);
+    stream.send(JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket }));
+    expect(JSON.parse((await next(stream)).data.toString()).type).toBe("stream.ready");
+    expect(JSON.parse((await next(client)).data.toString()).type).toBe("stream.ready");
+    client.send("second frame");
+    for (const text of ["public greeting", "second frame"]) {
+      expect(await next(stream)).toEqual({ data: Buffer.from(text), binary: false });
+    }
+    await close(client); await close(stream); await close(host);
+  });
+
+  it("limits the negotiated greeting to a single small text frame", async () => {
+    const { url } = await start({ ticketTimeoutMs: 5_000 });
+    const host = await hostOnline(url);
+    for (const frames of [["x".repeat(257)], [Buffer.from("binary")], ["one", "two"]]) {
+      const client = new WebSocket(`${url}/v1/client`, { headers: { "X-Prospero-Greeting": "1" } });
+      await once(client, "open");
+      inbox(client);
+      client.send(JSON.stringify({ type: "client.open", v: 1, routeId, deviceId, token }));
+      expect(JSON.parse((await next(client)).data.toString()).earlyGreeting).toBe(true);
+      const closed = once(client, "close");
+      for (const frame of frames) client.send(frame);
+      expect((await closed)[0]).toBe(1008);
+    }
+    await close(host);
+  });
+
   it("rejects URL query credentials and closes both peers for pre-ready stream data", async () => {
     const { url } = await start({ ticketTimeoutMs: 5_000 });
     const rejected = new WebSocket(`${url}/v1/stream?ticket=must-not-be-here`);

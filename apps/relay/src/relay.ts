@@ -58,6 +58,7 @@ interface StreamConnection {
   clientDeviceId: string;
   hostConnectionId: string;
   client: WebSocket;
+  greeting?: true | Data;
   host?: WebSocket;
   ready: boolean;
   timeout: NodeJS.Timeout;
@@ -535,6 +536,7 @@ export class RelayServer {
   }
 
   private handleClient(ws: WebSocket, request: IncomingMessage): void {
+    const early = request.headers["x-prospero-greeting"] === "1";
     this.setupFirstFrame(ws, request, "client", async (data, ip, install) => {
       let control;
       try { control = parseRelayClientControlMessage(safeJson(data)); } catch { this.sendErrorAndClose(ws, "bad_frame", "expected client.open"); return; }
@@ -586,12 +588,13 @@ export class RelayServer {
         });
         this.sendControl(
           ws,
-          { type: "client.status", v: RELAY_PROTOCOL_VERSION, status: "pending", streamId, expiresAt },
+          { type: "client.status", v: RELAY_PROTOCOL_VERSION, status: "pending", streamId, expiresAt, ...(early && { earlyGreeting: true }) },
           () => this.closeStream(stream, 1013, "client pending write failed", false),
           () => {
             // Do not offer a stream that a synchronously closing client has
             // already cancelled. The status write is the ordering boundary.
             if (stream.closed || !isOpen(ws) || !this.isCurrentHost(host)) { this.closeStream(stream, 1000, "client disappeared before offer", false); return; }
+            if (early) stream.greeting = true;
             this.sendControl(host.ws, { type: "stream.offer", v: RELAY_PROTOCOL_VERSION, streamId, ticket: ticketValue, deviceId: authenticated.device.deviceId, expiresAt }, () => this.failHost(host, "stream offer write failed"));
           },
         );
@@ -688,6 +691,9 @@ export class RelayServer {
         if (!hostReady || !clientReady || stream.closed || !isOpen(ws) || !isOpen(stream.client)) { this.closeStream(stream, 1013, "stream ready peer unavailable"); return; }
         stream.ready = true;
         install((message, binary) => this.fromHost(stream, message, binary));
+        const greeting = stream.greeting;
+        delete stream.greeting;
+        if (greeting !== undefined && greeting !== true) this.fromClient(stream, greeting, false);
       } catch (error) {
         if (expected !== undefined) this.failRoute(expected.routeId, "stream accept dependency failure");
         this.logger.warn({ event: "relay.stream_accept_failed", stream: opaqueLogId(control.streamId), error: errorKind(error) }, "stream accept failed closed");
@@ -697,7 +703,13 @@ export class RelayServer {
   }
 
   private fromClient(stream: StreamConnection, data: Data, binary: boolean): void {
-    if (!stream.ready) { this.closeStream(stream, 1008, "stream not ready"); return; }
+    if (!stream.ready) {
+      // Only after admission and client.status. The phone can overlap its
+      // public greeting with the host's dial. Never forward before redemption.
+      if (stream.greeting === true && !binary && bytesOf(data) <= 256) { stream.greeting = data; return; }
+      this.closeStream(stream, 1008, "stream not ready");
+      return;
+    }
     this.forward(stream, stream.host, data, binary, "client_to_host");
   }
 
