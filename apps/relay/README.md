@@ -6,6 +6,10 @@ never decrypts, parses, transforms, compresses, or reframes application
 payloads on `/v1/client` or `/v1/stream`. Text/binary WebSocket frame boundaries
 are forwarded one for one.
 
+The default deployment serves WebSockets. The [optional QUIC sidecar](quic/README.md)
+adds UDP on the same public port for upgraded data connections. The Node
+service continues to own route admission, leases and forwarding.
+
 > [!IMPORTANT]
 > This repository ships deployable artifacts and an operator runbook; it does **not** claim a completed public deployment.
 > Capacity qualification is **inconclusive/waived**: the stable local tier was 2,500 host controls / 500 active pairs / 60 s;
