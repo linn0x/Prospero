@@ -22,7 +22,9 @@ enum HomeWords {
   /// The title without the folder's name and the agent's name, which the row already shows.
   static func label(_ session: WireSession) -> String {
     let folder = String(session.cwd.split { $0 == "/" || $0 == "\\" }.last ?? ""), fallback = agent(session)
-    let raw = (session.title.isEmpty ? session.preview ?? "" : session.title).trimmingCharacters(in: .whitespacesAndNewlines)
+    // "\u{FFFD}" alone is what an older daemon stored for a title it cut inside a character.
+    let title = session.title.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FFFD}"))
+    let raw = (title.isEmpty ? session.preview ?? "" : title).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !raw.isEmpty else { return fallback }
     guard !folder.isEmpty else { return raw }
     let place = NSRegularExpression.escapedPattern(for: folder), name = session.agent.rawValue

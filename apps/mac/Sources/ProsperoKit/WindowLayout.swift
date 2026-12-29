@@ -170,7 +170,8 @@ extension Session {
   public var label: String { Self.label(title, agent: agent, workspace: workspace) }
   public static func label(_ title: String, agent: AgentKind, workspace: String) -> String {
     let agentName = Self.agentNames[agent.rawValue] ?? agent.rawValue.capitalized
-    var text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    // "\u{FFFD}" alone is what an older daemon stored for a title it cut inside a character.
+    var text = title.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FFFD}")))
     let separators = CharacterSet(charactersIn: "·:—- ")
     let project = (workspace as NSString).lastPathComponent
     if text.caseInsensitiveCompare(project) == .orderedSame { return agentName }

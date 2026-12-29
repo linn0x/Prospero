@@ -53,8 +53,10 @@ fn strip_copy_suffix(value: &str) -> &str {
 }
 
 pub(crate) fn is_default_session_title(head: &SessionHead) -> bool {
+    // A title of nothing but glyphs is what an older scanner left behind
+    // when it cut "✳ …" in the middle of the "✳".
     let trimmed = head.title.trim();
-    if trimmed.is_empty() {
+    if strip_leading_glyphs(trimmed).is_empty() {
         return true;
     }
     let stripped = strip_copy_suffix(trimmed);
@@ -199,10 +201,10 @@ impl OscTitleScanner {
         for &byte in bytes {
             match self.state {
                 OscState::Ground => {
+                    // Only the 7-bit forms: in UTF-8 the bytes 0x9d and 0x9c
+                    // are parts of characters ("✳" is e2 9c b3), not controls.
                     if byte == 0x1b {
                         self.state = OscState::Esc;
-                    } else if byte == 0x9d {
-                        self.begin_osc();
                     }
                 }
                 OscState::Esc => {
@@ -224,7 +226,7 @@ impl OscTitleScanner {
                     {
                         self.body.clear();
                         self.state = OscState::OscBody;
-                    } else if byte == 0x07 || byte == 0x9c {
+                    } else if byte == 0x07 {
                         self.state = OscState::Ground;
                     } else if byte == 0x1b {
                         self.state = OscState::OscEsc { capture: false };
@@ -233,7 +235,7 @@ impl OscTitleScanner {
                     }
                 }
                 OscState::OscBody => {
-                    if byte == 0x07 || byte == 0x9c {
+                    if byte == 0x07 {
                         if let Some(title) = self.finish_body() {
                             latest = Some(title);
                         }
@@ -245,7 +247,7 @@ impl OscTitleScanner {
                     }
                 }
                 OscState::OscIgnore => {
-                    if byte == 0x07 || byte == 0x9c {
+                    if byte == 0x07 {
                         self.state = OscState::Ground;
                     } else if byte == 0x1b {
                         self.state = OscState::OscEsc { capture: false };
@@ -320,6 +322,7 @@ fn is_spinner_or_status_glyph(ch: char) -> bool {
                 | '▶'
                 | '▸'
                 | '▪'
+                | '\u{FFFD}'
         )
 }
 
@@ -914,6 +917,20 @@ mod tests {
             scanner.feed(b"\x1b]2;Fix auth bug\x1b\\"),
             Some("Fix auth bug".to_owned())
         );
+        // "✳" holds the byte 0x9c, which is no end of the title.
+        let raw = scanner.feed("\x1b]0;✳ Fix the scanner\x07".as_bytes());
+        assert_eq!(raw.as_deref(), Some("✳ Fix the scanner"));
+        let raw = scanner.feed("\x1b]0;✳ Claude Code\x07".as_bytes()).unwrap();
+        assert_eq!(
+            sanitize_osc_title(&raw, AgentKind::Claude, "/private/tmp"),
+            None
+        );
+        assert_eq!(scanner.feed("✝ plain text\u{9d}".as_bytes()), None);
+        assert!(is_default_session_title(&sample_head(
+            AgentKind::Claude,
+            "\u{FFFD}",
+            "/private/tmp"
+        )));
         // Unrelated OSC like OSC 52 or OSC 11 must be ignored
         assert_eq!(scanner.feed(b"\x1b]11;rgb:1a1a/1b1b/2626\x1b\\"), None);
 

@@ -469,7 +469,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       let unread = values.unreadSessions.contains(id), pinned = values.pinnedSessions.contains(id)
       let member = app.inner(session)
       cell.show(member?.name ?? session.label, style: nested ? .nested : .session, icon: Icon.agent(session.agent.rawValue), detail: nested ? "" : member?.group ?? app.projectName(session.workspace),
-        mark: Mark(session, unread: unread), unread: unread, tip: "\(session.title)\n\(session.workspace)")
+        mark: Mark(session, unread: unread), unread: unread, tip: "\(session.label)\n\(session.workspace)")
       if !session.isArchived {
         cell.actions = [
           (pinned ? "pin-off" : "pin", pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), false, { [app] in app.togglePin(session: id) }),
