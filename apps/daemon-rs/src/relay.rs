@@ -3124,6 +3124,9 @@ mod runtime_tests {
         let local_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local_addr = local_listener.local_addr().unwrap();
 
+        // Test a pong with no application traffic to flush it. Independent
+        // pumps can otherwise deliver the local burst before seeing the ping.
+        let (start, ready) = tokio::sync::oneshot::channel();
         let relay_peer = tokio::spawn(async move {
             let (tcp, _) = relay_listener.accept().await.unwrap();
             let mut ws = accept_async(tcp).await.unwrap();
@@ -3134,6 +3137,7 @@ mod runtime_tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(pong, Message::Pong(vec![1, 2, 3].into()));
+            start.send(()).unwrap();
             for idx in 0..40 {
                 ws.send(Message::Text(format!("r2l-{idx}").into()))
                     .await
@@ -3150,15 +3154,17 @@ mod runtime_tests {
                     Some(other) => panic!("unexpected relay frame: {other:?}"),
                 }
             }
-            assert_eq!(received.len(), 40);
-            assert_eq!(received[0], "l2r-0");
-            assert_eq!(received[39], "l2r-39");
+            assert_eq!(
+                received,
+                (0..40).map(|i| format!("l2r-{i}")).collect::<Vec<_>>()
+            );
             let _ = ws.close(None).await;
         });
 
         let local_peer = tokio::spawn(async move {
             let (tcp, _) = local_listener.accept().await.unwrap();
             let mut ws = accept_async(tcp).await.unwrap();
+            ready.await.unwrap();
             for idx in 0..40 {
                 ws.send(Message::Text(format!("l2r-{idx}").into()))
                     .await
@@ -3175,9 +3181,10 @@ mod runtime_tests {
                     Some(other) => panic!("unexpected local frame: {other:?}"),
                 }
             }
-            assert_eq!(received.len(), 40);
-            assert_eq!(received[0], "r2l-0");
-            assert_eq!(received[39], "r2l-39");
+            assert_eq!(
+                received,
+                (0..40).map(|i| format!("r2l-{i}")).collect::<Vec<_>>()
+            );
             let _ = ws.close(None).await;
         });
 
