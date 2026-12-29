@@ -146,6 +146,34 @@ fail-closed disconnect rather than opaque bytes being replayed or transformed.
 Validate reconnect and readiness with the fault harness before treating an
 upgrade procedure as reusable.
 
+### Loopback forwarding benchmark
+
+From the repository root with workspace dependencies installed, build the
+protocol and run the isolated forwarding check:
+
+```sh
+npm run build -w @prospero/protocol
+node apps/relay/bench/forwarding.mjs
+```
+
+The runner forks the real relay on 127.0.0.1 with in-memory stores and random
+test credentials. It warms up 16 routes, adds 128 more (384 new WebSockets),
+then measures 512 sequential text/binary echoes and three bursts of 256-byte
+binary frames. CPU time includes user and kernel time in the relay process
+only. The per-socket heap figure uses forced GC before and after setup. RSS
+deltas can be negative when the allocator returns pages to the OS.
+
+The last check stops reading on one client, starts a 48 MiB transfer to it,
+then sends a probe in the other direction. A failed probe or missing or
+reordered frame fails the run. The retained-buffer sample is the change in
+relay ArrayBuffer bytes during the stall. These measurements exclude TLS,
+MySQL, Redis, E2E encryption and application work.
+
+The relay pauses reads from the sender at 256 KiB of queued output and
+resumes at 64 KiB. The reverse direction remains open. A large frame can
+exceed that soft threshold. The existing 32 MiB hard limit still applies,
+and a writer that stays blocked for 30 seconds closes the pair with 1013.
+
 ### Capacity and topology boundaries
 
 The current implementation keeps host presence and stream leases in Redis and

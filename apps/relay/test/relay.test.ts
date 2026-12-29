@@ -6,7 +6,7 @@ import { createLogger } from "../src/log.js";
 import { RelayServer } from "../src/relay.js";
 import type { RelayConfig } from "../src/config.js";
 import { WebSocket } from "ws";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { activeCredential, MemoryEphemeralStore, MemoryRouteStore } from "./helpers.js";
 
 const hostSecret = randomBytes(32).toString("base64url");
@@ -243,9 +243,49 @@ describe("relay v1 independent data-plane service", () => {
     expect(JSON.parse((await next(client)).data.toString())).toMatchObject({ type: "stream.ready", streamId: offer.streamId });
     client.send("opaque text"); expect((await next(stream)).data.toString()).toBe("opaque text");
     stream.send(Buffer.from([1, 2, 3])); const binary = await next(client); expect(binary.binary).toBe(true); expect([...binary.data]).toEqual([1, 2, 3]);
+    const packets = [Buffer.from([0, 0xff, 3]), "opaque 文本", randomBytes(64), randomBytes(65_536), "last"];
+    for (const packet of packets) { client.send(packet); stream.send(packet); }
+    for (const packet of packets) {
+      for (const peer of [client, stream]) {
+        const received = await next(peer);
+        expect(received.binary).toBe(Buffer.isBuffer(packet));
+        expect(received.data.equals(Buffer.from(packet))).toBe(true);
+      }
+    }
     const reused = await open(`${url}/v1/stream`); reused.send(JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket }));
     expect(JSON.parse((await next(reused)).data.toString()).code).toBe("ticket_used");
     await close(stream); await close(client); await close(host);
+  });
+
+  it("times out a blocked writer and frees its lease without stopping the reverse lane", async () => {
+    const { url, ephemeral } = await start();
+    const host = await hostOnline(url);
+    const { client } = await clientPending(url);
+    const offer = JSON.parse((await next(host)).data.toString());
+    const stream = await open(`${url}/v1/stream`);
+    stream.send(JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket }));
+    await next(stream); await next(client);
+    // Model a persistently full client write queue independently of the OS TCP window.
+    let blocked: WebSocket | undefined;
+    const queued = vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockImplementation(function (this: WebSocket) {
+      blocked ??= this;
+      return this === blocked ? 256 * 1024 : 0;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      stream.send("slow output");
+      expect((await next(client)).data.toString()).toBe("slow output");
+      client.send(Buffer.from([0xff, 3]));
+      expect([...(await next(stream)).data]).toEqual([0xff, 3]);
+      const closed = once(stream, "close");
+      vi.advanceTimersByTime(30_000);
+      expect((await closed)[0]).toBe(1013);
+      expect(ephemeral.leases.size).toBe(0);
+    } finally {
+      queued.mockRestore();
+      vi.useRealTimers();
+      await close(client); await close(stream); await close(host);
+    }
   });
 
   it("propagates a full-snapshot revocation to live streams", async () => {

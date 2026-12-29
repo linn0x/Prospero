@@ -24,6 +24,9 @@ import { SnapshotGenerationError, type EphemeralStore, type RouteStore, type Sna
 import type { AuthenticatedDevice, DeviceRecord, RelayEvent, StreamTicket } from "./types.js";
 
 const BACKPRESSURE_LIMIT_BYTES = 32 * 1024 * 1024;
+const PAUSE_BYTES = 256 * 1024;
+const RESUME_BYTES = 64 * 1024;
+const STALLED_MS = 30_000;
 const OFFLINE_CLEANUP_MS = 30 * 24 * 60 * 60 * 1000;
 const STREAM_LEASE_TTL_MS = 60_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 5_000;
@@ -108,14 +111,16 @@ export class RelayServer {
   readonly metrics: RelayMetrics;
   private readonly http: Server;
   private readonly shutdownGraceMs: number;
-  private readonly hostWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_RELAY_DATA_FRAME_BYTES });
-  private readonly clientWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_RELAY_DATA_FRAME_BYTES });
-  private readonly streamWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_RELAY_DATA_FRAME_BYTES });
+  // trackSocket already handles shutdown for all three endpoints.
+  private readonly hostWss = new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: MAX_RELAY_DATA_FRAME_BYTES });
+  private readonly clientWss = new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: MAX_RELAY_DATA_FRAME_BYTES });
+  private readonly streamWss = new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: MAX_RELAY_DATA_FRAME_BYTES });
   private readonly hosts = new Map<string, HostConnection>();
   private readonly streams = new Map<string, StreamConnection>();
+  private readonly paused = new Map<WebSocket, NodeJS.Timeout>();
   /** A stale presence write landed while the newest host was still syncing. */
   private readonly pendingPresenceRepairs = new Set<string>();
-  private readonly sockets = new Set<WebSocket>();
+  private readonly sockets = new Map<WebSocket, Socket>();
   /** Every TCP connection, including HTTP keep-alives and delayed upgrades. */
   private readonly tcpSockets = new Set<Socket>();
   /** Sockets waiting for asynchronous admission before handleUpgrade(). */
@@ -133,9 +138,9 @@ export class RelayServer {
     this.http = createServer((request, response) => this.handleHttp(request, response));
     this.http.on("connection", (socket) => this.trackTcpSocket(socket));
     this.http.on("upgrade", (request, socket, head) => this.handleUpgrade(request, socket, head));
-    this.hostWss.on("connection", (ws, request) => { this.trackSocket(ws); this.handleHost(ws, request); });
-    this.clientWss.on("connection", (ws, request) => { this.trackSocket(ws); this.handleClient(ws, request); });
-    this.streamWss.on("connection", (ws, request) => { this.trackSocket(ws); this.handleStream(ws, request); });
+    this.hostWss.on("connection", (ws, request) => { this.trackSocket(ws, request.socket); this.handleHost(ws, request); });
+    this.clientWss.on("connection", (ws, request) => { this.trackSocket(ws, request.socket); this.handleClient(ws, request); });
+    this.streamWss.on("connection", (ws, request) => { this.trackSocket(ws, request.socket); this.handleStream(ws, request); });
   }
 
   async listen(): Promise<number> {
@@ -165,7 +170,7 @@ export class RelayServer {
       if (this.cleanupTimer !== undefined) clearInterval(this.cleanupTimer);
       for (const host of this.hosts.values()) this.closeSocket(host.ws, 1012, "relay shutdown");
       for (const stream of this.streams.values()) this.closeStream(stream, 1012, "relay shutdown");
-      for (const socket of this.sockets) this.closeSocket(socket, 1012, "relay shutdown");
+      for (const socket of this.sockets.keys()) this.closeSocket(socket, 1012, "relay shutdown");
       await this.closeHttpWithDeadline();
       await this.unsubscribe?.(); this.unsubscribe = undefined;
     })();
@@ -225,8 +230,9 @@ export class RelayServer {
   private handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
     if (this.stopping) { socket.destroy(); return; }
     this.upgradingSockets.add(socket);
-    socket.once("close", () => { this.upgradingSockets.delete(socket); this.shutdownDrain?.(); });
-    const discard = () => { this.upgradingSockets.delete(socket); };
+    const closed = () => { this.upgradingSockets.delete(socket); this.shutdownDrain?.(); };
+    socket.once("close", closed);
+    const discard = () => { socket.off("close", closed); this.upgradingSockets.delete(socket); };
     const url = new URL(request.url ?? "/", "http://relay.invalid");
     // Query strings are never part of relay endpoint identity. Reject them
     // rather than silently allowing a ticket to be leaked through an URL or an
@@ -248,8 +254,8 @@ export class RelayServer {
   private async allowConnection(ip: string): Promise<boolean> { const verdict = await this.ephemeral.consumeRateLimit(`connection:${ip}`, this.config.connectionRatePerMinute, 60); if (!verdict.allowed) this.metrics.rateLimited.inc({ scope: "connection" }); return verdict.allowed; }
   private async allowAuth(endpoint: Endpoint, ip: string): Promise<boolean> { const verdict = await this.ephemeral.consumeRateLimit(`auth:${endpoint}:${ip}`, this.config.authRatePerMinute, 60); if (!verdict.allowed) this.metrics.rateLimited.inc({ scope: "auth" }); return verdict.allowed; }
 
-  private trackSocket(ws: WebSocket): void {
-    this.sockets.add(ws);
+  private trackSocket(ws: WebSocket, socket: Socket): void {
+    this.sockets.set(ws, socket);
     ws.on("error", () => undefined);
     ws.once("close", () => { this.sockets.delete(ws); this.shutdownDrain?.(); });
   }
@@ -260,7 +266,7 @@ export class RelayServer {
   }
   private async closeHttpWithDeadline(): Promise<void> {
     if (!this.http.listening) {
-      for (const socket of this.sockets) { try { socket.terminate(); } catch {} }
+      for (const socket of this.sockets.keys()) { try { socket.terminate(); } catch {} }
       for (const socket of this.upgradingSockets) { try { socket.destroy(); } catch {} }
       for (const socket of this.tcpSockets) { try { socket.destroy(); } catch {} }
       return;
@@ -280,7 +286,7 @@ export class RelayServer {
       };
       this.shutdownDrain = drain;
       deadline = setTimeout(() => {
-        for (const socket of this.sockets) { try { socket.terminate(); } catch { /* already gone */ } }
+        for (const socket of this.sockets.keys()) { try { socket.terminate(); } catch { /* already gone */ } }
         for (const socket of this.upgradingSockets) { try { socket.destroy(); } catch { /* already gone */ } }
         for (const socket of this.tcpSockets) { try { socket.destroy(); } catch { /* already gone */ } }
         finish();
@@ -289,44 +295,43 @@ export class RelayServer {
     });
   }
 
-  private setupFirstFrame(ws: WebSocket, request: IncomingMessage, endpoint: Endpoint, onAuth: (data: Data, install: (handler: (message: Data, binary: boolean) => void) => void) => Promise<void>): void {
+  private setupFirstFrame(ws: WebSocket, request: IncomingMessage, endpoint: Endpoint, onAuth: (data: Data, ip: string, install: (handler: (message: Data, binary: boolean) => void) => void) => Promise<void>): void {
     this.metrics.connections.inc({ endpoint, phase: "unauthenticated" });
-    let received = false;
     const timeout = setTimeout(() => this.closeSocket(ws, 1008, "authentication timeout"), this.config.authTimeoutMs).unref();
-    let subsequent: ((message: Data, binary: boolean) => void) | undefined;
-    const queued: Array<{ message: Data; binary: boolean }> = [];
-    ws.on("message", (data, binary) => {
-      if (received) {
-        if (subsequent === undefined) {
-          // Only hosts have a legitimate second control frame (device-sync) that
-          // can arrive while authentication awaits storage. Client and stream
-          // endpoints have no pre-ready frame at all: accepting text here would
-          // let application data race stream.ready and become opaque data.
-          if (endpoint !== "host" || binary || bytesOf(data) > MAX_RELAY_CONTROL_FRAME_BYTES || queued.length > 0) { this.closeSocket(ws, 1008, "pre-ready frame invalid"); return; }
-          // Only a syntactically valid device-sync may be pipelined while host
-          // authentication awaits storage. No data-plane frame is buffered.
-          try {
-            if (parseRelayHostControlMessage(safeJson(data)).type !== "host.device-sync") throw new Error("not a device sync");
-          } catch { this.closeSocket(ws, 1008, "pre-ready frame invalid"); return; }
-          queued.push({ message: data, binary });
-        }
-        else subsequent(data, binary);
-        return;
-      }
-      received = true; clearTimeout(timeout); this.metrics.connections.dec({ endpoint, phase: "unauthenticated" });
+    const finish = () => { clearTimeout(timeout); this.metrics.connections.dec({ endpoint, phase: "unauthenticated" }); };
+    ws.once("close", finish);
+    ws.once("message", (data, binary) => {
+      ws.off("close", finish);
+      finish();
       if (binary || bytesOf(data) > MAX_RELAY_CONTROL_FRAME_BYTES) { this.metrics.authFailures.inc({ endpoint, reason: "bad_frame" }); this.sendErrorAndClose(ws, "bad_frame", "invalid control frame"); return; }
-      const install = (handler: (message: Data, binary: boolean) => void) => { subsequent = handler; for (const item of queued.splice(0)) handler(item.message, item.binary); };
-      void onAuth(data, install).catch((error) => { this.logger.warn({ event: "relay.auth_error", endpoint, ip: sourceIp(request, this.config.trustedProxyIps), error: errorKind(error) }, "authentication failed"); this.metrics.authFailures.inc({ endpoint, reason: "internal" }); this.sendErrorAndClose(ws, "internal", "relay unavailable"); });
+
+      // Only one host device-sync may be pipelined during authentication.
+      // The client and stream never have a pre-ready data frame.
+      let queued: Data | undefined;
+      const pending = (message: Data, isBinary: boolean) => {
+        if (endpoint !== "host" || isBinary || bytesOf(message) > MAX_RELAY_CONTROL_FRAME_BYTES || queued !== undefined) { this.closeSocket(ws, 1008, "pre-ready frame invalid"); return; }
+        try {
+          if (parseRelayHostControlMessage(safeJson(message)).type !== "host.device-sync") throw new Error("not a device sync");
+        } catch { this.closeSocket(ws, 1008, "pre-ready frame invalid"); return; }
+        queued = message;
+      };
+      ws.on("message", pending);
+      const install = (handler: (message: Data, binary: boolean) => void) => {
+        // Let the upgrade request and auth closures go as soon as we switch handlers.
+        ws.off("message", pending).on("message", handler);
+        if (queued !== undefined) handler(queued, false);
+      };
+      const ip = sourceIp(request, this.config.trustedProxyIps);
+      void onAuth(data, ip, install).catch((error) => { this.logger.warn({ event: "relay.auth_error", endpoint, ip, error: errorKind(error) }, "authentication failed"); this.metrics.authFailures.inc({ endpoint, reason: "internal" }); this.sendErrorAndClose(ws, "internal", "relay unavailable"); });
     });
-    ws.once("close", () => { clearTimeout(timeout); if (!received) this.metrics.connections.dec({ endpoint, phase: "unauthenticated" }); });
   }
 
   private handleHost(ws: WebSocket, request: IncomingMessage): void {
-    this.setupFirstFrame(ws, request, "host", async (data, install) => {
+    this.setupFirstFrame(ws, request, "host", async (data, ip, install) => {
       let auth;
       try { auth = parseRelayHostAuthentication(safeJson(data)); } catch { this.sendErrorAndClose(ws, "bad_frame", "expected host authentication"); return; }
       const [allowed, depsOk] = await Promise.all([
-        this.allowAuth("host", sourceIp(request, this.config.trustedProxyIps)),
+        this.allowAuth("host", ip),
         this.checkDependencies(),
       ]);
       if (!allowed) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
@@ -530,14 +535,14 @@ export class RelayServer {
   }
 
   private handleClient(ws: WebSocket, request: IncomingMessage): void {
-    this.setupFirstFrame(ws, request, "client", async (data, install) => {
+    this.setupFirstFrame(ws, request, "client", async (data, ip, install) => {
       let control;
       try { control = parseRelayClientControlMessage(safeJson(data)); } catch { this.sendErrorAndClose(ws, "bad_frame", "expected client.open"); return; }
       if (control.type !== "client.open") { this.sendErrorAndClose(ws, "bad_frame", "expected client.open"); return; }
       let leaseId: string | undefined;
       try {
         const [allowed, depsOk] = await Promise.all([
-          this.allowAuth("client", sourceIp(request, this.config.trustedProxyIps)),
+          this.allowAuth("client", ip),
           this.checkDependencies(),
         ]);
         if (!allowed) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
@@ -637,14 +642,14 @@ export class RelayServer {
   }
 
   private handleStream(ws: WebSocket, request: IncomingMessage): void {
-    this.setupFirstFrame(ws, request, "stream", async (data, install) => {
+    this.setupFirstFrame(ws, request, "stream", async (data, ip, install) => {
       let control;
       try { control = parseRelayStreamControlMessage(safeJson(data)); } catch { this.sendErrorAndClose(ws, "bad_frame", "expected stream.accept"); return; }
       if (control.type !== "stream.accept") { this.sendErrorAndClose(ws, "bad_frame", "expected stream.accept"); return; }
       const expected = this.streams.get(control.streamId);
       try {
         const [allowed, depsOk] = await Promise.all([
-          this.allowAuth("stream", sourceIp(request, this.config.trustedProxyIps)),
+          this.allowAuth("stream", ip),
           this.checkDependencies(),
         ]);
         if (!allowed) { this.sendErrorAndClose(ws, "rate_limited", "too many attempts", 60_000); return; }
@@ -703,20 +708,49 @@ export class RelayServer {
 
   private forward(stream: StreamConnection, target: WebSocket | undefined, data: Data, binary: boolean, direction: "client_to_host" | "host_to_client"): void {
     if (stream.closed) return;
-    if (!isOpen(target)) { this.closeStream(stream, 1013, "peer unavailable"); return; }
+    const source = direction === "client_to_host" ? stream.client : stream.host;
+    if (!isOpen(target) || source === undefined) { this.closeStream(stream, 1013, "peer unavailable"); return; }
     const size = bytesOf(data);
     if (size > MAX_RELAY_DATA_FRAME_BYTES) { this.closeStream(stream, 1009, "frame too large"); return; }
-    if (target.bufferedAmount + size > BACKPRESSURE_LIMIT_BYTES) { this.closeStream(stream, 1013, "backpressure limit"); return; }
+    const queued = target.bufferedAmount + size;
+    if (queued > BACKPRESSURE_LIMIT_BYTES) { this.closeStream(stream, 1013, "backpressure limit"); return; }
+    // Stop reading only from the producer. A phone catching up on output
+    // can still send input through the other half of the same connection.
+    if (queued >= PAUSE_BYTES && !source.isPaused) {
+      source.pause();
+      this.paused.set(source, setTimeout(() => this.closeStream(stream, 1013, "peer stalled"), STALLED_MS).unref());
+    }
     // No decode, JSON parse, decryption, recompression, or framing conversion occurs here.
-    try { target.send(data, { binary, compress: false }, (error) => { if (error != null) this.closeStream(stream, 1013, "write failed"); }); }
+    try {
+      target.send(data, { binary, compress: false }, (error) => {
+        if (error != null) this.closeStream(stream, 1013, "write failed");
+        else if (source.isPaused && target.bufferedAmount <= RESUME_BYTES) this.resumeSource(source);
+      });
+      // Send the first frame immediately. Group any following frames in
+      // the same read into a TCP writev without waiting on a timer.
+      const wire = this.sockets.get(target);
+      if (wire !== undefined && wire.writableCorked === 0 && size <= 8192) {
+        wire.cork();
+        process.nextTick(() => wire.uncork());
+      }
+    }
     catch { this.closeStream(stream, 1013, "write failed"); return; }
     this.metrics.forwardedFrames.inc({ direction, kind: binary ? "binary" : "text" });
     this.metrics.forwardedBytes.inc({ direction }, size);
   }
 
+  private resumeSource(source: WebSocket): void {
+    clearTimeout(this.paused.get(source));
+    this.paused.delete(source);
+    source.resume();
+  }
+
   private closeStream(stream: StreamConnection, code: number, reason: string, closeClient = true): void {
     if (stream.closed) return;
     stream.closed = true; clearTimeout(stream.timeout); clearInterval(stream.leaseWatch); this.streams.delete(stream.id); this.metrics.streams.dec();
+    // Closing also needs to read the peer's close frame.
+    if (stream.client.isPaused) this.resumeSource(stream.client);
+    if (stream.host?.isPaused) this.resumeSource(stream.host);
     void this.ephemeral.releaseStreamLease(stream.routeId, stream.leaseId).catch((error: unknown) => {
       this.logger.warn({ event: "relay.lease_release_failed", route: opaqueLogId(stream.routeId), error: errorKind(error) }, "lease release failed closed");
       this.failRoute(stream.routeId, "stream lease release failed");
