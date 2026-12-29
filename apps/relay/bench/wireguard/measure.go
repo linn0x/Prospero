@@ -116,7 +116,7 @@ func raw(n int) result {
 	return series(f, p, func(data []byte) error { return f.send(p, address(h), data) }, n)
 }
 
-func measure(f *fabric, phone, hub, mac peer, n int) {
+func measure(f *fabric, phone, mac peer, n int) {
 	baseline := raw(n)
 	dest := netip.AddrPortFrom(macIP, 9000)
 	server := must(mac.network.ListenUDPAddrPort(dest))
@@ -142,7 +142,7 @@ func measure(f *fabric, phone, hub, mac peer, n int) {
 	// next authenticated message without a fresh key or peer configuration.
 	before := f.stats()
 	start := time.Now()
-	phone.roam(f, hub, mac)
+	phone.roam(false)
 	var roam *float64
 	if echo(client, send, n+1, 2*time.Second) != nil {
 		elapsed := millis(start)

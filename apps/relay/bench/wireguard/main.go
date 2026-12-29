@@ -1,4 +1,4 @@
-// Three userspace WireGuard devices. All physical sockets are IPv4 loopback.
+// Three userspace WireGuard devices. All physical sockets are loopback.
 // The hub forwards inner IP packets to the opposite peer via AllowedIPs.
 package main
 
@@ -85,21 +85,22 @@ func (p peer) configure(config string) {
 	}
 }
 
-// Retain the peer configuration and cryptographic state while the outer
-// source port changes. The original hub learns it from authenticated traffic.
-func (p *peer) roam(f *fabric, hub, mac peer) {
-	old := p.addr
-	for i := 0; i < 3 && p.addr == old; i++ {
-		p.configure("listen_port=0\n")
-		p.addr = address(p.bind.socket.Load())
+// The lower bit selects a port, the upper bit selects the IP family.
+func (p peer) roam(changeFamily bool) {
+	f := p.bind.f
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	old := p.bind.active.Load()
+	next := old ^ 1
+	if changeFamily {
+		next = old ^ 2
 	}
-	if old == p.addr {
-		log.Fatal("source port unchanged")
-	}
-	f.connect(p.addr, hub.addr, mac.addr)
+	p.bind.active.Store(next)
+	p.bind.down.generation++
+	p.bind.down.destination = address(p.bind.sockets.Load()[next])
 }
 
-func newPeer(f *fabric, ip netip.Addr) peer {
+func newPeer(f *fabric, ip netip.Addr, key *ecdh.PrivateKey, port uint16) peer {
 	var nic tun.Device
 	var p peer
 	if ip.IsValid() {
@@ -111,17 +112,32 @@ func newPeer(f *fabric, ip netip.Addr) peer {
 	} else {
 		nic = &route{make(chan []byte, 1024), make(chan struct{}), make(chan tun.Event)}
 	}
-	bind := &localBind{f: f}
+	bind := &localBind{f: f, phone: ip == phoneIP, hub: !ip.IsValid()}
 	p.bind = bind
 	p.wg = device.NewDevice(nic, bind, device.NewLogger(device.LogLevelSilent, ""))
-	key := must(ecdh.X25519().GenerateKey(rand.Reader))
+	if key == nil {
+		key = must(ecdh.X25519().GenerateKey(rand.Reader))
+	}
 	p.pub = key.PublicKey().Bytes()
-	p.configure(fmt.Sprintf("private_key=%x\n", key.Bytes()))
+	p.configure(fmt.Sprintf("private_key=%x\nlisten_port=%d\n", key.Bytes(), port))
 	if err := p.wg.Up(); err != nil {
 		log.Fatal(err)
 	}
-	p.addr = address(bind.socket.Load())
+	p.addr = address(bind.sockets.Load()[0])
 	return p
+}
+
+// Drop all hub sessions and routing state. Only its generated identity and
+// static configuration survive. Neither endpoint is signalled or rekeyed.
+func restartHub(hub, phone, mac peer, key *ecdh.PrivateKey) peer {
+	hub.wg.Close()
+	next := newPeer(hub.bind.f, netip.Addr{}, key, hub.addr.Port())
+	if next.addr != hub.addr {
+		log.Fatal("could not reuse hub address")
+	}
+	next.add(phone, phoneIP)
+	next.add(mac, macIP)
+	return next
 }
 
 func bridge(listener net.Listener, dial func() (net.Conn, error)) {
@@ -149,19 +165,32 @@ func bridge(listener net.Listener, dial func() (net.Conn, error)) {
 func main() {
 	target := flag.Int("target", 0, "loopback daemon TCP port")
 	samples := flag.Int("samples", 100, "standalone raw UDP and tunnel echoes when target is zero")
+	quic := flag.Int("quic", 0, "loopback relay QUIC sidecar UDP port")
+	front := flag.Int("front", 0, "loopback UDP port for the daemon")
+	clientPort := flag.Int("phone", 0, "loopback UDP port for the client")
 	flag.Parse()
 	if *target < 0 || *target > 65535 || *samples < 1 || *delay < 0 || *jitter < 0 || *mbps < 0 || *loss < 0 || *loss > 1 {
 		log.Fatal("invalid arguments")
 	}
 	f := newFabric()
-	hub, phone, mac := newPeer(f, netip.Addr{}), newPeer(f, phoneIP), newPeer(f, macIP)
+	if *quic != 0 || *front != 0 || *clientPort != 0 {
+		if *target != 0 {
+			log.Fatal("choose either -target or -quic")
+		}
+		shapeQUIC(f, *quic, *front, *clientPort)
+		return
+	}
+	hubKey := must(ecdh.X25519().GenerateKey(rand.Reader))
+	hub := newPeer(f, netip.Addr{}, hubKey, 0)
+	phone, mac := newPeer(f, phoneIP, nil, 0), newPeer(f, macIP, nil, 0)
 	f.connect(phone.addr, hub.addr, mac.addr)
+	f.addPaths(phone.bind, hub.bind)
 	hub.add(phone, phoneIP)
 	hub.add(mac, macIP)
 	phone.add(hub, macIP)
 	mac.add(hub, phoneIP)
 	if *target == 0 {
-		measure(f, phone, hub, mac, *samples)
+		measure(f, phone, mac, *samples)
 		return
 	}
 	inner := netip.AddrPortFrom(macIP, uint16(*target))
@@ -181,11 +210,20 @@ func main() {
 		switch in.Text() {
 		case "stats":
 			out.Encode(f.stats())
+		case "restart":
+			hub = restartHub(hub, phone, mac, hubKey)
+			out.Encode(map[string]bool{"ok": true})
 		case "roam":
-			phone.roam(f, hub, mac)
+			phone.roam(false)
 			out.Encode(map[string]bool{"roamed": true})
+		case "address":
+			phone.roam(true)
+			out.Encode(map[string]bool{"ok": true})
+		case "block", "unblock":
+			f.block(in.Text() == "block")
+			out.Encode(map[string]bool{"ok": true})
 		default:
-			log.Fatal("expected stats or roam")
+			log.Fatal("expected stats, restart, roam, address, block or unblock")
 		}
 	}
 }
