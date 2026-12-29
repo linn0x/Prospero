@@ -36,6 +36,7 @@ pub fn run(parent: u32, shell: OsString, args: Vec<OsString>) -> Result<i32> {
     unsafe {
         libc::signal(libc::SIGTTOU, libc::SIG_IGN);
     }
+    let program = shell.to_string_lossy().into_owned();
     let mut command = Command::new(shell);
     command
         .args(args)
@@ -56,7 +57,13 @@ pub fn run(parent: u32, shell: OsString, args: Vec<OsString>) -> Result<i32> {
     }
     let mut child = command
         .spawn()
-        .map_err(|_| Error::Invalid("cannot start guarded terminal process".into()))?;
+        .map_err(|error| {
+            Error::Invalid(if error.kind() == std::io::ErrorKind::NotFound {
+                format!("{program} is not installed, or is not on the PATH")
+            } else {
+                format!("cannot start {program}: {error}")
+            })
+        })?;
     let outcome = loop {
         if STOP.load(Ordering::Relaxed) || unsafe { libc::getppid() } != parent as i32 {
             break Ok(None);
