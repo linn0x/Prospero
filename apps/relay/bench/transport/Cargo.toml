@@ -1,0 +1,21 @@
+[package]
+name = "prospero-quic-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A stand-alone benchmark. No QUIC dependency in a shipping target.
+[workspace]
+
+[[bin]]
+name = "quic"
+path = "main.rs"
+
+[profile.release.package.prospero-quic-bench]
+strip = "none"
+
+[dependencies]
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1", features = ["macros", "rt", "net", "time", "sync"] }
+serde_json = "1"
