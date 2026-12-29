@@ -92,6 +92,10 @@ public final class RemoteLink: @unchecked Sendable {
   var isOnline: Bool { state.isOnline }
   private var state = State.idle { didSet { if state != oldValue { handlers.state(state) } } }
   private var attempts: [Attempt] = []
+  private var handoff: Handoff?
+  private var switching: String?
+  private var nextProbe = DispatchTime.distantFuture, probeDelay = 5
+  private var lastFastRetry: DispatchTime?
   private var connection: NWConnection?
   private var channel: SecureChannel?
   private var capabilities: Set<String> = []
@@ -131,17 +135,32 @@ public final class RemoteLink: @unchecked Sendable {
   /// Keep the link object that open terminal panes hold. Its next hello
   /// reattaches them at their own cursors, just as after a network break.
   func update(_ host: RemoteHost, way: Options.Way) {
-    queue.async {
+    queue.async { [self] in
       guard host.id == self.host.id else { return }
-      self.drop()
-      self.finish(.cancelled)
+      let samePairing = self.host.token == host.token && self.host.daemonKey == host.daemonKey && self.host.keys == host.keys
+        && self.host.relay?.token == host.relay?.token && self.host.relay?.deviceId == host.relay?.deviceId && self.host.relay?.routeId == host.relay?.routeId
       self.host = host
       self.options.way = way
+      if samePairing, self.switching != nil { return }
+      self.finish(.cancelled)
       self.retry = 0
       self.terminals.values.forEach { $0.disconnected() }
-      self.start()
+      guard samePairing, self.state.isOnline else { return self.restart() }
+      // A manual change stops new writes on this route immediately. Give
+      // previous writes one round trip to reach the daemon before closing.
+      self.generation += 1
+      self.cancelProbes()
+      self.state = .connecting
+      let id = UUID().uuidString
+      self.switching = id
+      self.send(["type": "connection.ping", "id": id])
+      self.queue.asyncAfter(deadline: .now() + 4) { [weak self] in
+        if let self, switching == id { restart() }
+      }
     }
   }
+
+  private func restart() { drop(); start() }
 
   public func disconnect() {
     queue.async {
@@ -240,10 +259,17 @@ public final class RemoteLink: @unchecked Sendable {
   public func wake() {
     queue.async {
       if self.state.isOnline {
-        if self.pinged == nil { self.ping() }
-        let current = self.generation
-        self.queue.asyncAfter(deadline: .now() + 4) { if self.generation == current, self.pinged != nil { self.lost(.timeout) } }
+        self.checkAlive()
+        self.probeDirect(refresh: true)
       } else if self.attempts.isEmpty { self.retry = 0; self.generation += 1; self.start() }
+    }
+  }
+
+  private func checkAlive() {
+    if pinged == nil { ping() }
+    let current = generation, stamp = pinged
+    queue.asyncAfter(deadline: .now() + 4) { [weak self] in
+      if let self, generation == current, pinged == stamp { lost(.timeout) }
     }
   }
 
@@ -254,24 +280,36 @@ public final class RemoteLink: @unchecked Sendable {
     let connection: NWConnection
     let relay: RemoteHost.Relay?
     var address: String?
-    var greeting = SecureChannel.Greeting()
+    lazy var greeting = SecureChannel.Greeting()
+    var started = false
+    var upgraded = false
+    var greeted = false
     var open: Bool
     var channel: SecureChannel?
     init(_ connection: NWConnection, relay: RemoteHost.Relay?) { self.connection = connection; self.relay = relay; open = relay == nil }
   }
 
+  private func directAttempts() -> [Attempt] {
+    host.routes.map { url in
+      let attempt = Attempt(Self.socket(url), relay: nil)
+      attempt.address = url.host
+      return attempt
+    }
+  }
+
   private func start() {
+    guard switching == nil else { return }
     generation += 1
     let current = generation
     if case .reconnecting = state {} else { state = .connecting }
     told = nil
-    attempts = options.way == .relay ? [] : host.routes.map { let attempt = Attempt(Self.socket($0), relay: nil); attempt.address = $0.host; return attempt }
-    if options.way != .direct, let relay = host.relay, let address = RemoteHost.relayAddress(relay.url) { attempts.append(Attempt(Self.socket(address), relay: relay)) }
+    attempts = options.way == .relay ? [] : directAttempts()
+    if options.way != .direct, let relay = host.relay, let address = RemoteHost.relayAddress(relay.url) { attempts.append(Attempt(Self.socket(address, relay: true), relay: relay)) }
     // "credentials_missing" and "tls" are this side's own words beside the relay's codes.
     if attempts.isEmpty { return lost(options.way != .relay ? .unreachable : .relay(host.relay == nil ? "credentials_missing" : "tls")) }
     for attempt in attempts {
-      // The direct way is better when both work.
-      let delay = attempt.relay != nil && attempts.count > 1 ? 0.75 : 0
+      // Give the LAN a head start, without waiting out a dead address.
+      let delay = attempt.relay != nil && attempts.count > 1 && retry == 0 ? 0.1 : 0
       queue.asyncAfter(deadline: .now() + delay) { [weak self] in if let self, generation == current { begin(attempt) } }
     }
     // A relay far away takes longer than a computer in the same room.
@@ -288,8 +326,9 @@ public final class RemoteLink: @unchecked Sendable {
     }
   }
 
-  private static func socket(_ url: URL) -> NWConnection {
+  private static func socket(_ url: URL, relay: Bool = false) -> NWConnection {
     let socket = NWProtocolWebSocket.Options(), tcp = NWProtocolTCP.Options()
+    if relay { socket.setAdditionalHeaders([(name: "X-Prospero-Greeting", value: "1")]) }
     socket.autoReplyPing = true
     socket.maximumMessageSize = 24 << 20
     tcp.noDelay = true
@@ -301,19 +340,40 @@ public final class RemoteLink: @unchecked Sendable {
   }
 
   private func begin(_ attempt: Attempt) {
-    guard attempts.contains(where: { $0 === attempt }) else { return }
-    attempt.connection.stateUpdateHandler = { [weak self, weak attempt] state in
-      guard let self, let attempt else { return }
+    guard !attempt.started, attempts.contains(where: { $0 === attempt }) else { return }
+    attempt.started = true
+    let connection = attempt.connection
+    // A restarting proxy can accept TCP and then go silent before the
+    // WebSocket upgrade. Retry that first dial promptly, then allow slow
+    // networks the full timeout. Never cancel an upgraded socket here.
+    if retry == 1 {
+      queue.asyncAfter(deadline: .now() + 2) { [weak self, weak attempt] in
+        if let attempt, !attempt.upgraded { self?.failed(attempt, .timeout) }
+      }
+    }
+    connection.viabilityUpdateHandler = { [weak self, weak connection] viable in
+      if let self, let connection, self.connection === connection, !viable { checkAlive() }
+    }
+    if attempt.relay != nil, options.way == .auto {
+      connection.betterPathUpdateHandler = { [weak self, weak connection] better in
+        if let self, let connection, self.connection === connection, better { probeDirect(refresh: true) }
+      }
+    }
+    connection.stateUpdateHandler = { [weak self, weak attempt, weak connection] state in
+      guard let self, let connection else { return }
+      if case .failed = state, self.connection === connection { return broken(connection) }
+      guard let attempt else { return }
       switch state {
       case .ready:
         guard attempts.contains(where: { $0 === attempt }) else { return }
+        attempt.upgraded = true
         if let relay = attempt.relay {
           transmit(Self.json(["type": "client.open", "v": 1, "routeId": relay.routeId, "deviceId": relay.deviceId, "token": relay.token]), on: attempt.connection)
         } else { transmit(attempt.greeting.frame, on: attempt.connection) }
         receive(attempt)
-      case .failed: failed(attempt, .unreachable); broken(attempt.connection)
+      case .failed: failed(attempt, .unreachable)
       // Waiting for a route or for permission may still end well; a refusal does not.
-      case .waiting(.posix(.ECONNREFUSED)): failed(attempt, .unreachable)
+      case .waiting(.posix(.ECONNREFUSED)), .waiting(.posix(.ECONNRESET)): failed(attempt, .unreachable)
       case .waiting(.tls) where attempt.relay != nil: failed(attempt, .relay("tls"))
       default: break
       }
@@ -325,36 +385,60 @@ public final class RemoteLink: @unchecked Sendable {
     guard let index = attempts.firstIndex(where: { $0 === attempt }) else { return }
     attempts.remove(at: index)
     attempt.connection.cancel()
-    if case .relay = problem { told = problem }
-    if problem.isFinal { lost(problem) } else if attempts.isEmpty { lost(told ?? problem) }
+    // A stale LAN address (even a different computer) must not take a
+    // working, authenticated relay connection down with the probe.
+    if state.isOnline {
+      if handoff?.attempt === attempt { handoff = nil }
+      return
+    }
+    // A rejected proof belongs to that address alone. An authenticated
+    // rejection of this pairing, on the other hand, ends the entire race.
+    if problem.isFinal { told = problem }
+    else if case .relay = problem, told?.isFinal != true { told = problem }
+    if problem.isFinal, attempt.channel != nil { lost(problem) }
+    else if attempts.isEmpty { lost(told ?? problem) }
+    else if attempts.count == 1, let only = attempts.first, only.relay != nil { begin(only) }
   }
 
   private func receive(_ attempt: Attempt) {
     attempt.connection.receiveMessage { [weak self] data, context, _, error in
       guard let self, attempts.contains(where: { $0 === attempt }) else { return }
-      if let problem = Self.ending(context) { revoked = Self.removed(context); return failed(attempt, problem) }
+      if Self.keepAlive(context) { return receive(attempt) }
+      if let problem = Self.ending(context) {
+        if !state.isOnline { revoked = Self.removed(context) }
+        return failed(attempt, problem)
+      }
       guard error == nil, let data, !data.isEmpty else { return failed(attempt, .closed) }
       do { if try welcome(attempt, data) { return receive() } } catch let error as RemoteProblem { return failed(attempt, error) } catch SecureChannel.Failure.untrusted { return failed(attempt, .untrusted) }
       catch SecureChannel.Failure.version { return failed(attempt, .outdated) } catch { return failed(attempt, .closed) }
-      receive(attempt)
+      // The new socket can buffer updates until the old route drains.
+      if handoff?.attempt !== attempt { receive(attempt) }
     }
   }
 
   /// True once this attempt has become the connection.
   private func welcome(_ attempt: Attempt, _ data: Data) throws -> Bool {
     if !attempt.open {
-      let answer = try JSONDecoder().decode(Message.self, from: data)
+      struct Status: Decodable { var type: String; var code: String?; var earlyGreeting: Bool? }
+      let answer = try JSONDecoder().decode(Status.self, from: data)
       switch answer.type {
-      case "client.status": break
-      case "stream.ready": attempt.open = true; transmit(attempt.greeting.frame, on: attempt.connection)
+      case "client.status":
+        guard answer.earlyGreeting == true else { return false }
+      case "stream.ready": attempt.open = true
       default: throw RemoteProblem.relay(answer.code ?? answer.type)
+      }
+      // Only the fresh public key can go early. The token is still sealed
+      // after stream.ready and a valid proof from the paired computer.
+      if !attempt.greeted {
+        attempt.greeted = true
+        transmit(attempt.greeting.frame, on: attempt.connection)
       }
       return false
     }
     guard attempt.channel != nil else {
       var channel = try attempt.greeting.finish(data, daemon: host.daemonKey)
       transmit(channel.seal(Self.json(["type": "hello", "token": host.token, "clientPubKey": host.keys.publicKey.base64EncodedString(),
-        "clientInfo": ["platform": options.platform, "appVersion": Self.version]])), on: attempt.connection)
+        "clientInfo": ["platform": options.platform, "appVersion": Self.version, "binaryBox": true, "terminalUtf8": true]])), on: attempt.connection)
       attempt.channel = channel
       return false
     }
@@ -362,14 +446,49 @@ public final class RemoteLink: @unchecked Sendable {
     let message = try JSONDecoder().decode(Message.self, from: text)
     guard message.type == "hello.ok" else { throw message.code == "auth_failed" ? RemoteProblem.unpaired : .closed }
     guard (message.host?.negotiatedProtocolVersion ?? message.host?.protocolVersion ?? 0) >= 16 else { throw RemoteProblem.outdated }
+    if state.isOnline {
+      for other in attempts where other !== attempt { other.connection.cancel() }
+      attempts = [attempt]
+      drain(Handoff(attempt: attempt, message: message, text: text))
+      return false
+    }
+    adopt(attempt, message, text)
+    return true
+  }
+
+  private func adopt(_ attempt: Attempt, _ message: Message, _ text: Data) {
+    generation += 1
+    let changed = handoff?.changed
+    handoff = nil
+    connection?.cancel()
     connection = attempt.connection
     channel = attempt.channel
-    for other in attempts where other !== attempt { other.connection.cancel() }
-    attempts = []
+    attempts.removeAll { $0 === attempt }
+    nextProbe = .distantFuture
+    if attempt.relay != nil, options.way == .auto, !host.routes.isEmpty {
+      // A slightly slower direct handshake can still win.
+      probeDelay = 5
+      nextProbe = .now() + .seconds(probeDelay)
+      limitProbes()
+    } else {
+      attempts.forEach { $0.connection.cancel() }
+      attempts = []
+    }
     capabilities = Set(message.host?.capabilities ?? [])
-    retry = 0
+    channel?.binary = capabilities.contains("box.binary.v1")
+    retry = 0; revoked = false
     heard = .now(); pinged = nil
-    sessions = Dictionary((message.sessions?.items ?? []).filter(\.isOpen).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    if let changed {
+      // The relay can report a new or closed terminal while the direct
+      // hello waits. Do not undo it with an earlier, partial session list.
+      var merged = sessions
+      for session in message.sessions?.items ?? [] where !changed.contains(session.id) {
+        if session.kind == .pty { merged[session.id] = session.isOpen ? session : nil }
+      }
+      sessions = merged
+    } else {
+      sessions = Dictionary((message.sessions?.items ?? []).filter(\.isOpen).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    }
     RemoteTrouble.note(host.id, nil)
     handlers.route?(attempt.address)
     handlers.message?("hello.ok", text)
@@ -379,9 +498,57 @@ public final class RemoteLink: @unchecked Sendable {
     ready.forEach { $0.resume() }
     terminals.values.forEach { $0.attach() }
     beat(generation)
-    return true
   }
+
+  /// On a new network try the local addresses immediately. Otherwise back
+  /// off on the existing heartbeat, without another timer for an idle phone.
+  private func probeDirect(refresh: Bool = false) {
+    guard state == .online(relay: true), options.way == .auto, handoff == nil, nextProbe != .distantFuture else { return }
+    if refresh {
+      attempts.forEach { $0.connection.cancel() }
+      probeDelay = 5
+    } else {
+      guard attempts.isEmpty, nextProbe <= .now() else { return }
+      probeDelay = min(probeDelay * 2, 60)
+    }
+    nextProbe = .now() + .seconds(probeDelay)
+    attempts = directAttempts()
+    attempts.forEach(begin)
+    limitProbes()
+  }
+
+  private func limitProbes() {
+    guard !attempts.isEmpty else { return }
+    queue.asyncAfter(deadline: .now() + 4) { [weak self, attempts] in
+      for attempt in attempts { self?.failed(attempt, .timeout) }
+    }
+  }
+
+  private struct Handoff {
+    let attempt: Attempt, message: Message, text: Data
+    var ping = "", wrote = false
+    var changed = Set<String>()
+  }
+
+  /// A send completion only means the OS took the bytes. A matching encrypted
+  /// pong means the daemon passed the preceding inputs on this same route.
+  /// Typing continues on that route and can move the barrier forward.
+  private func drain(_ candidate: Handoff) {
+    var candidate = candidate
+    candidate.ping = UUID().uuidString
+    candidate.wrote = false
+    handoff = candidate
+    send(["type": "connection.ping", "id": candidate.ping])
+  }
+
   private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+
+  /// Network replies to a WebSocket ping for us, but may also deliver its
+  /// payload. Control frames don't belong to the encrypted message stream.
+  private static func keepAlive(_ context: NWConnection.ContentContext?) -> Bool {
+    let frame = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+    return frame?.opcode == .ping || frame?.opcode == .pong
+  }
 
   /// Codes the daemon closes with when a pairing is not accepted.
   private static func ending(_ context: NWConnection.ContentContext?) -> RemoteProblem? {
@@ -405,6 +572,7 @@ public final class RemoteLink: @unchecked Sendable {
     guard let connection else { return }
     connection.receiveMessage { [weak self, weak connection] data, context, _, error in
       guard let self, let connection, self.connection === connection else { return }
+      if Self.keepAlive(context) { return receive() }
       if let problem = Self.ending(context) { revoked = Self.removed(context); return lost(problem) }
       guard error == nil, let data, !data.isEmpty, let text = try? channel?.open(data) else { return lost(.closed) }
       heard = .now()
@@ -422,6 +590,16 @@ public final class RemoteLink: @unchecked Sendable {
   private func handle(_ message: Message) {
     switch message.type {
     case "connection.pong":
+      if let switching, message.id == switching { return restart() }
+      if let handoff, message.id == handoff.ping {
+        if handoff.wrote { return drain(handoff) }
+        // Asynchronous answers can follow a pong. Keep the old connection
+        // for those callers and try the direct route on the next probe.
+        if !creating.isEmpty || browsing != nil || !pending.isEmpty { return failed(handoff.attempt, .cancelled) }
+        adopt(handoff.attempt, handoff.message, handoff.text)
+        return receive()
+      }
+      guard message.id == nil || message.id == pingID else { return }
       if let pinged { handlers.latency?(Int((DispatchTime.now().uptimeNanoseconds - pinged.uptimeNanoseconds) / 1_000_000)) }
       pinged = nil
     case "term.size.state":
@@ -500,6 +678,7 @@ public final class RemoteLink: @unchecked Sendable {
 
   private func note(_ session: RemoteSession) {
     guard session.kind == .pty else { return }
+    handoff?.changed.insert(session.id)
     if session.isOpen { sessions[session.id] = session } else {
       sessions[session.id] = nil
       for terminal in terminals.values where terminal.session == session.id { terminal.gone() }
@@ -511,18 +690,28 @@ public final class RemoteLink: @unchecked Sendable {
       guard let self, generation == current, state.isOnline else { return }
       if let pinged, pinged + 15 < .now() { return lost(.timeout) }
       if pinged == nil, heard + 10 < .now() || options.measured && pingedAt + 15 < .now() { ping() }
+      probeDirect()
       beat(current)
     }
   }
 
-  private var pingedAt = DispatchTime.now()
-  private func ping() { pinged = .now(); pingedAt = .now(); send(["type": "connection.ping", "id": UUID().uuidString]) }
+  private var pingedAt = DispatchTime.now(), pingID = ""
+  private func ping() {
+    pinged = .now(); pingedAt = .now(); pingID = UUID().uuidString
+    send(["type": "connection.ping", "id": pingID])
+  }
 
   private func broken(_ connection: NWConnection) { if self.connection === connection { lost(.closed) } }
 
-  private func drop() {
+  private func cancelProbes() {
+    handoff = nil
     attempts.forEach { $0.connection.cancel() }
     attempts = []
+  }
+
+  private func drop() {
+    switching = nil
+    cancelProbes()
     connection?.cancel()
     connection = nil
     channel = nil
@@ -541,7 +730,7 @@ public final class RemoteLink: @unchecked Sendable {
 
   private func lost(_ problem: RemoteProblem) {
     // Only what has been online, or has a terminal on screen, is tried again.
-    let again = !problem.isFinal && (state.isOnline || retry > 0 || !terminals.isEmpty || options.persistent)
+    let again = !problem.isFinal && (state.isOnline || switching != nil || retry > 0 || !terminals.isEmpty || options.persistent)
     RemoteTrouble.note(host.id, .init(problem: problem, revoked: revoked && problem == .unpaired))
     revoked = false
     drop()
@@ -549,7 +738,11 @@ public final class RemoteLink: @unchecked Sendable {
     generation += 1
     terminals.values.forEach { if again { $0.disconnected() } else { $0.refused("") } }
     guard again else { retry = 0; state = .failed(problem); return }
-    let pause = Self.pauses[min(retry, Self.pauses.count - 1)], current = generation
+    // A dropped live route usually has an immediate alternative. Limit
+    // immediate retries so a flapping server still hits the normal backoff.
+    let fast = state.isOnline && (lastFastRetry.map { $0 + 5 < .now() } ?? true)
+    if fast { lastFastRetry = .now() }
+    let pause = fast ? 0 : Self.pauses[min(retry, Self.pauses.count - 1)], current = generation
     retry += 1
     state = .reconnecting(retry)
     queue.asyncAfter(deadline: .now() + pause) { [weak self] in if let self, generation == current, attempts.isEmpty { start() } }
@@ -565,21 +758,28 @@ public final class RemoteLink: @unchecked Sendable {
     guard terminals.removeValue(forKey: ObjectIdentifier(terminal)) != nil, state.isOnline, !terminals.values.contains(where: { $0.session == terminal.session }) else { return }
     send(["type": "session.detach", "sid": terminal.session])
   }
+  fileprivate func canResume(_ terminal: RemoteTerminal) -> Bool {
+    capabilities.contains("terminal.resume.v1") && !terminals.values.contains { $0 !== terminal && $0.session == terminal.session }
+  }
 
   // MARK: Messages
 
   func send(_ message: [String: Any]) {
     guard let connection, channel != nil else { return }
-    transmit(channel!.seal(Self.json(message)), on: connection)
+    if handoff != nil, let type = message["type"] as? String, type != "term.ack", type != "connection.ping" { handoff?.wrote = true }
+    transmit(channel!.seal(Self.json(message)), on: connection, binary: channel!.binary)
   }
   func send(json message: [String: JSON]) {
     guard let connection, channel != nil, let data = try? JSONEncoder().encode(message) else { return }
-    transmit(channel!.seal(data), on: connection)
+    handoff?.wrote = true
+    transmit(channel!.seal(data), on: connection, binary: channel!.binary)
   }
   private static func json(_ message: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: message)) ?? Data() }
-  private func transmit(_ frame: Data, on connection: NWConnection) {
-    let context = NWConnection.ContentContext(identifier: "frame", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
-    connection.send(content: frame, contentContext: context, isComplete: true, completion: .contentProcessed { _ in })
+  private func transmit(_ frame: Data, on connection: NWConnection, binary: Bool = false) {
+    let context = NWConnection.ContentContext(identifier: "frame", metadata: [NWProtocolWebSocket.Metadata(opcode: binary ? .binary : .text)])
+    connection.send(content: frame, contentContext: context, isComplete: true, completion: .contentProcessed { [weak self, weak connection] error in
+      if error != nil, let connection { self?.broken(connection) }
+    })
   }
 
   /// Any message of the other side. A field that is not what is expected here
@@ -588,8 +788,9 @@ public final class RemoteLink: @unchecked Sendable {
     struct Host: Decodable { var capabilities: [String]?; var protocolVersion, negotiatedProtocolVersion: Int? }
     struct Entry: Decodable { var name, kind: String }
     struct Event: Decodable { struct Size: Decodable { var cols, rows: UInt16 }; var type: String; var dataB64: String?; var size: Size? }
-    enum Key: String, CodingKey { case type, sid, code, message, error, requestId, requestType, path, root, cwd, ansi, dataB64, seq, baseSeq, replay, owned, action, cols, rows, ok, host, session, sessions, entries, events }
+    enum Key: String, CodingKey { case type, id, sid, code, message, error, requestId, requestType, path, root, cwd, ansi, dataB64, seq, baseSeq, replay, owned, action, cols, rows, ok, host, session, sessions, entries, events }
     var type: String
+    var id: String?
     var sid, code, message, error, requestId, requestType, path, root, cwd, ansi, dataB64: String?
     var seq, baseSeq: Int64?
     var replay, owned: Bool?
@@ -606,6 +807,7 @@ public final class RemoteLink: @unchecked Sendable {
       let fields = try decoder.container(keyedBy: Key.self)
       func read<Value: Decodable>(_ key: Key) -> Value? { try? fields.decodeIfPresent(Value.self, forKey: key) }
       type = try fields.decode(String.self, forKey: .type)
+      if type == "connection.pong" { id = read(.id) }
       sid = read(.sid); code = read(.code); message = read(.message); error = read(.error); requestId = read(.requestId)
       requestType = read(.requestType)
       path = read(.path); root = read(.root); cwd = read(.cwd); ansi = read(.ansi); dataB64 = read(.dataB64)
@@ -683,7 +885,12 @@ public final class RemoteTerminal: TerminalSource, @unchecked Sendable {
     }
     asked = .now()
     var request: [String: Any] = ["type": "session.attach", "sid": session, "compact": true, "preferSnapshot": true]
-    if let cursor { request["lastSeq"] = cursor }
+    if let cursor {
+      request["lastSeq"] = cursor
+      // The view and parser survive reconnect. Multiple viewers share
+      // one server attachment and may be at different cursors.
+      if link.canResume(self) { request["resume"] = true }
+    }
     link.send(request)
     let asked = asked
     link.queue.asyncAfter(deadline: .now() + 20) { [weak self] in

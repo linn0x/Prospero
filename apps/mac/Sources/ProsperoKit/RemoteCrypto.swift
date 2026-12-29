@@ -46,6 +46,8 @@ struct SecureChannel {
   private let key: NaClBox.SharedKey
   private let direction: UInt8
   private var sent: UInt64 = 0, received: UInt64 = 0
+  // Both hellos use the original envelope. Only the wrapper changes after agreement.
+  var binary = false
 
   init(key: NaClBox.SharedKey, client: Bool) { self.key = key; direction = client ? 1 : 2 }
 
@@ -53,12 +55,17 @@ struct SecureChannel {
     [direction] + (0..<8).map { UInt8(truncatingIfNeeded: count >> (56 - 8 * $0)) } + [UInt8](repeating: 0, count: 15)
   }
   mutating func seal(_ message: Data) -> Data {
-    defer { sent += 1 }
-    return Data("{\"c\":\"".utf8) + NaClBox.seal(message, nonce: Self.nonce(direction, sent), key).base64EncodedData() + Data("\"}".utf8)
+    let box = NaClBox.seal(message, nonce: Self.nonce(direction, sent), key)
+    sent += 1
+    if binary { return box }
+    return Data("{\"c\":\"".utf8) + box.base64EncodedData() + Data("\"}".utf8)
   }
   mutating func open(_ frame: Data) throws -> Data {
-    guard let box = try? JSONDecoder().decode(Box.self, from: frame) else { throw Failure.format }
-    guard let text = NaClBox.open(box.c, nonce: Self.nonce(3 - direction, received), key) else { throw Failure.damaged }
+    let box: Data
+    if binary { box = frame }
+    else if let decoded = try? JSONDecoder().decode(Box.self, from: frame) { box = decoded.c }
+    else { throw Failure.format }
+    guard let text = NaClBox.open(box, nonce: Self.nonce(3 - direction, received), key) else { throw Failure.damaged }
     received += 1
     return text
   }
