@@ -57,10 +57,23 @@ private final class Screen: @unchecked Sendable {
     computer.connect()
     try await wait("hello") { computer.isOnline }
     guard computer.state == .online(relay: mode != "direct") else { throw Failure("unexpected connection") }
-    try mark("connected", ["cold": now() - start, "binary": computer.has("box.binary.v1"), "utf8": computer.has("terminal.utf8.v1"), "resume": computer.has("terminal.resume.v1")])
+    let cold = now() - start, firstQUIC = computer.has("box.lanes.v1")
+    if ProcessInfo.processInfo.environment["PROSPERO_BENCH_WAIT_QUIC"] == "1" {
+      try await wait("QUIC adoption") { computer.has("box.lanes.v1") }
+    }
+    try mark("connected", ["cold": cold, "firstQUIC": firstQUIC, "transportReady": now() - start, "quic": computer.has("box.lanes.v1"),
+                           "binary": computer.has("box.binary.v1"), "utf8": computer.has("terminal.utf8.v1"), "resume": computer.has("terminal.resume.v1")])
+    let workloadVersion = computer.listVersion
+    let workloadQUIC = computer.has("box.lanes.v1")
+    func verifyRoute() throws {
+      guard computer.listVersion == workloadVersion, computer.has("box.lanes.v1") == workloadQUIC,
+        computer.state == .online(relay: mode != "direct") else { throw Failure("route changed during workload") }
+    }
     var spec = Computer.NewSession(agent: "shell", cwd: dir)
     spec.kind = .pty
+    let creating = now()
     let sid = try await computer.create(spec).id, bulkID = try await computer.create(spec).id
+    try mark("created", ["createMs": now() - creating])
     let primary = Screen(), flood = Screen()
     let input = computer.terminal(sid, handlers: primary.handlers)
     let output = computer.terminal(bulkID, handlers: flood.handlers)
@@ -80,10 +93,14 @@ private final class Screen: @unchecked Sendable {
     try mark("screen", ["terminal": primary.arrived - start])
     start = now()
     let chat = computer.open(args[4])
+    var chatEcho = [Double]()
+    if ProcessInfo.processInfo.environment["PROSPERO_BENCH_CHAT_ECHO"] == "1" {
+      while !chat.loaded && now() - start < 25_000 { chatEcho.append(try await echo(chatEcho.count)) }
+    }
     try await wait("chat") { chat.loaded }
     let rows = chat.log.rows(byTurn: true).count
     guard chat.log.items.count == 400, chat.log.seq == 600, rows > 0 else { throw Failure("short snapshot \(rows)") }
-    try mark("chat", ["chat": now() - start, "rows": rows])
+    try mark("chat", ["chat": now() - start, "rows": rows, "chatEcho": chatEcho])
     computer.close(chat)
     func echo(_ i: Int) async throws -> Double {
       primary.clear()
@@ -96,10 +113,12 @@ private final class Screen: @unchecked Sendable {
     }
     _ = try await echo(0)
     try await Task.sleep(for: .milliseconds(150))
+    try verifyRoute()
     try mark("keyStart")
     var keys = [Double]()
     for i in 1...samples { keys.append(try await echo(i)) }
     try await Task.sleep(for: .milliseconds(150))
+    try verifyRoute()
     try mark("keyEnd", ["keys": keys])
     flood.clear()
     start = now()
@@ -112,6 +131,7 @@ private final class Screen: @unchecked Sendable {
     } while !flood.has("BULK-END")
     let elapsed = flood.arrived - start
     let expected = Data((String(repeating: "x", count: 524288) + "BULK-END").utf8)
+    try verifyRoute()
     try mark("bulk", ["bulkMs": elapsed, "bulkBytes": flood.count, "exact": flood.matches(expected), "loaded": loaded])
     guard flood.matches(expected) else { throw Failure("bulk data changed") }
     let actions = args.dropFirst(5)
@@ -135,26 +155,52 @@ private final class Screen: @unchecked Sendable {
       let version = computer.listVersion
       primary.clear()
       start = now()
-      try mark(action)
-      if action == "roam" {
+      let wasQUIC = computer.has("box.lanes.v1")
+      try mark(action, [action + "WasQUIC": wasQUIC])
+      if ["roam", "address", "hubRestart", "outage"].contains(action) {
         let elapsed = try await echo(18)
-        guard computer.listVersion == version, computer.state == .online(relay: false) else {
+        guard computer.listVersion == version, computer.state == .online(relay: mode != "direct"),
+          mode == "direct" || (wasQUIC && computer.has("box.lanes.v1")) else {
           throw Failure("transport change reconnected the client")
         }
-        try mark("roamBack", ["roamMs": now() - start, "roamEcho": elapsed])
+        try mark(action + "Back", [action + "Ms": now() - start, action + "Echo": elapsed])
         continue
       }
-      if action == "wake" || action == "directUp" { computer.wake() }
+      if action == "loseWS" {
+        try await Task.sleep(for: .seconds(6))
+        try verifyRoute()
+        try mark("loseWSBack", ["survivedEcho": try await echo(18)])
+        continue
+      }
+      if action == "upgrade" || action == "autoUpgrade" {
+        guard !computer.has("box.lanes.v1") else { throw Failure("UDP was not blocked") }
+        if action == "upgrade" { computer.wake() }
+        let probe = Data("ABCDEFGHIJKLMNOP".utf8)
+        for key in probe {
+          terminal.input(Data([key]))
+          try await Task.sleep(for: .milliseconds(17))
+        }
+        try await wait("upgrade with concurrent writes") { primary.count >= probe.count && computer.has("box.lanes.v1") }
+        let upgraded = now() - start
+        try await Task.sleep(for: .milliseconds(150))
+        guard primary.matches(probe), computer.listVersion == version else { throw Failure("unexpected handoff data") }
+        try mark(action + "Back", [action + "Ms": upgraded])
+        continue
+      }
+      if action == "wake" || action == "blackhole" || action == "directUp" { computer.wake() }
       if action == "directUp" {
         try await wait("direct takeover") { computer.state == .online(relay: false) }
       } else {
         try await wait("reconnect") { computer.listVersion > version && computer.state == .online(relay: mode != "direct") && primary.has("RESUME-\(index)") }
       }
       let resumed = now() - start
+      if action != "directUp", computer.has("terminal.resume.v1") {
+        guard primary.matches(Data("RESUME-\(index)".utf8)) else { throw Failure("replayed output on resume") }
+      }
       // A snapshot may still arrive on the new link before the first echo.
       if action == "directUp" { try await Task.sleep(for: .milliseconds(250)) }
       let first = try await echo(8)
-      try mark(action + "Back", [action + "Ms": resumed, action + "Echo": first])
+      try mark(action + "Back", [action + "Ms": resumed, action + "Echo": first, action + "QUIC": computer.has("box.lanes.v1")])
     }
     await withCheckedContinuation { done in terminal.close { done.resume() } }
     computer.end(sid)

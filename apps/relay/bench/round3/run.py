@@ -1,6 +1,7 @@
 """Loopback only. See README.md. No packet capture, persisted credentials or network changes."""
 import argparse
 import asyncio
+import base64
 import collections
 import json
 import math
@@ -210,6 +211,21 @@ async def run(args, home):
         relay.send_signal(signal.SIGUSR2)
         return json.loads(await asyncio.wait_for(relay.stdout.readline(), 5))
 
+    async def control(proc, command):
+        proc.stdin.write((command + "\n").encode())
+        return json.loads(await asyncio.wait_for(proc.stdout.readline(), 5))
+
+    async def start_sidecar(bind):
+        proc = await child(args.quic, f"{LOCAL}:{bind}", home / "q", home / "cert.der", home / "key.der")
+        try:
+            line = (await asyncio.wait_for(proc.stdout.readline(), 5)).decode().strip()
+            if not line.startswith("listening 127.0.0.1:"):
+                raise RuntimeError("sidecar did not bind loopback")
+            return proc, int(line.split(":")[-1])
+        except BaseException:
+            await stop(proc)
+            raise
+
     (home / "fixture").write_text("""#!/usr/bin/python3
 import os, tty, signal, select, sys
 signal.alarm(240)
@@ -235,7 +251,7 @@ while True:
     (home / "fixture").chmod(0o700)
     floor = await tcp_floor(args) if args.floor_samples else None
     chat = await capture(args.seed_chat, data)
-    daemon = phone = relay = hub = None
+    daemon = phone = relay = hub = sidecar = shaper = phone_proxy = None
     daemon_port = port()
     direct = Proxy(args, daemon_port)
     direct.enabled = args.mode == "direct"
@@ -243,6 +259,34 @@ while True:
     proxy = Proxy(args, 0)
     relay_port = await proxy.start()
     try:
+        if args.quic or args.probe_udp:
+            # Pin a disposable localhost leaf only for the benchmark binaries.
+            await capture(args.openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                          "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                          "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "extendedKeyUsage=serverAuth",
+                          "-keyout", "key.pem", "-outform", "DER", "-out", "cert.der")
+            await capture(args.openssl, "pkcs8", "-topk8", "-nocrypt", "-in", "key.pem", "-outform", "DER", "-out", "key.der")
+            env["PROSPERO_BENCH_QUIC_CERT"] = str(home / "cert.der")
+        if args.quic:
+            env["RELAY_QUIC_SOCKET"] = str(home / "q")
+            if "address" in args.actions:
+                env["PROSPERO_BENCH_DUAL_LOOPBACK"] = "1"
+            sidecar, udp = await start_sidecar(0 if args.shaper else relay_port)
+            if args.shaper:
+                # Dedicated front ports distinguish the two legs even after a
+                # reconnect. Both TCP fronts forward to the same Node relay.
+                phone_proxy = Proxy(args, 0)
+                phone_port = await phone_proxy.start()
+                shaper = await child(args.shaper, "-quic", str(udp), "-front", str(relay_port),
+                                     "-phone", str(phone_port), "-delay", str(args.delay),
+                                     "-jitter", str(args.jitter), "-mbps", str(args.mbps),
+                                     "-loss", str(args.loss), "-seed", str(args.seed))
+                if not json.loads(await asyncio.wait_for(shaper.stdout.readline(), 5))["ready"]:
+                    raise RuntimeError("UDP shaper did not start")
+                if args.udp_blocked and not (await control(shaper, "block"))["ok"]:
+                    raise RuntimeError("UDP block failed")
+            if args.wait_quic:
+                env["PROSPERO_BENCH_WAIT_QUIC"] = "1"
         if args.wireguard:
             # The WireGuard harness shapes both legs at the UDP layer.
             # Leave our tap in place to measure the inner WebSocket.
@@ -251,15 +295,20 @@ while True:
                               "-loss", str(args.loss), "-seed", str(args.seed))
             direct.target = json.loads(await asyncio.wait_for(hub.stdout.readline(), 15))["port"]
             direct.args = argparse.Namespace(**{**vars(args), "delay": 0, "jitter": 0, "mbps": 0, "loss": 0})
-            async def sample_hub():
-                hub.stdin.write(b"stats\n")
-                return json.loads(await asyncio.wait_for(hub.stdout.readline(), 5))
         relay, proxy.target = await start_relay()
         config = dict(bind=LOCAL, port=daemon_port, relay=dict(enabled=True,
                       url=f"ws://{LOCAL}:{relay_port}", hostSecret=secrets.token_urlsafe(32)))
         (data / "config.json").write_text(json.dumps(config))
         pairing = await capture(args.daemon, "pair", "--dev", "--no-orchestration", "--data-dir", data)
         code = next(line for line in pairing.splitlines() if line.startswith("prospero://pair?d="))
+        taps = [proxy, direct]
+        if phone_proxy:
+            phone_proxy.target = proxy.target
+            taps.append(phone_proxy)
+            prefix, payload = code.split("?d=", 1)
+            fixture = json.loads(base64.urlsafe_b64decode(payload + "==="))
+            fixture["relay"]["url"] = f"ws://{LOCAL}:{phone_port}"
+            code = prefix + "?d=" + base64.urlsafe_b64encode(json.dumps(fixture).encode()).decode().rstrip("=")
         daemon = await child(args.daemon, "start", "--dev", "--home", data, "--no-bonjour")
         for _ in range(240):
             try:
@@ -273,6 +322,8 @@ while True:
             raise RuntimeError("daemon did not sync")
         if args.mode != "direct":
             before = await read_cpu()
+        if args.chat_echo:
+            env["PROSPERO_BENCH_CHAT_ECHO"] = "1"
         phone = await child(args.phone, args.mode, str(args.samples), str(direct_port), chat, *args.actions)
         phone.stdin.write((code + "\n").encode())
         stats = {"mode": args.mode, "delay": args.delay, "jitter": args.jitter,
@@ -284,22 +335,32 @@ while True:
         wg_counts = {}
         wire = {}
         while True:
-            line = await asyncio.wait_for(phone.stdout.readline(), 45)
+            line = await asyncio.wait_for(phone.stdout.readline(), max(60, args.samples * 2))
             if not line:
                 raise RuntimeError("phone exited before completion")
             event = json.loads(line)
             phase = event.pop("mark")
-            for item in (proxy, direct):
+            for item in taps:
                 item.phase = phase
                 item.start_time = asyncio.get_running_loop().time()
-            counts = proxy.count + direct.count
+            counts = sum((item.count for item in taps), collections.Counter())
             wire[phase] = dict(counts - previous)
             previous = counts
-            if hub and phase in ("connected", "keyStart", "keyEnd", "bulk", "done"):
-                wg_counts[phase] = await sample_hub()
+            if (hub or shaper) and phase in ("connected", "keyStart", "keyEnd", "bulk", "done"):
+                wg_counts[phase] = await control(hub or shaper, "stats")
             stats.update(event)
+            if phase == "connected" and args.wait_quic and not stats.get("quic"):
+                raise RuntimeError("workload did not use QUIC")
+            if phase == "connected" and args.udp_blocked and stats.get("quic"):
+                raise RuntimeError("failed to block UDP")
+            if (phase in ("connected", "bulk") and stats.get("quic")) or phase in ("roamBack", "addressBack", "loseWSBack") and shaper:
+                check = await read_cpu()
+                if check["active"] != 1 or check["admissions"] != 1:
+                    raise RuntimeError("expected one continuous QUIC relay stream")
             if event.get("exact") is False:
                 raise RuntimeError("bulk data changed")
+            if phase == "chat" and args.chat_echo and not event.get("chatEcho"):
+                raise RuntimeError("no concurrent chat echo")
             if args.verbose:
                 print(phase, {k: v for k, v in event.items() if not isinstance(v, list)}, flush=True)
             if phase == "keyEnd":
@@ -309,22 +370,50 @@ while True:
                 after = await read_cpu()
                 stats["relayCpuMs"] = (after["user"] + after["system"] - before["user"] - before["system"]) / 1000
                 stats["relayRSS"] = after["rss"]
-            if phase in ("drop", "restart", "wake", "directDown"):
+            def marker():
                 (home / "tmp-marker").write_bytes(f"RESUME-{index}".encode())
                 (home / "tmp-marker").rename(home / "resume")
-            if phase in args.actions and phase != "stall":
-                index += 1
             if phase == "drop":
-                proxy.drop("client")
-                direct.drop()
-            if phase == "roam":
-                hub.stdin.write(b"roam\n")
-                if not json.loads(await asyncio.wait_for(hub.stdout.readline(), 5))["roamed"]:
+                if event.get("dropWasQUIC"):
+                    relay.send_signal(signal.SIGHUP)
+                    if json.loads(await asyncio.wait_for(relay.stdout.readline(), 5))["cut"] != 1:
+                        raise RuntimeError("no admitted QUIC data leg to cut")
+                else:
+                    (phone_proxy or proxy).drop("client")
+                    direct.drop()
+            if phase == "hubRestart":
+                reboot = asyncio.get_running_loop().time()
+                if not (await control(hub, "restart"))["ok"]:
+                    raise RuntimeError("WireGuard hub failed to restart")
+                stats["rebootMs"] = (asyncio.get_running_loop().time() - reboot) * 1000
+            if phase == "outage":
+                if not (await control(hub or shaper, "block"))["ok"]:
+                    raise RuntimeError("UDP block failed")
+                async def restore():
+                    await asyncio.sleep(1)
+                    await control(hub or shaper, "unblock")
+                unblock = asyncio.create_task(restore())
+            if phase == "outageBack":
+                await unblock
+            if phase == "loseWS":
+                if not event["loseWSWasQUIC"] or "client" not in phone_proxy.peers.values():
+                    raise RuntimeError("expected a QUIC link with a live standby")
+                phone_proxy.drop("client")
+            if phase == "loseWSBack" and "client" not in phone_proxy.peers.values():
+                raise RuntimeError("standby was not replaced")
+            if phase in ("roam", "address", "upgrade", "autoUpgrade", "blackhole"):
+                command = {"upgrade": "unblock", "autoUpgrade": "unblock", "blackhole": "block"}.get(phase, phase)
+                answer = await control(hub or shaper, command)
+                if not (answer.get("roamed") or answer.get("ok")):
                     raise RuntimeError("endpoint rebind failed")
             if phase == "restart":
                 reboot = asyncio.get_running_loop().time()
                 relay.kill()
                 await relay.wait()
+                marker()
+                if sidecar:
+                    await stop(sidecar)
+                    sidecar, udp = await start_sidecar(udp)
                 relay, proxy.target = await start_relay(proxy.target)
                 stats["rebootMs"] = (asyncio.get_running_loop().time() - reboot) * 1000
             if phase == "wake":
@@ -335,6 +424,10 @@ while True:
             if phase == "directDown":
                 direct.enabled = False
                 direct.drop()
+            if phase in ("drop", "wake", "directDown", "blackhole"):
+                marker()
+            if phase in args.actions and phase != "stall":
+                index += 1
             if phase == "stall":
                 proxy.downlink.clear()
                 direct.downlink.clear()
@@ -354,22 +447,28 @@ while True:
                 break
         if await phone.wait():
             raise RuntimeError("failed client")
-        stats["stalls"] = direct.stalls if args.mode == "direct" else proxy.stalls + direct.stalls
+        stats["stalls"] = sum(item.stalls for item in taps)
         stats["wire"] = wire
         if hub:
             stats["wireguard"] = wg_counts
-        stats["trace"] = proxy.trace + direct.trace
+        if shaper:
+            stats["udp"] = wg_counts
+        stats["trace"] = sum((item.trace for item in taps), [])
         stats["echo"] = summary(stats["keys"])
         stats["underLoad"] = summary(stats["loaded"])
         if args.out:
             with args.out.open("a") as output:
                 print(json.dumps(stats), file=output)
-        print(json.dumps({k: v for k, v in stats.items() if k not in ("wire", "keys", "loaded", "trace")}), flush=True)
+        print(json.dumps({k: v for k, v in stats.items() if k not in ("wire", "keys", "loaded", "chatEcho", "trace")}), flush=True)
     finally:
         await stop(phone)
         await stop(hub)
+        await stop(shaper)
+        await stop(sidecar)
         await stop(daemon)
-        for item in (proxy, direct):
+        for item in (proxy, direct, phone_proxy):
+            if item is None:
+                continue
             item.server.close()
             item.drop()
         await stop(relay)
@@ -382,6 +481,13 @@ if __name__ == "__main__":
     parser.add_argument("--relay", type=Path, default=Path(__file__).resolve().parents[1] / "local.ts")
     parser.add_argument("--mode", choices=["relay", "auto", "direct"], default="auto")
     parser.add_argument("--wireguard", type=Path, help="local wgbench executable for --mode direct")
+    parser.add_argument("--quic", type=Path, help="local prospero-relay-quic executable")
+    parser.add_argument("--openssl", default=shutil.which("openssl"), help="OpenSSL 3 for disposable test leaves")
+    parser.add_argument("--shaper", type=Path, help="wgbench executable in UDP proxy mode")
+    parser.add_argument("--probe-udp", action="store_true", help="enable QUIC attempts against a WS-only fixture")
+    parser.add_argument("--wait-quic", action="store_true", help="require the negotiated QUIC path before testing")
+    parser.add_argument("--udp-blocked", action="store_true")
+    parser.add_argument("--chat-echo", action="store_true", help="also type while decoding the first chat page")
     parser.add_argument("--delay", type=float, default=0, help="one way ms on EACH relay leg")
     parser.add_argument("--jitter", type=float, default=0, help="uniform +/- ms")
     parser.add_argument("--mbps", type=float, default=0)
@@ -393,7 +499,8 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path)
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--actions", nargs="*", default=["drop"],
-                        choices=["drop", "restart", "wake", "directUp", "directDown", "stall", "roam"])
+                        choices=["drop", "restart", "wake", "directUp", "directDown", "stall", "roam", "address",
+                                 "upgrade", "autoUpgrade", "loseWS", "blackhole", "outage", "hubRestart"])
     args = parser.parse_args()
     if args.samples < 1 or args.repeat < 1 or min(args.mbps, args.delay, args.jitter, args.floor_samples) < 0 or not 0 <= args.loss <= 1:
         parser.error("use positive counts, non-negative delays and a loss rate in [0,1]")
@@ -403,15 +510,34 @@ if __name__ == "__main__":
         if args.mode != "direct":
             parser.error("--wireguard requires --mode direct")
         args.wireguard = args.wireguard.resolve(strict=True)
-    if "roam" in args.actions and not args.wireguard:
-        parser.error("roam requires --wireguard")
-    if args.mode == "direct" and any(a not in ("drop", "stall", "roam") for a in args.actions):
-        parser.error("direct mode supports drop, stall and WireGuard roam")
+    if (args.wait_quic or args.shaper) and (not args.quic or args.mode == "direct"):
+        parser.error("--wait-quic and --shaper require --quic in relay or auto mode")
+    if args.quic and not args.shaper and (args.loss or args.delay or args.jitter or args.mbps):
+        parser.error("use --shaper to apply network shaping to QUIC")
+    if args.quic and any(a in args.actions for a in ("stall", "wake")):
+        parser.error("stall and wake are TCP fixtures, use blackhole for UDP")
+    if args.udp_blocked and (not args.shaper or args.wait_quic):
+        parser.error("--udp-blocked requires --shaper and no --wait-quic")
+    if ("upgrade" in args.actions or "autoUpgrade" in args.actions) and not args.udp_blocked:
+        parser.error("upgrade and autoUpgrade require --udp-blocked")
+    if "loseWS" in args.actions and not (args.shaper and args.wait_quic):
+        parser.error("loseWS requires --shaper and --wait-quic")
+    if "blackhole" in args.actions and not args.shaper:
+        parser.error("blackhole requires --shaper")
+    if "hubRestart" in args.actions and not args.wireguard:
+        parser.error("hubRestart requires --wireguard")
+    if any(a in args.actions for a in ("roam", "address", "outage")) and not (args.wireguard or args.shaper):
+        parser.error("migration and outage require --wireguard or --shaper")
+    if args.mode == "direct" and any(a not in ("drop", "stall", "roam", "address", "outage", "hubRestart") for a in args.actions):
+        parser.error("invalid direct action")
     if "directUp" in args.actions or "directDown" in args.actions:
         if args.mode != "auto" or args.actions[-2:] != ["directUp", "directDown"]:
             parser.error("end an auto run with directUp directDown")
     for field in ("phone", "daemon", "seed_chat", "relay"):
         setattr(args, field, getattr(args, field).resolve(strict=True))
+    for field in ("quic", "shaper"):
+        if getattr(args, field):
+            setattr(args, field, getattr(args, field).resolve(strict=True))
     for _ in range(args.repeat):
         with tempfile.TemporaryDirectory(dir=args.scratch) as folder:
             asyncio.run(run(args, Path(folder)))

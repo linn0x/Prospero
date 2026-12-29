@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../../../.."
 mkdir -p "${1:?usage: build-phone.sh scratch-dir}"
 scratch=$(cd "$1" && pwd)
 build="$scratch/mac-build"
-swift build --package-path apps/mac --target ProsperoKit -c release --disable-sandbox --scratch-path "$build" \
+swift build --package-path apps/mac --target ProsperoKit -c release -Xswiftc -DPROSPERO_RELAY_BENCH --disable-sandbox --scratch-path "$build" \
   --cache-path "$scratch/cache" --config-path "$scratch/swift-config" --security-path "$scratch/swift-security"
 # Xcode's Swift Build and SwiftPM's native build system lay out objects differently.
 if [ -f "$build/out/Products/Release/ProsperoKit.o" ]; then
