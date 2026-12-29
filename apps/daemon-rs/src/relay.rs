@@ -1726,135 +1726,15 @@ pub async fn run_relay_supervisor(
     }
 }
 
-const RELAY_PROXY_QUEUE_CAPACITY: usize = 256;
-const RELAY_PROXY_BATCH_MAX: usize = 32;
-const RELAY_PROXY_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+const RELAY_PROXY_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
-async fn pump_ws_sink<S>(
-    mut sink: S,
-    mut rx: tokio::sync::mpsc::Receiver<tokio_tungstenite::tungstenite::Message>,
-    flush_notify: Arc<tokio::sync::Notify>,
-) -> Result<()>
-where
-    S: futures_util::Sink<
-            tokio_tungstenite::tungstenite::Message,
-            Error = tokio_tungstenite::tungstenite::Error,
-        > + Unpin,
-{
-    use futures_util::SinkExt;
-
-    loop {
-        tokio::select! {
-            biased;
-            maybe_first = rx.recv() => {
-                let Some(first) = maybe_first else { break; };
-                sink.feed(first).await.map_err(|_| Error::Closed)?;
-                for _ in 1..RELAY_PROXY_BATCH_MAX {
-                    match rx.try_recv() {
-                        Ok(next) => {
-                            sink.feed(next).await.map_err(|_| Error::Closed)?;
-                        }
-                        Err(_) => break,
-                    }
-                }
-                sink.flush().await.map_err(|_| Error::Closed)?;
-            }
-            _ = flush_notify.notified() => {
-                // Flush tungstenite's auto-queued Pong frames even when no outbound data arrives.
-                sink.flush().await.map_err(|_| Error::Closed)?;
-            }
-        }
-    }
-    let _ = sink.flush().await;
-    let _ = sink.close().await;
-    Ok(())
-}
-
-async fn pump_ws_reader<S>(
-    mut stream: S,
-    tx_peer: tokio::sync::mpsc::Sender<tokio_tungstenite::tungstenite::Message>,
-    reverse_flush: Arc<tokio::sync::Notify>,
-    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
-    mut stopping: tokio::sync::watch::Receiver<bool>,
-    shutdown_tx: tokio::sync::watch::Sender<bool>,
-    invalid_frame_msg: &'static str,
-) -> Result<()>
-where
-    S: futures_util::Stream<
-            Item = std::result::Result<
-                tokio_tungstenite::tungstenite::Message,
-                tokio_tungstenite::tungstenite::Error,
-            >,
-        > + Unpin,
-{
-    use futures_util::StreamExt;
-    use tokio_tungstenite::tungstenite::Message;
-
-    let mut result = Ok(());
-    loop {
-        if *shutdown_rx.borrow() || *stopping.borrow() {
-            break;
-        }
-        tokio::select! {
-            changed = stopping.changed() => {
-                if changed.is_err() || *stopping.borrow() {
-                    break;
-                }
-            }
-            changed = shutdown_rx.changed() => {
-                if changed.is_err() || *shutdown_rx.borrow() {
-                    break;
-                }
-            }
-            frame = stream.next() => {
-                let Some(frame) = frame else { break; };
-                let Ok(frame) = frame else {
-                    result = Err(Error::Closed);
-                    break;
-                };
-                match frame {
-                    Message::Text(_) | Message::Binary(_) => {
-                        tokio::select! {
-                            changed = stopping.changed() => {
-                                if changed.is_err() || *stopping.borrow() {
-                                    break;
-                                }
-                            }
-                            changed = shutdown_rx.changed() => {
-                                if changed.is_err() || *shutdown_rx.borrow() {
-                                    break;
-                                }
-                            }
-                            sent = tx_peer.send(frame) => {
-                                if sent.is_err() {
-                                    result = Err(Error::Closed);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    Message::Ping(_) => {
-                        // tungstenite queues the matching Pong in this socket's write state; flush its sink.
-                        reverse_flush.notify_one();
-                    }
-                    Message::Pong(_) => {}
-                    Message::Close(_) => break,
-                    Message::Frame(_) => {
-                        result = Err(Error::Invalid(invalid_frame_msg.into()));
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    let _ = shutdown_tx.send_replace(true);
-    result
-}
-
-async fn proxy_relay_stream_connected<R, L>(
-    relay: R,
-    local: L,
-    stopping: tokio::sync::watch::Receiver<bool>,
+// No queue between the two WebSockets. Keep each direction independent so
+// accepting input never depends on draining a screenful in the other one.
+async fn forward_relay_frames<R, W>(
+    mut source: R,
+    mut target: W,
+    source_flush: &tokio::sync::Notify,
+    target_flush: &tokio::sync::Notify,
 ) -> Result<()>
 where
     R: futures_util::Stream<
@@ -1862,78 +1742,61 @@ where
                 tokio_tungstenite::tungstenite::Message,
                 tokio_tungstenite::tungstenite::Error,
             >,
-        > + futures_util::Sink<
-            tokio_tungstenite::tungstenite::Message,
-            Error = tokio_tungstenite::tungstenite::Error,
-        > + Unpin
-        + Send
-        + 'static,
-    L: futures_util::Stream<
-            Item = std::result::Result<
-                tokio_tungstenite::tungstenite::Message,
-                tokio_tungstenite::tungstenite::Error,
-            >,
-        > + futures_util::Sink<
-            tokio_tungstenite::tungstenite::Message,
-            Error = tokio_tungstenite::tungstenite::Error,
-        > + Unpin
-        + Send
-        + 'static,
+        > + Unpin,
+    W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    loop {
+        tokio::select! {
+            frame = source.next() => {
+                match frame {
+                    Some(Ok(frame @ (Message::Text(_) | Message::Binary(_)))) => {
+                        tokio::time::timeout(RELAY_PROXY_STALL_TIMEOUT, target.send(frame))
+                            .await.map_err(|_| Error::Timeout)?.map_err(|_| Error::Closed)?;
+                    }
+                    Some(Ok(Message::Ping(_))) => source_flush.notify_one(),
+                    Some(Ok(Message::Pong(_))) => {}
+                    Some(Ok(Message::Close(_))) | None => {
+                        let _ = tokio::time::timeout(Duration::from_secs(2), target.close()).await;
+                        return Ok(());
+                    }
+                    _ => return Err(Error::Closed),
+                }
+            }
+            _ = target_flush.notified() => {
+                // Flush tungstenite's auto-queued Pong even without traffic.
+                tokio::time::timeout(RELAY_PROXY_STALL_TIMEOUT, target.flush())
+                    .await.map_err(|_| Error::Timeout)?.map_err(|_| Error::Closed)?;
+            }
+        }
+    }
+}
+
+async fn proxy_relay_stream_connected<R, L>(
+    relay: tokio_tungstenite::WebSocketStream<R>,
+    local: tokio_tungstenite::WebSocketStream<L>,
+    mut stopping: tokio::sync::watch::Receiver<bool>,
+) -> Result<()>
+where
+    R: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    L: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     use futures_util::StreamExt;
-    use tokio_tungstenite::tungstenite::Message;
 
     let (relay_sink, relay_stream) = relay.split();
     let (local_sink, local_stream) = local.split();
+    let relay_flush = tokio::sync::Notify::new();
+    let local_flush = tokio::sync::Notify::new();
 
-    let (to_local_tx, to_local_rx) =
-        tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
-    let (to_relay_tx, to_relay_rx) =
-        tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
-    let relay_flush = Arc::new(tokio::sync::Notify::new());
-    let local_flush = Arc::new(tokio::sync::Notify::new());
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-
-    let relay_reader = tokio::spawn(pump_ws_reader(
-        relay_stream,
-        to_local_tx,
-        relay_flush.clone(),
-        shutdown_rx.clone(),
-        stopping.clone(),
-        shutdown_tx.clone(),
-        "relay data frame is invalid",
-    ));
-    let local_reader = tokio::spawn(pump_ws_reader(
-        local_stream,
-        to_relay_tx,
-        local_flush.clone(),
-        shutdown_rx,
-        stopping,
-        shutdown_tx,
-        "local data frame is invalid",
-    ));
-    let mut relay_writer = tokio::spawn(pump_ws_sink(relay_sink, to_relay_rx, relay_flush));
-    let mut local_writer = tokio::spawn(pump_ws_sink(local_sink, to_local_rx, local_flush));
-
-    let (relay_res, local_res) = tokio::join!(relay_reader, local_reader);
-    let _ = tokio::time::timeout(RELAY_PROXY_DRAIN_TIMEOUT, async {
-        tokio::join!(&mut relay_writer, &mut local_writer)
-    })
-    .await;
-    relay_writer.abort();
-    local_writer.abort();
-
-    match relay_res {
-        Ok(Err(error)) => return Err(error),
-        Err(_) => return Err(Error::Closed),
-        Ok(Ok(())) => {}
+    // The supervisor can cancel this connection on a configuration change
+    // or disconnect. Dropping the futures also drops both socket halves.
+    tokio::select! {
+        result = forward_relay_frames(relay_stream, local_sink, &relay_flush, &local_flush) => result,
+        result = forward_relay_frames(local_stream, relay_sink, &local_flush, &relay_flush) => result,
+        _ = stopping.wait_for(|stop| *stop) => Ok(()),
     }
-    match local_res {
-        Ok(Err(error)) => return Err(error),
-        Err(_) => return Err(Error::Closed),
-        Ok(Ok(())) => {}
-    }
-    Ok(())
 }
 
 async fn proxy_relay_stream(
@@ -3196,6 +3059,59 @@ mod runtime_tests {
         );
         local_server.abort();
         local_api.database.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stalled_relay_bounds_output_but_allows_binary_input_and_cancellation() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::time::timeout;
+        use tokio_tungstenite::{
+            WebSocketStream,
+            tungstenite::{Message, protocol::Role},
+        };
+
+        let (a, b) = tokio::io::duplex(8192);
+        let (c, d) = tokio::io::duplex(8192);
+        let mut phone = WebSocketStream::from_raw_socket(a, Role::Server, None).await;
+        let relay = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
+        let local = WebSocketStream::from_raw_socket(c, Role::Client, None).await;
+        let (mut output, mut input) = WebSocketStream::from_raw_socket(d, Role::Server, None)
+            .await
+            .split();
+        let (_stop, rx) = tokio::sync::watch::channel(false);
+        let proxy = tokio::spawn(proxy_relay_stream_connected(relay, local, rx));
+
+        // Leave the phone unread. A frame larger than its buffer blocks the
+        // first forward, so the next complete frame must stay upstream.
+        let page = Message::Binary(vec![0x88; 65536].into());
+        let deadline = Duration::from_secs(2);
+        timeout(deadline, output.send(page.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            timeout(Duration::from_millis(50), output.send(page))
+                .await
+                .is_err()
+        );
+        let key = Message::Binary(vec![0xff, 0x03].into());
+        phone.send(key.clone()).await.unwrap();
+        assert_eq!(
+            timeout(deadline, input.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+            key
+        );
+
+        // The supervisor cancels the entire route on a config change.
+        proxy.abort();
+        let _ = proxy.await;
+        assert!(matches!(
+            timeout(deadline, input.next()).await.unwrap(),
+            None | Some(Err(_)) | Some(Ok(Message::Close(_)))
+        ));
     }
 
     #[tokio::test]
