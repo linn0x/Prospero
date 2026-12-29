@@ -1,11 +1,12 @@
 import AppKit
 import GhosttyC
+import IOKit.hidsystem
 import ProsperoKit
 
 /// Carries bytes between Ghostty's IO thread and the stream. It outlives the
 /// surface, which is freed only after the stream has stopped feeding it.
 private final class SurfaceIO: @unchecked Sendable {
-  var stream: (any TerminalSource)!
+  var stream: (any TerminalSource)?
   /// Set once, before the stream opens.
   var surface: ghostty_surface_t?
   weak var view: TerminalView?
@@ -60,11 +61,11 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemV
     config.external.userdata = Unmanaged.passUnretained(io).toOpaque()
     config.external.write = { userdata, bytes, count in
       guard let userdata, let bytes else { return }
-      Unmanaged<SurfaceIO>.fromOpaque(userdata).takeUnretainedValue().stream.input(Data(bytes: bytes, count: count))
+      Unmanaged<SurfaceIO>.fromOpaque(userdata).takeUnretainedValue().stream?.input(Data(bytes: bytes, count: count))
     }
     config.external.resize = { userdata, cols, rows in
       guard let userdata else { return }
-      Unmanaged<SurfaceIO>.fromOpaque(userdata).takeUnretainedValue().stream.resize(TerminalSize(cols: cols, rows: rows))
+      Unmanaged<SurfaceIO>.fromOpaque(userdata).takeUnretainedValue().stream?.resize(TerminalSize(cols: cols, rows: rows))
     }
     io.surface = ghostty_surface_new(app, &config)
   }
@@ -81,29 +82,32 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemV
     guard surface != nil, !isOpen else { return }
     isOpen = true
     syncSize()
-    io.stream.open()
+    io.stream?.open()
   }
   private(set) var isOpen = false
 
   /// Detach. The session keeps running in the daemon.
   func close() {
+    guard io.view != nil else { return }
     let io = io, view = self
     io.view = nil
     removeFromSuperview()
-    io.stream.close {
+    io.stream?.close {
       if let surface = io.surface { ghostty_surface_free(surface) }
       io.surface = nil
+      // The stream's handlers keep io alive. Drop the other half of the
+      // cycle only after both the stream and Ghostty have stopped calling it.
+      io.stream = nil
       withExtendedLifetime(view) {}
     }
   }
 
-  func takeControl() { io.stream.takeControl() }
+  func takeControl() { io.stream?.takeControl() }
 
   /// Who types here. Empty for a terminal that has ended or belongs to another computer.
   func controlItems() -> [NSMenuItem] {
-    guard !isRemote else { return [] }
+    guard !isRemote, let stream = io.stream else { return [] }
     if case .exited = status.phase { return [] }
-    let stream = io.stream!
     let owner: [NSMenuItem] = status.phase != .live ? [] : status.observing
       ? [ActionItem(L("Request Control", "请求控制"), icon: "square-terminal") { stream.requestControl() }, ActionItem(L("Take Control", "接管")) { stream.takeControl() }]
       : [ActionItem(L("Release Control", "释放控制"), icon: "square-terminal") { stream.release() }]
@@ -119,11 +123,32 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemV
     return item
   }
   var preferences: Preferences?
-  func requestControl() { io.stream.requestControl() }
-  func interrupt() { io.stream.input(Data([3])) }
+  func requestControl() { io.stream?.requestControl() }
+  func interrupt() { io.stream?.input(Data([3])) }
+
+  private(set) var programTitle = ""
+  func setProgramTitle(_ text: String) {
+    let title = String(text.prefix(160)).components(separatedBy: .controlCharacters).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    guard title != programTitle else { return }
+    programTitle = title
+    setAccessibilityHelp(title.isEmpty ? nil : title)
+    (window?.windowController as? WindowController)?.updateTitle()
+  }
+
+  /// A short visual bell. Never play a backlog of bells on attach.
+  func ringBell() {
+    guard status.phase == .live, !isHiddenOrHasHiddenAncestor, let layer, layer.animation(forKey: "bell") == nil else { return }
+    layer.borderColor = NSColor.controlAccentColor.cgColor
+    let pulse = CABasicAnimation(keyPath: "borderWidth")
+    pulse.fromValue = 3
+    pulse.toValue = 0
+    pulse.duration = 0.17
+    layer.add(pulse, forKey: "bell")
+  }
 
   private func apply(_ new: TerminalStatus) {
     status = new
+    if !new.acceptsInput, hasMarkedText() { inputContext?.discardMarkedText(); unmarkText() }
     onStatus?(new)
   }
 
@@ -176,14 +201,19 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemV
 
   override var acceptsFirstResponder: Bool { true }
 
+  /// A window can lose the keyboard without changing its first responder.
+  func setFocus(_ focused: Bool) {
+    if let surface { ghostty_surface_set_focus(surface, focused) }
+  }
+
   override func becomeFirstResponder() -> Bool {
-    if let surface { ghostty_surface_set_focus(surface, true) }
+    setFocus(window?.isKeyWindow == true)
     onFocus?()
     return true
   }
 
   override func resignFirstResponder() -> Bool {
-    if let surface { ghostty_surface_set_focus(surface, false) }
+    setFocus(false)
     return true
   }
 
@@ -222,7 +252,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemV
   /// While a program has the mouse, a drag with ⌥ selects text all the same.
   private var borrowed = false
   private func mods(_ event: NSEvent) -> ghostty_input_mods_e {
-    borrowed ? ghostty_input_mods_e(event.ghosttyMods.rawValue & ~GHOSTTY_MODS_ALT.rawValue) : event.ghosttyMods
+    borrowed ? ghostty_input_mods_e(event.ghosttyMods.rawValue & ~(GHOSTTY_MODS_ALT.rawValue | GHOSTTY_MODS_ALT_RIGHT.rawValue)) : event.ghosttyMods
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -297,7 +327,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemV
   @objc func clearScreen(_ sender: Any?) {
     guard status.acceptsInput else { return }
     binding("clear_screen")
-    io.stream.input(Data([12]))
+    io.stream?.input(Data([12]))
   }
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
@@ -392,14 +422,23 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemV
   override func keyDown(with event: NSEvent) {
     guard let surface, status.acceptsInput else { return }
     let composing = hasMarkedText()
-    keyText = ""
-    interpretKeyEvents([event])
-    let text = keyText ?? ""
-    keyText = nil
+    var key = event.ghosttyKey(event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS)
+    let option = event.modifierFlags.contains(.option)
+    let meta = option && !composing && ghostty_surface_key_translation_mods(surface, key.mods).rawValue & GHOSTTY_MODS_ALT.rawValue == 0
+    let text: String
+    if meta {
+      // AppKit would turn ⌥B into ∫ and ⌥E into a dead key. Let Ghostty
+      // encode the modifier using the keyboard protocol of the running TUI.
+      text = event.characters(byApplyingModifiers: event.modifierFlags.subtracting(.option)) ?? ""
+    } else {
+      keyText = ""
+      interpretKeyEvents([event])
+      text = keyText ?? ""
+      keyText = nil
+    }
     if composing || hasMarkedText() {
       if text.isEmpty {
         // The input method used this key; Ghostty only needs to know it is held.
-        var key = event.ghosttyKey(event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS)
         key.mods = GHOSTTY_MODS_NONE
         key.composing = true
         _ = ghostty_surface_key(surface, key)
@@ -409,10 +448,9 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, NSMenuItemV
       }
       return
     }
-    var key = event.ghosttyKey(event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS)
-    key.consumed_mods = ghostty_input_mods_e(key.mods.rawValue & (GHOSTTY_MODS_SHIFT.rawValue | GHOSTTY_MODS_ALT.rawValue))
-    key.unshifted_codepoint = event.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0
-    if let first = text.utf8.first, first >= 0x20 {
+    key.consumed_mods = ghostty_input_mods_e(key.mods.rawValue & (GHOSTTY_MODS_SHIFT.rawValue | (meta ? 0 : GHOSTTY_MODS_ALT.rawValue)))
+    // AppKit uses private-use scalars for function keys, including arrows.
+    if let first = text.unicodeScalars.first, first.value >= 0x20, first.value != 0x7f, !(0xf700...0xf8ff).contains(first.value) {
       text.withCString { key.text = $0; _ = ghostty_surface_key(surface, key) }
     } else {
       _ = ghostty_surface_key(surface, key)
@@ -515,6 +553,10 @@ private extension NSEvent {
     if modifierFlags.contains(.option) { raw |= GHOSTTY_MODS_ALT.rawValue }
     if modifierFlags.contains(.command) { raw |= GHOSTTY_MODS_SUPER.rawValue }
     if modifierFlags.contains(.capsLock) { raw |= GHOSTTY_MODS_CAPS.rawValue }
+    if modifierFlags.rawValue & UInt(NX_DEVICERSHIFTKEYMASK) != 0 { raw |= GHOSTTY_MODS_SHIFT_RIGHT.rawValue }
+    if modifierFlags.rawValue & UInt(NX_DEVICERCTLKEYMASK) != 0 { raw |= GHOSTTY_MODS_CTRL_RIGHT.rawValue }
+    if modifierFlags.rawValue & UInt(NX_DEVICERALTKEYMASK) != 0 { raw |= GHOSTTY_MODS_ALT_RIGHT.rawValue }
+    if modifierFlags.rawValue & UInt(NX_DEVICERCMDKEYMASK) != 0 { raw |= GHOSTTY_MODS_SUPER_RIGHT.rawValue }
     return ghostty_input_mods_e(raw)
   }
 
@@ -523,6 +565,7 @@ private extension NSEvent {
     key.action = action
     key.keycode = UInt32(keyCode)
     key.mods = ghosttyMods
+    if type == .keyDown || type == .keyUp { key.unshifted_codepoint = characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0 }
     return key
   }
 }

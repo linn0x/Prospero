@@ -14,6 +14,7 @@ class Packaged(App):
     before = None
     def launch(self):
         self.env.pop("PROSPERO_APP_DAEMON", None); self.env.update(PATH=BARE, SHELL="/bin/zsh"); tools = self.home / "my-tools"
+        self.env.pop("PROSPERO_CLAUDE_BIN", None)  # Find our fake through the login shell.
         if not tools.exists():
             tools.mkdir(); shutil.copy(here / "fake-claude.py", tools / "claude"); (tools / "claude").chmod(0o755); (self.home / ".zprofile").write_text('export PATH="$HOME/my-tools:$PATH"\n')
             if self.before: self.before(self)

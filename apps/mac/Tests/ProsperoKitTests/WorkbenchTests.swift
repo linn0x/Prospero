@@ -34,12 +34,63 @@ final class WorkbenchTests: XCTestCase {
     XCTAssertEqual(tracker.update([try session("a", "waiting_input")]).began.map(\.id), ["a"], "asking again is news")
   }
 
+  func testFirstNotificationAfterAnEmptyInitialSync() throws {
+    var tracker = AttentionTracker()
+    XCTAssertTrue(tracker.update([Session]()).began.isEmpty)
+    let finished = try session("first", "completed")
+    XCTAssertEqual(tracker.update([finished]).began, [finished])
+    XCTAssertTrue(tracker.update([finished]).began.isEmpty)
+    XCTAssertEqual(tracker.update([finished], visible: ["first"]).ended, ["first"])
+  }
+
+  func testAttentionTracksReadAndVisibleTurns() throws {
+    var tracker = AttentionTracker()
+    let waiting = try session("a", "waiting_input", #","agentStateAt":4"#)
+    var done = try session("a", "running", #","agentState":"finished","agentStateAt":5"#)
+    XCTAssertTrue(tracker.update([waiting]).began.isEmpty)
+    XCTAssertEqual(tracker.update([done], readAt: ["a": 4]).began, [done])
+    XCTAssertEqual(tracker.update([done], readAt: ["a": 5]).ended, ["a"])
+    XCTAssertTrue(tracker.update([done]).began.isEmpty, "mark unread is not another completion")
+    done.agentStateAt = 6
+    XCTAssertTrue(tracker.update([done], visible: ["a"]).began.isEmpty)
+    XCTAssertTrue(tracker.update([done]).began.isEmpty, "leaving a visible session is not news")
+    done.agentStateAt = 7
+    XCTAssertEqual(tracker.update([done]).began, [done])
+    done.title = "renamed"
+    done.updatedAt = 8
+    XCTAssertTrue(tracker.update([done]).began.isEmpty)
+  }
+
+  func testLegacyUnreadMigrationRunsOnlyOnce() throws {
+    var values = Preferences.Values()
+    values.unreadSessions = ["a"]
+    let old = try session("a", "completed"), read = try session("b", "completed")
+    values.importSessionReads([old, read, try session("c", "waiting_input")])
+    XCTAssertEqual(values.sessionReadAt, ["b": read.attention().stamp])
+    XCTAssertTrue(old.attention(readAt: values.sessionReadAt["a"]).unread)
+    var saved = try JSONDecoder().decode(Preferences.Values.self, from: JSONEncoder().encode(values))
+    saved.importSessionReads([old, try session("d", "completed")])
+    XCTAssertEqual(saved.sessionReadAt, values.sessionReadAt)
+  }
+
   func testLinking() throws {
     XCTAssertTrue(try session("a", "running").needsLink)
     func native(_ text: String) throws -> Bool { try session("a", "running", #","nativeSession":{"runtimeId":"r",\#(text)}"#).needsLink }
     XCTAssertTrue(try native(#""managed":false,"state":"unbound""#))
     XCTAssertFalse(try native(#""managed":true,"state":"running""#))
     XCTAssertFalse(try native(#""managed":false,"state":"running","nativeId":"n""#))
+    var local = try session("pi", "running")
+    var phone = try JSONDecoder().decode(WireSession.self, from: Data(#"{"id":"pi","agent":"pi","kind":"pty","title":"Pi","cwd":"/w","status":"done","archived":true,"createdAt":1}"#.utf8))
+    for agent in ["pi", "claude", "codex", "agy", "grok", "trae", "opencode", "shell"] {
+      phone.agent = AgentKind(rawValue: agent); local.agent = phone.agent
+      XCTAssertEqual(local.needsLink, ["pi", "claude", "codex", "agy"].contains(agent))
+      XCTAssertEqual(local.needsLink, phone.needsLink)
+    }
+    phone.agent = AgentKind(rawValue: "pi")
+    phone.nativeSession = NativeSession(runtimeId: "r", nativeId: "n", managed: false, state: "archived")
+    XCTAssertFalse(phone.needsLink)
+    phone.nativeSession = nil; phone.kind = .structured
+    XCTAssertFalse(phone.needsLink)
   }
 
   func testPathKeepsOrderWithoutRepeats() {

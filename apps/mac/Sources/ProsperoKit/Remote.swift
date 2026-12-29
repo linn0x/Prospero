@@ -58,7 +58,7 @@ public struct RemoteHost: Codable, Equatable, Identifiable, Sendable {
   static func id(of key: Data) -> String { String(key.base64EncodedString().prefix(16).filter { $0.isASCII && ($0.isLetter || $0.isNumber) }) }
 
   /// Only encrypted relays; plain ones are for tests on this computer.
-  static func relayAddress(_ text: String) -> URL? {
+  public static func relayAddress(_ text: String) -> URL? {
     guard var parts = URLComponents(string: text), text.count <= 2048, let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
       parts.scheme == "wss" || parts.scheme == "ws" && ["127.0.0.1", "localhost"].contains(host) else { return nil }
     var path = parts.path

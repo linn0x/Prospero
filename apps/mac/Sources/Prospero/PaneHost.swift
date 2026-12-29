@@ -201,7 +201,11 @@ final class SessionPane: Pane {
         text = L("The oldest output of this terminal is no longer kept.", "更早的终端历史已被裁剪，从保留的部分开始显示。")
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in if let self, let terminal { show(terminal.status, app) } }
       }
-      if status.observing, status.unclaimed {
+      if status.phoneSizing, !status.observing {
+        text = L("Sized for iPhone", "终端正适配手机尺寸")
+        title = L("Fit to Mac", "恢复 Mac 尺寸")
+        action = { [weak self] in self?.terminal?.takeControl() }
+      } else if status.observing, status.unclaimed {
         text = L("You released this terminal. Any device can use it.", "已释放控制，其他设备可以使用这个终端。")
         title = L("Request Control", "请求控制")
         action = { [weak self] in self?.terminal?.requestControl() }

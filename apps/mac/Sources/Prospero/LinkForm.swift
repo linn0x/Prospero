@@ -34,21 +34,23 @@ struct LinkForm: View {
       HStack {
         Button(L("Cancel", "取消")) { done(false, nil) }.keyboardShortcut(.cancelAction)
         Spacer()
-        Button(archiving ? L("Archive Without It", "不关联，直接归档") : L("Resume Without It", "不关联，直接恢复")) { done(true, nil) }
+        Button(archiving ? L("Archive Without It", "不关联，直接归档") : L("Start Without Context", "不关联，重新开始")) { done(true, nil) }
         Button(archiving ? L("Link and Archive", "关联并归档") : L("Link and Resume", "关联并恢复")) { done(true, selected) }
-          .keyboardShortcut(.defaultAction).disabled(selected == nil)
+          .keyboardShortcut(.defaultAction).disabled(loading || selected == nil)
       }
     }
     .padding(20)
     .frame(width: 480)
     .task(id: query) {
+      loading = true; selected = nil; items = []
       if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
-      guard !Task.isCancelled, let client = app.store.client else { loading = false; return }
-      loading = true
-      do { items = try await client.conversations(for: session.id, matching: query); error = nil }
-      catch { if Task.isCancelled { return }; items = []; self.error = error.localizedDescription }
-      if !items.contains(where: { $0.id == selected }) { selected = nil }
-      loading = false
+      guard !Task.isCancelled else { return }
+      defer { if !Task.isCancelled { loading = false } }
+      do {
+        guard let client = app.store.client else { throw URLError(.cannotConnectToHost) }
+        let rows = try await client.conversations(for: session.id, matching: query)
+        if !Task.isCancelled { items = rows; error = nil }
+      } catch { if !Task.isCancelled { self.error = describe(error) } }
     }
   }
 }

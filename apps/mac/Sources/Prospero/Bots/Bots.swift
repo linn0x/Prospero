@@ -10,6 +10,7 @@ final class Bots {
   private(set) var problem: String?
   /// All requests, without their answers.
   private(set) var work: BotWork?
+  private(set) var workProblem: String?
   private var workers: Set<String> = []
   /// Which Bot and thread a session belongs to.
   @ObservationIgnored private var places: [String: (bot: String, thread: String)] = [:]
@@ -18,6 +19,7 @@ final class Bots {
   @ObservationIgnored private var told: Set<String>?
   @ObservationIgnored private var reader: Task<Void, Never>?
   @ObservationIgnored private var changes = 0
+  @ObservationIgnored private var workChanges = 0
 
   init(_ app: AppModel) { self.app = app }
 
@@ -40,7 +42,12 @@ final class Bots {
       if before == changes { take(next) }
       if problem != nil { problem = nil }
     } catch { problem = describe(error) }
-    if let next = try? await client.work() { take(next) }
+    let version = workChanges
+    do {
+      let next = try await client.work()
+      if version == workChanges { take(next) }
+      if workProblem != nil { workProblem = nil }
+    } catch { workProblem = describe(error) }
     if !loaded, problem == nil { loaded = true }
   }
   private func take(_ next: [Bot]) {
@@ -79,10 +86,8 @@ final class Bots {
     return result
   }
   func changed(_ next: BotWork, in parent: String) {
-    guard var all = work else { return }
-    // One chat's requests come with their answers, which this list leaves out.
-    all.jobs = all.jobs.filter { $0.parent != parent } + next.jobs.map { var job = $0; job.result = nil; return job }
-    take(BotWork(limit: next.limit, jobs: all.jobs, workers: Array(workers.union(next.workers))))
+    workChanges += 1
+    take(next.overview(in: parent, previous: work))
   }
 
   /// As the daemon has it now: another device may just have changed it.
@@ -128,9 +133,9 @@ final class Bots {
 
   func mark(_ bot: Bot) -> Mark {
     let ids = Set(bot.threads.map(\.sessionId)).union(bot.isMaster ? workers : [])
-    let marks = ids.compactMap { id in app.store.sessions[id].map { Mark($0) } }
+    let marks = ids.compactMap { id in app.store.sessions[id].map { Mark($0, app.attention(for: $0)) } }
     if marks.contains(.approval) || marks.contains(.input) { return .input }
-    return marks.contains(.working) || marks.contains(.running) ? .working : bot.unread > 0 ? .completed : .none
+    return marks.contains(.working) ? .working : bot.unread > 0 ? .completed : .none
   }
 }
 
@@ -251,6 +256,12 @@ final class BotTalk {
   }
   private func take(_ next: BotWork, _ client: DaemonClient) async {
     jobs = next.jobs.filter { $0.parent == session }
+    // The open chat polls faster than the overview. Let the to-do alongside
+    // it show a result as soon as the chat has it.
+    if jobs.contains(where: { $0.dispatch != nil }), let newest = jobs.map(\.updatedAt).max(),
+       newest > (app.bots.work?.jobs.filter { $0.parent == session }.map(\.updatedAt).max() ?? 0) {
+      app.bots.changed(next, in: session)
+    }
     publish()
     var open: [String: [TimelineRecord]] = [:]
     for job in jobs where job.state == "waiting" {

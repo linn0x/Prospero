@@ -93,6 +93,13 @@ final class Ghostty {
     guard target.tag == GHOSTTY_TARGET_SURFACE, let surface = target.target.surface,
       let view = TerminalView.from(ghostty_surface_userdata(surface)) else { return false }
     switch action.tag {
+    case GHOSTTY_ACTION_SET_TITLE, GHOSTTY_ACTION_SET_TAB_TITLE:
+      let value = action.tag == GHOSTTY_ACTION_SET_TITLE ? action.action.set_title.title : action.action.set_tab_title.title
+      view.setProgramTitle(value.map { String(cString: $0) } ?? "")
+      return true
+    case GHOSTTY_ACTION_RING_BELL:
+      view.ringBell()
+      return true
     case GHOSTTY_ACTION_MOUSE_SHAPE:
       view.setCursor(action.action.mouse_shape)
       return true

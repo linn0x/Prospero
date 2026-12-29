@@ -30,6 +30,8 @@ mouse-scroll-multiplier = precision:1.5
 window-padding-x = 10
 window-padding-y = 8
 shell-integration = none
+# Keep the right Option key available for accents and symbols.
+macos-option-as-alt = left
 clipboard-read = deny
 clipboard-write = allow
 confirm-close-surface = false

@@ -20,6 +20,7 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     public let id: String
     public var text: String
     public var pictures: Int
+    public var failure: String?
     /// How many messages of the user were there before it.
     var after: Int
     var at = Date()
@@ -35,6 +36,7 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     // Each message that came back answers one that was sent, the oldest first.
     var said = said
     sending.removeAll { one in
+      guard one.failure == nil else { return false }
       guard let place = said.indices.dropFirst(one.after).first(where: { said[$0] == one.text }) else { return false }
       said[place] = "\u{0}"
       return true
@@ -47,9 +49,13 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     loaded = true
     if event.kind == "user.message", event.agentId == nil { arrived(ChatLog.withoutMemory(event.text ?? "")) }
   }
-  func sent(_ text: String, pictures: Int) { sending.append(Sending(id: UUID().uuidString, text: text, pictures: pictures, after: said.count)) }
+  func sent(_ text: String, pictures: Int, id: String) { sending.append(Sending(id: id, text: text, pictures: pictures, after: said.count)) }
+  func failed(_ id: String, reason: String) {
+    if let index = sending.firstIndex(where: { $0.id == id }) { sending[index].failure = reason }
+  }
+  public func dismissFailure(_ id: String) { sending.removeAll { $0.id == id && $0.failure != nil } }
   /// It came back, was put in the session's queue, or was lost: it is no longer on its way.
-  func arrived(_ text: String) { if let place = sending.firstIndex(where: { $0.text == text }) { sending.remove(at: place) } }
+  func arrived(_ text: String) { if let place = sending.firstIndex(where: { $0.failure == nil && $0.text == text }) { sending.remove(at: place) } }
   /// What got no answer for a while is not waited for any longer.
   func forgetOld() { let limit = Date().addingTimeInterval(-30); sending.removeAll { $0.at < limit } }
   func output(_ call: String, _ text: String, truncated: Bool) { log.output(call, text, truncated: truncated) }
@@ -65,12 +71,19 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
   public private(set) var info: HostInfo?
   public private(set) var capabilities: Set<String> = []
   public private(set) var sessions: [String: WireSession] = [:]
+  // Cursors describe the list from one hello. Both archive views share the same pages.
+  public private(set) var listVersion = 0
+  public private(set) var readingArchive = false
+  public private(set) var readArchive = false
+  private var archiveCursor: String?
+  public var hasMoreArchive: Bool { isOnline && has("session.lifecycle.v1") && (!readArchive || archiveCursor != nil) }
   /// The assistants, as last pushed.
   public private(set) var bots: [Bot]?
   public private(set) var orchestration: JSON?
   /// What waits for the connection to come back.
   public private(set) var queued = 0
   /// The address that worked, to be kept.
+  public var onFailure: ((String) -> Void)?
   public var onRoute: ((String) -> Void)?
 
   @ObservationIgnored private var link: RemoteLink
@@ -95,6 +108,12 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
       DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(push) } }
     }
     handlers.latency = { [weak self] value in DispatchQueue.main.async { MainActor.assumeIsolated { self?.latency = value } } }
+    handlers.failure = { [weak self] sid, request, reason in
+      Task { @MainActor in
+        if let sid, let request { self?.feeds[sid]?.failed(request, reason: reason) }
+        self?.onFailure?(reason)
+      }
+    }
     handlers.route = { [weak self] address in DispatchQueue.main.async { MainActor.assumeIsolated { if let address { self?.onRoute?(address) } } } }
     return RemoteLink(paired.host, options: options, handlers: handlers)
   }
@@ -110,18 +129,18 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
 
   /// After its addresses, relay or way of connecting changed.
   public func update(_ next: PairedComputer) {
-    guard next != paired else { return }
-    let reconnect = next.way != paired.way || next.host.addrs != paired.host.addrs || next.host.port != paired.host.port || next.host.relay != paired.host.relay
+    guard next.id == id, next != paired else { return }
+    let reconnect = next.requiresReconnect(from: paired)
     paired = next
     guard reconnect else { return }
-    link.disconnect()
-    link = makeLink()
-    connect()
+    state = .connecting
+    latency = nil
+    link.update(next.host, way: next.way)
   }
 
   private func changed(_ next: RemoteLink.State) {
     state = next
-    guard next.isOnline else { if case .failed = next { latency = nil }; return }
+    guard next.isOnline else { latency = nil; return }
     for feed in feeds.values where feed.viewers > 0 { attach(feed) }
     let waiting = outbox
     outbox = []; queued = 0
@@ -162,6 +181,8 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     case "hello.ok":
       info = push.host
       capabilities = Set(push.host?.capabilities ?? [])
+      listVersion &+= 1
+      archiveCursor = nil; readingArchive = false; readArchive = false
       sessions = Dictionary((push.sessions ?? []).map { ($0.id, $0) }) { $1 }
     case "session.state", "session.create.result", "session.lifecycle.result", "session.fork.result":
       if let session = push.session { note(session) }
@@ -206,7 +227,9 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     outbox.append(message)
     if outbox.count > 50 {
       let lost = outbox.removeFirst()
-      if lost["type"]?.string == "chat.send", let sid = lost["sid"]?.string { feeds[sid]?.arrived(lost["text"]?.string ?? "") }
+      let reason = "离线队列已满，最早的操作未发送。"
+      if let sid = lost["sid"]?.string, let request = lost["requestId"]?.string { feeds[sid]?.failed(request, reason: reason) }
+      onFailure?(reason)
     }
     queued = outbox.count
   }
@@ -269,7 +292,7 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
   }
 
   private struct Lifecycle: Decodable { var session: WireSession?; var conversations: [ResumableConversation]? }
-  @discardableResult public func archive(_ sid: String) async throws -> WireSession? { try await lifecycle("session.archive", sid) .session }
+  @discardableResult public func archive(_ sid: String, native: String? = nil) async throws -> WireSession? { try await lifecycle("session.archive", sid, ["nativeId": native.map(JSON.string)]).session }
   @discardableResult public func resume(_ sid: String, native: String? = nil) async throws -> WireSession? { try await lifecycle("session.resume", sid, ["nativeId": native.map(JSON.string)]).session }
   public func nativeCandidates(_ sid: String, query: String) async throws -> [ResumableConversation] { try await lifecycle("session.native-candidates", sid, ["query": .string(query)]).conversations ?? [] }
   private func lifecycle(_ type: String, _ sid: String, _ more: [String: JSON?] = [:]) async throws -> Lifecycle {
@@ -283,10 +306,24 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     note(session)
     return session
   }
+  public func moreArchive() async throws {
+    guard hasMoreArchive, !readingArchive else { return }
+    let version = listVersion
+    readingArchive = true
+    defer { if listVersion == version { readingArchive = false } }
+    do {
+      let page = try await history(after: archiveCursor)
+      guard listVersion == version else { return }
+      archiveCursor = page.next; readArchive = true
+    } catch {
+      if listVersion == version, isOnline { throw error }
+    }
+  }
   private struct History: Decodable { var sessions: Readable<WireSession>; var nextCursor: String? }
   public func history(after cursor: String? = nil) async throws -> (sessions: [WireSession], next: String?) {
+    let version = listVersion
     let page: History = try await asked("session.history", ["cursor": cursor.map(JSON.string)], answer: ["session.history.result"], seconds: 30)
-    page.sessions.items.forEach(note)
+    if version == listVersion { page.sessions.items.forEach(note) }
     return (page.sessions.items, page.nextCursor)
   }
   public func interrupt(_ sid: String) { post("session.interrupt", ["sid": .string(sid)]) }
@@ -335,12 +372,13 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
       value["name"] = picture.name.map(JSON.string)
       return .object(value)
     })
-    feeds[sid]?.sent(text, pictures: pictures.count)
-    post("chat.send", ["sid": .string(sid), "text": .string(text), "attachments": attachments, "delivery": delivery.map(JSON.string)])
+    let request = UUID().uuidString.lowercased()
+    feeds[sid]?.sent(text, pictures: pictures.count, id: request)
+    post("chat.send", ["requestId": .string(request), "sid": .string(sid), "text": .string(text), "attachments": attachments, "delivery": delivery.map(JSON.string)])
   }
   public func unqueue(_ sid: String, _ id: String) { post("chat.queue.remove", ["sid": .string(sid), "queueId": .string(id)]) }
   public func steer(_ sid: String, queued id: String) { post("chat.queue.guide", ["sid": .string(sid), "queueId": .string(id)]) }
-  /// "once", "always" or "reject".
+  /// "once" or "reject".
   public func answer(_ sid: String, permission: String, _ reply: String) { post("permission.respond", ["sid": .string(sid), "reqId": .string(permission), "reply": .string(reply)]) }
   public func answer(_ sid: String, question: String, _ answers: [QuestionAnswer], cancelled: Bool = false) {
     let list = JSON.list(answers.map { .object(["questionId": .string($0.questionId), "values": .list($0.values.map(JSON.string))]) })
@@ -526,4 +564,25 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
   // MARK: Terminals
 
   public func terminal(_ sid: String, handlers: TerminalStream.Handlers) -> RemoteTerminal { RemoteTerminal(session: sid, link: link, handlers: handlers) }
+}
+
+extension Computer {
+  // These use request-correlated round trips. A lock-screen action is never
+  // queued for a later session or treated as accepted on a socket write.
+  public func registerAlerts(token: String, key: Data, id: String, sandbox: Bool) async throws {
+    let _: Nothing = try await asked("push.register", ["token": .string(token), "key": .string(key.base64EncodedString()),
+      "keyId": .string(id), "sandbox": .bool(sandbox)], answer: ["push.result"], seconds: 6)
+  }
+
+  public func stopAlerts() async throws {
+    let _: Nothing = try await asked("push.register", ["disabled": .bool(true)], answer: ["push.result"], seconds: 6)
+  }
+
+  public func decide(_ notice: PushNotice, allow: Bool) async throws {
+    guard let id = notice.requestId, notice.actionable(now: Int64(Date().timeIntervalSince1970 * 1000)) else {
+      throw PushNotice.Failure.invalid
+    }
+    let _: Nothing = try await asked("push.respond", ["sid": .string(notice.sid), "reqId": .string(id),
+      "stamp": .int(notice.stamp), "reply": .string(allow ? "once" : "reject")], answer: ["push.result"], seconds: 6)
+  }
 }

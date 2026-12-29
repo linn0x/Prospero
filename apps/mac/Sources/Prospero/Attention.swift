@@ -9,6 +9,7 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
   private unowned let app: AppModel
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private var tracker = AttentionTracker()
+  private let apns = APNs()
   private var watcher: Watcher?
   /// Tests must not ask this Mac's user for permission.
   private let quiet = ProcessInfo.processInfo.environment["PROSPERO_QUIET"] != nil
@@ -25,6 +26,7 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
     item.menu = menu
     if !quiet { UNUserNotificationCenter.current().delegate = self }
     watcher = Watcher { [weak self] in self?.update() }
+    NotificationCenter.default.addObserver(self, selector: #selector(activated(_:)), name: NSApplication.didBecomeActiveNotification, object: nil)
   }
 
   /// A dot on the Dock icon while an agent works.
@@ -43,19 +45,22 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
     tile.display()
   }
 
+  @objc private func activated(_ notification: Notification) { app.markVisibleRead() }
+
   private func update() {
-    let sessions = app.store.sessions, count = sessions.values.count { $0.needsAttention && !$0.isArchived }
+    let sessions = app.store.sessions, count = sessions.values.count { $0.needsAttention }
     item.button?.title = count > 0 ? " \(count)" : ""
     NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
-    let busy = sessions.values.contains { !$0.isArchived && ($0.status == .starting || $0.status == .running && $0.busySince != nil) }
+    let busy = sessions.values.contains { $0.attention().working }
     if busy != working { working = busy; showWork() }
     guard app.store.loaded else { return }
-    let change = tracker.update(sessions.values)
-    let news = (change.began + tracker.failures(sessions.values)).filter { !app.isVisible($0.id) }
+    if !app.preferences.values.importedSessionReads { app.preferences.values.importSessionReads(sessions.values) }
+    app.markVisibleRead()
+    let change = tracker.update(sessions.values, readAt: app.preferences.values.sessionReadAt, visible: app.visibleSessions)
+    let news = change.began
     if !news.isEmpty, !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
-    guard !quiet else { return }
-    if !change.ended.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: change.ended) }
-    if !news.isEmpty { post(news) }
+    if !quiet, !change.ended.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: change.ended) }
+    if !news.isEmpty, !quiet || apns != nil { post(news) }
   }
 
   /// What a Bot has to say on its own.
@@ -83,15 +88,27 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
       let member = app.inner(session)
       content.title = member?.name ?? session.label
       content.subtitle = member?.group ?? app.projectName(session.workspace)
-      content.body = session.status == .failed ? L("The agent ran into an error", "Agent 运行出错") : session.status == .waitingPermission ? L("Needs your approval", "需要你批准一项操作") : L("Has a question for you", "有问题等你回答")
+      let state = app.attention(for: session)
+      if state.waiting {
+        content.body = session.status == .waitingPermission || session.status == .waitingApproval
+          ? L("Needs your approval", "需要你批准一项操作") : L("Has a question for you", "有问题等你回答")
+      } else {
+        content.body = session.status == .failed ? L("The agent ran into an error", "Agent 运行出错") : L("The agent finished this turn", "Agent 已完成本轮任务")
+      }
       content.sound = .default
-      return UNNotificationRequest(identifier: session.id, content: content, trigger: nil)
+      apns?.post(session, title: content.title, body: content.body, app: app)
+      return (UNNotificationRequest(identifier: session.id, content: content, trigger: nil), state.stamp)
     }
+    guard !quiet else { return }
     Task {
       let center = UNUserNotificationCenter.current()
       guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
       // It may have been answered while macOS asked.
-      for request in requests where app.store.sessions[request.identifier].map({ $0.needsAttention || $0.status == .failed }) == true { try? await center.add(request) }
+      for (request, stamp) in requests {
+        guard let session = app.store.sessions[request.identifier] else { continue }
+        let state = app.attention(for: session)
+        if state.notify, state.stamp == stamp { try? await center.add(request) }
+      }
     }
   }
 
@@ -103,7 +120,7 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
 
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
-    let waiting = app.sorted(app.store.sessions.values.filter { $0.needsAttention && !$0.isArchived })
+    let waiting = app.sorted(app.store.sessions.values.filter { $0.needsAttention })
     for session in waiting.prefix(10) {
       menu.addItem(ActionItem(app.inner(session).map { "\($0.name) — \($0.group)" } ?? "\(session.label) — \(app.projectName(session.workspace))") { [app] in NSApp.activate(ignoringOtherApps: true); app.reveal(session.id) })
     }
@@ -115,6 +132,11 @@ final class Attention: NSObject, NSMenuDelegate, UNUserNotificationCenterDelegat
     let status = NSMenuItem(title: app.daemonStatus, action: nil, keyEquivalent: "")
     status.isEnabled = false
     menu.addItem(status)
+    if let failure = apns?.failure {
+      let notice = NSMenuItem(title: failure, action: nil, keyEquivalent: "")
+      notice.isEnabled = false
+      menu.addItem(notice)
+    }
     if online { menu.addItem(ActionItem(L("Restart Background Service", "重启后台服务")) { [app] in app.restartDaemon() }) }
     else { menu.addItem(ActionItem(L("Start Background Service", "启动后台服务")) { [app] in app.startDaemon() }) }
     menu.addItem(.separator())

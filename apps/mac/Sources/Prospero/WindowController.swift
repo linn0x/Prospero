@@ -67,7 +67,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     watcher = Watcher { [weak self] in self?.update() }
   }
 
-  private func update() {
+  /// The shell can name the running program without renaming a saved session.
+  func updateTitle() {
     var name = "Prospero"
     if let page = model.page { name = L("Settings", "设置") + " — " + page.title }
     else if let session = model.session { name = "\(session.label) — \(model.app.projectName(session.workspace))" }
@@ -75,7 +76,14 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
       name = current
       if model.isRemote, let workspace = model.workspace { name += " — " + model.app.projectName(workspace) }
     }
+    if model.page == nil, let id = model.current, let title = terminal(id)?.programTitle, !title.isEmpty, title != model.app.name(id) {
+      name += " — " + title
+    }
     if window?.title != name { window?.title = name }
+  }
+
+  private func update() {
+    updateTitle()
     // A new terminal must see its final size, or its session is resized twice.
     let slide = root.slide()
     root.update()
@@ -96,10 +104,12 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   // MARK: Window
 
   func windowDidBecomeKey(_ notification: Notification) {
-    if let current = model.current { model.app.markRead(current) }
+    model.app.markVisibleRead()
     content.host.takeFocus()
+    (window?.firstResponder as? TerminalView)?.setFocus(true)
     if model.showsTools { model.tools?.refresh() }
   }
+  func windowDidResignKey(_ notification: Notification) { (window?.firstResponder as? TerminalView)?.setFocus(false) }
   func windowDidResize(_ notification: Notification) {
     (window as? MainWindow)?.placeButtons()
     let width = window?.frame.width ?? 0

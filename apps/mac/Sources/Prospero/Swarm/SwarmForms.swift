@@ -19,7 +19,7 @@ private func tooLong(_ text: String, _ limit: Int) -> String? {
 private struct AgentField: View {
   @Bindable var runtime: RuntimeChoice
   var title = "Agent"
-  var body: some View { FormField(title) { Choice(value: $runtime.agent, options: RuntimeChoice.converse.map { ($0, Session.agentNames[$0] ?? $0) }, name: title) } }
+  var body: some View { FormField(title) { Choice(value: $runtime.agent, options: RuntimeChoice.converse.map(runtime.agentOption), name: title) } }
 }
 
 private struct NewSwarmForm: View {
@@ -50,7 +50,7 @@ private struct NewSwarmForm: View {
   }
 
   var body: some View {
-    FormSheet(title: L("New Swarm", "新建 Swarm"), action: L("Start Swarm", "启动 Swarm"), busy: busy, ready: !trimmed(goal).isEmpty && !project.isEmpty && runtime.isComplete && tooLong(goal, 8192) == nil && tooLong(origin, 16384) == nil, cancel: close, go: go) {
+    FormSheet(title: L("New Swarm", "新建 Swarm"), action: L("Start Swarm", "启动 Swarm"), busy: busy, ready: !trimmed(goal).isEmpty && !project.isEmpty && runtime.isComplete && (!blackboard || !separate || explorer.isComplete) && tooLong(goal, 8192) == nil && tooLong(origin, 16384) == nil, cancel: close, go: go) {
       Segments(value: $blackboard, options: [(false, L("Team", "团队协作")), (true, L("Blackboard", "黑板探索"))])
       FormField(L("Goal", "目标"), note: blackboard ? L("Agents gather facts and follow them one by one until the goal is reached.", "Agent 逐步收集事实并据此继续探索，直到达成目标。") : L("A coordinator divides the work and adds members as it needs them. They run everything without asking.", "协调者拆分任务并按需添加成员。所有操作都直接执行，不再询问。")) { LongField(name: L("Goal", "目标"), text: $goal, height: 80) }
       FormError(text: tooLong(goal, 8192))
@@ -178,7 +178,7 @@ private struct ModelForm: View {
   }
   var body: some View {
     let working = room.detail?.members.first { $0.name == member.name }?.state == "working"
-    FormSheet(title: L("Change the Model of \(member.name)", "更换 \(member.name) 的模型"), action: L("Change", "更换"), icon: "check", busy: busy, ready: runtime.runtime.model != nil, cancel: close, go: { go(force: working) }) {
+    FormSheet(title: L("Change the Model of \(member.name)", "更换 \(member.name) 的模型"), action: L("Change", "更换"), icon: "check", busy: busy, ready: runtime.isComplete && runtime.runtime.model != nil, cancel: close, go: { go(force: working) }) {
       AgentField(runtime: runtime)
       RuntimeFields(runtime: runtime)
       if !runtime.choosesModel { OtherModelField(id: $runtime.typed) }

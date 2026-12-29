@@ -10,6 +10,11 @@ public struct AgentKind: OpenValue {
   public init(rawValue: String) { self.rawValue = rawValue }
   public static let claude = Self(rawValue: "claude"), codex = Self(rawValue: "codex")
   public static let shell = Self(rawValue: "shell"), custom = Self(rawValue: "custom")
+
+  /// Only launchers that translate policy into CLI arguments offer a TUI policy.
+  public var terminalPolicy: Bool { ["codex", "claude", "agy"].contains(rawValue) }
+  /// Headless agy can run in Plan mode, but has no interactive approval channel.
+  public var chatApprovals: Bool { rawValue != "agy" }
 }
 
 public struct SessionStatus: OpenValue {
@@ -41,12 +46,14 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
   public var status: SessionStatus
   public var accountId, model, effort, approvalPolicy: String?
   public var busySince: Int64?
+  public var agentState: String?
+  public var agentStateAt: Int64?
   public var createdAt, updatedAt, revision: Int64
   public var nativeSession: NativeSession?
 
   /// A session that is still being archived stays in the active list.
   public var isArchived: Bool { lifecycle == "archived" && nativeSession?.state != "archiving" }
-  public var needsAttention: Bool { status == .waitingPermission || status == .waitingInput }
+  public var needsAttention: Bool { attention().waiting }
 }
 
 public struct SessionPage: Decodable, Sendable {

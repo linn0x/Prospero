@@ -43,14 +43,21 @@ struct NewSessionForm: View {
   ]
 
   private var remote: RemoteWorkspace? { app.remotes.workspace(project) }
-  /// These ask in their own way, whatever is chosen here.
-  private var asksItself: Bool { ["grok", "trae"].contains(agent) }
+  private var confirmationNote: String? {
+    if kind != "pty" { return Self.policies.first { $0.0 == policy }?.2 }
+    if policy == "yolo" { return Self.policies.last?.2 }
+    if agent == "codex" {
+      return policy == "strict" ? L("Read-only sandbox. Codex asks before untrusted commands.", "只读沙箱，执行不受信任的命令前请求确认。")
+        : L("Codex can write in the workspace and request additional access.", "Codex 可写入工作区，需要额外权限时请求确认。")
+    }
+    return policy == "strict" ? L("Uses the CLI’s default approval mode.", "使用 CLI 默认的操作确认模式。") : L("The CLI accepts file edits automatically.", "CLI 自动接受文件编辑。")
+  }
   /// Why it cannot begin yet.
   private var missing: String? {
     if remote != nil { return nil }
     if project.isEmpty { return L("Choose a workspace first.", "请先选择工作区。") }
     if parent != nil, task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return L("Describe the task first.", "请先填写任务。") }
-    if !runtime.isComplete { return app.providers.sources == nil ? L("Reading the model sources…", "正在读取模型源…") : L("Choose a model source and model.", "请选择模型源和模型。") }
+    if runtime.usesAPI, runtime.chosen == nil { return app.providers.sources == nil ? L("Reading the model sources…", "正在读取模型源…") : L("Choose a model source and model.", "请选择模型源和模型。") }
     return nil
   }
   private func manage(_ page: Page) {
@@ -74,18 +81,27 @@ struct NewSessionForm: View {
 
   @ViewBuilder private var fields: some View {
     HStack(alignment: .top, spacing: 16) {
-      FormField("Agent") { Choice(value: $runtime.agent, options: (parent == nil ? Self.agents : RuntimeChoice.converse).map { ($0, Session.agentNames[$0] ?? $0) }, name: "Agent") }
+      FormField("Agent") { Choice(value: $runtime.agent, options: (parent == nil ? Self.agents : RuntimeChoice.converse).map(runtime.agentOption), name: "Agent") }
       if parent == nil { FormField(L("Session type", "会话类型")) { Choice(value: $runtime.kind, options: kinds, name: L("Session type", "会话类型")).disabled(kinds.count < 2) } }
     }
     RuntimeFields(runtime: runtime)
     if agent != "shell", parent == nil {
-      FormField(L("Approval", "操作确认"), note: asksItself ? L("This agent asks as its own configuration says.", "此终端的操作确认由 CLI 自身的配置决定。") : Self.policies.first { $0.0 == policy }?.2) { Choice(value: $policy, options: Self.policies.map { ($0.0, $0.1) }, name: L("Approval", "操作确认")).disabled(asksItself).opacity(asksItself ? 0.5 : 1) }
+      let choice = AgentKind(rawValue: agent)
+      if kind == "pty", !choice.terminalPolicy {
+        Text(L("This agent asks as its own configuration says.", "此终端的操作确认由 CLI 自身的配置决定。")).font(.callout).foregroundStyle(.secondary)
+      } else if kind != "pty", !choice.chatApprovals {
+        Text(L("Antigravity runs tools without asking outside Plan mode. Use its terminal for interactive approval.", "Antigravity 对话在执行模式下直接调用工具。如需交互确认，请使用终端。")).font(.callout).foregroundStyle(.orange)
+      } else {
+        FormField(L("Approval", "操作确认"), note: confirmationNote) {
+          Choice(value: $policy, options: Self.policies.map { ($0.0, $0.1) }, name: L("Approval", "操作确认"))
+        }
+      }
     }
   }
 
   var body: some View {
     FormSheet(title: parent == nil ? L("New Session", "新建会话") : L("Start a Child Session", "派发子会话"), action: action,
-      aside: swarm, busy: creating, ready: missing == nil, cancel: { done(nil) }, go: create) {
+      aside: swarm, busy: creating, ready: missing == nil && (remote != nil || runtime.isComplete), cancel: { done(nil) }, go: create) {
       if parent != nil {
         FormField(L("Task", "任务"), note: L("It works on its own and reports back to this conversation. It runs everything without asking.", "子会话独立工作，完成后把结果带回当前对话。它的所有操作都直接执行，不再询问。")) { LongField(name: L("Task", "任务"), text: $task) }
       }
@@ -106,7 +122,7 @@ struct NewSessionForm: View {
       runtime.usesAPI = app.preferences.values.newSessionSource != nil && runtime.takesAPI
       if let source, let route = app.providers.sources?.first(where: { $0.id == source.sourceId })?.routes.first(where: { $0.id == source.routeId }) {
         runtime.usesAPI = true
-        if !route.protocol.agents("structured").contains(agent) { runtime.agent = route.protocol.agents("structured")[0] }
+        runtime.agent = route.protocol.launchAgent(preferring: agent, missing: app.providers.missingAgents)
       }
       chooseKind(); choosePolicy(); runtime.chooseSource()
     }
@@ -166,7 +182,7 @@ struct NewSessionForm: View {
         if runtime.usesAPI {
           guard let chosen = runtime.chosen, let choice = runtime.choice else { return creating = false }
           // The daemon keeps the connection this session starts with, whatever happens to the source.
-          account = try await app.providers.change(client, .bind(chosen.source, route: choice.routeId, key: choice.credentialId, agent: agent)).accountId
+          account = try await app.providers.change(client, .bind(chosen.source, route: choice.routeId, key: choice.credentialId, agent: agent)).boundAccount()
           Task { await app.providers.readAccounts() }
           effort = effort ?? (["opencode", "agy"].contains(agent) ? nil : chosen.route.defaultEffort)
           // The terminal validates effort before resolving the bound account's model.

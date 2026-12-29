@@ -8,7 +8,8 @@ class App:
     def __init__(self, theme="dark", language="zh", files=None, prefs=None, env=None, size="1380 800"):
         self.language = language
         self.binary = os.environ.get("PROSPERO_RUST_BINARY", str(mac.parent.parent / "target/release/prosperod-rs"))
-        self.work = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix="prospero-mac-"))); self.data = self.work / "daemon"; self.home = self.work / "home"
+        # Leave room for /daemon/control.sock under long macOS temporary paths.
+        self.work = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix="p-"))); self.data = self.work / "daemon"; self.home = self.work / "home"
         self.board = "prospero-test-" + self.work.name; self.done = []
         self.shots = pathlib.Path(os.environ["SHOTS"]) if "SHOTS" in os.environ else None
         if self.shots: self.shots.mkdir(parents=True, exist_ok=True)
@@ -21,9 +22,15 @@ class App:
         (self.work / "desktop/native.json").write_text(json.dumps({"theme": theme, "language": language, "projects": [str(self.project)], **(prefs or {})}))
         with socket.socket() as free: free.bind(("127.0.0.1", 0)); self.port = free.getsockname()[1]
         self.data.mkdir(); (self.data / "config.json").write_text(json.dumps({"port": self.port, "bind": "127.0.0.1"})); self.data.chmod(0o700); (self.data / "config.json").chmod(0o600)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "CODEX", "ANTHROPIC", "OPENAI", "PROSPERO_"))}
-        self.env.update(HOME=str(self.home), CLAUDE_CONFIG_DIR=str(self.home / ".claude"), CODEX_HOME=str(self.home / ".codex"), PROSPERO_RUST_HOME=str(self.work), PROSPERO_QUIET="1", PROSPERO_APP_DAEMON=self.binary,
-            PROSPERO_PASTEBOARD=self.board, PROSPERO_TRASH=str(self.work / "trash"), **(env or {}))
+        # The daemon probes accounts on launch and adds the login PATH. Never
+        # discover the user's tools, even for agents a test doesn't exercise.
+        self.env = {k: os.environ[k] for k in ("USER", "LANG", "TMPDIR", "DEVELOPER_DIR") if k in os.environ}
+        self.env.update(HOME=str(self.home), CFFIXED_USER_HOME=str(self.home), SHELL="/bin/zsh", PATH="/usr/bin:/bin:/usr/sbin:/sbin",
+            CLAUDE_CONFIG_DIR=str(self.home / ".claude"), CODEX_HOME=str(self.home / ".codex"), PROSPERO_RUST_HOME=str(self.work), PROSPERO_QUIET="1", PROSPERO_APP_DAEMON=self.binary,
+            PROSPERO_PASTEBOARD=self.board, PROSPERO_TRASH=str(self.work / "trash"), PROSPERO_REMOTE_VAULT=str(self.home / "vault"))
+        for agent in ("CLAUDE", "CODEX", "PI", "AGY", "OPENCODE", "DEEPSEEK"):
+            self.env[f"PROSPERO_{agent}_BIN"] = str(self.home / "missing" / agent.lower())
+        self.env.update(env or {})
         self.size = size; self.app = None; self.launch()
     def T(self, en, zh): return zh if self.language == "zh" else en
     def launch(self):
@@ -81,7 +88,10 @@ class App:
     def clipboard(self): return self.run("board", self.board, "-").stdout
     def ok(self, name): self.done.append(name); print("ok  ", name, flush=True)
     def __enter__(self):
-        self.until(lambda: self.call("/v1/health")["status"], "the daemon", 20); time.sleep(.5); return self
+        try: self.until(lambda: self.call("/v1/health")["status"], "the daemon", 20); time.sleep(.5); return self
+        except BaseException:
+            self.__exit__(*sys.exc_info())
+            raise
     def __exit__(self, kind, error, trace):
         try: hosts = [int(p) for p in subprocess.run(["pgrep", "-f", str(self.work)], capture_output=True, text=True).stdout.split()]
         except ValueError: hosts = []

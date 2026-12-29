@@ -11,7 +11,11 @@ public struct DaemonEndpoint: Codable, Equatable, Sendable {
 public struct TerminalStatus: Equatable, Sendable {
   public enum Phase: Equatable, Sendable { case connecting, live, reconnecting(String), exited(Int?), failed(String) }
   public var phase: Phase = .connecting
-  /// Another client owns the keyboard and the grid.
+  /// On the Mac the phone controls the grid. On the phone this viewer owns it.
+  public var phoneSizing = false
+  /// This phone and host support explicitly fitting the terminal to the phone.
+  public var canSizePhone = false
+  /// Another client owns the keyboard.
   public var observing = false
   /// Nobody does, so it can be had for the asking.
   public var unclaimed = false
@@ -53,6 +57,11 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     /// The session's real grid. Runs on the stream's queue, before the bytes drawn for it.
     public var grid: @Sendable (TerminalSize) -> Void
     public var status: @Sendable (TerminalStatus) -> Void
+    /// Asynchronous renderers discard pending frames when a snapshot replaces
+    /// them, and return flow-control credit only once a whole page is applied.
+    public var replay: (@Sendable (UnsafeBufferPointer<UInt8>) -> Void)?
+    public var replace: (@Sendable () -> Void)?
+    public var afterDraw: (@Sendable (@escaping @Sendable () -> Void) -> Void)?
     public init(
       feed: @escaping @Sendable (UnsafeBufferPointer<UInt8>) -> Void,
       grid: @escaping @Sendable (TerminalSize) -> Void,
@@ -82,6 +91,8 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
   private var waitingInput = Data()
   private var desired: TerminalSize?
   private var granted: TerminalSize?
+  private var snapshotGrid: TerminalSize?
+  private var reported: TerminalSize?
   private var unacknowledged = 0
   private var checking = false
 
@@ -164,8 +175,9 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     sentInput = nil
     waitingInput = Data()
     granted = nil
+    snapshotGrid = nil
+    reported = nil
     unacknowledged = 0
-    filter.reset()
 
     let socket = NWProtocolWebSocket.Options()
     socket.autoReplyPing = true
@@ -220,7 +232,7 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
       struct Page: Decodable { var exited: Bool; var exitCode: Int? }
       let screen: Screen? = try? await client.get(path + "/snapshot")
       let page: Page? = try? await client.get(path + "/output", ["afterSeq": String(screen?.seq ?? 0)])
-      self?.queue.async {
+      self?.queue.async { [weak self] in
         guard let self else { return }
         self.checking = false
         guard page?.exited == true, !self.ready, !self.closed else { return }
@@ -228,10 +240,8 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
         self.connection?.cancel()
         self.connection = nil
         if let screen, let data = Data(base64Encoded: screen.dataB64), self.cursor != screen.seq {
-          self.filter.reset()
           self.handlers.grid(TerminalSize(cols: screen.size.cols, rows: screen.size.rows))
-          self.draw(Data([27, UInt8(ascii: "c")]))
-          self.draw(data)
+          self.filter.snapshot(data, emit: self.handlers.feed)
         }
         self.publish { $0.phase = .exited(page?.exitCode) }
       }
@@ -239,9 +249,16 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
   }
 
   private func attach() {
+    // A host that cannot checkpoint the current terminal mode can resume
+    // at our cursor, but only for the same process.
     var body: [String: Any] = ["wantControl": wantControl]
-    if let cursor { body["afterSeq"] = cursor }
-    if let epoch { body["epoch"] = epoch }
+    if let cursor, let epoch {
+      body["afterSeq"] = cursor
+      body["epoch"] = epoch
+    } else {
+      cursor = nil
+      filter.reset()
+    }
     send(TerminalFrame(.attach, 0, (try? JSONSerialization.data(withJSONObject: body)) ?? Data()))
   }
 
@@ -260,7 +277,7 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
   private struct Control: Decodable {
     var epoch, clientId, controllerId, code, message: String?
     var cols, rows: UInt16?
-    var readOnly, exited, recoverable, ok: Bool?
+    var readOnly, exited, recoverable, ok, phoneSizing: Bool?
     var exitCode: Int?
   }
 
@@ -272,26 +289,37 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
       epoch = hello.epoch
       clientID = hello.clientId
       if let cols = hello.cols, let rows = hello.rows {
-        granted = TerminalSize(cols: cols, rows: rows)
-        handlers.grid(TerminalSize(cols: cols, rows: rows))
+        let size = TerminalSize(cols: cols, rows: rows)
+        // A resume without a checkpoint keeps the old renderer. In that
+        // case Hello may describe the process's original grid.
+        if cursor == nil { granted = size; handlers.grid(size) }
+        else { snapshotGrid = size }
       }
-      publish { $0.observing = hello.controllerId != hello.clientId || hello.readOnly == true; $0.unclaimed = hello.controllerId == nil; $0.refused = false }
+      updateControl(hello)
     case .snapshot:
-      filter.reset()
-      draw(Data([27, UInt8(ascii: "c")]))
-      draw(frame.payload)
+      if let size = snapshotGrid { granted = size; handlers.grid(size); snapshotGrid = nil }
+      filter.snapshot(frame.payload, emit: handlers.feed)
       commit(frame)
     case .output:
-      guard frame.sequence == (cursor ?? 0) + 1 else { return restart() }
-      draw(frame.payload)
+      guard (cursor ?? 0) < UInt64.max, frame.sequence == (cursor ?? 0) + 1 else { return restart() }
+      if cursor == nil {
+        // Older hosts may send a retained tail without a snapshot.
+        filter.snapshot(frame.payload, emit: handlers.feed)
+      } else {
+        filter.push(frame.payload, replay: !ready, emit: handlers.feed)
+      }
       commit(frame)
     case .resize:
+      guard (cursor ?? 0) < UInt64.max, frame.sequence == (cursor ?? 0) + 1 else { return restart() }
+      if cursor == nil { filter.snapshot(Data(), emit: handlers.feed) }
       if let size = TerminalSize(frame.payload) {
         granted = size
         handlers.grid(size)
       }
       commit(frame)
     case .ready:
+      snapshotGrid = nil
+      guard frame.sequence == (cursor ?? 0) else { return restart() }
       ready = true
       retry = 0
       if cursor == nil { cursor = frame.sequence }
@@ -299,7 +327,7 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
       flush()
     case .state:
       let state = try control(frame)
-      publish { $0.observing = state.controllerId != self.clientID || state.readOnly == true; $0.unclaimed = state.controllerId == nil; $0.refused = false }
+      updateControl(state)
       flush()
     case .exit:
       let code = try control(frame).exitCode
@@ -326,7 +354,7 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
       }
       if frame.sequence == resizeOperation {
         resizeOperation = nil
-        if try control(frame).ok != true { granted = nil }
+        if try control(frame).ok != true { granted = nil; reported = nil }
         flush(resizing: granted != nil)
       } else if let sent = sentInput, frame.sequence == sent.operation {
         sentInput = nil
@@ -340,6 +368,15 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     }
   }
 
+  private func updateControl(_ state: Control) {
+    publish {
+      $0.observing = state.controllerId != self.clientID || state.readOnly == true
+      $0.phoneSizing = state.phoneSizing == true
+      $0.unclaimed = state.controllerId == nil
+      $0.refused = false
+    }
+  }
+
   private func control(_ frame: TerminalFrame) throws -> Control {
     try JSONDecoder().decode(Control.self, from: frame.payload)
   }
@@ -350,11 +387,8 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
     epoch = nil
     connection?.cancel()
     connection = nil
-    draw(Data([27, UInt8(ascii: "c")]))
     connect()
   }
-
-  private func draw(_ data: Data) { filter.push(data, emit: handlers.feed) }
 
   /// The daemon allows 256 KiB in flight. Acknowledge often enough that it
   /// never stalls, without answering every small frame during a burst.
@@ -375,7 +409,10 @@ public final class TerminalStream: TerminalSource, @unchecked Sendable {
   /// A drag settles on its last size; keys typed in the meantime go together.
   private func flush(resizing: Bool = true) {
     guard ready, status.acceptsInput, resizeOperation == nil, sentInput == nil else { return }
-    if resizing, let desired, desired != granted {
+    // While the phone sets the grid the daemon saves the Mac preference
+    // for later. Each phone resize must not put a request ahead of input.
+    if resizing, let desired, desired != (status.phoneSizing ? reported : granted) {
+      reported = desired
       granted = desired
       operation += 1
       resizeOperation = operation

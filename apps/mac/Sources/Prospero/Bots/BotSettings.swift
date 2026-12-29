@@ -229,7 +229,7 @@ private struct BotRuntimeFields: View {
   @Bindable var runtime: RuntimeChoice
   @Binding var custom: String
   var body: some View {
-    FormField("Agent") { Choice(value: $runtime.agent, options: RuntimeChoice.converse.map { ($0, Session.agentNames[$0] ?? $0) }, name: "Agent") }
+    FormField("Agent") { Choice(value: $runtime.agent, options: RuntimeChoice.converse.map(runtime.agentOption), name: "Agent") }
     RuntimeFields(runtime: runtime).onAppear { runtime.offersTyping = false }
     if !runtime.usesAPI { OtherModelField(id: $custom) }
   }

@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor @Observable
 final class Providers {
   private(set) var accounts: [Account]?
+  private(set) var missingAgents = Set<String>()
   private(set) var sources: [ModelSource]?
   private(set) var usage: [Usage]?
   private(set) var usageFailed = false
@@ -22,7 +23,9 @@ final class Providers {
   func readAccounts() async {
     guard let client = app.store.client else { return }
     do {
-      let found = try await client.accounts()
+      let list = try await client.accountList(), found = list.accounts
+      guard !Task.isCancelled else { return }
+      if missingAgents != list.missingAgents { missingAgents = list.missingAgents }
       let state = { (all: [Account]?) in Set((all ?? []).filter(\.isSubscription).map { $0.id + $0.status }) }, moved = state(found) != state(accounts)
       if found != accounts { accounts = found }
       problem = nil
@@ -78,6 +81,7 @@ func describe(_ error: any Error) -> String {
     case "busy": L("The background service is busy. Try again in a moment.", "后台服务繁忙，请稍后重试。")
     case "storage": L("The background service could not read or save it.", "后台服务读取或保存失败。")
     case "no_session": L("Signing in did not start. Try again.", "没有打开登录终端，请重试。")
+    case "missing_account": L("The model source returned no account. Refresh and try again.", "电脑没有返回模型源绑定的账号，请刷新后重试。")
     default: error.message
     }
     guard let line = error.line else { return text }

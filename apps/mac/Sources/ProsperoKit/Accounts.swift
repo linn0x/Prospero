@@ -123,12 +123,16 @@ extension [Account] {
 
 public struct AccountResult: Decodable, Sendable {
   public var accounts: [Account]
+  /// Absent on older computers. Login failures alone cannot rule out an API source or a TUI.
+  public var missingAgents: Set<String>
   public var accountId, sessionId: String?
   public var validation, engineValidation: Account.Validation?
-  private enum Key: CodingKey { case accounts, accountId, sessionId, validation, engineValidation }
+  private enum Key: CodingKey { case accounts, missingAgents, accountId, sessionId, validation, engineValidation }
   public init(from decoder: Decoder) throws {
     let box = try decoder.container(keyedBy: Key.self)
     accounts = try box.decode(Readable<Account>.self, forKey: .accounts).items
+    missingAgents = try box.decodeIfPresent(Set<String>.self, forKey: .missingAgents) ?? []
+    missingAgents.remove("shell")
     accountId = try box.decodeIfPresent(String.self, forKey: .accountId)
     sessionId = try box.decodeIfPresent(String.self, forKey: .sessionId)
     validation = try box.decodeIfPresent(Account.Validation.self, forKey: .validation)
@@ -200,6 +204,12 @@ public enum APIProtocol: String, Codable, CaseIterable, Hashable, Sendable {
   /// The agents that speak it. OpenCode has no terminal interface with an API model.
   public func agents(_ kind: String) -> [String] {
     switch self { case .anthropic: ["claude", "pi"]; case .responses: ["codex", "pi"]; case .chat: kind == "pty" ? ["pi", "agy"] : ["opencode", "pi", "agy"] }
+  }
+  /// Opening a specific model source should keep the chosen agent when it can run that model.
+  public func launchAgent(preferring preferred: String?, missing: Set<String>) -> String {
+    let compatible = agents("structured"), installed = compatible.filter { !missing.contains($0) }
+    if let preferred, installed.contains(preferred) { return preferred }
+    return installed.first ?? compatible[0]
   }
   public var efforts: [String] { switch self { case .anthropic: ["low", "medium", "high", "xhigh", "max"]; case .responses: ModelCapabilities.efforts; case .chat: [] } }
 }
@@ -327,6 +337,13 @@ public struct SourceResult: Decodable, Sendable {
   public var skippedAccounts: Int?
   public var accountId: String?
   public var error: FeatureError?
+  /// A successful bind without an id must never fall back to a subscription.
+  public func boundAccount() throws -> String {
+    guard ok, let accountId, !accountId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw error ?? FeatureError(code: "missing_account", message: "电脑没有返回模型源绑定的账号，请刷新后重试。")
+    }
+    return accountId
+  }
   private enum Key: CodingKey { case ok, sources, models, migrations, skippedAccounts, accountId, error }
   public init(from decoder: Decoder) throws {
     let box = try decoder.container(keyedBy: Key.self)
@@ -419,10 +436,8 @@ extension DaemonClient {
   private func account<Value: Decodable>(_ kind: String, _ body: [String: JSON] = [:], timeout: TimeInterval = 45) async throws -> Value {
     try await post("/v1/accounts", JSON.object(body.merging(["type": .string(kind), "requestId": .string(UUID().uuidString)]) { $1 }), timeout: timeout)
   }
-  public func accounts() async throws -> [Account] {
-    let result: AccountResult = try await account("agent.accounts.list")
-    return result.accounts
-  }
+  public func accountList() async throws -> AccountResult { try await account("agent.accounts.list") }
+  public func accounts() async throws -> [Account] { try await accountList().accounts }
   /// For "claude" or "codex", apart from the agent's own sign-in.
   public func createAccount(_ agent: String, name: String) async throws -> AccountResult { try await account("agent.account.create", ["agent": .string(agent), "name": .string(name)]) }
   /// The session in which the agent's own tool asks the user to sign in.

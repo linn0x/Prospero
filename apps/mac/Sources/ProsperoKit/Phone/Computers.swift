@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import Network
 import Security
 
 /// A computer this phone was paired with.
@@ -9,6 +10,10 @@ public struct PairedComputer: Codable, Identifiable, Equatable, Sendable {
   public var way = RemoteLink.Options.Way.auto
   public var pairedAt: Double
   public var id: String { host.id }
+  func requiresReconnect(from old: Self) -> Bool {
+    way != old.way || host.addrs != old.host.addrs || host.port != old.host.port || host.relay != old.host.relay
+      || host.token != old.host.token || host.keys != old.host.keys || host.daemonKey != old.host.daemonKey
+  }
   public init(host: RemoteHost, way: RemoteLink.Options.Way = .auto, pairedAt: Double = Date().timeIntervalSince1970) { self.host = host; self.way = way; self.pairedAt = pairedAt }
 }
 
@@ -22,13 +27,26 @@ public enum PairingProblem: Error, Equatable, Sendable {
 @MainActor @Observable public final class Computers {
   public private(set) var list: [PairedComputer] = []
   private let vault: any RemoteVault
+  public private(set) var loadError: (any Error)?
 
   public init(vault: any RemoteVault) {
     self.vault = vault
-    if let data = try? vault.read(), let saved = try? JSONDecoder().decode([PairedComputer].self, from: data) { list = saved }
+    reload()
   }
 
-  private func save() throws { try vault.write(JSONEncoder().encode(list)) }
+  public func reload() {
+    do {
+      list = try vault.read().map { try JSONDecoder().decode([PairedComputer].self, from: $0) } ?? []
+      loadError = nil
+    } catch { loadError = error }
+  }
+
+  // A locked vault is not an empty one. Publish a change only after it is durable.
+  private func save(_ next: [PairedComputer]) throws {
+    if let loadError { throw loadError }
+    try vault.write(JSONEncoder().encode(next))
+    list = next
+  }
 
   /// Pairing again with the same computer replaces what was known of it.
   @discardableResult public func pair(code: String, address: String? = nil) throws -> PairedComputer {
@@ -42,44 +60,49 @@ public enum PairingProblem: Error, Equatable, Sendable {
   }
 
   @discardableResult public func add(_ host: RemoteHost, way: RemoteLink.Options.Way? = nil) throws -> PairedComputer {
-    var host = host, next = PairedComputer(host: host)
+    var host = host, next = PairedComputer(host: host), updated = list
     if let index = list.firstIndex(where: { $0.id == host.id }) {
       let old = list[index]
       if !host.hasRelay, old.host.hasRelay, old.host.addrs.isEmpty { throw PairingProblem.wouldLoseRelay }
       host.keep(old.host)
       next = PairedComputer(host: host, way: way ?? (host.hasRelay ? old.way : .direct))
-      list[index] = next
+      if host.addrs.isEmpty, host.hasRelay, next.way == .direct { next.way = .auto }
+      updated[index] = next
     } else {
       next.way = way ?? (host.hasRelay ? .auto : .direct)
-      list.append(next)
+      updated.append(next)
     }
-    try save()
+    try save(updated)
     return next
   }
 
-  public func remove(_ id: String) throws { list.removeAll { $0.id == id }; try save() }
+  public func remove(_ id: String) throws { try save(list.filter { $0.id != id }) }
 
   public func change(_ id: String, _ change: (inout PairedComputer) -> Void) throws {
     guard let index = list.firstIndex(where: { $0.id == id }) else { return }
-    change(&list[index])
-    try save()
+    var updated = list
+    change(&updated[index])
+    try save(updated)
   }
 
   /// "192.168.1.5", "192.168.1.5:4343", "[fd00::1]:4343" or a name.
   public nonisolated static func address(_ text: String) -> (String, UInt16?)? {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, text.count <= 255, !text.contains(" "), !text.contains("/") else { return nil }
+    guard !text.isEmpty, text.count <= 255, !text.contains(where: { $0.isWhitespace || "/?#@".contains($0) }) else { return nil }
     if text.hasPrefix("["), let end = text.firstIndex(of: "]") {
       let name = String(text[text.index(after: text.startIndex)..<end]), rest = text[text.index(after: end)...]
+      guard IPv6Address(name) != nil else { return nil }
       if rest.isEmpty { return (name, nil) }
       guard rest.hasPrefix(":"), let port = UInt16(rest.dropFirst()), port > 0 else { return nil }
       return (name, port)
     }
+    guard !text.contains("["), !text.contains("]") else { return nil }
     let parts = text.split(separator: ":", omittingEmptySubsequences: false)
     if parts.count == 2 {
       guard let port = UInt16(parts[1]), port > 0, !parts[0].isEmpty else { return nil }
       return (String(parts[0]), port)
     }
+    if parts.count > 2, IPv6Address(text) == nil { return nil }
     return (text, nil)
   }
 
@@ -140,10 +163,11 @@ public enum PairingProblem: Error, Equatable, Sendable {
   }
 
   /// Takes over what the old app kept, once. Returns how many computers came.
-  @discardableResult public func adopt(_ found: [PairedComputer]) -> Int {
-    var count = 0
-    for computer in found where !list.contains(where: { $0.id == computer.id }) { list.append(computer); count += 1 }
-    if count > 0 { try? save() }
+  @discardableResult public func adopt(_ found: [PairedComputer]) throws -> Int {
+    var updated = list
+    for computer in found where !updated.contains(where: { $0.id == computer.id }) { updated.append(computer) }
+    let count = updated.count - list.count
+    if count > 0 { try save(updated) }
     return count
   }
 }

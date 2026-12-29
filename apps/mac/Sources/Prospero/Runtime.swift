@@ -59,7 +59,13 @@ final class RuntimeChoice {
   var takesAPI: Bool { !onlySubscriptions && app.providers.sources?.isEmpty == false && ["claude", "codex", "opencode", "pi", "agy"].contains(agent) }
   var chosen: (source: ModelSource, route: ModelSource.Route)? { usesAPI ? choice?.find(in: app.providers.sources ?? [], for: agent, kind) : nil }
   var efforts: [String] { usesAPI ? (["opencode", "agy"].contains(agent) ? [] : chosen?.route.efforts ?? []) : catalog?.models.first { $0.id == model }?.supportedEfforts ?? [] }
-  var isComplete: Bool { !usesAPI || chosen != nil }
+  var missingAgent: Bool { app.providers.missingAgents.contains(agent) }
+  var needsSource: Bool { agent == "opencode" && kind == "structured" && !usesAPI }
+  var isComplete: Bool { !missingAgent && !needsSource && (!usesAPI || chosen != nil) }
+  func agentOption(_ id: String) -> (String, String) {
+    let name = Session.agentNames[id] ?? id
+    return (id, app.providers.missingAgents.contains(id) ? name + L(" (not found)", "（未找到）") : name)
+  }
 
   func chooseAccount() { if !accounts.contains(where: { $0.id == account }) { account = (accounts.first { $0.isDefault } ?? accounts.first)?.id ?? "" } }
   func chooseSource() {
@@ -73,8 +79,8 @@ final class RuntimeChoice {
     chooseAccount()
   }
   func readModels() async {
-    model = ""; catalog = nil; problem = nil; typing = false; typed = ""
-    guard choosesModel, let client = app.store.client else { return }
+    model = ""; catalog = nil; problem = nil; typing = false; typed = ""; loading = false
+    guard !missingAgent, choosesModel, let client = app.store.client else { return }
     loading = true
     defer { if !Task.isCancelled { loading = false } }
     var found: Catalog?, failure: String?
@@ -151,8 +157,17 @@ struct RuntimeFields: View {
           }
         }
       }
-      if !runtime.usesAPI, !runtime.accounts.isEmpty, !runtime.accounts.contains(where: \.usable) {
-        Text(L("\(name) is not installed or not signed in on this Mac.", "这台 Mac 上没有安装或没有登录 \(name)。"))
+      if runtime.missingAgent {
+        HStack(spacing: 10) {
+          Text(L("Install \(name) or add it to this Mac’s PATH.", "这台 Mac 找不到 \(name)，请先安装或将它加入 PATH。"))
+            .foregroundStyle(Color(Theme.yellow)).font(.ui(size: 13)).fixedSize(horizontal: false, vertical: true)
+          Button(L("Check Again", "重新检查")) { Task { await runtime.app.providers.readAccounts() } }.buttonStyle(PillStyle(small: true))
+        }
+      } else if runtime.needsSource {
+        Text(L("OpenCode conversations require a Chat Completions API model source.", "OpenCode 对话需要使用 Chat Completions API 模型源。"))
+          .foregroundStyle(Color(Theme.yellow)).font(.ui(size: 13)).fixedSize(horizontal: false, vertical: true)
+      } else if !runtime.usesAPI, let account = runtime.accounts.first(where: { $0.id == runtime.account }), !account.usable {
+        Text(account.status == "signed_out" ? L("Sign in to \(name) on this Mac.", "请先在这台 Mac 上登录 \(name)。") : L("The \(name) CLI is unavailable.", "\(name) CLI 暂不可用。"))
           .foregroundStyle(Color(Theme.yellow)).font(.ui(size: 13)).fixedSize(horizontal: false, vertical: true)
       }
     }
@@ -162,7 +177,7 @@ struct RuntimeFields: View {
     .onChange(of: runtime.usesAPI) { runtime.effort = ""; runtime.chooseSource() }
     .onChange(of: runtime.agent) { if runtime.usesAPI, !runtime.takesAPI { runtime.usesAPI = false }; runtime.chooseAccount(); runtime.chooseSource() }
     .task { await runtime.read() }
-    .task(id: runtime.agent + runtime.account) { await runtime.readModels() }
+    .task(id: runtime.agent + runtime.account + "\(runtime.missingAgent)") { await runtime.readModels() }
   }
 
   @ViewBuilder private var subscription: some View {

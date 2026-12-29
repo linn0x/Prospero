@@ -145,7 +145,7 @@ final class ChatView: NSView, LinkOpener {
     composer.archived = session.isArchived
     composer.starting = session.status == .starting
     composer.setModel(session.model.map { String($0.prefix(28)) })
-    composer.setOptions(L("Options", "选项") + " · " + Self.policy(session.approvalPolicy))
+    composer.setOptions(L("Options", "选项") + " · " + (session.agent.chatApprovals ? Self.policy(session.approvalPolicy) : L("No tool prompts", "工具免审批")))
     if session.revision != revision { revision = session.revision; loadQueue() }
   }
   static func policy(_ name: String?) -> String {
@@ -291,11 +291,15 @@ final class ChatView: NSView, LinkOpener {
   func chooseOptions(from view: IconButton) {
     Task {
       let menu = NSMenu(), current = app.store.sessions[id]?.approvalPolicy ?? "strict"
-      menu.addItem(.sectionHeader(title: L("Approvals", "审批")))
-      for policy in ["strict", "standard", "yolo"] {
-        let item = ActionItem(Self.policy(policy)) { [weak self] in self?.change("approval-policy", ["policy": policy]) }
-        item.state = policy == current ? .on : .off
-        menu.addItem(item)
+      if app.store.sessions[id]?.agent.chatApprovals == false {
+        menu.addItem(.sectionHeader(title: L("Antigravity runs tools without asking outside Plan mode.", "Antigravity 执行模式下直接调用工具。")))
+      } else {
+        menu.addItem(.sectionHeader(title: L("Approvals", "审批")))
+        for policy in ["strict", "standard", "yolo"] {
+          let item = ActionItem(Self.policy(policy)) { [weak self] in self?.change("approval-policy", ["policy": policy]) }
+          item.state = policy == current ? .on : .off
+          menu.addItem(item)
+        }
       }
       if let modes: Modes = try? await client().get("/v1/agent-sessions/\(id)/modes"), !modes.modes.isEmpty {
         menu.addItem(.sectionHeader(title: L("Mode", "模式")))

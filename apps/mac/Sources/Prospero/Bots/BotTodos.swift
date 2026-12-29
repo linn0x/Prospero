@@ -37,7 +37,8 @@ final class BotTodos {
     if allowed != options { options = allowed }
   }
   private static func items(_ thread: BotThread, _ client: DaemonClient) async throws -> [Reminder] {
-    let page = try await client.timeline(thread.sessionId, limit: 12)
+    // Follow-up messages push the scheduler's original instruction off the last page.
+    let page: TimelinePage = try await client.get("/v1/sessions/\(thread.sessionId)/timeline", ["after": "0", "limit": "12"])
     guard let first = page.items.first(where: { if case .message(user: true, _, _) = $0.body { true } else { false } }) else { throw URLError(.cannotParseResponse) }
     var text = first.preview
     if first.isCut {
@@ -78,6 +79,7 @@ struct BotTodoList: View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 2) {
           if todos.failed { Notice(kind: .warning, text: L("Some reminders could not be read. Trying again…", "部分提醒读取失败，正在重试…")).padding(.bottom, 6) }
+          if let problem = room.app.bots.workProblem { Notice(kind: .warning, text: L("Could not refresh assignments. ", "交办进度刷新失败。") + problem).padding(.bottom, 6) }
           ForEach(BotTodos.Group.allCases, id: \.self) { group in
             let items = rows.filter { todos.group($0) == group }, open = !words.isEmpty || !todos.closed.contains(group)
             if !items.isEmpty {
@@ -138,10 +140,11 @@ private struct TodoRow: View {
   }
 
   private func state(_ job: BotJob) -> some View {
-    HStack(spacing: 6) {
-      Button(job.state == "done" ? group == .done ? L("Result", "结果") : L("Review Result", "验收结果") : BotWords.state(job.state)) {
+    let action = job.state == "done" ? group == .done ? L("Result", "结果") : L("Review Result", "验收结果") : BotWords.state(job.state)
+    return HStack(spacing: 6) {
+      Button(action) {
         if job.state == "done" { review(job) } else { room.session = item.session; room.tab = .chat }
-      }.buttonStyle(PillStyle(prominent: job.state == "done" && group != .done, small: true))
+      }.buttonStyle(PillStyle(prominent: job.state == "done" && group != .done, small: true)).accessibilityLabel(action).disabled(job.state == "done" && room.busy != nil)
       if !job.isOver { Button(L("Stop", "停止")) { send(.control("cancel", job.id)) }.buttonStyle(PillStyle(small: true)) }
       else if group == .mine, todos.form?.item != item.id { Button(job.state == "done" ? L("Revise…", "修改…") : L("Try Again…", "重新交办…")) { todos.open(item) }.buttonStyle(PillStyle(small: true)) }
     }
@@ -154,9 +157,12 @@ private struct TodoRow: View {
   }
   private func review(_ job: BotJob) {
     room.run("result") { [room, item, controller] in
-      guard let client = room.app.store.client else { return }
-      let found = try await client.work(job.parent).jobs.first { $0.id == job.id }
-      controller?.showSheet { ResultSheet(room: room, item: item, text: found?.result ?? L("There is no text.", "没有文字结果。"), close: $0) }
+      guard let client = room.app.store.client else { throw URLError(.cannotConnectToHost) }
+      let found = try await client.work(job.parent)
+      guard let text = found.review(job), let controller else {
+        throw FeatureError(code: "", message: L("The result is unavailable or has changed. Check the conversation.", "结果无法读取或已更新，请打开对话查看。"))
+      }
+      controller.showSheet { ResultSheet(room: room, item: item, job: job.id, text: text, close: $0) }
     }
   }
 }
@@ -171,6 +177,7 @@ extension BotTodos {
 private struct ResultSheet: View {
   let room: BotRoom
   let item: Reminder
+  let job: String
   let text: String
   let close: () -> Void
   var body: some View {
@@ -182,7 +189,7 @@ private struct ResultSheet: View {
         Button(L("Open Chat", "打开对话")) { room.session = item.session; room.tab = .chat; close() }.buttonStyle(PillStyle())
         Spacer()
         Button(L("Close", "关闭"), action: close).keyboardShortcut(.cancelAction).buttonStyle(PillStyle())
-        if room.todos.group(item) != .done { Button(L("Accept", "验收通过")) { room.todos.toggle(item); close() }.keyboardShortcut(.defaultAction).buttonStyle(PillStyle(prominent: true)) }
+        if room.todos.group(item) != .done, room.todos.job(item)?.id == job { Button(L("Accept", "验收通过")) { room.todos.toggle(item); close() }.keyboardShortcut(.defaultAction).buttonStyle(PillStyle(prominent: true)) }
       }.padding(.horizontal, 16).padding(.vertical, 13)
     }.foregroundStyle(Color(Theme.text)).tint(Color(Theme.accent)).frame(width: 620).background(SheetBack())
   }
@@ -211,7 +218,7 @@ private struct HandOver: View {
         .font(.ui(size: 12)).foregroundStyle(Color(Theme.muted)).fixedSize(horizontal: false, vertical: true)
       if form.mode != "code", let target { Text(target.workspace.isEmpty ? L("Works in a folder of its own.", "在独立的临时文件夹中进行。") : target.workspace).font(.ui(size: 11)).foregroundStyle(Color(Theme.muted)).lineLimit(1).truncationMode(.middle).help(target.workspace) }
       HStack(spacing: 6) {
-        Button(L("Confirm and Run", "确认并执行")) { go(target!) }.buttonStyle(PillStyle(prominent: true, small: true)).disabled(!ready || room.busy != nil)
+        Button(L("Confirm and Run", "确认并执行")) { if let target, ready { go(target) } }.buttonStyle(PillStyle(prominent: true, small: true)).disabled(!ready || room.busy != nil)
         Button(L("Cancel", "取消")) { room.todos.form = nil }.buttonStyle(PillStyle(small: true))
       }
     }.card(10)

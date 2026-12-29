@@ -86,7 +86,8 @@ private func event(_ json: String) throws -> ChatEvent { try JSONDecoder().decod
   try JSONSerialization.data(withJSONObject: ["prospero.hosts.v1": NSNull()]).write(to: folder.appendingPathComponent("manifest.json"))
   try Data(hosts.utf8).write(to: folder.appendingPathComponent("f1c0a1b6d79e96d1e45cd1e2ee7a5f6c"))
   let computers = Computers(vault: FileVault(folder.appendingPathComponent("vault")))
-  #expect(computers.adopt(found) == 1 && computers.adopt(found) == 0)
+  #expect(try computers.adopt(found) == 1)
+  #expect(try computers.adopt(found) == 0)
   #expect(Computers(vault: FileVault(folder.appendingPathComponent("vault"))).list == computers.list)
   // A code without a relay must not replace a computer that is reached only through one.
   var relayOnly = found[0].host
@@ -258,4 +259,101 @@ private func until(_ what: String, seconds: Double = 15, seen: @MainActor () -> 
   #expect(Speech.append("run it", to: "then") == "then run it")
   #expect(Speech.append("。好", to: "行") == "行。好")
   #expect(Speech.append("  ", to: "行") == "行")
+}
+
+@MainActor @Test func vaultFailuresKeepTheLastKnownPairing() throws {
+  struct ReadOnly: RemoteVault {
+    let data: Data
+    func read() -> Data? { data }
+    func write(_ data: Data) throws { throw CocoaError(.fileWriteNoPermission) }
+  }
+  let bytes = Data(repeating: 5, count: 32)
+  let host = RemoteHost(name: "Studio", addrs: ["studio.local"], port: 4343, token: "fixture", daemonKey: bytes, publicKey: bytes, secretKey: bytes, relay: nil)
+  let saved = PairedComputer(host: host)
+  let computers = Computers(vault: ReadOnly(data: try JSONEncoder().encode([saved])))
+  var next = saved
+  next.host.lastGoodAddr = "studio.local"
+  #expect(!next.requiresReconnect(from: saved))
+  next.host.token = "replacement"
+  #expect(next.requiresReconnect(from: saved))
+  #expect(throws: CocoaError.self) { try computers.add(next.host) }
+  #expect(throws: CocoaError.self) { try computers.change(saved.id) { $0.host.port = 8080 } }
+  #expect(throws: CocoaError.self) { try computers.remove(saved.id) }
+  #expect(computers.list == [saved])
+  let damaged = Computers(vault: ReadOnly(data: Data("bad".utf8)))
+  #expect(damaged.loadError != nil)
+  #expect(throws: DecodingError.self) { try damaged.adopt([saved]) }
+  #expect(damaged.list.isEmpty)
+  for wrong in ["[]", "[bad]:2", "[::1", "a:b:c", "a\tb", "host?port=3", "user@host"] {
+    #expect(Computers.address(wrong) == nil)
+  }
+}
+
+@Test func conversationReplayKeepsAgentAndTurnBoundaries() throws {
+  var log = ChatLog()
+  let delta = try event(#"{"kind":"text.delta","msgId":"one","delta":"a"}"#)
+  let other = try event(#"{"kind":"text.delta","msgId":"one","agentId":"sub","delta":"b"}"#)
+  let end = try event(#"{"kind":"turn.end","msgId":"one","turnId":"first"}"#)
+  log.reset([delta, other, delta, end, end], seq: 5)
+  #expect(log.items.map(\.id) == ["a:one", "a:sub:one", "end:first"])
+  guard case .assistant(let reply) = log.items[0].body else { Issue.record("missing reply"); return }
+  #expect(reply.text == "aa" && reply.done)
+  log.reset([other, delta, end], seq: 3)
+  #expect(log.items.map(\.id) == ["a:sub:one", "a:one", "end:first"])
+  #expect(log.seq == 3)
+}
+
+@Test func replayKeepsClosedRequestsClosed() throws {
+  var log = ChatLog()
+  let records = try [
+    #"{"kind":"reasoning.delta","msgId":"a","delta":"part"}"#,
+    #"{"kind":"reasoning.delta","msgId":"a","delta":"whole","replace":true}"#,
+    #"{"kind":"tool.start","callId":"c","tool":"Read","summary":"read"}"#,
+    #"{"kind":"tool.end","callId":"c","state":"success","summary":"ok"}"#,
+    #"{"kind":"tool.start","callId":"c","tool":"Read","summary":"read"}"#,
+    #"{"kind":"permission.resolved","reqId":"p","action":"Edit","summary":"change","reply":"reject"}"#,
+    #"{"kind":"permission.request","reqId":"p","agentId":"child","tool":"Write","resolved":true}"#,
+    #"{"kind":"question.resolved","reqId":"q","questions":[{"id":"1","header":"","question":"Continue?","options":[],"multiSelect":false,"allowOther":true}],"cancelled":false}"#,
+    #"{"kind":"question.request","reqId":"s","questions":[{"id":"1","header":"","question":"Code?","options":[],"multiSelect":false,"allowOther":true,"secret":true}]}"#,
+    #"{"kind":"question.resolved","reqId":"s","answers":[{"questionId":"1","values":["hidden"]}]}"#,
+  ].map(event)
+  log.reset(records, seq: 10)
+  #expect(log.waiting.isEmpty && log.items.count == 6)
+  guard case .assistant(let text) = log.items[0].body, case .tool(let tool) = log.items[1].body,
+    case .permission(let rejected) = log.items[2].body, case .permission(let legacy) = log.items[3].body,
+    case .question(let answered) = log.items[4].body, case .question(let secret) = log.items[5].body
+  else { Issue.record("Unexpected replay"); return }
+  #expect(text.reasoning == "whole" && tool.state == "success" && tool.result == "ok")
+  #expect(rejected.resolved == "reject" && legacy.resolved == "resolved" && legacy.action == "Write")
+  #expect(answered.outcomeKnown && !answered.cancelled && secret.answers == [])
+  log.reset([], seq: 0)
+  log.apply(records[0])
+  #expect(log.items.count == 1)
+}
+
+@Test func nativeWordBindingsAndApprovalOutcomes() throws {
+  #expect(TerminalKey.bound("\u{1b}[D", control: false, option: true, application: false, kitty: 0) == "\u{1b}b")
+  #expect(TerminalKey.bound("\u{1b}[C", control: false, option: true, application: true, kitty: 0) == "\u{1b}f")
+  let record = try JSONDecoder().decode(TimelineRecord.self, from: Data(#"{"id":"1","turnId":"t","position":1,"revision":2,"preview":"","bytes":0,"generation":1,"body":{"kind":"permission_request","requestId":"p","tool":"Edit","resolved":true,"allowed":false}}"#.utf8))
+  #expect(record.allowed == false && record.cancelled == nil)
+}
+
+@MainActor @Test func aRefusedMessageDoesNotCancelAnotherOperation() throws {
+  let body = #"{"type":"error","requestType":"chat.send","requestId":"b","sid":"s","message":"busy"}"#
+  let error = try JSONDecoder().decode(RemoteLink.Message.self, from: Data(body.utf8))
+  var files = RemoteLink.Answer(["fs.listing"], sid: "s")
+  files.requestType = "fs.list"
+  #expect(!files.matchesFailure(error))
+  #expect(!RemoteLink.Answer(["session.history.result"], requestId: "a").matchesFailure(error))
+  var send = RemoteLink.Answer([], requestId: "b")
+  send.requestType = "chat.send"
+  #expect(send.matchesFailure(error))
+  let feed = ChatFeed(sid: "s")
+  for id in ["a", "b", "c"] { feed.sent("same", pictures: 0, id: id) }
+  feed.failed("b", reason: "busy")
+  feed.arrived("same")
+  feed.arrived("same")
+  #expect(feed.sending.count == 1 && feed.sending.first?.failure == "busy")
+  feed.dismissFailure("b")
+  #expect(feed.sending.isEmpty)
 }

@@ -19,8 +19,8 @@ struct StartView: View {
   }
 
   private var content: some View {
-    let live = app.sorted(app.store.sessions.values.filter { !$0.isArchived && !app.isInner($0) || $0.needsAttention && !$0.isArchived })
-    let waiting = live.filter(\.needsAttention).prefix(6), recent = live.filter { !$0.needsAttention }.sorted { $0.updatedAt > $1.updatedAt }.prefix(6)
+    let live = app.sorted(app.store.sessions.values.filter { !$0.isArchived && (!app.isInner($0) || $0.needsAttention) })
+    let waiting = live.filter(\.needsAttention).prefix(6), recent = live.filter { !$0.needsAttention }.prefix(6)
     let offline = app.store.link != .online && app.store.link != .connecting || app.daemonState == .starting
     return VStack(spacing: 14) {
       Text(L("No session open", "没有打开的会话")).font(.ui(size: 15, weight: .medium))
@@ -47,9 +47,10 @@ struct StartView: View {
   }
 
   private func row(_ session: Session) -> some View {
-    let member = app.inner(session)
-    let detail = session.status == .waitingPermission ? L("Needs your approval", "等你批准") : session.status == .waitingInput ? L("Waiting for an answer", "等你回答") : member?.group ?? app.projectName(session.workspace)
-    return StartRow(title: member?.name ?? session.label, detail: detail, icon: Icon.agent(session.agent.rawValue), mark: Mark(session, unread: app.preferences.values.unreadSessions.contains(session.id))) { model.visit(session.id) }
+    let member = app.inner(session), state = app.attention(for: session)
+    let detail = !state.waiting ? member?.group ?? app.projectName(session.workspace)
+      : session.status == .waitingPermission || session.status == .waitingApproval ? L("Needs your approval", "等你批准") : L("Waiting for an answer", "等你回答")
+    return StartRow(title: member?.name ?? session.label, detail: detail, icon: Icon.agent(session.agent.rawValue), mark: Mark(session, state)) { model.visit(session.id) }
   }
 }
 

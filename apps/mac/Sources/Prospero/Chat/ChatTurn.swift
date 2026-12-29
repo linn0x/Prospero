@@ -778,13 +778,23 @@ final class TurnView: Block {
       case .reasoning: let text = view(record, "r") { TraceText(thoughts: true) }; text.show(store.text(record)); return text
       case .tool(let name, let state, let summary, _): let tool = view(record, "c") { ToolView() }; tool.show(record, name, state, summary); return tool
       case .permission(let request, let name, let resolved):
-        if resolved { let note = view(record, "n") { NoteView() }; note.show("shield-alert", L("Answered: ", "已处理的审批：") + (record.preview.isEmpty ? name : record.preview)); return note }
+        if resolved {
+          let label = record.allowed.map { $0 ? L("Allowed", "已允许") : L("Denied", "已拒绝") } ?? L("Handled", "已处理")
+          let note = view(record, "n") { NoteView() }
+          note.show("shield-alert", label + " · " + (record.preview.isEmpty ? name : record.preview))
+          return note
+        }
         let card = view(record, "p") { PermissionCard(request) }
         card.asker = turn.job?.worker
         card.show(store.text(record), name)
         return card
       case .question(let request, let questions, let resolved):
-        if resolved { let note = view(record, "n") { NoteView() }; note.show("list-checks", L("Answered: ", "已回答：") + questions.map(\.question).joined(separator: " · ")); return note }
+        if resolved {
+          let label = record.cancelled.map { $0 ? L("Cancelled", "已取消") : L("Answered", "已回答") } ?? L("Handled", "已处理")
+          let note = view(record, "n") { NoteView() }
+          note.show("list-checks", label + " · " + questions.map(\.question).joined(separator: " · "))
+          return note
+        }
         let card = view(record, "q") { QuestionCard(request, questions) }
         card.asker = turn.job?.worker
         return card

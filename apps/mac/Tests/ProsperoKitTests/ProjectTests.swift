@@ -42,6 +42,24 @@ private func file(_ name: String, _ kind: String = "file") -> ProjectFile { Proj
   #expect(GitStatus.batches([]).isEmpty)
 }
 
+@Test func phoneHasSeparateGitActionsForEachSide() throws {
+  let status = try JSONDecoder().decode(GitState.self, from: Data("""
+    {"branch":"main","ahead":0,"behind":0,"files":[
+      {"path":"both","index":"M","worktree":"M","untracked":false},
+      {"path":"staged","index":"M","worktree":" ","untracked":false},
+      {"path":"fresh","index":"?","worktree":"?","untracked":true},
+      {"path":"moved","originalPath":"old","index":"R","worktree":"M","untracked":false},
+      {"path":"conflict","index":"U","worktree":"U","untracked":false}
+    ]}
+    """.utf8))
+  let changes = status.changes
+  #expect(Set(changes.map(\.id)).count == changes.count)
+  #expect(changes.filter(\.staged).map(\.id.path) == ["both", "staged", "moved", "conflict"])
+  #expect(changes.filter { !$0.staged }.map(\.id.path) == ["both", "fresh", "moved", "conflict"])
+  #expect(changes.filter(\.canDiscard).map(\.id.path) == ["both", "moved"])
+  #expect(changes.filter { $0.id.path == "moved" }.map(\.paths) == [["moved", "old"], ["moved"]])
+}
+
 @Test func patchFollowsTheCountsAndPairsLines() {
   let patch = Patch("""
     diff --git a/q.sql b/q.sql

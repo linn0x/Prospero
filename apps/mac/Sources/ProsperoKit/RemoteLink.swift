@@ -48,6 +48,8 @@ public final class RemoteLink: @unchecked Sendable {
     public var sessions: @Sendable ([String: RemoteSession]) -> Void
     /// Every message that is not terminal output, by its type and as it arrived.
     public var message: (@Sendable (String, Data) -> Void)?
+    /// An operation without its own reply, such as sending a message, failed.
+    public var failure: (@Sendable (_ sid: String?, _ request: String?, _ reason: String) -> Void)?
     /// Milliseconds a question took to come back.
     public var latency: (@Sendable (Int) -> Void)?
     /// The address that worked, nil for the relay.
@@ -69,6 +71,14 @@ public final class RemoteLink: @unchecked Sendable {
   public struct Answer: Sendable {
     public var types: Set<String>
     public var requestId, sid, path: String?
+    var requestType: String?
+    func matchesFailure(_ error: Message) -> Bool {
+      if let kind = error.requestType, kind != requestType { return false }
+      if let id = error.requestId { return id == requestId }
+      if let session = error.sid, session != sid { return false }
+      if let file = error.path, file != path { return false }
+      return true
+    }
     /// The answer says nothing of the question; the next of its type is it.
     public var byTypeAlone = false
     public init(_ types: Set<String>, requestId: String? = nil, sid: String? = nil, path: String? = nil, byTypeAlone: Bool = false) {
@@ -77,7 +87,7 @@ public final class RemoteLink: @unchecked Sendable {
   }
 
   let queue = DispatchQueue(label: "ai.prospero.remote", qos: .userInteractive)
-  private let host: RemoteHost
+  private var host: RemoteHost
   private let handlers: Handlers
   var isOnline: Bool { state.isOnline }
   private var state = State.idle { didSet { if state != oldValue { handlers.state(state) } } }
@@ -85,6 +95,7 @@ public final class RemoteLink: @unchecked Sendable {
   private var connection: NWConnection?
   private var channel: SecureChannel?
   private var capabilities: Set<String> = []
+  fileprivate var canSizePhone: Bool { options.platform == "ios" && capabilities.contains("term.phone-size.v1") }
   private var sessions: [String: RemoteSession] = [:] { didSet { if sessions != oldValue { handlers.sessions(sessions) } } }
   /// Raised by every new connection and by disconnecting, to void what waits.
   private var generation = 0
@@ -99,7 +110,7 @@ public final class RemoteLink: @unchecked Sendable {
   private var browsing: (place: RemotePlace, done: CheckedContinuation<RemoteFolder, any Error>)?
   private var pending: [(id: Int, answer: Answer, done: CheckedContinuation<Data, any Error>)] = []
   private var questions = 0
-  private let options: Options
+  private var options: Options
   private static let pauses = [0.25, 0.5, 1, 2, 5]
 
   public init(_ host: RemoteHost, options: Options = Options(), handlers: Handlers) { self.host = host; self.options = options; self.handlers = handlers }
@@ -114,6 +125,21 @@ public final class RemoteLink: @unchecked Sendable {
         self.waiting.append(done)
         if self.attempts.isEmpty { self.start() }
       }
+    }
+  }
+
+  /// Keep the link object that open terminal panes hold. Its next hello
+  /// reattaches them at their own cursors, just as after a network break.
+  func update(_ host: RemoteHost, way: Options.Way) {
+    queue.async {
+      guard host.id == self.host.id else { return }
+      self.drop()
+      self.finish(.cancelled)
+      self.host = host
+      self.options.way = way
+      self.retry = 0
+      self.terminals.values.forEach { $0.disconnected() }
+      self.start()
     }
   }
 
@@ -188,6 +214,7 @@ public final class RemoteLink: @unchecked Sendable {
       queue.async {
         guard self.state.isOnline else { return done.resume(throwing: RemoteProblem.closed) }
         var message = message, answer = answer
+        answer.requestType = message["type"]?.string
         if answer.requestId == nil, answer.sid == nil, answer.path == nil, !answer.byTypeAlone {
           let request = UUID().uuidString.lowercased()
           message["requestId"] = .string(request)
@@ -384,7 +411,7 @@ public final class RemoteLink: @unchecked Sendable {
       if let message = try? JSONDecoder().decode(Message.self, from: text) {
         handle(message)
         if self.connection === connection, !message.type.hasPrefix("term.") {
-          settle(message, text)
+          if message.type != "error" { settle(message, text) }
           handlers.message?(message.type, text)
         }
       }
@@ -397,10 +424,13 @@ public final class RemoteLink: @unchecked Sendable {
     case "connection.pong":
       if let pinged { handlers.latency?(Int((DispatchTime.now().uptimeNanoseconds - pinged.uptimeNanoseconds) / 1_000_000)) }
       pinged = nil
+    case "term.size.state":
+      guard let sid = message.sid, let owned = message.owned else { return }
+      for terminal in terminals.values where terminal.session == sid { terminal.sizing(owned) }
+      if let error = message.error, message.action != "renew" { handlers.failure?(sid, nil, error) }
     case "term.snapshot", "term.output":
-      guard let sid = message.sid, let seq = message.seq else { return }
+      guard let sid = message.sid else { return }
       for terminal in terminals.values where terminal.session == sid { terminal.show(message) }
-      send(["type": "term.ack", "sid": sid, "seq": seq])
     case "session.state": if let session = message.session { note(session) }
     case "session.create.result":
       if message.ok == true, let session = message.session { note(session) }
@@ -414,22 +444,53 @@ public final class RemoteLink: @unchecked Sendable {
       browsing.done.resume(returning: RemoteFolder(place: browsing.place, cwd: message.cwd ?? "", folders: folders, hasDrives: hasDrives))
     case "error":
       if message.code == "auth_failed" { return lost(.unpaired) }
-      // Requests are answered in order, and this names none of them.
-      if message.code == "session_not_found" { terminals.values.filter { !$0.shown }.min { $0.asked < $1.asked }?.gone() }
-      else if let browsing { self.browsing = nil; browsing.done.resume(throwing: RemoteProblem.refused(message.message ?? "")) }
-      else if creating.count == 1, let (request, done) = creating.first { creating[request] = nil; done.resume(throwing: RemoteProblem.refused(message.message ?? "")) }
-      else if message.code == "shell_not_allowed" { terminals.values.forEach { $0.refused(message.message ?? "") } }
+      let kind = message.requestType, reason = message.message ?? message.code ?? "请求失败"
+      if kind == "session.create", let id = message.requestId, let done = creating.removeValue(forKey: id) {
+        return done.resume(throwing: RemoteProblem.refused(reason))
+      }
+      if kind == "workspace.list", let browsing, message.path == nil || message.path == browsing.place.path {
+        self.browsing = nil
+        return browsing.done.resume(throwing: RemoteProblem.refused(reason))
+      }
+      if kind == "term.size" {
+        for terminal in terminals.values where terminal.session == message.sid { terminal.sizing(false) }
+        handlers.failure?(message.sid, nil, reason)
+        return
+      }
+      if kind == "session.attach" || kind?.hasPrefix("term.") == true || kind == nil && message.code == "shell_not_allowed" {
+        let panes = terminals.values.filter { message.sid == nil || $0.session == message.sid }
+        if !panes.isEmpty {
+          for pane in panes {
+            if message.code == "session_not_found" { pane.gone() } else { pane.refused(reason) }
+          }
+          return
+        }
+      }
+      // An old daemon may omit all identifiers. Never fail several unrelated
+      // requests for a single error, or attribute it to a different session.
+      if let index = pending.firstIndex(where: { $0.answer.matchesFailure(message) }) {
+        return pending.remove(at: index).done.resume(throwing: RemoteProblem.refused(reason))
+      }
+      if kind == nil, message.requestId == nil {
+        if message.code == "session_not_found", let pane = terminals.values.filter({ !$0.shown && (message.sid == nil || $0.session == message.sid) }).min(by: { $0.asked < $1.asked }) {
+          return pane.gone()
+        }
+        if message.sid == nil, let browsing {
+          self.browsing = nil
+          return browsing.done.resume(throwing: RemoteProblem.refused(reason))
+        }
+        if message.sid == nil, creating.count == 1, let (request, done) = creating.first {
+          creating[request] = nil
+          return done.resume(throwing: RemoteProblem.refused(reason))
+        }
+      }
+      handlers.failure?(message.sid, message.requestId, reason)
     default: break
     }
   }
 
   /// Gives the answer to whoever asked.
   private func settle(_ message: Message, _ text: Data) {
-    if message.type == "error" {
-      // It names no question. Those of its session come first, then the oldest.
-      guard let index = pending.firstIndex(where: { message.sid != nil && $0.answer.sid == message.sid }) ?? pending.indices.first else { return }
-      return pending.remove(at: index).done.resume(throwing: RemoteProblem.refused(message.message ?? message.code ?? ""))
-    }
     guard let index = pending.firstIndex(where: {
       $0.answer.types.contains(message.type) && ($0.answer.requestId == nil || $0.answer.requestId == message.requestId)
         && ($0.answer.sid == nil || $0.answer.sid == message.sid) && ($0.answer.path == nil || $0.answer.path == message.path)
@@ -527,10 +588,12 @@ public final class RemoteLink: @unchecked Sendable {
     struct Host: Decodable { var capabilities: [String]?; var protocolVersion, negotiatedProtocolVersion: Int? }
     struct Entry: Decodable { var name, kind: String }
     struct Event: Decodable { struct Size: Decodable { var cols, rows: UInt16 }; var type: String; var dataB64: String?; var size: Size? }
-    enum Key: String, CodingKey { case type, sid, code, message, error, requestId, path, root, cwd, ansi, dataB64, seq, cols, rows, ok, host, session, sessions, entries, events }
+    enum Key: String, CodingKey { case type, sid, code, message, error, requestId, requestType, path, root, cwd, ansi, dataB64, seq, baseSeq, replay, owned, action, cols, rows, ok, host, session, sessions, entries, events }
     var type: String
-    var sid, code, message, error, requestId, path, root, cwd, ansi, dataB64: String?
-    var seq: Int64?
+    var sid, code, message, error, requestId, requestType, path, root, cwd, ansi, dataB64: String?
+    var seq, baseSeq: Int64?
+    var replay, owned: Bool?
+    var action: String?
     var cols, rows: UInt16?
     var ok: Bool?
     var host: Host?
@@ -544,7 +607,9 @@ public final class RemoteLink: @unchecked Sendable {
       func read<Value: Decodable>(_ key: Key) -> Value? { try? fields.decodeIfPresent(Value.self, forKey: key) }
       type = try fields.decode(String.self, forKey: .type)
       sid = read(.sid); code = read(.code); message = read(.message); error = read(.error); requestId = read(.requestId)
+      requestType = read(.requestType)
       path = read(.path); root = read(.root); cwd = read(.cwd); ansi = read(.ansi); dataB64 = read(.dataB64)
+      baseSeq = read(.baseSeq); replay = read(.replay); owned = read(.owned); action = read(.action)
       seq = read(.seq); cols = read(.cols); rows = read(.rows); ok = read(.ok); host = read(.host)
       session = read(.session); sessions = read(.sessions); entries = read(.entries); events = read(.events)
     }
@@ -559,7 +624,10 @@ public final class RemoteTerminal: TerminalSource, @unchecked Sendable {
   private var filter = TerminalQueryFilter()
   private var status = TerminalStatus()
   private var cursor: Int64?
-  private var size: TerminalSize?, granted: TerminalSize?
+  private var awaitingSnapshot = false
+  private var size: TerminalSize?, requested: TerminalSize?
+  private var takeOnInput = true, wantsSize = false
+  private var renewal = 0
   private var over = false, closed = false
   /// Something of it has arrived over this connection.
   private(set) var shown = false
@@ -570,19 +638,26 @@ public final class RemoteTerminal: TerminalSource, @unchecked Sendable {
   public func open() { link.queue.async { if !self.closed { self.link.add(self) } } }
   public func close(done: @escaping @MainActor @Sendable () -> Void) {
     link.queue.async {
+      self.stopSizing()
       self.closed = true
       self.link.remove(self)
       DispatchQueue.main.async(execute: done)
     }
   }
   public func input(_ bytes: Data) { input(bytes) { _ in } }
+  /// Reports generated by the emulator are not typing.
+  public func reply(_ bytes: Data) { send(bytes, typing: false) { _ in } }
   /// The other computer takes at most 8192 bytes in one message. `sent` runs on
   /// the link's queue with how many bytes went; fewer than all when the
   /// connection or the terminal ended on the way.
   public func input(_ bytes: Data, sent: @escaping @Sendable (Int) -> Void) {
+    send(bytes, typing: true, sent: sent)
+  }
+  private func send(_ bytes: Data, typing: Bool, sent: @escaping @Sendable (Int) -> Void) {
     link.queue.async {
+      if typing, !bytes.isEmpty, self.takeOnInput { self.takeSize() }
       var rest = bytes[...]
-      while !rest.isEmpty, self.status.acceptsInput, self.link.isOnline {
+      while !rest.isEmpty, !self.closed, !self.over, self.status.acceptsInput, self.link.isOnline {
         self.link.send(["type": "term.input", "sid": self.session, "dataB64": rest.prefix(Self.piece).base64EncodedString()])
         rest = rest.dropFirst(Self.piece)
       }
@@ -594,16 +669,20 @@ public final class RemoteTerminal: TerminalSource, @unchecked Sendable {
     guard size.isAcceptable else { return }
     link.queue.async { self.size = size; self.fit() }
   }
-  public func takeControl() {}
+  public func takeControl() { link.queue.async { self.takeSize() } }
+  public func release() { link.queue.async { self.stopSizing() } }
 
   // On the link's queue from here.
 
-  func attach() {
+  func attach(resync: Bool = false) {
     guard !over else { return }
     shown = false
-    granted = nil
+    if !resync {
+      sizing(false)
+      takeOnInput = true
+    }
     asked = .now()
-    var request: [String: Any] = ["type": "session.attach", "sid": session, "compact": true]
+    var request: [String: Any] = ["type": "session.attach", "sid": session, "compact": true, "preferSnapshot": true]
     if let cursor { request["lastSeq"] = cursor }
     link.send(request)
     let asked = asked
@@ -616,44 +695,116 @@ public final class RemoteTerminal: TerminalSource, @unchecked Sendable {
   }
 
   func show(_ message: RemoteLink.Message) {
-    guard let seq = message.seq, !closed else { return }
+    guard let seq = message.seq, seq >= 0, !closed else { return }
+    let replay = message.replay == true
+    let feed = replay ? handlers.replay ?? handlers.feed : handlers.feed
     if message.type == "term.snapshot" {
-      filter.reset()
+      guard let data = Self.payload(message) else { return resync() }
+      awaitingSnapshot = false
+      handlers.replace?()
       grid(message.cols, message.rows)
-      draw(Data([27, UInt8(ascii: "c")]))
-    } else if let cursor, seq <= cursor { return }
-    if let events = message.events, !events.isEmpty {
-      for event in events {
-        if event.type == "resize" { grid(event.size?.cols, event.size?.rows) } else if let text = event.dataB64, let data = Data(base64Encoded: text) { draw(data) }
-      }
-    } else if let text = message.dataB64, !text.isEmpty { if let data = Data(base64Encoded: text) { draw(data) } }
-    else if let text = message.ansi, !text.isEmpty { draw(Data(text.utf8)) }
+      filter.snapshot(data, emit: handlers.replay ?? handlers.feed)
+    } else {
+      guard !awaitingSnapshot else { return }
+      if let cursor, seq <= cursor { return }
+      // A compact page may cover several output events. Older hosts omit
+      // baseSeq, so only compare when the page declares its starting point.
+      if let base = message.baseSeq, base != cursor { return resync() }
+      if let events = message.events, !events.isEmpty {
+        for event in events {
+          if event.type == "resize", let size = event.size {
+            grid(size.cols, size.rows)
+          } else if let text = event.dataB64, let data = Data(base64Encoded: text) {
+            filter.push(data, replay: replay, emit: feed)
+          } else { return resync() }
+        }
+      } else if let data = Self.payload(message) {
+        filter.push(data, replay: replay, emit: feed)
+      } else { return resync() }
+    }
     cursor = seq
     live()
+    if let afterDraw = handlers.afterDraw {
+      let asked = asked
+      afterDraw { [weak self] in
+        self?.link.queue.async { [weak self] in
+          guard let self, self.asked == asked, !closed, link.isOnline else { return }
+          acknowledge(seq)
+        }
+      }
+    } else { acknowledge(seq) }
+  }
+  private static func payload(_ message: RemoteLink.Message) -> Data? {
+    if let text = message.dataB64, !text.isEmpty { return Data(base64Encoded: text) }
+    if let ansi = message.ansi { return Data(ansi.utf8) }
+    return message.dataB64 == "" ? Data() : nil
+  }
+  private func resync() {
+    guard !awaitingSnapshot else { return }
+    awaitingSnapshot = true
+    cursor = nil
+    attach(resync: true)
+  }
+  private func acknowledge(_ seq: Int64) {
+    link.send(["type": "term.ack", "sid": session, "seq": seq])
   }
   /// The other computer is connected but did not answer.
   public static let silent = "no answer"
-  func gone() { over = true; publish { $0.phase = .exited(nil) } }
+  func gone() { over = true; sizing(false); publish { $0.phase = .exited(nil) } }
   func refused(_ reason: String) { publish { $0.phase = .failed(reason) } }
-  func disconnected() { if !over { publish { $0.phase = .reconnecting("") } } }
+  func disconnected() { if !over { sizing(false); publish { $0.phase = .reconnecting("") } } }
 
   private func live() {
     shown = true
-    publish { $0.phase = .live }
-    fit()
+    publish { $0.phase = .live; $0.canSizePhone = link.canSizePhone }
   }
   private func grid(_ cols: UInt16?, _ rows: UInt16?) {
     guard let cols, let rows else { return }
-    granted = TerminalSize(cols: cols, rows: rows)
     handlers.grid(TerminalSize(cols: cols, rows: rows))
   }
-  /// The other computer keeps its own size while someone there uses the terminal.
-  private func fit() {
-    guard status.phase == .live, let size, size != granted else { return }
-    granted = size
-    link.send(["type": "term.resize", "sid": session, "cols": Int(size.cols), "rows": Int(size.rows)])
+  /// Layout only records a preference until the user types or asks to fit.
+  /// Once the Mac takes the size back, only an explicit action can reclaim it.
+  private func takeSize() {
+    guard !closed, !over, status.acceptsInput, link.isOnline, link.canSizePhone else { return }
+    takeOnInput = false
+    wantsSize = true
+    fit()
   }
-  private func draw(_ data: Data) { filter.push(data, emit: handlers.feed) }
+  private func fit() {
+    guard wantsSize, let size, size != requested else { return }
+    // While the first request is in flight, keep the newest preference.
+    guard status.phoneSizing || requested == nil else { return }
+    requested = size
+    sendSize(status.phoneSizing ? "fit" : "take", size)
+  }
+  private func sendSize(_ action: String, _ size: TerminalSize) {
+    link.send(["type": "term.size", "sid": session, "action": action, "cols": Int(size.cols), "rows": Int(size.rows)])
+  }
+  private func stopSizing() {
+    if wantsSize, let requested, link.isOnline { sendSize("release", requested) }
+    sizing(false)
+  }
+  func sizing(_ owned: Bool) {
+    guard owned else {
+      renewal += 1
+      wantsSize = false
+      requested = nil
+      publish { $0.phoneSizing = false }
+      return
+    }
+    guard wantsSize, !status.phoneSizing else { return }
+    publish { $0.phoneSizing = true }
+    fit()
+    renew(renewal)
+  }
+  private func renew(_ generation: Int) {
+    link.queue.asyncAfter(deadline: .now() + 8) { [weak self] in
+      guard let self, renewal == generation, status.phoneSizing, let requested, link.isOnline, !closed, !over else { return }
+      sendSize("renew", requested)
+      renew(generation)
+    }
+  }
+
   private func publish(_ change: (inout TerminalStatus) -> Void) {
     let old = status
     change(&status)

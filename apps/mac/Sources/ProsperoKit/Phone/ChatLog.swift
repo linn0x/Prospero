@@ -47,7 +47,7 @@ public struct ChatLog: Sendable {
     public var reqId: String
     public var questions: [AgentQuestion]
     public var answers: [QuestionAnswer]?
-    public var cancelled = false
+    public var cancelled = false, outcomeKnown = false
     public var isOpen: Bool { answers == nil && !cancelled }
   }
   public struct Trajectory: Equatable, Sendable {
@@ -57,6 +57,9 @@ public struct ChatLog: Sendable {
     public var durationMs, inputTokens, outputTokens: Int64?
   }
 
+  // The log only appends or replaces in place. A first delta or turn end
+  // would otherwise walk the entire history to discover it is new.
+  private var positions: [String: Int] = [:]
   public private(set) var items: [Item] = [] { didSet { revision &+= 1 } }
   /// Changes whenever the items do, so that what is made from them can be kept until then.
   public private(set) var revision = 0
@@ -65,7 +68,7 @@ public struct ChatLog: Sendable {
   public init() {}
 
   public mutating func reset(_ events: [ChatEvent], seq: Int64) {
-    items = []
+    items = []; positions = [:]
     events.forEach { apply($0) }
     self.seq = seq
   }
@@ -75,55 +78,71 @@ public struct ChatLog: Sendable {
   public mutating func apply(_ event: ChatEvent) {
     let agent = event.agentId
     func key(_ prefix: String, _ id: String) -> String { agent.map { "\(prefix):\($0):\(id)" } ?? "\(prefix):\(id)" }
-    func add(_ id: String, _ body: Item.Body) { items.append(Item(id: id, msgId: event.msgId, agentId: agent, body: body)) }
+    func add(_ id: String, _ body: Item.Body) {
+      positions[id] = items.count
+      items.append(Item(id: id, msgId: event.msgId, agentId: agent, body: body))
+    }
     switch event.kind {
     case "user.message":
       add(key("u", event.msgId ?? "\(items.count)"), .user(text: Self.withoutMemory(event.text ?? ""), attachments: event.attachments ?? []))
     case "text.delta", "reasoning.delta":
       let id = key("a", event.msgId ?? ""), delta = event.delta ?? ""
       var reply = Reply()
-      let index = last { $0.id == id }
+      let index = positions[id]
       if let index, case .assistant(let old) = items[index].body { reply = old }
       if event.kind == "text.delta" {
         reply.text = event.replace == true ? delta : reply.text + delta
         if let phase = event.phase { reply.phase = phase }
-      } else { reply.reasoning += delta }
+      } else { reply.reasoning = event.replace == true ? delta : reply.reasoning + delta }
       if let index { items[index].body = .assistant(reply) } else { add(id, .assistant(reply)) }
     case "assistant.text", "reasoning":
       // A sub-agent's history comes as whole texts, one a record, named by the record and not by the turn.
       let id = key("a", event.callId ?? event.msgId ?? "\(items.count)")
       var reply = Reply()
-      let index = last { $0.id == id }
+      let index = positions[id]
       if let index, case .assistant(let old) = items[index].body { reply = old }
       if event.kind == "reasoning" { reply.reasoning = event.text ?? "" } else { reply.text = event.text ?? "" }
       reply.done = true
       if let index { items[index].body = .assistant(reply) } else { add(id, .assistant(reply)) }
-    case "tool.start":
-      add(key("t", event.callId ?? ""), .tool(Tool(callId: event.callId ?? "", tool: event.tool ?? "tool", input: event.summary ?? "", state: "running", diff: event.diff)))
-    case "tool.end":
-      let index = last { if case .tool(let tool) = $0.body { tool.callId == event.callId && $0.agentId == agent } else { false } }
-      var tool = Tool(callId: event.callId ?? "", tool: event.tool ?? "tool", input: "", state: "")
-      if let index, case .tool(let old) = items[index].body { tool = old }
-      tool.state = event.state ?? "success"
-      tool.result = event.summary
-      if event.hasMore == true { tool.hasMore = true }
+    case "tool.start", "tool.end":
+      guard let call = event.callId else { return }
+      let id = key("t", call)
+      var tool = Tool(callId: call, tool: event.tool ?? "tool", input: "", state: "running")
+      if let index = positions[id], case .tool(let old) = items[index].body { tool = old }
+      if let name = event.tool { tool.tool = name }
       if let diff = event.diff { tool.diff = diff }
-      if let index { items[index].body = .tool(tool) } else { add(key("t", tool.callId), .tool(tool)) }
-    case "permission.auto":
-      add(key("p", event.reqId ?? ""), .permission(Permission(reqId: event.reqId ?? "", action: event.action ?? "", summary: event.summary ?? "", resources: [], auto: event.policy ?? "standard")))
-    case "permission.request":
-      add(key("p", event.reqId ?? ""), .permission(Permission(reqId: event.reqId ?? "", action: event.action ?? "", summary: event.summary ?? "", resources: event.resources ?? [], diff: event.diff)))
-    case "permission.resolved":
-      guard let index = last({ if case .permission(let it) = $0.body { it.reqId == event.reqId && $0.agentId == agent } else { false } }), case .permission(var it) = items[index].body else { return }
-      it.resolved = event.reply
-      items[index].body = .permission(it)
-    case "question.request":
-      add(key("q", event.reqId ?? ""), .question(Question(reqId: event.reqId ?? "", questions: event.questions ?? [])))
-    case "question.resolved":
-      guard let index = last({ if case .question(let it) = $0.body { it.reqId == event.reqId && $0.agentId == agent } else { false } }), case .question(var it) = items[index].body else { return }
-      it.answers = event.answers ?? []
-      it.cancelled = event.cancelled == true
-      items[index].body = .question(it)
+      if event.kind == "tool.start" {
+        tool.input = event.summary ?? tool.input
+      } else {
+        tool.state = event.state ?? "success"
+        tool.result = event.summary
+        if event.hasMore == true { tool.hasMore = true }
+      }
+      if let index = positions[id] { items[index].body = .tool(tool) } else { add(id, .tool(tool)) }
+    case "permission.auto", "permission.request", "permission.resolved":
+      guard let request = event.reqId else { return }
+      let id = key("p", request)
+      var it = Permission(reqId: request, action: event.action ?? event.tool ?? "", summary: event.summary ?? "", resources: event.resources ?? [], diff: event.diff)
+      if let index = positions[id], case .permission(let old) = items[index].body { it = old }
+      if event.kind == "permission.auto" { it.auto = event.policy ?? "standard" }
+      if event.kind == "permission.resolved" || event.resolved == true {
+        // Older snapshots sent a bare resolution with a guessed outcome.
+        guard positions[id] != nil || !it.action.isEmpty || !it.summary.isEmpty else { return }
+        it.resolved = event.reply ?? event.allowed.map { $0 ? "once" : "reject" } ?? "resolved"
+      }
+      if let index = positions[id] { items[index].body = .permission(it) } else { add(id, .permission(it)) }
+    case "question.request", "question.resolved":
+      guard let request = event.reqId else { return }
+      let id = key("q", request)
+      var it = Question(reqId: request, questions: event.questions ?? [])
+      if let index = positions[id], case .question(let old) = items[index].body { it = old }
+      if event.kind == "question.resolved" || event.resolved == true {
+        guard !it.questions.isEmpty else { return }
+        it.answers = (event.answers ?? []).filter { answer in it.questions.contains { $0.id == answer.questionId && $0.secret != true } }
+        it.cancelled = event.cancelled == true
+        it.outcomeKnown = event.cancelled != nil || event.answers?.isEmpty == false
+      }
+      if let index = positions[id] { items[index].body = .question(it) } else { add(id, .question(it)) }
     case "subagent.started":
       guard let subagent = event.subagent else { return }
       if let index = last({ $0.id == "s:\(subagent.id)" }) { items[index].body = .subagent(subagent) }
@@ -137,7 +156,7 @@ public struct ChatLog: Sendable {
     case "trajectory.record":
       let id = key("tr", event.recordId ?? ""), record = Trajectory(recordKind: event.recordKind ?? "step", phase: event.phase ?? "info", title: event.title ?? "", detail: event.detail,
         turn: event.turn, step: event.step, durationMs: event.durationMs, inputTokens: event.inputTokens, outputTokens: event.outputTokens)
-      if let index = last({ $0.id == id }) { items[index].body = .trajectory(record) } else { add(id, .trajectory(record)) }
+      if let index = positions[id] { items[index].body = .trajectory(record) } else { add(id, .trajectory(record)) }
     case "turn.end":
       let msg = event.msgId ?? "", id = key("a", msg)
       // What changed is counted before the reply is closed, since a closed reply ends the turn before.
@@ -154,7 +173,7 @@ public struct ChatLog: Sendable {
         items[index].body = .assistant(reply)
       }
       let summary = key("d", msg), end = key("end", event.turnId ?? msg)
-      guard !items.contains(where: { $0.id == summary || $0.id == end }) else { return }
+      guard positions[summary] == nil, positions[end] == nil else { return }
       if !changed.isEmpty { add(summary, .changes(msgId: msg, files: changed)) }
       add(end, .turnEnd(finish: event.finish))
     case "agent.error":
@@ -176,7 +195,7 @@ public struct ChatLog: Sendable {
     for item in items[from...] where item.agentId == agent {
       var diff: FileDiff?
       if case .tool(let tool) = item.body, tool.state == "success" { diff = tool.diff }
-      if case .permission(let it) = item.body, it.resolved != "reject", it.auto != nil || it.resolved != nil { diff = it.diff }
+      if case .permission(let it) = item.body, it.auto != nil || it.resolved == "once" || it.resolved == "always" { diff = it.diff }
       guard let diff, !diff.path.isEmpty else { continue }
       if found[diff.path] == nil { order.append(diff.path) }
       found[diff.path] = diff

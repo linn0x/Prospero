@@ -27,9 +27,32 @@ private let source = """
     {"from":"the future"}]}
     """)
   #expect(result.accounts.count == 3)
+  #expect(result.missingAgents.isEmpty)
   #expect(result.accounts.subscriptions.map(\.id) == ["native-claude"])
   #expect(result.accounts.subscriptions[0].isDefault)
   #expect(result.accounts.filter(\.isLegacyProfile).map(\.id) == ["p"])
+}
+
+@Test func missingAgentsAreIndependentOfTheSignIn() throws {
+  let result: AccountResult = try decode("""
+    {"accounts":[{"id":"native-claude","agent":"claude","name":"Local","isDefault":true,"status":"signed_out"},
+    {"id":"native-codex","agent":"codex","name":"Local","isDefault":true,"status":"unavailable"}],
+    "missingAgents":["trae","agy","shell","grok","opencode"]}
+    """)
+  #expect(result.missingAgents == ["trae", "agy", "grok", "opencode"])
+  #expect(APIProtocol.chat.launchAgent(preferring: "opencode", missing: result.missingAgents) == "pi")
+  #expect(APIProtocol.chat.launchAgent(preferring: "agy", missing: []) == "agy")
+  #expect(APIProtocol.chat.launchAgent(preferring: "codex", missing: []) == "opencode")
+  #expect(APIProtocol.responses.launchAgent(preferring: nil, missing: ["codex", "pi"]) == "codex")
+}
+
+@Test func bindingRequiresAnAccountEvenOnSuccess() throws {
+  for json in [#"{"ok":true}"#, #"{"ok":true,"accountId":" "}"#, #"{"ok":false,"accountId":"stale"}"#] {
+    let result: SourceResult = try decode(json)
+    #expect(throws: FeatureError.self) { try result.boundAccount() }
+  }
+  let result: SourceResult = try decode(#"{"ok":true,"accountId":"bound"}"#)
+  #expect(try result.boundAccount() == "bound")
 }
 
 @Test func aSessionGetsOnlyModelsItsAgentSpeaks() throws {
@@ -37,6 +60,8 @@ private let source = """
   #expect(source.routes(for: "claude", "structured").map(\.id) == ["r1", "r2"])
   #expect(source.routes(for: "opencode", "structured").map(\.id) == ["r3"])
   #expect(source.routes(for: "opencode", "pty").isEmpty)
+  #expect(source.routes(for: "pi", "pty").map(\.id) == ["r1", "r2", "r3"])
+  #expect(source.routes(for: "agy", "pty").map(\.id) == ["r3"])
   #expect(SourceChoice.first(in: [source], for: "claude", "pty", preferred: nil)?.routeId == "r2")
   #expect(SourceChoice.first(in: [source], for: "claude", "pty", preferred: .init(sourceId: "s1", routeId: "r1"))?.routeId == "r1")
   #expect(SourceChoice.first(in: [source], for: "claude", "pty", preferred: .init(sourceId: "s1", routeId: "r0"))?.routeId == "r2")
@@ -82,4 +107,12 @@ private let source = """
 @Test func usageShowsWhatIsLeft() throws {
   let window: Usage.Window = try decode(#"{"label":"5h","utilization":61.6,"resetsAt":"2026-01-02T03:04:05.678Z"}"#)
   #expect(window.left == 38 && window.resets != nil)
+}
+
+@Test func onlyLaunchersWithAPolicyFlagOfferTerminalApprovals() {
+  for agent in ["claude", "codex", "agy", "pi", "opencode", "shell", "grok", "trae"] {
+    let kind = AgentKind(rawValue: agent)
+    #expect(kind.terminalPolicy == ["claude", "codex", "agy"].contains(agent))
+    if agent != "shell" { #expect(kind.chatApprovals == (agent != "agy")) }
+  }
 }

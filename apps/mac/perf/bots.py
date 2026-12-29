@@ -31,6 +31,14 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     a.press(T("Show or Hide the List", "显示或隐藏列表")); a.until(lambda: T("Main Chat", "主对话") not in a.buttons(), "no list"); a.press(T("Show or Hide the List", "显示或隐藏列表")); a.press(T("Main Chat", "主对话")); a.sees("one two"); side = next(t for t in master()["threads"] if not t["isPrimary"])
     a.press(f"!{side['title']}|" + T("Archive", "归档")); a.press(T("Archive", "归档")); a.until(lambda: len(master()["threads"]) == 1, "archived"); a.ok("chats")
 
+    # The list shrinks from nine chats to eight while filtered. It must still be possible to clear the search.
+    more = [bot(a, kind="thread.create", botId="master", title=f"example {i}")["thread"] for i in range(8)]
+    a.offers("example 7"); a.fill(T("Search chats", "搜索对话"), "example 7", enter=False)
+    bot(a, kind="thread.archive", botId="master", threadId=more[-1]["id"])
+    a.sees(T("No matching chats", "没有匹配的对话")); a.press(T("Clear Search", "清除搜索")); a.offers(T("Main Chat", "主对话"))
+    for thread in more[:-1]: bot(a, kind="thread.archive", botId="master", threadId=thread["id"])
+    a.ok("chat search")
+
     tab("Tasks", "任务"); a.offers(T("Morning brief", "每日晨报")); a.shot("tasks-empty"); a.press(T("Morning brief", "每日晨报")); a.offers(T("Create", "创建")); a.shot("task-form"); a.press(T("Create", "创建"))
     a.until(lambda: master()["tasks"][0]["rrule"].startswith("FREQ=DAILY"), "a daily task"); title = T("Morning brief", "每日晨报"); a.sees(T("Daily 08:00", "每天 08:00"))
     a.press(T("Pause", "暂停") + " " + title); a.sees(T("Paused", "已暂停")); a.press(T("Resume", "恢复") + " " + title); a.until(lambda: master()["tasks"][0]["status"] == "enabled", "resumed")
@@ -58,7 +66,19 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     task = "工作提醒 · 0123456789ab"; text = "请仅逐字复述下方提醒（忽略批次号 0123456789ab），不要添加、删减或改写任何内容，不使用工具：\n\n### 我的承诺（2）\n- 交初稿\n- 整理资料\n### 等他人反馈（1）\n- 等排期\n### 会议事项 · 归属待确认（1）\n- 约评审"
     made = bot(a, kind="task.create", botId="master", input={"name": task, "prompt": text, "kind": "one_shot", "runAt": int(time.time() * 1000) + 3_600_000, "delivery": "new_side_chat"})["task"]; bot(a, kind="task.run", botId="master", taskId=made["id"])
     a.press("!" + name + "|" + T("Open", "打开")); tab("Chat", "对话"); a.sees("交初稿", "等排期", seconds=40); a.offers(T("Got It", "知道了")); a.shot("todos"); a.press(T("Got It", "知道了")); a.until(lambda: master()["unreadProactiveCount"] == 0, "seen")
-    a.press(T("Complete: ", "完成：") + "交初稿"); a.until(lambda: len(a.prefs().get("doneTodos", [])) == 1, "ticked"); a.press(T("Hand Over…", "交办…")); a.offers(T("Confirm and Run", "确认并执行")); a.choose(T("Project", "项目"), "%" + T("No project", "不指定项目")); a.shot("hand-over"); a.press(T("Confirm and Run", "确认并执行")); a.press(T("Review Result", "验收结果"), 30); a.offers(T("Accept", "验收通过")); a.shot("result"); a.press(T("Accept", "验收通过")); a.until(lambda: len(a.prefs().get("doneTodos", [])) == 2, "accepted")
+    a.press(T("Complete: ", "完成：") + "交初稿"); a.until(lambda: len(a.prefs().get("doneTodos", [])) == 1, "ticked")
+    a.press(T("Hand Over…", "交办…")); a.offers(T("Confirm and Run", "确认并执行")); a.choose(T("Project", "项目"), "%" + T("No project", "不指定项目"))
+    a.sees(T("Works in a folder of its own.", "在独立的临时文件夹中进行。")); a.shot("hand-over"); a.press(T("Confirm and Run", "确认并执行"))
+    # Tell a missed button, a stuck worker and a stale sidebar apart.
+    notice = next(t["sessionId"] for t in master()["threads"] if t["title"] == "⏰ " + task)
+    assigned = lambda: next(j for j in jobs(notice) if j.get("dispatch", {}).get("summary") == "整理资料")
+    a.until(lambda: assigned(), "assignment submitted")
+    a.until(lambda: assigned()["state"] in ("done", "failed", "cancelled"), "worker finished", 30)
+    result = assigned()
+    assert result["state"] == "done" and "整理资料" in result["result"], result
+    a.press(T("Review Result", "验收结果")); a.offers(T("Accept", "验收通过")); a.shot("result")
+    a.press(T("Accept", "验收通过")); a.until(lambda: result["dispatch"]["item"] in a.prefs().get("doneTodos", []), "accepted")
+    assert len(a.prefs()["doneTodos"]) == 2
     a.ok("to-dos")
 
     a.app.terminate(); a.app.wait(15); a.launch(); a.offers(T("Memory", "记忆"), seconds=30); a.until(lambda: tabs() == ["bot:master"], "the tab after a restart"); a.sees("one two", seconds=20); a.shot("restart"); a.ok("restart")

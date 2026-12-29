@@ -19,7 +19,6 @@ final class AppModel {
   @ObservationIgnored private var watchers: [Watcher] = []
   @ObservationIgnored private var known: [String: (open: [String], revision: Int64)] = [:]
   @ObservationIgnored private var publishing: [String: Int] = [:]
-  @ObservationIgnored private var statuses: [String: SessionStatus] = [:]
 
   init(home: URL) {
     let endpoint: @Sendable () -> DaemonEndpoint? = { DaemonEndpoint.read(home: home) }
@@ -61,7 +60,6 @@ final class AppModel {
     }
     watchers = [
       Watcher { [weak self] in self?.mergeTabs() },
-      Watcher { [weak self] in self?.markUnread() },
     ]
   }
 
@@ -263,23 +261,26 @@ final class AppModel {
 
   // MARK: Unread
 
-  func isVisible(_ id: String) -> Bool {
-    NSApp.isActive && windows.contains { $0.window?.isKeyWindow == true && $0.model.layout.tab?.tree.contains(id) == true }
+  var visibleSessions: Set<String> {
+    guard NSApp.isActive, let model = windows.first(where: { $0.window?.isKeyWindow == true })?.model,
+      model.page == nil else { return [] }
+    return Set(model.layout.tab?.tree.sessions ?? [])
   }
 
-  private func markUnread() {
-    let sessions = store.sessions
-    var unread = preferences.values.unreadSessions
-    for (id, session) in sessions {
-      let before = statuses.updateValue(session.status, forKey: id)
-      guard before == .running, session.status == .idle || session.status == .completed, !isVisible(id), !isInner(session) else { continue }
-      unread.insert(id)
-    }
-    if unread != preferences.values.unreadSessions { preferences.values.unreadSessions = unread }
+  func isVisible(_ id: String) -> Bool { visibleSessions.contains(id) }
+
+  func attention(for session: Session) -> SessionAttention {
+    session.attention(readAt: preferences.values.sessionReadAt[session.id], visible: isVisible(session.id))
+  }
+
+  func markVisibleRead() {
+    for id in visibleSessions { markRead(id) }
   }
 
   func markRead(_ id: String) {
-    if preferences.values.unreadSessions.contains(id) { preferences.values.unreadSessions.remove(id) }
+    guard let session = store.sessions[id] else { return }
+    let state = session.attention(readAt: preferences.values.sessionReadAt[id])
+    if state.unread { preferences.values.sessionReadAt[id] = state.stamp }
   }
 
   /// The models a session on a model source can move to; nil on a subscription.
@@ -534,19 +535,16 @@ final class AppModel {
     }
   }
 
-  /// Waiting sessions first, then unread, active and pinned ones, newest first.
-  /// The selected session has no say, so a click never reorders the list.
+  /// Pins break ties within an attention rank.
   func sorted(_ sessions: some Sequence<Session>) -> [Session] {
-    let unread = preferences.values.unreadSessions, pinned = preferences.values.pinnedSessions
-    func rank(_ s: Session) -> Int {
-      if s.needsAttention { return 0 }
-      if unread.contains(s.id) { return 1 }
-      if s.status == .running || s.status == .starting { return 2 }
-      return pinned.contains(s.id) ? 3 : 4
+    let values = preferences.values, visible = visibleSessions
+    let ranked: [(rank: Int, session: Session)] = sessions.map {
+      ($0.attention(readAt: values.sessionReadAt[$0.id], visible: visible.contains($0.id)).rank, $0)
     }
-    let ranked: [(rank: Int, session: Session)] = sessions.map { (rank($0), $0) }
     return ranked.sorted { a, b in
       if a.rank != b.rank { return a.rank < b.rank }
+      let pinned = values.pinnedSessions.contains(a.session.id)
+      if pinned != values.pinnedSessions.contains(b.session.id) { return pinned }
       if a.session.createdAt != b.session.createdAt { return a.session.createdAt > b.session.createdAt }
       return a.session.id < b.session.id
     }.map(\.session)
@@ -674,7 +672,7 @@ final class WindowModel {
       // `go` has already moved to the place it opens.
       if let before, visits.current != current { visits.visit(before) }
       visits.visit(current)
-      app.markRead(current)
+      app.markVisibleRead()
       if WindowLayout.isPage(current) { app.browser.active = current }
     }
     touched.forEach(app.publishTabs)

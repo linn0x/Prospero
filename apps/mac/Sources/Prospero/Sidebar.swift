@@ -158,12 +158,12 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       if searchFailed { next.append(node("act/search", .act(L("Older sessions could not be searched. Try again", "未能搜索较早的会话，点击重试")))) }
       else if next.isEmpty { next = [node("none", .note(L("No sessions found", "没有找到会话")))] }
     } else {
-      let waiting = live.filter(\.needsAttention)
+      let waiting = live.prefix { app.attention(for: $0).rank < 2 }
       if !waiting.isEmpty {
         next.append(node("h/attention", .header(L("Needs Attention", "等待处理") + "  \(waiting.count)")))
         if !values.collapsed.contains("h/attention") { next += waiting.map { node("attention/\($0.id)", .session($0.id)) } }
       }
-      let pinned = live.filter { values.pinnedSessions.contains($0.id) }
+      let pinned = live.dropFirst(waiting.count).filter { values.pinnedSessions.contains($0.id) }
       if !pinned.isEmpty {
         next.append(node("h/pinned", .header(L("Pinned", "已置顶"))))
         next += pinned.map { node("pinned/\($0.id)", .session($0.id)) }
@@ -177,7 +177,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
           return node("project/\(path)", .project(path), app.remotes.terminals(in: remote).map { node("project/\(path)/\($0.id)", .session(RemoteSession.id($0.id, on: remote.host))) })
         }
         let all = byProject[path] ?? []
-        let important = all.prefix { $0.needsAttention || values.unreadSessions.contains($0.id) || $0.status == .running || values.pinnedSessions.contains($0.id) }.count
+        let important = all.prefix { app.attention(for: $0).rank < 3 || values.pinnedSessions.contains($0.id) }.count
         let count = expandedLists.contains(path) ? all.count : min(all.count, max(important, Self.preview))
         var children = all.prefix(count).map { node("project/\(path)/\($0.id)", .session($0.id)) }
         children = app.swarms.active(in: path).map { node("project/\(path)/\($0.id)", .swarm($0.id)) } + children
@@ -206,7 +206,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
 
   private func matches(_ session: Session) -> Bool {
     session.title.localizedCaseInsensitiveContains(query) || session.workspace.localizedCaseInsensitiveContains(query)
-      || Mark(session).spoken.localizedCaseInsensitiveContains(query) || app.projectName(session.workspace).localizedCaseInsensitiveContains(query)
+      || Mark(session, app.attention(for: session)).spoken.localizedCaseInsensitiveContains(query) || app.projectName(session.workspace).localizedCaseInsensitiveContains(query)
   }
 
   private func markSelection() {
@@ -233,15 +233,15 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     rebuild()
     searching?.cancel()
     let text = query
-    guard !text.isEmpty, let client = app.store.client else { return }
+    guard !text.isEmpty, !app.preferences.values.assistantMode, let client = app.store.client else { return }
     searching = Task {
       try? await Task.sleep(for: .milliseconds(150))
       guard !Task.isCancelled else { return }
       async let active = try? client.sessions(archived: false, text: text, limit: 60)
       async let archived = try? client.sessions(archived: true, text: text, limit: 60)
       let both = (await active, await archived), result = (both.0?.items ?? []) + (both.1?.items ?? [])
-      searchFailed = both.0 == nil || both.1 == nil
       guard !Task.isCancelled, text == query else { return }
+      searchFailed = both.0 == nil || both.1 == nil
       found = result
       result.forEach(app.store.adopt)
       rebuild()
@@ -314,11 +314,13 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       menu.addItem(ActionItem(L("End Terminal…", "结束终端…"), icon: "circle-stop") { [app] in app.remotes.end(id) })
     case .session(let id):
       guard let session = app.store.sessions[id] else { return nil }
-      let unread = app.preferences.values.unreadSessions.contains(id), pinned = app.preferences.values.pinnedSessions.contains(id)
+      let state = app.attention(for: session), pinned = app.preferences.values.pinnedSessions.contains(id)
       menu.addItem(.sectionHeader(title: session.label))
-      menu.addItem(ActionItem(unread ? L("Mark as Read", "标记为已读") : L("Mark as Unread", "标记为未读"), icon: unread ? "mail-open" : "mail") { [app] in
-        if unread { app.markRead(id) } else { app.preferences.values.unreadSessions.insert(id) }
-      })
+      if (state.waiting || state.finished) && !app.isVisible(id) {
+        menu.addItem(ActionItem(state.unread ? L("Mark as Read", "标记为已读") : L("Mark as Unread", "标记为未读"), icon: state.unread ? "mail-open" : "mail") { [app] in
+          if state.unread { app.markRead(id) } else { app.preferences.values.sessionReadAt[id] = nil }
+        })
+      }
       menu.addItem(ActionItem(L("Rename…", "编辑名称"), icon: "pencil") { [weak self] in self?.app.rename(session, in: self?.view.window) })
       menu.addItem(ActionItem(L("Open in New Window", "在新窗口打开"), icon: "app-window") { [app] in app.openWindow().model.open(id) })
       if model.canPlace(id) {
@@ -466,10 +468,10 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     case .session(let id):
       guard let session = app.store.sessions[id] else { return }
       let nested = node.key.hasPrefix("project/"), values = app.preferences.values
-      let unread = values.unreadSessions.contains(id), pinned = values.pinnedSessions.contains(id)
+      let state = app.attention(for: session), pinned = values.pinnedSessions.contains(id)
       let member = app.inner(session)
       cell.show(member?.name ?? session.label, style: nested ? .nested : .session, icon: Icon.agent(session.agent.rawValue), detail: nested ? "" : member?.group ?? app.projectName(session.workspace),
-        mark: Mark(session, unread: unread), unread: unread, tip: "\(session.label)\n\(session.workspace)")
+        mark: Mark(session, state), unread: state.unread, tip: "\(session.label)\n\(session.workspace)")
       if !session.isArchived {
         cell.actions = [
           (pinned ? "pin-off" : "pin", pinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), false, { [app] in app.togglePin(session: id) }),
@@ -616,19 +618,14 @@ enum Mark: Equatable {
   /// `completed` waits to be read; `ended` is only over.
   case none, idle, ended, running, working, completed, failed, approval, input
   /// The one that stands for a tab with several panes.
-  static let order: [Mark] = [.approval, .input, .failed, .working, .running, .completed, .ended, .idle]
+  static let order: [Mark] = [.approval, .input, .failed, .completed, .working, .running, .ended, .idle]
 
-  init(_ session: Session, unread: Bool = false) {
-    self = switch session.status {
-    case _ where session.isArchived: .none
-    case .failed: .failed
-    case .waitingPermission: .approval
-    case .waitingInput: .input
-    case .starting: .working
-    case .running: session.busySince != nil ? .working : .running
-    case .completed: .ended
-    default: .idle
-    }
+  init(_ session: Session, _ state: SessionAttention) {
+    if session.isArchived { self = .none }
+    else if state.waiting { self = session.status == .waitingPermission || session.status == .waitingApproval ? .approval : .input }
+    else if state.working { self = .working }
+    else if state.finished { self = state.unread ? (session.status == .failed ? .failed : .completed) : .ended }
+    else { self = session.status == .running ? .running : .idle }
   }
   /// Whether a dot says so.
   var isNews: Bool { ![.none, .idle, .ended, .running].contains(self) }

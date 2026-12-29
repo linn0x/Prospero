@@ -35,26 +35,35 @@ public struct Visits: Equatable, Sendable {
   }
 }
 
-/// Which sessions have begun to wait for the user, and which no longer do.
+/// A result already present on launch, or manually marked unread, is not
+/// a fresh notification. Keep its identity even while it is visible or read.
 public struct AttentionTracker: Sendable {
-  private var waiting: [String: SessionStatus]?, broken: Set<String>?
+  private struct Event: Equatable, Sendable {
+    let stamp: Int64
+    let waiting: Bool
+  }
+  private var events: [String: Event]?
+  private var notifying: Set<String> = []
   public init() {}
 
-  /// Those whose agent failed since the last time.
-  public mutating func failures(_ sessions: some Sequence<Session>) -> [Session] {
-    let now = sessions.filter { $0.status == .failed && !$0.isArchived }
-    defer { broken = Set(now.map(\.id)) }
-    guard let broken else { return [] }
-    return now.filter { !broken.contains($0.id) }
-  }
-
-  /// Sessions already waiting on the first read are not news.
-  public mutating func update(_ sessions: some Sequence<Session>) -> (began: [Session], ended: [String]) {
-    let now = sessions.filter { $0.needsAttention && !$0.isArchived }
-    let next = Dictionary(now.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
-    defer { waiting = next }
-    guard let waiting else { return ([], []) }
-    return (now.filter { waiting[$0.id] != $0.status }, waiting.keys.filter { next[$0] == nil }.sorted())
+  public mutating func update(
+    _ sessions: some Sequence<Session>, readAt: [String: Int64] = [:], visible: Set<String> = []
+  ) -> (began: [Session], ended: [String]) {
+    var next: [String: Event] = [:], current = Set<String>(), began: [Session] = []
+    for session in sessions {
+      let id = session.id
+      let state = session.attention(readAt: readAt[id], visible: visible.contains(id))
+      guard state.waiting || state.finished else { continue }
+      let event = Event(stamp: state.stamp, waiting: state.waiting)
+      next[id] = event
+      guard state.notify else { continue }
+      current.insert(id)
+      if let events, events[id] != event { began.append(session) }
+    }
+    let ended = notifying.subtracting(current).sorted()
+    events = next
+    notifying = current
+    return (began, ended)
   }
 }
 
@@ -64,14 +73,21 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
   public var updatedAt: Int64
 }
 
-extension Session {
-  /// A terminal whose agent conversation is not known. Once archived it can be
-  /// continued only if the conversation was linked before.
-  public var needsLink: Bool {
-    guard kind == .pty, ["claude", "codex", "agy"].contains(agent.rawValue), !title.hasSuffix(" · 登录") else { return false }
+extension AgentKind {
+  /// Pi and older terminals need a manual choice. Managed launchers bind their own conversation.
+  fileprivate func needsLink(_ kind: Session.Kind, _ title: String, _ nativeSession: NativeSession?) -> Bool {
+    guard kind == .pty, ["claude", "codex", "agy", "pi"].contains(rawValue), !title.hasSuffix(" · 登录") else { return false }
     guard let nativeSession else { return true }
     return nativeSession.nativeId == nil && !nativeSession.managed && !["binding", "resuming", "archiving", "failed"].contains(nativeSession.state)
   }
+}
+
+extension WireSession {
+  public var needsLink: Bool { agent.needsLink(kind, title, nativeSession) }
+}
+
+extension Session {
+  public var needsLink: Bool { agent.needsLink(kind, title, nativeSession) }
   public var hasEnded: Bool { ["completed", "failed", "cancelled"].contains(status.rawValue) }
 }
 
@@ -169,12 +185,17 @@ public final class DaemonProcess {
   /// Ends only a daemon that this app started.
   public func stop() { if owned { child?.terminate() }; child = nil }
 
+  /// Neither the login-shell lookup nor the daemon needs the Mac signing configuration.
+  nonisolated private static var childEnvironment: [String: String] {
+    ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("PROSPERO_APNS_") }
+  }
+
   private func launch(_ binary: URL) async throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let process = Process()
     process.executableURL = binary
     process.arguments = ["serve", "--data-dir", folder.path, "--remote-ws"]
-    var environment = ProcessInfo.processInfo.environment
+    var environment = Self.childEnvironment
     let path = await Self.loginPath(environment)
     environment["PATH"] = Self.join([binary.deletingLastPathComponent().path, path ?? "", environment["PATH"] ?? "", Self.usual, "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"])
     process.environment = environment
@@ -253,6 +274,7 @@ public final class DaemonProcess {
       DispatchQueue.global().async {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: tool)
+        process.environment = childEnvironment
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe

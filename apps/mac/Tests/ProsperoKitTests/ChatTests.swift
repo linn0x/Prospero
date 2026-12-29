@@ -150,10 +150,10 @@ final class ChatTests: XCTestCase {
   func testFailuresAreNewsOnce() throws {
     func session(_ status: String) throws -> Session { try JSONDecoder().decode(Session.self, from: Data(#"{"id":"a","title":"t","status":"\#(status)","agent":"claude","workspace":"/","kind":"structured","lifecycle":"active","createdAt":1,"updatedAt":1,"revision":1}"#.utf8)) }
     var tracker = AttentionTracker()
-    XCTAssertEqual(tracker.failures([try session("failed")]).count, 0, "failed before the app started")
-    XCTAssertEqual(tracker.failures([try session("idle")]).count, 0)
-    XCTAssertEqual(tracker.failures([try session("failed")]).count, 1)
-    XCTAssertEqual(tracker.failures([try session("failed")]).count, 0)
+    XCTAssertEqual(tracker.update([try session("failed")]).began.count, 0, "failed before the app started")
+    XCTAssertEqual(tracker.update([try session("idle")]).began.count, 0)
+    XCTAssertEqual(tracker.update([try session("failed")]).began.count, 1)
+    XCTAssertEqual(tracker.update([try session("failed")]).began.count, 0)
   }
 
   func testLinks() throws {

@@ -17,7 +17,22 @@ public final class Preferences {
     public var projectNames: [String: String] = [:]
     public var pinnedProjects: Set<String> = []
     public var pinnedSessions: Set<String> = []
+    /// Old versions recorded only the ids of unread completions.
     public var unreadSessions: Set<String> = []
+    public var sessionReadAt: [String: Int64] = [:]
+    public private(set) var importedSessionReads = false
+
+    /// Run once after the active sessions have loaded. A result that was
+    /// already read on the old Mac app must not light up after the upgrade.
+    public mutating func importSessionReads(_ sessions: some Sequence<Session>) {
+      guard !importedSessionReads else { return }
+      for session in sessions where !unreadSessions.contains(session.id) {
+        let state = session.attention()
+        if state.finished { sessionReadAt[session.id] = state.stamp }
+      }
+      unreadSessions.removeAll()
+      importedSessionReads = true
+    }
     public var collapsed: Set<String> = []
     public var sortByName = false
     /// The sidebar lists the Bots in place of the workspaces.

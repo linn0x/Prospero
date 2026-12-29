@@ -38,6 +38,7 @@ public struct TimelineRecord: Decodable, Hashable, Identifiable, Sendable {
   public var id, turnId: String
   public var position, revision: Int64
   public var body: Body
+  public var allowed, cancelled: Bool?
   public var preview: String
   public var bytes, generation: Int64
 
@@ -54,7 +55,7 @@ public struct TimelineRecord: Decodable, Hashable, Identifiable, Sendable {
 
   private enum Key: String, CodingKey { case id, turnId, position, revision, body, preview, bytes, generation }
   private enum Part: String, CodingKey {
-    case kind, role, finalAnswer, attachments, name, state, summary, diff, requestId, tool, resolved, questions, finish, diffs, subagentId, status, task
+    case kind, role, finalAnswer, attachments, name, state, summary, diff, requestId, tool, resolved, allowed, cancelled, questions, finish, diffs, subagentId, status, task
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: Key.self)
@@ -68,6 +69,8 @@ public struct TimelineRecord: Decodable, Hashable, Identifiable, Sendable {
     let b = try c.nestedContainer(keyedBy: Part.self, forKey: .body)
     func string(_ key: Part) -> String { (try? b.decode(String.self, forKey: key)) ?? "" }
     let kind = string(.kind), resolved = (try? b.decode(Bool.self, forKey: .resolved)) ?? false
+    allowed = try b.decodeIfPresent(Bool.self, forKey: .allowed)
+    cancelled = try b.decodeIfPresent(Bool.self, forKey: .cancelled)
     switch kind {
     case "message":
       body = .message(user: string(.role) == "user", final: (try? b.decode(Bool.self, forKey: .finalAnswer)) ?? false,

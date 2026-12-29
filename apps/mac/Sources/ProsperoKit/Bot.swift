@@ -171,7 +171,7 @@ public struct BotDraft: Equatable, Sendable {
   public struct Part: Sendable {
     let same: @Sendable (BotDraft, BotDraft) -> Bool
     public let copy: @Sendable (BotDraft, inout BotDraft) -> Void
-    init<Value: Equatable>(_ path: WritableKeyPath<BotDraft, Value> & Sendable) { same = { $0[keyPath: path] == $1[keyPath: path] }; copy = { $1[keyPath: path] = $0[keyPath: path] } }
+    init<Value: Equatable & Sendable>(_ path: WritableKeyPath<BotDraft, Value> & Sendable) { same = { $0[keyPath: path] == $1[keyPath: path] }; copy = { $1[keyPath: path] = $0[keyPath: path] } }
   }
   public static let runtime = [Part(\.agent), Part(\.accountId), Part(\.model), Part(\.effort), Part(\.source)]
   static let parts = runtime + [
@@ -231,6 +231,23 @@ public struct BotWork: Decodable, Hashable, Sendable {
   public var jobs: [BotJob]
   public var workers: [String]
   public init(limit: Int, jobs: [BotJob], workers: [String]) { self.limit = limit; self.jobs = jobs; self.workers = workers }
+
+  /// A command returns just one chat. Keep the other chats but never keep
+  /// their (possibly large) answers in the overview.
+  public func overview(in parent: String, previous: BotWork?) -> BotWork {
+    let rest = previous?.jobs.filter { $0.parent != parent } ?? []
+    let fresh = jobs.filter { $0.parent == parent }.map { var job = $0; job.result = nil; return job }
+    var seen = Set(workers)
+    return BotWork(limit: limit, jobs: rest + fresh, workers: workers + (previous?.workers ?? []).filter { seen.insert($0).inserted })
+  }
+
+  /// A revision can start while the sheet is opening. Never approve the
+  /// previous draft or a missing result file in its place.
+  public func review(_ job: BotJob) -> String? {
+    guard let item = job.dispatch?.item, let latest = jobs.last(where: { $0.parent == job.parent && $0.dispatch?.item == item }),
+          latest.id == job.id, latest.state == "done", let text = latest.result, !text.trimmed.isEmpty else { return nil }
+    return text
+  }
 }
 
 public enum BotCommand: Sendable {

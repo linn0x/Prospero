@@ -37,7 +37,7 @@ final class TabStrip: NSView {
 
   func update() {
     let group = model.layout.group, app = model.app
-    let sessions = app.store.sessions, unread = app.preferences.values.unreadSessions
+    let sessions = app.store.sessions
     var counts: [String: Int] = [:], names: [UUID: String] = [:]
     for tab in group.tabs {
       let name = app.name(tab.focused) ?? "…"
@@ -55,7 +55,7 @@ final class TabStrip: NSView {
         new.onDrag = { [weak self] in self?.drag(tab.id, $0, ended: $1) }
         return new
       }()
-      let marks = tab.tree.sessions.compactMap { id in sessions[id].map { Mark($0, unread: unread.contains(id)) } ?? app.bots.pane(id).map(app.bots.mark) }
+      let marks = tab.tree.sessions.compactMap { id in sessions[id].map { Mark($0, app.attention(for: $0)) } ?? app.bots.pane(id).map(app.bots.mark) }
       let mark = Mark.order.first(where: marks.contains) ?? .none
       let team = app.swarms.pane(tab.focused).flatMap { $0.isActive && $0.workingCount > 0 ? "\($0.workingCount)/\($0.memberCount)" : nil }
       let icon = sessions[tab.focused].map { Icon.agent($0.agent.rawValue) } ?? (SwarmSummary.parse(tab.focused) == nil ? nil : Icon.image("users", 15)) ?? app.bots.pane(tab.focused).map { Icon.sign($0.avatar) } ?? (RemoteSession.parse(tab.focused) == nil ? nil : Icon.image("square-terminal", 15)) ?? Icon.image("globe", 15)

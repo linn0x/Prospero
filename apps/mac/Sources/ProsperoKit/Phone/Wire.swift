@@ -43,6 +43,8 @@ public struct WireSession: Decodable, Hashable, Identifiable, Sendable {
   public var accountId, accountName, approvalPolicy, model, effort, preview: String?
   public var pendingPermissions, pendingQuestions: Int?
   public var busySince: Int64?
+  public var agentState: String?
+  public var agentStateAt: Int64?
   public var messageQueue: [WireQueued]?
   public var agentControls: AgentControls?
   public var subagents: [SubagentInfo]?
@@ -53,7 +55,7 @@ public struct WireSession: Decodable, Hashable, Identifiable, Sendable {
   public var isBusy: Bool { status == .running || status == .starting }
   public var needsApproval: Bool { status == .waitingApproval || (pendingPermissions ?? 0) > 0 }
   public var needsInput: Bool { status == .waitingInput || (pendingQuestions ?? 0) > 0 }
-  public var needsAttention: Bool { !isArchived && (needsApproval || needsInput) }
+  public var needsAttention: Bool { attention().waiting }
   public var pending: Int { (pendingPermissions ?? 0) + (pendingQuestions ?? 0) }
 }
 
@@ -82,7 +84,7 @@ public struct ChatEvent: Decodable, Sendable {
   public var kind: String
   public var msgId, textId, delta, phase, agentId, callId, tool, summary, state, reqId, action, policy, reply: String?
   public var subagentId, status, text, message, turnId, finish, recordId, recordKind, title, detail: String?
-  public var replace, hasMore, cancelled, canMessage: Bool?
+  public var replace, hasMore, cancelled, canMessage, resolved, allowed: Bool?
   public var diff: FileDiff?
   public var diffs: [FileDiff]?
   public var resources: [String]?
@@ -112,6 +114,7 @@ public struct FsEntry: Codable, Hashable, Identifiable, Sendable {
 }
 public struct WireGitFile: Codable, Hashable, Identifiable, Sendable {
   public var path, index, worktree: String
+  public var originalPath: String?
   public var untracked: Bool
   public var id: String { path }
   public var isStaged: Bool { !untracked && index != " " && index != "?" && !index.isEmpty }
@@ -121,6 +124,23 @@ public struct GitState: Decodable, Equatable, Sendable {
   public var branch: String?
   public var ahead, behind: Int
   public var files: [WireGitFile]
+
+  /// A partly staged file has two different patches and two sets of actions.
+  public struct Change: Identifiable, Sendable {
+    public struct ID: Hashable, Sendable { public var path: String; public var staged: Bool }
+    public var file: WireGitFile
+    public var staged: Bool
+    public var id: ID { ID(path: file.path, staged: staged) }
+    public var paths: [String] {
+      guard (staged ? file.index : file.worktree) == "R", let old = file.originalPath else { return [file.path] }
+      return [file.path, old]
+    }
+    /// The daemon restores the worktree from the index. A conflict has no single version to restore.
+    public var canDiscard: Bool { !staged && !file.untracked && file.index != "D" && ["M", "D", "T"].contains(file.worktree) }
+  }
+  public var changes: [Change] {
+    files.filter(\.isStaged).map { Change(file: $0, staged: true) } + files.filter(\.isUnstaged).map { Change(file: $0, staged: false) }
+  }
 }
 public struct UsageWindow: Codable, Hashable, Sendable { public var label: String; public var utilization: Double; public var resetsAt: String? }
 public struct UsageAccount: Decodable, Hashable, Sendable {

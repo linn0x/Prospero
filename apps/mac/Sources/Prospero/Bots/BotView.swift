@@ -161,7 +161,8 @@ private struct BotThreads: View {
     let all = bot.conversations, feishu = all.contains { !$0.isDesktop }
     let shown = all.filter { (channel.isEmpty || $0.channel == channel) && matches($0) }
     VStack(spacing: 8) {
-      if all.count > 8 { Field(name: L("Search chats", "搜索对话"), text: $query, prompt: L("Search", "搜索"), clears: true).padding(.horizontal, 10) }
+      // Archiving a search result can take the list back below the threshold.
+      if all.count > 8 || !query.isEmpty { Field(name: L("Search chats", "搜索对话"), text: $query, prompt: L("Search", "搜索"), clears: true).padding(.horizontal, 10) }
       if feishu || bot.feishu.enabled { Segments(value: $channel, options: [("", L("All", "全部")), ("desktop", L("App", "桌面")), ("feishu_group", L("Groups", "群聊")), ("feishu_p2p", L("Direct", "私聊"))].map { kind in (kind.0, "\(kind.1) \(all.count { kind.0.isEmpty || $0.channel == kind.0 })") }).padding(.horizontal, 10) }
       ScrollView {
         LazyVStack(spacing: 2) {

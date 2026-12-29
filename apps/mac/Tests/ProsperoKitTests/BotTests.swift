@@ -114,6 +114,35 @@ private func parse(_ body: String, _ title: String = title) -> [Reminder] { Remi
   #expect(Turn(BotJob(id: "d", prompt: "q", result: "answer")).final?.preview == "answer")
 }
 
+@Test func aReminderCanOnlyAcceptTheLatestDeliveredResult() throws {
+  let thread = "reminder"
+  let data = Data(#"""
+    {"limit":5,"workers":["worker"],"jobs":[{"id":"draft","number":1,"parent":"reminder","anchor":"","prompt":"分析","state":"done","createdAt":10,"updatedAt":12,"worker":"worker","result":"整理资料完成",
+    "dispatch":{"item":"reminder/4","project":"","workspace":"","deliverable":"analysis","summary":"整理资料","instruction":"核实进展"}}]}
+    """#.utf8)
+  var chat = try JSONDecoder().decode(BotWork.self, from: data)
+  let assigned = try #require(chat.jobs.first)
+  let first = chat.overview(in: thread, previous: nil)
+  #expect(first.jobs.first?.dispatch == assigned.dispatch)
+  #expect(first.jobs.first?.state == "done")
+  #expect(first.review(assigned) == nil)
+  #expect(chat.review(assigned) == "整理资料完成")
+  let previous = BotWork(limit: 5, jobs: [BotJob(id: "other", parent: "elsewhere", prompt: "hi")] + first.jobs, workers: ["old", "worker"])
+  var revision = assigned
+  revision.id = "revised"; revision.state = "running"; revision.result = nil
+  chat.jobs.append(revision)
+  let next = chat.overview(in: thread, previous: previous)
+  #expect(next.jobs.map(\.id) == ["other", "draft", "revised"])
+  #expect(next.workers == ["worker", "old"])
+  #expect(chat.review(assigned) == nil)
+  chat.jobs[1].state = "done"
+  #expect(chat.review(revision) == nil)
+  chat.jobs[1].result = "   "
+  #expect(chat.review(revision) == nil)
+  chat.jobs[1].result = "second"
+  #expect(chat.review(revision) == "second")
+}
+
 @Test func aSavedBotKeepsWhatTheFormDoesNotShow() throws {
   let bot = try JSONDecoder().decode(Bot.self, from: Data(#"""
     {"id":"master","kind":"master","name":"P","avatar":"⚡","description":"","systemPrompt":"","agent":"codex","accountId":"x","sourceBinding":{"sourceId":"s","routeId":"r","boundAccountId":"x"},"workspace":"/w","customWorkspace":"/c",

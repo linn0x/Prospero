@@ -108,7 +108,9 @@ private func until(_ what: String, seconds: Double = 15, seen: () -> String = { 
   var host = try RemoteHost(code: await DaemonClient(endpoint()!).pair(name: "test", shell: true, orchestration: false))
   // The daemon offers its addresses on the network; it listens only here.
   host.addrs = ["127.0.0.1"]
-  let log = Log(), link = RemoteLink(host, handlers: log.link)
+  var options = RemoteLink.Options()
+  options.platform = "ios"
+  let log = Log(), link = RemoteLink(host, options: options, handlers: log.link)
   let top = try await link.folder(RemotePlace())
   #expect(top.folders.contains("work") && !top.folders.contains("file") && top.cwd == home.path + "/" || top.cwd == home.path)
   #expect(try await link.folder(RemotePlace(path: "work")).folders == ["inner"])
@@ -118,12 +120,39 @@ private func until(_ what: String, seconds: Double = 15, seen: () -> String = { 
   let session = try await link.create(in: home.path + "/work")
   #expect(session.cwd.hasSuffix(home.path + "/work"))
   try await until("the list") { log.list[session.id] != nil }
+  let local = Log(), endpointNow = try #require(endpoint())
+  let mac = TerminalStream(session: session.id, endpoint: { endpointNow }, handlers: local.terminal)
+  let initial = TerminalSize(cols: 114, rows: 32), resized = TerminalSize(cols: 101, rows: 33)
+  mac.resize(initial)
+  mac.open()
+  try await until("Mac controller") { local.status.acceptsInput && local.grid == initial }
   let first = Log(), terminal = RemoteTerminal(session: session.id, link: link, handlers: first.terminal)
-  terminal.resize(TerminalSize(cols: 91, rows: 27))
+  let phone = TerminalSize(cols: 91, rows: 27)
+  terminal.resize(phone)
   terminal.open()
   try await until("live") { first.status.phase == .live }
+  #expect(first.status.canSizePhone && !first.status.phoneSizing && first.grid == initial)
+  // A report from the emulator does not count as typing.
+  terminal.reply(text("stty size; echo report$((3+2))\r"))
+  try await until("the original grid") { first.output.contains("report5") && first.output.contains("32 114") }
+  #expect(!local.status.phoneSizing && !first.status.phoneSizing)
   terminal.input(text("stty size; pwd; echo a$((40+2))b\r"))
   try await until("the answer", seconds: 6, seen: { "\(first.output.suffix(600)) \(String(describing: first.grid)) \(session.cwd)" }) { first.output.contains("a42b") && first.output.contains("27 91") && first.grid == TerminalSize(cols: 91, rows: 27) }
+
+  try await until("Mac notice") { first.status.phoneSizing && local.status.phoneSizing && local.status.acceptsInput }
+  mac.resize(resized)
+  mac.input(text("echo mac$((4+2))\r"))
+  try await until("Mac input") { first.output.contains("mac6") }
+  #expect(local.grid == phone)
+  mac.takeControl()
+  try await until("Mac reclaim") { !first.status.phoneSizing && !local.status.phoneSizing && first.grid == resized }
+  terminal.input(text("stty size; echo after$((4+3))\r"))
+  try await until("no automatic retake") { first.output.contains("after7") && first.output.contains("33 101") }
+  terminal.takeControl()
+  try await until("explicit phone fit") { first.status.phoneSizing && local.grid == phone }
+  terminal.release()
+  try await until("phone release") { !local.status.phoneSizing && first.grid == resized }
+  await withCheckedContinuation { done in mac.close { done.resume() } }
 
   terminal.input(text("i=0; while [ $i -lt 60000 ]; do i=$((i+1)); echo \"line $i of many\"; done; echo fin$((1+1))\r"))
   try await until("the flood", seconds: 60) { first.output.contains("fin2") }
@@ -165,4 +194,22 @@ private func until(_ what: String, seconds: Double = 15, seen: () -> String = { 
   try await client.revoke(device: client.devices()[0].id)
   try await until("being turned away") { if case .failed(.unpaired) = log.state { true } else { false } }
   link.disconnect()
+}
+
+@Test func remoteScreenAppliesOnlyContiguousPages() throws {
+  let log = Log(), link = RemoteLink(try RemoteHost(code: code()), handlers: log.link)
+  let terminal = RemoteTerminal(session: "s", link: link, handlers: log.terminal)
+  func show(_ message: String) throws {
+    terminal.show(try JSONDecoder().decode(RemoteLink.Message.self, from: text(message)))
+  }
+  try show(#"{"type":"term.snapshot","seq":100,"ansi":"first\u001b[5n","cols":81,"rows":24}"#)
+  try show(#"{"type":"term.output","seq":103,"baseSeq":100,"ansi":"\u001b[14tsecond","replay":true}"#)
+  try show(#"{"type":"term.output","seq":103,"baseSeq":100,"ansi":"duplicate"}"#)
+  try show(#"{"type":"term.output","seq":107,"baseSeq":106,"ansi":"skipped"}"#)
+  try show(#"{"type":"term.output","seq":108,"baseSeq":107,"ansi":"stale"}"#)
+  #expect(log.output == "\u{18}\u{1b}cfirstsecond")
+  #expect(log.grid == TerminalSize(cols: 81, rows: 24))
+  try show(#"{"type":"term.snapshot","seq":111,"ansi":"replacement"}"#)
+  try show(#"{"type":"term.output","seq":112,"baseSeq":111,"ansi":"live"}"#)
+  #expect(log.output.hasSuffix("\u{18}\u{1b}creplacementlive"))
 }
