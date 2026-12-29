@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::*;
 
@@ -73,6 +73,119 @@ enum Escape {
     String,
 }
 
+/// Activity is transient. Observe complete OSCs in parser order and keep
+/// the last transition from this read out of the screen checkpoint.
+#[derive(Default)]
+struct OscStatus {
+    pending: Option<AgentState>,
+    command: bool,
+    progress: bool,
+    agent: bool,
+    title: bool,
+}
+
+impl OscStatus {
+    fn observe(&mut self, body: &str) {
+        use AgentState::*;
+        let Some((code, value)) = body.split_once(';') else {
+            return;
+        };
+        if !matches!(code, "0" | "2" | "9" | "133" | "633" | "7501")
+            || value.chars().any(char::is_control)
+        {
+            return;
+        }
+        let state = match code {
+            "133" | "633" => match value.split(';').next() {
+                Some("C") => {
+                    self.command = true;
+                    Working
+                }
+                Some("D") if self.command => {
+                    self.command = false;
+                    Finished
+                }
+                _ => return,
+            },
+            "9" => match value.strip_prefix("4;").and_then(|s| s.split(';').next()) {
+                Some("1" | "3") => {
+                    self.progress = true;
+                    Working
+                }
+                Some("4") => {
+                    self.progress = true;
+                    Waiting
+                }
+                Some("0" | "2") if self.progress => {
+                    self.progress = false;
+                    Finished
+                }
+                _ => return,
+            },
+            "7501" if !value.starts_with('?') => {
+                let state = value
+                    .split(':')
+                    .find_map(|part| part.strip_prefix("state="));
+                let status = match state {
+                    Some("working") => Working,
+                    Some("waiting" | "blocked") => Waiting,
+                    Some("done" | "error") => Finished,
+                    Some("idle") if self.agent => Finished,
+                    _ => return,
+                };
+                self.agent = status != Finished;
+                status
+            }
+            "0" | "2" => {
+                let Some(status) = self.title_status(value.trim()) else {
+                    return;
+                };
+                self.title = status != Finished;
+                status
+            }
+            _ => return,
+        };
+        self.pending = Some(state);
+    }
+
+    fn title_status(&self, value: &str) -> Option<AgentState> {
+        use AgentState::*;
+        let first = value.chars().next()?;
+        match first {
+            '\u{2801}'..='\u{28ff}' | '◐' | '◑' | '◒' | '◓' | '◴' | '◵' | '◶' | '◷' =>
+            {
+                return Some(Working);
+            }
+            '✳' | '✓' | '✔' if self.title => return Some(Finished),
+            _ => {}
+        }
+        // Do not interpret a window title such as "finished notes" or a
+        // directory called "working" as an agent's status.
+        let lower = value.to_ascii_lowercase();
+        let mut parts = lower.split(['|', ':', '—', '-']).map(str::trim);
+        if !parts.clone().any(|name| {
+            matches!(
+                name,
+                "codex" | "claude" | "claude code" | "agy" | "antigravity" | "pi"
+            )
+        }) {
+            return None;
+        }
+        parts.find_map(|part| match part {
+            "working" | "thinking" | "running" | "工作中" => Some(Working),
+            "waiting"
+            | "waiting for input"
+            | "needs input"
+            | "waiting for approval"
+            | "等待输入"
+            | "等待确认" => Some(Waiting),
+            "done" | "finished" | "completed" | "已完成" => Some(Finished),
+            "idle" if self.title => Some(Finished),
+            _ => None,
+        })
+    }
+}
+
 pub struct Screen {
     terminal: Option<avt::Vt>,
     size: TerminalSize,
@@ -90,12 +203,16 @@ pub struct Screen {
     kitty_keyboard: [Vec<u16>; 2],
     osc: bool,
     cursor_style: String,
+    title: Option<String>,
+    status: OscStatus,
+    cwd: Option<String>,
     glyphs: HashMap<char, Glyph>,
     proxies: HashMap<Glyph, char>,
     glyph_bytes: usize,
     next_proxy: [u32; 2],
     link: Option<Arc<str>>,
     join_width: usize,
+    after_joiner: bool,
 }
 
 impl Screen {
@@ -127,12 +244,16 @@ impl Screen {
             kitty_keyboard: [Vec::new(), Vec::new()],
             osc: false,
             cursor_style: String::new(),
+            title: None,
+            status: OscStatus::default(),
+            cwd: None,
             glyphs: HashMap::new(),
             proxies: HashMap::new(),
             glyph_bytes: 0,
             next_proxy: [0, 0],
             link: None,
             join_width: 0,
+            after_joiner: false,
         }
     }
 
@@ -156,10 +277,17 @@ impl Screen {
     }
 
     pub fn mode_enabled(&self, mode: u16) -> bool {
-        if matches!(mode, 47 | 1047 | 1049) {
-            return self.alt_screen;
+        match mode {
+            1 => self
+                .terminal
+                .as_ref()
+                .is_some_and(avt::Vt::cursor_key_app_mode),
+            6 => self.terminal.as_ref().is_some_and(avt::Vt::origin_mode),
+            7 => self.terminal.as_ref().is_some_and(avt::Vt::auto_wrap_mode),
+            25 => self.terminal.as_ref().is_some_and(|vt| vt.cursor().visible),
+            47 | 1047 | 1049 => self.alt_screen,
+            _ => self.modes.contains(&mode),
         }
-        self.modes.contains(&mode)
     }
 
     pub fn resize(&mut self, size: TerminalSize) {
@@ -186,13 +314,40 @@ impl Screen {
             .unwrap_or((0, 0))
     }
 
+    /// DSR is relative to the active origin. A pending wrap is still on
+    /// the last column, even though avt tracks it one cell beyond the edge.
+    pub(crate) fn reported_cursor(&self) -> (usize, usize) {
+        let (row, col) = self.cursor_position();
+        let origin = self.terminal.as_ref().map_or(0, avt::Vt::cursor_origin);
+        (
+            row.saturating_sub(origin) + 1,
+            (col + 1).min(self.size.cols.into()),
+        )
+    }
+
+    pub(super) fn take_status(&mut self) -> Option<AgentState> {
+        self.status.pending.take()
+    }
+
+    pub(super) fn cursor_tail_text(&self, limit: usize) -> String {
+        self.tail_text(self.cursor_position().0 + 1, limit)
+    }
+
     pub fn visible_tail_text(&self, limit: usize) -> String {
+        self.tail_text(self.size.rows.into(), limit)
+    }
+
+    fn tail_text(&self, rows: usize, limit: usize) -> String {
         let Some(terminal) = &self.terminal else {
             return String::new();
         };
         let mut text = String::new();
-        let rows = usize::from(self.size.rows);
-        for (index, line) in terminal.view().skip(rows.saturating_sub(limit)).enumerate() {
+        for (index, line) in terminal
+            .view()
+            .take(rows)
+            .skip(rows.saturating_sub(limit))
+            .enumerate()
+        {
             if index > 0 {
                 text.push('\n');
             }
@@ -207,7 +362,14 @@ impl Screen {
     }
 
     pub fn process(&mut self, bytes: &[u8]) {
-        let bytes = [std::mem::take(&mut self.utf8), bytes.to_vec()].concat();
+        // Borrow the PTY read unless it continues a split UTF-8 scalar.
+        let mut pending = std::mem::take(&mut self.utf8);
+        let bytes = if pending.is_empty() {
+            bytes
+        } else {
+            pending.extend_from_slice(bytes);
+            &pending
+        };
         let mut offset = 0;
         while offset < bytes.len() {
             let remaining = &bytes[offset..];
@@ -262,6 +424,7 @@ impl Screen {
             terminal.feed_ascii(run);
         }
         self.join_width = 1;
+        self.after_joiner = false;
     }
 
     fn character(&mut self, ch: char) {
@@ -333,6 +496,10 @@ impl Screen {
             if overflowed {
                 if !(osc_clean_overflow && is_stateless_osc_prefix(&sequence)) {
                     self.compatible = false;
+                } else if sequence.starts_with("\x1b]0;") || sequence.starts_with("\x1b]2;") {
+                    self.title = None;
+                } else if sequence.starts_with("\x1b]7;") {
+                    self.cwd = None;
                 }
                 return;
             }
@@ -359,36 +526,13 @@ impl Screen {
 
     fn print(&mut self, ch: char) {
         let width = ch.width().unwrap_or(1);
-        if width == 0 {
-            let Some(terminal) = &self.terminal else {
-                return;
-            };
-            if self.join_width > 0 && !terminal.last_print_succeeded() {
-                self.compatible = false;
-                return;
-            }
-            let cursor = terminal.cursor();
-            if self.join_width == 0 || cursor.col < self.join_width {
-                self.compatible = false;
-                self.feed(ch);
-                return;
-            }
-            let col = cursor.col - self.join_width;
-            let cell = &terminal.line(cursor.row)[col];
-            let mut glyph = self
-                .glyphs
-                .get(&cell.char())
-                .cloned()
-                .unwrap_or_else(|| Glyph {
-                    text: Arc::from(cell.char().to_string()),
-                    link: None,
-                });
-            glyph.text = Arc::from(format!("{}{ch}", glyph.text));
-            if let Some(proxy) = self.proxy(glyph, self.join_width)
-                && let Some(terminal) = &mut self.terminal
-            {
-                terminal.replace_character(col, cursor.row, proxy);
-            }
+        let after_joiner = self.after_joiner;
+        self.after_joiner = ch == '\u{200d}';
+        // A skin tone or the second half of a joined emoji has a nonzero
+        // width in isolation, but shares the preceding glyph's cells.
+        if (width == 0 || after_joiner || matches!(ch, '\u{1f3fb}'..='\u{1f3ff}'))
+            && self.extend_glyph(ch, width)
+        {
             return;
         }
         if self.join_width == 0
@@ -414,6 +558,47 @@ impl Screen {
         } else {
             self.feed(ch);
         }
+    }
+
+    fn extend_glyph(&mut self, ch: char, width: usize) -> bool {
+        let Some(terminal) = &self.terminal else {
+            return false;
+        };
+        let cursor = terminal.cursor();
+        if self.join_width == 0 || cursor.col < self.join_width || !terminal.last_print_succeeded()
+        {
+            // A standalone combining mark has no cell to attach to.
+            if width == 0 {
+                self.compatible = false;
+            }
+            return width == 0;
+        }
+        let col = cursor.col - self.join_width;
+        let previous = terminal.line(cursor.row)[col].char();
+        let (text, link) = match self.glyphs.get(&previous) {
+            Some(glyph) => (format!("{}{ch}", glyph.text), glyph.link.clone()),
+            None => (format!("{previous}{ch}"), None),
+        };
+        let cells = if width == 0 && ch != '\u{fe0f}' {
+            self.join_width
+        } else {
+            let combined = text.width();
+            if combined > 2 || (width != 0 && combined >= self.join_width + width) {
+                return false;
+            }
+            self.join_width.max(combined)
+        };
+        let glyph = Glyph {
+            text: Arc::from(text),
+            link,
+        };
+        if let Some(proxy) = self.proxy(glyph, cells)
+            && let Some(terminal) = &mut self.terminal
+        {
+            terminal.replace_character(col, cursor.row, proxy);
+            self.join_width = cells;
+        }
+        true
     }
 
     fn proxy(&mut self, glyph: Glyph, width: usize) -> Option<char> {
@@ -516,11 +701,25 @@ impl Screen {
             self.compatible = false;
         }
         if let Some(value) = sequence.strip_prefix("\x1b]") {
-            let body = value
+            let Some(body) = value
                 .strip_suffix('\x07')
                 .or_else(|| value.strip_suffix("\x1b\\"))
-                .unwrap_or(value);
+            else {
+                return;
+            };
+            self.status.observe(body);
             let code = body.split(';').next().unwrap_or("");
+            // Only retain completed title and directory changes. Never replay
+            // side effects such as clipboard writes, notifications or bells.
+            if let Some((code @ ("0" | "2" | "7"), value)) = body.split_once(';')
+                && !value.chars().any(char::is_control)
+            {
+                if code == "7" {
+                    self.cwd = Some(value.to_owned());
+                } else {
+                    self.title = Some(value.to_owned());
+                }
+            }
             let color_query =
                 matches!(body, "10;?" | "11;?" | "12;?") || (code == "4" && body.ends_with(";?"));
             // Transient metadata, notifications, progress bars, pointer shapes,
@@ -668,12 +867,18 @@ impl Screen {
         }
     }
 
-    pub(crate) fn seed_modes_from(&mut self, other: &Self) {
-        self.modes = other.modes.clone();
-        self.keypad = other.keypad;
-        self.modify_other_keys = other.modify_other_keys;
-        self.kitty_keyboard = other.kitty_keyboard.clone();
-        self.cursor_style = other.cursor_style.clone();
+    /// Legacy owners already have an authoritative viewport. Compare the
+    /// complete state without history, including cursor, modes and metadata.
+    pub(crate) fn same_viewport(&self, other: &Self) -> bool {
+        let viewport = |s: &Self| {
+            let vt = s
+                .terminal
+                .as_ref()
+                .filter(|_| s.compatible && !s.pending_overflow)?;
+            s.snapshot_with_scrollback_limit(vt, 0, Some(0)).ok()
+        };
+        matches!((viewport(self), viewport(other)),
+            (Some(a), Some(b)) if a.size == b.size && a.data_b64 == b.data_b64)
     }
 
     pub fn snapshot(&self, seq: i64) -> Result<TerminalSnapshot> {
@@ -709,10 +914,16 @@ impl Screen {
         max_scrollback: Option<usize>,
     ) -> Result<TerminalSnapshot> {
         let mut ansi = String::new();
-        if self.alt_screen
-            && let Some(&primary_flags) = self.kitty_keyboard[0].last().filter(|&&f| f > 0)
-        {
-            ansi.push_str(&format!("\x1b[>{primary_flags}u"));
+        if let Some(title) = &self.title {
+            ansi.push_str(&format!("\x1b]2;{title}\x1b\\"));
+        }
+        if let Some(cwd) = &self.cwd {
+            ansi.push_str(&format!("\x1b]7;{cwd}\x1b\\"));
+        }
+        // Nested programs pop back to their parent's mode on exit. A zero
+        // still occupies a stack frame and must survive a reconnect.
+        for flags in &self.kitty_keyboard[0] {
+            ansi.push_str(&format!("\x1b[>{flags}u"));
         }
         ansi.push_str(&self.expand_dump(
             &normalize_xterm_dump(&terminal.dump_with_scrollback(max_scrollback)),
@@ -727,11 +938,10 @@ impl Screen {
         if let Some(level) = self.modify_other_keys {
             ansi.push_str(&format!("\x1b[>4;{level}m"));
         }
-        if let Some(&active_flags) = self.kitty_keyboard[usize::from(self.alt_screen)]
-            .last()
-            .filter(|&&f| f > 0)
-        {
-            ansi.push_str(&format!("\x1b[>{active_flags}u"));
+        if self.alt_screen {
+            for flags in &self.kitty_keyboard[1] {
+                ansi.push_str(&format!("\x1b[>{flags}u"));
+            }
         }
         ansi.push_str(&self.cursor_style);
         ansi.push_str(

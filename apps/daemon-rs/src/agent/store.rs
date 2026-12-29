@@ -1903,8 +1903,15 @@ impl Store {
         &mut self,
         session_id: &str,
         record_id: &str,
+        allowed: bool,
     ) -> Result<()> {
-        self.resolve_agent_request_record(session_id, record_id, "permission_request")
+        self.resolve_agent_request_record(
+            session_id,
+            record_id,
+            "permission_request",
+            "$.allowed",
+            allowed,
+        )
     }
 
     /// Mark a question timeline record as resolved.
@@ -1912,8 +1919,15 @@ impl Store {
         &mut self,
         session_id: &str,
         record_id: &str,
+        cancelled: bool,
     ) -> Result<()> {
-        self.resolve_agent_request_record(session_id, record_id, "question")
+        self.resolve_agent_request_record(
+            session_id,
+            record_id,
+            "question",
+            "$.cancelled",
+            cancelled,
+        )
     }
 
     fn resolve_agent_request_record(
@@ -1921,15 +1935,24 @@ impl Store {
         session_id: &str,
         record_id: &str,
         kind: &str,
+        path: &str,
+        decision: bool,
     ) -> Result<()> {
         crate::database::validate_id(session_id)?;
         crate::database::validate_id(record_id)?;
         let transaction = self.connection.transaction()?;
-        let (position, revision): (i64, i64) = transaction.query_row(
-            "UPDATE timeline_records SET revision=revision+1, body=json_set(body,'$.resolved',json('true')) WHERE session_id=?1 AND id=?2 AND json_extract(body,'$.kind')=?3 AND coalesce(json_extract(body,'$.resolved'),0)=0 RETURNING position,revision",
-            params![session_id, record_id, kind],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional()?.ok_or(Error::NotFound)?;
+        // Record only the decision. An answer may contain a password or other secret.
+        let (position, revision): (i64, i64) = transaction
+            .query_row(
+                "UPDATE timeline_records SET revision=revision+1,
+             body=json_set(body,'$.resolved',json('true'),?4,json(?5))
+             WHERE session_id=?1 AND id=?2 AND json_extract(body,'$.kind')=?3
+             AND coalesce(json_extract(body,'$.resolved'),0)=0 RETURNING position,revision",
+                params![session_id, record_id, kind, path, decision.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
         Self::append_event(
             &transaction,
             &format!("timeline:{session_id}"),
@@ -3597,6 +3620,7 @@ mod tests {
                     request_id: "permission-request".into(),
                     tool: "Bash".into(),
                     resolved: false,
+                    allowed: None,
                     subagent: None,
                 },
             ),
@@ -3606,6 +3630,7 @@ mod tests {
                     request_id: "question-request".into(),
                     questions: Vec::new(),
                     resolved: false,
+                    cancelled: None,
                     subagent: None,
                 },
             ),
@@ -3764,6 +3789,7 @@ mod tests {
                         request_id: "late-request".into(),
                         tool: "Bash".into(),
                         resolved: false,
+                        allowed: None,
                         subagent: None,
                     },
                     text: String::new(),

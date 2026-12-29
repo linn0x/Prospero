@@ -109,7 +109,7 @@ fn binary() -> String {
 }
 
 fn opencode_binary() -> String {
-    std::env::var("PROSPERO_OPENCODE_BIN").unwrap_or_else(|_| "opencode".into())
+    crate::agent::opencode::binary()
 }
 
 fn codex_binary() -> String {
@@ -122,6 +122,50 @@ fn pi_binary() -> String {
 
 fn agy_binary() -> String {
     crate::agent::agy::binary()
+}
+
+/// A failed login or version probe needn't mean the program is missing.
+/// Check the daemon's launch paths without starting any more processes.
+#[cfg(unix)]
+pub(super) fn missing_agents() -> Option<Vec<crate::protocol::AgentKind>> {
+    use crate::protocol::AgentKind::*;
+    let path = std::env::var_os("PATH")?;
+    let binaries = [
+        (Claude, binary()),
+        (Codex, codex_binary()),
+        (Pi, pi_binary()),
+        (Agy, agy_binary()),
+        (Opencode, opencode_binary()),
+        (Deepseek, crate::agent::deepseek::binary()),
+        (Trae, "trae-cli".into()),
+        (Grok, "grok".into()),
+    ];
+    Some(
+        binaries
+            .into_iter()
+            .filter_map(|(agent, bin)| missing(&bin, &path).then_some(agent))
+            .collect(),
+    )
+}
+
+#[cfg(unix)]
+fn missing(bin: &str, path: &std::ffi::OsStr) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    // Relative paths depend on the session's workspace. Leave them to launch.
+    let absent = |p: &Path| {
+        p.is_absolute()
+            && match p.metadata() {
+                Ok(meta) => !meta.is_file() || meta.permissions().mode() & 0o111 == 0,
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            }
+    };
+    if bin.contains('/') {
+        absent(Path::new(bin))
+    } else {
+        std::env::split_paths(path).all(|dir| absent(&dir.join(bin)))
+    }
 }
 
 async fn runtime_version() -> std::result::Result<Option<String>, ProbeFailure> {

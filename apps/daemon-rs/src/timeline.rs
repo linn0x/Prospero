@@ -1100,14 +1100,21 @@ pub(crate) fn timeline_chat_event(
             request_id,
             tool,
             resolved,
+            allowed,
             ..
-        } => json!({
-            "kind": "permission.request",
-            "reqId": request_id,
-            "tool": tool,
-            "summary": record.preview,
-            "resolved": resolved,
-        }),
+        } => {
+            let mut event = json!({
+                "kind": "permission.request",
+                "reqId": request_id,
+                "tool": tool,
+                "summary": record.preview,
+                "resolved": resolved,
+            });
+            if let Some(allowed) = allowed {
+                event["allowed"] = json!(allowed);
+            }
+            event
+        }
         TimelineBody::Error { .. } => json!({ "kind": "agent.error", "message": record.preview }),
         // Questions in a subagent transcript render with the same card shape
         // as main-timeline questions.
@@ -1115,13 +1122,20 @@ pub(crate) fn timeline_chat_event(
             request_id,
             questions,
             resolved,
+            cancelled,
             ..
-        } => json!({
-            "kind": "question.request",
-            "reqId": request_id,
-            "questions": questions,
-            "resolved": resolved,
-        }),
+        } => {
+            let mut event = json!({
+                "kind": "question.request",
+                "reqId": request_id,
+                "questions": questions,
+                "resolved": resolved,
+            });
+            if let Some(cancelled) = cancelled {
+                event["cancelled"] = json!(cancelled);
+            }
+            event
+        }
         TimelineBody::TurnEnd { finish, diffs } => json!({
             "kind": "turn.end",
             "finish": finish,

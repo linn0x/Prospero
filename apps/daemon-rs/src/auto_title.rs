@@ -822,6 +822,8 @@ mod tests {
             effort: None,
             approval_policy: None,
             busy_since: None,
+            agent_state: None,
+            agent_state_at: None,
             native_session: None,
             created_at: 1,
             updated_at: 1,

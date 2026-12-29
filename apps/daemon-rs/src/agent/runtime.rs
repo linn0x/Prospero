@@ -4153,6 +4153,7 @@ impl Agents {
                             request_id,
                             tool,
                             resolved: false,
+                            allowed: None,
                             subagent,
                         },
                         text: summary,
@@ -4249,6 +4250,7 @@ impl Agents {
                             request_id,
                             questions: payload,
                             resolved: false,
+                            cancelled: None,
                             subagent,
                         },
                         text: String::new(),
@@ -4600,7 +4602,7 @@ impl Agents {
             let result = self
                 .0
                 .database
-                .call(move |store| store.resolve_agent_permission(&id, &record_id))
+                .call(move |store| store.resolve_agent_permission(&id, &record_id, allow))
                 .await;
             // A concurrently-archived session makes the record update moot.
             if !matches!(result, Err(Error::NotFound)) {
@@ -4660,7 +4662,7 @@ impl Agents {
             let result = self
                 .0
                 .database
-                .call(move |store| store.resolve_agent_question(&id, &record_id))
+                .call(move |store| store.resolve_agent_question(&id, &record_id, cancelled))
                 .await;
             if !matches!(result, Err(Error::NotFound)) {
                 result?;
@@ -5377,7 +5379,7 @@ impl Agents {
                             .database
                             .call({
                                 let id = id.clone();
-                                move |store| store.resolve_agent_permission(&id, &record_id)
+                                move |store| store.resolve_agent_permission(&id, &record_id, true)
                             })
                             .await;
                         if !matches!(result, Err(Error::NotFound)) {

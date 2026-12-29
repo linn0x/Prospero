@@ -108,6 +108,26 @@ impl Handle {
             Self::Hosted(h) => h.input(i).await,
         }
     }
+    pub(crate) async fn phone_size(
+        &self,
+        owner: &str,
+        action: &str,
+        size: Option<TerminalSize>,
+    ) -> Result<()> {
+        match self {
+            Self::Local(t) => t.phone_size(owner, action, size).await,
+            Self::Hosted(h) => {
+                h.post(
+                    "phone-size",
+                    &serde_json::json!({
+                        "owner": owner, "action": action, "size": size
+                    }),
+                )
+                .await
+            }
+        }
+    }
+
     pub async fn resize(&self, s: TerminalSize) -> Result<()> {
         match self {
             Self::Local(t) => t.resize(s).await,

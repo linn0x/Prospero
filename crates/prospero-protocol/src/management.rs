@@ -477,6 +477,7 @@ pub struct AccountListResult {
     pub action: String,
     pub ok: bool,
     pub accounts: Vec<AccountView>,
+    pub missing_agents: Option<Vec<AgentKind>>,
     pub account_id: Option<String>,
     pub session_id: Option<String>,
     pub validation: Option<Value>,

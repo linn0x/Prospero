@@ -430,8 +430,8 @@ fn parse_pi_file(path: &Path, needle: &str, fallback_cwd: &str) -> Option<Resuma
     })
 }
 
-pub(crate) fn search_pi_config_dir(
-    config_dir: &Path,
+pub(crate) fn search_pi_sessions(
+    sessions: &Path,
     query: &str,
     requested_limit: Option<usize>,
 ) -> Result<Vec<ResumableConversation>> {
@@ -445,7 +445,7 @@ pub(crate) fn search_pi_config_dir(
         .into_owned();
     let needle = query.trim().to_lowercase();
     let mut files = Vec::new();
-    collect_jsonl_files(&config_dir.join("sessions"), &mut files);
+    collect_jsonl_files(sessions, &mut files);
     let mut results = files
         .iter()
         .filter_map(|path| parse_pi_file(path, &needle, &fallback))
@@ -462,21 +462,15 @@ pub(crate) async fn search_pi_conversations(
     limit: Option<usize>,
 ) -> Result<Vec<ResumableConversation>> {
     let data = database.directory().to_owned();
-    let config_dir = match account_id.as_deref() {
-        None | Some(crate::accounts::NATIVE_PI_ID) => std::env::var_os("PI_CODING_AGENT_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                home_dir()
-                    .unwrap_or_else(|_| PathBuf::from("/"))
-                    .join(".pi/agent")
-            }),
+    let sessions = match account_id.as_deref() {
+        None | Some(crate::accounts::NATIVE_PI_ID) => super::pi::pi_sessions_dir(&[]),
         Some(id) => {
             crate::database::validate_id(id)?;
             crate::accounts::managed::profile_account_root_for_agent(&data, id, AgentKind::Pi)?
-                .join("pi-agent")
+                .join("pi-agent/sessions")
         }
     };
-    tokio::task::spawn_blocking(move || search_pi_config_dir(&config_dir, &query, limit))
+    tokio::task::spawn_blocking(move || search_pi_sessions(&sessions, &query, limit))
         .await
         .map_err(|_| Error::Closed)?
 }

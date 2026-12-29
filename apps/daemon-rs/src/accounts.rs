@@ -113,6 +113,8 @@ pub struct AccountListResult {
     pub ok: bool,
     pub accounts: Vec<NativeAccount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_agents: Option<Vec<crate::protocol::AgentKind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -1097,6 +1099,8 @@ async fn snapshot_with(
         .iter()
         .any(|record| record.agent == crate::protocol::AgentKind::Codex && record.is_default);
     let native_claude_env = managed::native_claude_environment(&data).unwrap_or_default();
+    #[cfg(unix)]
+    let missing = tokio::task::spawn_blocking(probe::missing_agents);
     // Run the isolated runtime probes and native status probes concurrently.
     let (
         probe,
@@ -1232,6 +1236,10 @@ async fn snapshot_with(
         action: action.into(),
         ok: true,
         accounts,
+        #[cfg(unix)]
+        missing_agents: missing.await.ok().flatten(),
+        #[cfg(not(unix))]
+        missing_agents: None,
         account_id,
         session_id,
         validation,

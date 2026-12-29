@@ -24,6 +24,8 @@ use super::session::{Binding, validate_native_id};
 use crate::auth::Token;
 use crate::error::{Error, Result};
 
+mod activity;
+
 #[derive(Clone)]
 struct LaunchState {
     cli: String,
@@ -33,6 +35,7 @@ struct LaunchState {
     expected: Option<String>,
     token: Token,
     writer: Arc<Mutex<Option<(String, File)>>>,
+    activity: Arc<activity::Activity>,
     connections: Arc<Semaphore>,
     failed: watch::Sender<bool>,
     lock_directory: PathBuf,
@@ -72,6 +75,7 @@ impl LaunchState {
                 .open(path)?;
             file.try_lock_exclusive()
                 .map_err(|_| Error::Invalid("原生对话正在被其他 Prospero 会话使用".into()))?;
+            self.activity.clear();
             *writer = Some((native_id.to_owned(), file));
         }
         let parent = self.binding.parent().ok_or(Error::Closed)?;
@@ -364,6 +368,7 @@ async fn bridge(mut socket: WebSocket, state: LaunchState) -> Result<()> {
             }
         }
     });
+    let mut activity = activity::Codex::default();
     let mut pending = HashMap::new();
     let mut threads = HashMap::<String, (String, bool)>::new();
     let result = async {
@@ -378,6 +383,9 @@ async fn bridge(mut socket: WebSocket, state: LaunchState) -> Result<()> {
                         _ => return Err(Error::Closed),
                     };
                     let message: ClientMessage = serde_json::from_str(&text)?;
+                    if message.method.is_none() && let Some(id) = &message.id {
+                        activity.answered(&state, id);
+                    }
                     if matches!(message.method.as_deref(), Some("turn/start" | "turn/steer")) {
                         let id = message.params.thread_id.as_deref().ok_or(Error::Closed)?;
                         let (cwd, durable) = threads.get(id).ok_or_else(|| Error::Invalid("原生对话身份未确认".into()))?;
@@ -416,6 +424,7 @@ async fn bridge(mut socket: WebSocket, state: LaunchState) -> Result<()> {
                         }
                     }
                     compact_oversized_rpc_line(&mut line)?;
+                    activity.observe(&state, &line);
                     let trimmed_len = line.trim_end_matches(['\r', '\n']).len();
                     line.truncate(trimmed_len);
                     socket.send(Message::Text(line.into())).await.map_err(|_| Error::Closed)?;
@@ -505,6 +514,7 @@ pub async fn run(
     let state = LaunchState {
         cli: cli.clone(),
         args: args.clone(),
+        activity: activity::Activity::new(&binding),
         binding,
         cwd,
         expected: native_id.clone(),
@@ -522,6 +532,7 @@ pub async fn run(
     let router = Router::new()
         .route("/", get(upgrade))
         .route("/bind", post(bind))
+        .route("/activity", post(activity::receive))
         .layer(DefaultBodyLimit::max(8192))
         .with_state(state);
     let http = tokio::spawn(async move { axum::serve(listener, router).await });
@@ -544,21 +555,6 @@ pub async fn run(
             }
             args.splice(0..0, ["resume".into(), id.clone()]);
         }
-        if !args
-            .iter()
-            .any(|arg| arg.starts_with("tui.keymap.editor.kill_line_start="))
-        {
-            args.extend(["-c".into(), "tui.keymap.editor.kill_line_start=[]".into()]);
-        }
-        if !args
-            .iter()
-            .any(|arg| arg.starts_with("tui.keymap.chat.interrupt_turn="))
-        {
-            args.extend([
-                "-c".into(),
-                "tui.keymap.chat.interrupt_turn=[\"esc\",\"ctrl-u\"]".into(),
-            ]);
-        }
         args.extend([
             "--remote".into(),
             format!("ws://{address}"),
@@ -577,8 +573,7 @@ pub async fn run(
         let executable = std::env::current_exe()?
             .to_string_lossy()
             .replace('\\', "/");
-        let command = format!("'{}' terminal-bind", executable.replace('\'', "'\\''"));
-        args.extend(["--settings".into(), json!({"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":command,"timeout":5}]}]}}).to_string()]);
+        activity::claude_settings(&mut args, &executable);
     }
     let mut child = command(&cli)
         .args(args)
@@ -609,10 +604,12 @@ fn extract_agy_uuid(body: &str, prefix: &str) -> Option<String> {
 struct AgyLogTracker {
     pending_stream: Option<String>,
     claimed: Option<String>,
+    forwarded: bool,
 }
 
 impl AgyLogTracker {
     fn observe_line(&mut self, line: &str) -> Option<String> {
+        self.forwarded = false;
         let body = line
             .split_once("] ")
             .map(|(_, rest)| rest)
@@ -636,6 +633,7 @@ impl AgyLogTracker {
             return None;
         }
         if let Some(id) = extract_agy_uuid(body, "Forwarding user message to conversation ") {
+            self.forwarded = true;
             self.pending_stream = Some(id.clone());
             if self.claimed.as_deref() != Some(id.as_str()) {
                 self.claimed = Some(id.clone());
@@ -672,6 +670,11 @@ impl AgyLogReader {
             state.failed.send_replace(true);
             return false;
         }
+        if self.tracker.forwarded
+            && let Some(id) = &self.tracker.claimed
+        {
+            state.agy_submitted(id);
+        }
         true
     }
 
@@ -679,11 +682,9 @@ impl AgyLogReader {
         use std::io::{Read, Seek, SeekFrom};
         let mut file = match File::open(&self.path) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
-            Err(error) => {
-                eprintln!("agy log open failed: {error}");
-                return true;
-            }
+            // The observer retries every 50 ms. Its failures must never
+            // print into the agent's PTY or interrupt the session.
+            Err(_) => return true,
         };
         let Ok(metadata) = file.metadata() else {
             return true;
@@ -828,36 +829,49 @@ async fn run_agy(
 
 pub async fn notify() -> Result<()> {
     use std::io::Read;
-    let mut bytes = Vec::new();
-    std::io::stdin().take(8193).read_to_end(&mut bytes)?;
-    if bytes.len() > 8192 {
-        return Err(Error::Invalid("原生会话事件过大".into()));
-    }
-    let body: Value = serde_json::from_slice(&bytes)?;
-    validate_native_id(body["session_id"].as_str().unwrap_or_default())?;
+    let issued = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as u64;
+    // A hook must never block the CLI, even if stdin is left open or an
+    // obsolete launcher no longer serves this event. Detached on timeout.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new().spawn(move || {
+        const LIMIT: u64 = 1024 * 1024;
+        let mut bytes = Vec::new();
+        if let Ok(n) = std::io::stdin().take(LIMIT + 1).read_to_end(&mut bytes)
+            && n <= LIMIT as usize
+        {
+            let _ = tx.send(bytes);
+        }
+    })?;
+    let Ok(Ok(bytes)) = tokio::time::timeout(std::time::Duration::from_millis(80), rx).await else {
+        return Ok(());
+    };
+    let Some((path, body)) = activity::claude_message(&bytes, issued) else {
+        return Ok(());
+    };
     let url = std::env::var("PROSPERO_NATIVE_BIND_URL").map_err(|_| Error::Unauthorized)?;
-    let parsed = url::Url::parse(&url).map_err(|_| Error::Unauthorized)?;
+    let mut parsed = url::Url::parse(&url).map_err(|_| Error::Unauthorized)?;
     if parsed.scheme() != "http"
         || parsed.host_str() != Some("127.0.0.1")
         || parsed.path() != "/bind"
     {
         return Err(Error::Unauthorized);
     }
+    parsed.set_path(path);
     let token = std::env::var("PROSPERO_NATIVE_BIND_TOKEN").map_err(|_| Error::Unauthorized)?;
-    let response = reqwest::Client::builder()
+    let _ = reqwest::Client::builder()
         .no_proxy()
-        .timeout(std::time::Duration::from_secs(4))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_millis(100))
         .build()
         .map_err(|_| Error::Closed)?
-        .post(url)
+        .post(parsed)
         .bearer_auth(token)
-        .json(&json!({"session_id":body["session_id"],"cwd":body["cwd"]}))
+        .json(&body)
         .send()
-        .await
-        .map_err(|_| Error::Closed)?;
-    if !response.status().is_success() {
-        return Err(Error::Conflict);
-    }
+        .await;
     Ok(())
 }
 
@@ -898,6 +912,7 @@ mod tests {
             cli: "fixture".into(),
             args: Vec::new(),
             binding: root.join("binding.json"),
+            activity: activity::Activity::new(&root.join("binding.json")),
             cwd: root.to_string_lossy().into_owned(),
             expected: None,
             token: Token::parse("a".repeat(64)).unwrap(),
@@ -906,6 +921,177 @@ mod tests {
             failed: watch::channel(false).0,
             lock_directory: root.join("locks"),
         }
+    }
+
+    #[cfg(unix)]
+    fn assert_phase(path: &std::path::Path, expected: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let text = std::fs::read_to_string(path).unwrap();
+        let (ms, label) = text.split_once(' ').unwrap();
+        assert!(ms.parse::<i64>().unwrap() > 0);
+        assert_eq!(label, expected);
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fake_claude_overlays_hooks_quietly_and_forwards_only_state() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let state = state(root.path());
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = state.binding.with_extension("activity");
+        let receiver = root.path().join("agent's hook");
+        let captured = root.path().join("payload");
+        // Capture the fake CLI's stdin even when its hook receiver fails noisily.
+        std::fs::write(&receiver, "#!/bin/sh\n[ \"$1\" = terminal-bind ] || exit 9\ncat > \"$CAPTURED\"\necho error >&2\necho message\nexit 1\n").unwrap();
+        std::fs::set_permissions(&receiver, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut args = vec!["--settings".into(), r#"{"model":"custom","hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}"#.into()];
+        activity::claude_settings(&mut args, receiver.to_str().unwrap());
+        assert_eq!(args.len(), 2);
+        let settings: Value = serde_json::from_str(&args[1]).unwrap();
+        assert_eq!(settings["model"], "custom");
+        assert_eq!(
+            settings["hooks"]["Stop"][0]["hooks"][0]["command"],
+            "user-hook"
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            format!("Bearer {}", state.token.value()).parse().unwrap(),
+        );
+        let mut issued = 0;
+        for (event, expected) in [
+            ("SessionStart", ""),
+            ("UserPromptSubmit", "working"),
+            ("PermissionRequest", "waiting"),
+            ("PostToolUse", "working"),
+            ("Notification", "waiting"),
+            ("PostToolUseFailure", "working"),
+            ("PreToolUse", "waiting"),
+            ("Stop", "finished"),
+        ] {
+            let entry = settings["hooks"][event].as_array().unwrap().last().unwrap();
+            issued += 1;
+            assert_eq!(entry["hooks"][0]["async"] == true, event != "SessionStart");
+            let command = entry["hooks"][0]["command"].as_str().unwrap();
+            let payload = json!({"hook_event_name":event, "session_id":id, "cwd":state.cwd,
+                "notification_type":"permission_prompt","tool_name":"AskUserQuestion","prompt":"never forward"});
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", r#"printf '%s' "$EVENT" | /bin/sh -c "$CALLBACK""#])
+                .env("EVENT", payload.to_string())
+                .env("CALLBACK", command)
+                .env("CAPTURED", &captured)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && output.stdout.is_empty() && output.stderr.is_empty()
+            );
+            let (route, body) =
+                activity::claude_message(&std::fs::read(&captured).unwrap(), issued).unwrap();
+            assert!(!body.to_string().contains("never forward"));
+            if expected.is_empty() {
+                assert_eq!(route, "/bind");
+                let result = bind(State(state.clone()), headers.clone(), Json(body)).await;
+                assert_eq!(result.status(), StatusCode::OK);
+                assert!(!path.exists());
+            } else {
+                assert_eq!(route, "/activity");
+                assert_eq!(
+                    body,
+                    json!({"session_id":id, "phase":expected, "issued":issued, "resume":event.starts_with("PostToolUse")})
+                );
+                let event = serde_json::from_value(body).unwrap();
+                assert_eq!(
+                    activity::receive(State(state.clone()), headers.clone(), Json(event)).await,
+                    StatusCode::NO_CONTENT
+                );
+                assert_phase(&path, expected);
+            }
+        }
+        let late = json!({"session_id":id,"hook_event_name":"Notification","notification_type":"idle_prompt"});
+        assert!(activity::claude_message(&serde_json::to_vec(&late).unwrap(), 9).is_none());
+        for (issued, event, expected) in [
+            (7, "PermissionRequest", "finished"),
+            (9, "PostToolUse", "finished"),
+            (12, "UserPromptSubmit", "working"),
+            (11, "Stop", "working"),
+            (13, "PermissionRequest", "waiting"),
+            (10, "PostToolUseFailure", "waiting"),
+        ] {
+            let callback = json!({"session_id":id,"hook_event_name":event});
+            let (_, body) =
+                activity::claude_message(&serde_json::to_vec(&callback).unwrap(), issued).unwrap();
+            let signal = serde_json::from_value(body).unwrap();
+            assert_eq!(
+                activity::receive(State(state.clone()), headers.clone(), Json(signal)).await,
+                StatusCode::NO_CONTENT
+            );
+            assert_phase(&path, expected);
+        }
+        let mut opaque = vec!["--settings=some-file.json".into()];
+        activity::claude_settings(&mut opaque, "ignored");
+        assert_eq!(opaque, ["--settings=some-file.json"]);
+        drop(state);
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fake_codex_app_server_tracks_only_bound_thread_and_outstanding_questions() {
+        use std::os::unix::fs::MetadataExt;
+        let root = tempfile::tempdir().unwrap();
+        let state = state(root.path());
+        let id = uuid::Uuid::new_v4().to_string();
+        state.claim(&id, &state.cwd).unwrap();
+        let path = state.binding.with_extension("activity");
+        let mut observer = activity::Codex::default();
+        let lines = std::process::Command::new("/bin/sh").args(["-c", r#"cat <<RPC
+{"method":"turn/started","params":{"threadId":"$THREAD"}}
+{"method":"turn/completed","params":{"threadId":"different"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"$THREAD","delta":"turn/completed"}}
+{"method":"item/commandExecution/requestApproval","params":{"threadId":"$THREAD"},"id":51}
+{"method":"item/tool/requestUserInput","params":{"threadId":"$THREAD"},"id":"q2"}
+{"method":"serverRequest/resolved","params":{"threadId":"$THREAD","requestId":"q2"}}
+{"method":"thread/status/changed","params":{"threadId":"$THREAD","status":{"type":"active","activeFlags":["waitingOnApproval"]}}}
+{"method":"turn/completed","params":{"threadId":"$THREAD","turn":{"status":"completed"}}}
+RPC"#]).env("THREAD", &id).output().unwrap();
+        assert!(lines.status.success());
+        let text = String::from_utf8(lines.stdout).unwrap();
+        let mut frames = text.lines();
+        observer.observe(&state, frames.next().unwrap());
+        assert_phase(&path, "working");
+        let inode = std::fs::metadata(&path).unwrap().ino();
+        for _ in 0..2 {
+            observer.observe(&state, frames.next().unwrap());
+        }
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+        observer.observe(&state, frames.next().unwrap());
+        assert_phase(&path, "waiting");
+        let waiting = std::fs::metadata(&path).unwrap().ino();
+        observer.observe(&state, frames.next().unwrap());
+        observer.answered(&state, &json!(51));
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), waiting);
+        observer.observe(&state, frames.next().unwrap());
+        assert_phase(&path, "working");
+        observer.observe(&state, frames.next().unwrap());
+        assert_phase(&path, "waiting");
+        observer.observe(&state, frames.next().unwrap());
+        assert_phase(&path, "finished");
+        state
+            .claim(&uuid::Uuid::new_v4().to_string(), &state.cwd)
+            .unwrap();
+        assert!(
+            !path.exists(),
+            "another native conversation must not inherit the last turn"
+        );
+        observer.observe(&state, text.lines().next().unwrap());
+        assert!(!path.exists());
+        drop(state);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -1110,6 +1296,12 @@ case "$MODE" in
   new)
     printf 'I1119 01:00:00.000000 1 conversation_manager.go:1082] Streaming conversation %s\n' "{id1}" >> "$LOG_FILE"
     printf 'I1119 01:00:00.001000 1 server.go:1276] Starting conversation update stream for %s\n' "{id1}" >> "$LOG_FILE"
+    printf 'I1119 01:00:00.002000 1 conversation_manager.go:884] Forwarding user message to conversation %s (items=1, media=0)\n' "{id1}" >> "$LOG_FILE"
+    for n in 1 2 3 4 5 6 7 8 9 10; do
+      [ -s "${{LOG_FILE%.agy.log}}.activity" ] && break
+      sleep 0.05
+    done
+    grep -q '^[0-9][0-9]* working$' "${{LOG_FILE%.agy.log}}.activity"
     ;;
   resume)
     [ "$CONV_ID" = "{id1}" ]
@@ -1147,6 +1339,7 @@ sleep 0.15
             .expect("new session binding must exist");
         assert_eq!(claimed1.native_id, id1);
         assert!(!log1.exists(), "owned agy log must be removed on exit");
+        assert!(!binding1.with_extension("activity").exists());
 
         let binding2 = bindings_dir.join("sess-2.json");
         unsafe { std::env::set_var("FAKE_AGY_MODE", "resume") };

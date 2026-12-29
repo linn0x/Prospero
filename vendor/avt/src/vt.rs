@@ -112,6 +112,18 @@ impl Vt {
         self.terminal.cursor_keys_app_mode()
     }
 
+    pub fn cursor_origin(&self) -> usize {
+        self.terminal.cursor_origin()
+    }
+
+    pub fn origin_mode(&self) -> bool {
+        self.terminal.origin_mode()
+    }
+
+    pub fn auto_wrap_mode(&self) -> bool {
+        self.terminal.auto_wrap_mode()
+    }
+
     pub fn dump(&self) -> String {
         self.dump_with_scrollback(None)
     }

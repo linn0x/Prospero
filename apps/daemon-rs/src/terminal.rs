@@ -11,6 +11,7 @@ use crate::error::{Error, Result};
 pub const RETAINED_BYTES: usize = 1024 * 1024;
 pub const RETAINED_EVENTS: usize = 512;
 pub const INPUT_BYTES: usize = 8192;
+const CODEX_INTERRUPT_BINDING: &str = "tui.keymap.chat.interrupt_turn=[\"esc\",\"ctrl-u\"]";
 pub(crate) const STREAM_VIEWER_SLOTS: u32 = 16;
 const PAGE_BYTES: usize = 64 * 1024;
 const ACTIVITY_IDLE_MS: i64 = 30_000;
@@ -51,6 +52,23 @@ pub(crate) enum PtyActivityPhase {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgentState {
+    Working,
+    Waiting,
+    Finished,
+}
+
+impl AgentState {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Finished => "finished",
+        }
+    }
+}
+
 pub struct Output {
     screen: screen::Screen,
     initial_size: TerminalSize,
@@ -62,6 +80,7 @@ pub struct Output {
     replay_failed: bool,
     query_carry: Vec<u8>,
     activity_phase: PtyActivityPhase,
+    signal: Option<(i64, AgentState, bool)>,
     activity_version: u64,
     last_snapshot_at: Option<std::time::Instant>,
     last_snapshot_seq: i64,
@@ -100,6 +119,7 @@ impl Output {
             base_seq,
             query_carry: Vec::new(),
             activity_phase: PtyActivityPhase::Quiet,
+            signal: None,
             activity_version: 0,
             last_snapshot_at: None,
             last_snapshot_seq: base_seq,
@@ -201,6 +221,8 @@ impl Output {
             busy_since,
             last_activity_at,
             idle_prompt_since,
+            signal: self.signal.map(|(at, state, _)| (at, state.name().into())),
+            structured: self.signal.is_some_and(|(_, _, structured)| structured),
             exited,
         }
     }
@@ -210,15 +232,46 @@ impl Output {
     }
 
     fn update_output_activity(&mut self, bytes: &[u8]) {
-        if self.screen_looks_idle() {
-            self.mark_idle_prompt(crate::database::now());
+        let now = crate::database::now();
+        let tail = self.screen.visible_tail_text(ACTIVITY_TAIL_LINES);
+        let lower = tail.trim().to_ascii_lowercase();
+        let idle = text_looks_idle(&lower);
+        // A repaint, spinner tick, or repeated progress value must not stamp
+        // the same status again. Only the status transition has a timestamp.
+        let previous = self
+            .signal
+            .map(|(_, state, structured)| (state, structured));
+        let next = if let Some(state) = self.screen.take_status() {
+            Some((state, true))
+        } else if matches!(previous, Some((_, true))) {
+            None
+        } else {
+            let near_cursor;
+            let text = if lower.is_empty() {
+                near_cursor = self
+                    .screen
+                    .cursor_tail_text(ACTIVITY_TAIL_LINES)
+                    .to_ascii_lowercase();
+                near_cursor.as_str()
+            } else {
+                &lower
+            };
+            screen_signal(text, previous.is_some()).map(|state| (state, false))
+        };
+        if let Some((state, structured)) = next
+            && previous != next
+        {
+            self.signal = Some((now, state, structured));
+            self.activity_version = self.activity_version.wrapping_add(1);
+        }
+        // Reclamation continues to require the existing on-screen prompt.
+        // Neither a status escape nor silence is evidence of a safe prompt.
+        if idle {
+            self.mark_idle_prompt(now);
         } else if output_looks_idle(bytes) {
-            // Preserve the existing busy-indicator behavior for split prompt
-            // output, but only a prompt confirmed on the rendered screen is
-            // safe enough to become an automatic-reclamation marker.
             self.clear_activity();
         } else {
-            self.mark_activity(crate::database::now());
+            self.mark_activity(now);
         }
     }
 
@@ -239,11 +292,6 @@ impl Output {
         }
     }
 
-    fn screen_looks_idle(&self) -> bool {
-        let text = self.screen.visible_tail_text(ACTIVITY_TAIL_LINES);
-        text_looks_idle(&text)
-    }
-
     fn terminal_query_responses(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         enum QueryKind {
@@ -259,8 +307,17 @@ impl Output {
         }
 
         let carry_len = self.query_carry.len();
-        let mut text = std::mem::take(&mut self.query_carry);
-        text.extend_from_slice(bytes);
+        if carry_len == 0 && !bytes.contains(&0x1b) {
+            self.screen.process(bytes);
+            return Vec::new();
+        }
+        let mut carry = std::mem::take(&mut self.query_carry);
+        let text = if carry_len == 0 {
+            bytes
+        } else {
+            carry.extend_from_slice(bytes);
+            &carry
+        };
         let mut queries = Vec::new();
         // Match normalized numeric parameters, as xterm's public parser hooks
         // do (e.g. CSI 0006 n is still a cursor-position query).
@@ -331,11 +388,11 @@ impl Output {
             }
             responses.push(match kind {
                 QueryKind::CursorPosition { dec } => {
-                    let (row, col) = self.screen.cursor_position();
+                    let (row, col) = self.screen.reported_cursor();
                     if dec {
-                        format!("\x1b[?{};{}R", row + 1, col + 1).into_bytes()
+                        format!("\x1b[?{row};{col}R").into_bytes()
                     } else {
-                        format!("\x1b[{};{}R", row + 1, col + 1).into_bytes()
+                        format!("\x1b[{row};{col}R").into_bytes()
                     }
                 }
                 QueryKind::Da1 => b"\x1b[?6c".to_vec(),
@@ -389,11 +446,12 @@ impl Output {
                         .unwrap_or(&suffix[1..])
                         .iter()
                         .all(u8::is_ascii_digit),
+                    None => true, // ESC at the end of a PTY read
                     _ => false,
                 }
             })
-            .unwrap_or_else(|| text.len().saturating_sub(8));
-        self.query_carry = text[tail..].to_vec();
+            .unwrap_or(text.len());
+        self.query_carry.extend_from_slice(&text[tail..]);
         responses
     }
 
@@ -487,15 +545,34 @@ pub(crate) struct TerminalActivity {
     /// A generic lack of output is deliberately not considered reclaimable.
     #[serde(default)]
     pub idle_prompt_since: Option<i64>,
+    /// Omitted by PTY hosts predating terminal agent status support.
+    #[serde(default)]
+    pub signal: Option<(i64, String)>,
+    #[serde(default)]
+    pub structured: bool,
     pub exited: bool,
 }
 
-fn text_looks_idle(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return false;
+fn screen_signal(lower: &str, previously_active: bool) -> Option<AgentState> {
+    for line in lower.lines().rev().map(str::trim) {
+        if line.starts_with("would you like to run the following command?")
+            || line.starts_with("do you want to proceed?")
+            || line.starts_with("do you want to allow ")
+            || line.contains("waiting for approval")
+            || line.contains("waiting for your input")
+            || line.starts_with("是否允许")
+            || line.contains("等待你的确认")
+        {
+            return Some(AgentState::Waiting);
+        }
+        if line.contains("esc to interrupt") || line.contains("esc to cancel") {
+            return Some(AgentState::Working);
+        }
     }
-    let lower = trimmed.to_ascii_lowercase();
+    (previously_active && text_looks_idle(lower)).then_some(AgentState::Finished)
+}
+
+fn text_looks_idle(lower: &str) -> bool {
     if lower.contains("esc to interrupt")
         || lower.contains("ctrl-c to quit")
         || lower.contains("background terminal running")
@@ -504,19 +581,29 @@ fn text_looks_idle(text: &str) -> bool {
     }
     lower.contains("ask codex to do anything")
         || lower.contains("new task? /clear")
-        || text
+        || lower
             .lines()
             .any(|line| matches!(line.trim(), "\u{276f}" | "\u{203a}"))
 }
 
 fn output_looks_idle(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
-    text_looks_idle(&text)
+    text_looks_idle(&text.trim().to_ascii_lowercase())
 }
 
 enum Control {
     Input(Vec<u8>, oneshot::Sender<Result<()>>),
-    Resize(TerminalSize, oneshot::Sender<Result<()>>),
+    Resize(SizeRequest, oneshot::Sender<Result<()>>),
+}
+
+enum SizeRequest {
+    Mac(TerminalSize),
+    Legacy(TerminalSize),
+    Take(String, Option<TerminalSize>),
+    Fit(String, TerminalSize),
+    Renew(String),
+    Release(String),
+    Reclaim,
 }
 
 struct Inner {
@@ -528,6 +615,7 @@ struct Inner {
     stop: Arc<AtomicBool>,
     wake: native::Wake,
     controller: Mutex<Option<String>>,
+    phone_sizing: Arc<AtomicBool>,
     controller_changed: watch::Sender<u64>,
     stream_slots: Arc<tokio::sync::Semaphore>,
 }
@@ -809,6 +897,10 @@ impl Terminal {
         if bytes.is_empty() || bytes.len() > INPUT_BYTES {
             return Err(Error::Invalid("invalid terminal input length".into()));
         }
+        let submitted = bytes
+            .iter()
+            .any(|b| matches!(b, b'\r' | b'\n' | 3))
+            .then(crate::database::now);
         let result = self
             .control(
                 |reply| Control::Input(bytes, reply),
@@ -819,6 +911,14 @@ impl Terminal {
             .await;
         if result.is_ok() {
             if let Ok(mut output) = self.0.output.lock() {
+                // Clear the previous turn only on successful submission. A
+                // prompt or OSC that raced the PTY write belongs to this turn.
+                if let Some(start) = submitted
+                    && output.signal.is_some_and(|(at, _, _)| at < start)
+                {
+                    output.signal = None;
+                    output.activity_version = output.activity_version.wrapping_add(1);
+                }
                 output.mark_activity(crate::database::now());
             }
             self.0.notifier.send_modify(|v| *v = v.wrapping_add(1));
@@ -834,11 +934,55 @@ impl Terminal {
     }
     async fn resize_authorized(&self, size: TerminalSize, client: Option<&str>) -> Result<()> {
         let size = validate_size(size)?;
+        let request = if client.is_some() {
+            SizeRequest::Mac(size)
+        } else {
+            SizeRequest::Legacy(size)
+        };
+        self.request_size(request, client, false).await
+    }
+
+    pub(crate) fn phone_sizing(&self) -> bool {
+        self.0.phone_sizing.load(Ordering::Acquire)
+    }
+
+    async fn reclaim_size_as(&self, client: &str) -> Result<()> {
+        self.request_size(SizeRequest::Reclaim, Some(client), false)
+            .await
+    }
+
+    pub(crate) async fn phone_size(
+        &self,
+        owner: &str,
+        action: &str,
+        size: Option<TerminalSize>,
+    ) -> Result<()> {
+        if owner.is_empty() || owner.len() > 256 {
+            return Err(Error::Invalid("invalid phone size owner".into()));
+        }
+        let request = match (action, size.map(validate_size).transpose()?) {
+            ("take", size) => SizeRequest::Take(owner.into(), size),
+            ("fit", Some(size)) => SizeRequest::Fit(owner.into(), size),
+            ("renew", None) => SizeRequest::Renew(owner.into()),
+            ("release", None) => SizeRequest::Release(owner.into()),
+            _ => return Err(Error::Invalid("invalid phone size request".into())),
+        };
+        // Sizing is independent of the local keyboard controller. The PTY
+        // worker checks the phone owner in order with every resize.
+        self.request_size(request, None, true).await
+    }
+
+    async fn request_size(
+        &self,
+        request: SizeRequest,
+        client: Option<&str>,
+        from_phone: bool,
+    ) -> Result<()> {
         self.control(
-            |reply| Control::Resize(size, reply),
+            |reply| Control::Resize(request, reply),
             Some(Duration::from_secs(1)),
             client,
-            false,
+            from_phone,
         )
         .await
     }
@@ -943,6 +1087,145 @@ mod tests {
     }
 
     #[test]
+    fn split_osc_signals_wake_activity_without_changing_reclamation() {
+        let mut output = Output::new(TerminalSize { cols: 80, rows: 8 }).unwrap();
+        output.write("❯".as_bytes());
+        let idle = output.activity(crate::database::now());
+        assert!(idle.idle_prompt_since.is_some());
+        assert!(idle.signal.is_none());
+        let mut version = idle.version;
+        for (marker, state) in [
+            ("133;C", "working"),
+            ("133;D;0", "finished"),
+            ("9;4;1;20", "working"),
+            ("9;4;4;60", "waiting"),
+            ("9;4;0", "finished"),
+            ("7501;state=working:app=codex", "working"),
+            ("7501;app=codex:state=blocked:kind=permission", "waiting"),
+            ("7501;state=idle", "finished"),
+            ("2;⠋ Session", "working"),
+            ("0;Claude Code: waiting for approval", "waiting"),
+            ("2;✳ Session", "finished"),
+        ] {
+            for byte in format!("\x1b]{marker}\x1b\\").as_bytes() {
+                output.write(&[*byte]);
+            }
+            let activity = output.activity(crate::database::now());
+            assert_eq!(activity.idle_prompt_since, idle.idle_prompt_since);
+            assert!(activity.structured, "{marker}");
+            assert_eq!(activity.signal.unwrap().1, state, "{marker}");
+            assert!(activity.version > version);
+            version = activity.version;
+        }
+        output.write(b"\x1b]7501;state=working\x07\x1b]7501;state=done\x07");
+        let previous = output.activity(crate::database::now());
+        output.write(b"\x1b]7501;state=done\x07");
+        assert_eq!(
+            output.activity(crate::database::now()).signal,
+            previous.signal
+        );
+        let checkpoint = STANDARD
+            .decode(output.screen.snapshot(output.seq).unwrap().data_b64)
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&checkpoint).contains("7501;"));
+    }
+
+    #[test]
+    fn ordinary_titles_startup_prompts_and_cancelled_markers_are_not_completions() {
+        let mut output = Output::new(TerminalSize { cols: 80, rows: 24 }).unwrap();
+        output.write(b"Welcome to zsh\r\n\x1b]2;finished notes\x07\x1b]133;D;0\x07\x1b]133;A\x07");
+        output.write(b"\x1b]9;4;0;0\x07\x1b]7501;state=idle\x07\x1b]7501;state=working\x18");
+        output.write("❯ ".as_bytes());
+        assert!(output.activity(crate::database::now()).signal.is_none());
+        output.write(b"\x1b]7501;state=blocked");
+        assert!(output.activity(crate::database::now()).signal.is_none());
+        output.write(b"\x07");
+        assert_eq!(
+            output.activity(crate::database::now()).signal.unwrap().1,
+            "waiting"
+        );
+    }
+
+    #[test]
+    fn screen_signals_yield_to_completed_osc_and_legacy_activity_deserializes() {
+        let mut output = Output::new(TerminalSize { cols: 80, rows: 24 }).unwrap();
+        for (line, state) in [
+            ("Working 3s (esc to interrupt)", "working"),
+            ("Would you like to run the following command?", "waiting"),
+            ("›", "finished"),
+        ] {
+            output.write(format!("\r\x1b[2K{line}").as_bytes());
+            let activity = output.activity(crate::database::now());
+            assert!(!activity.structured);
+            assert_eq!(activity.signal.unwrap().1, state);
+        }
+        output.write(b"\x1b]7501;state=blocked\x07");
+        output.write(b"\r\x1b[2KWorking (esc to interrupt)");
+        let activity = output.activity(crate::database::now());
+        assert!(activity.structured);
+        assert_eq!(activity.signal.unwrap().1, "waiting");
+        let legacy: TerminalActivity =
+            serde_json::from_str(r#"{"version":3,"exited":false}"#).unwrap();
+        assert!(legacy.signal.is_none());
+        assert!(!legacy.structured);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fake_cli_status_updates_are_invisible_and_wake_the_activity_watcher() {
+        let mut cli = portable_pty::CommandBuilder::new("/bin/sh");
+        cli.args([
+            "-c",
+            r#"
+            stty -echo
+            printf 'VISIBLE\033]7501;state=working\007'
+            read line
+            printf '\033]7501;state=blocked:kind=permission\007'
+            read line
+            printf '\033]7501;state=done\007'
+            read line
+        "#,
+        ]);
+        let terminal = spawn(cli, TerminalSize { cols: 80, rows: 24 }).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for expected in ["working", "waiting", "finished"] {
+                loop {
+                    let activity = terminal.activity().unwrap();
+                    assert!(!activity.exited);
+                    if activity
+                        .signal
+                        .as_ref()
+                        .is_some_and(|(_, state)| state == expected)
+                    {
+                        assert!(activity.structured);
+                        break;
+                    }
+                    terminal
+                        .wait_activity(activity.version, Duration::from_secs(10))
+                        .await;
+                }
+                let snapshot = terminal.snapshot().unwrap().unwrap();
+                let bytes = STANDARD.decode(snapshot.data_b64).unwrap();
+                assert!(!String::from_utf8_lossy(&bytes).contains("7501;"));
+                let mut restored = screen::Screen::new(snapshot.size);
+                restored.process(&bytes);
+                assert_eq!(restored.visible_tail_text(24).trim(), "VISIBLE");
+                if expected != "finished" {
+                    terminal
+                        .input(TerminalInput {
+                            data_b64: STANDARD.encode(b"\r"),
+                        })
+                        .await
+                        .unwrap();
+                }
+            }
+        })
+        .await
+        .expect("terminal activity did not wake on an OSC transition");
+        terminal.stop();
+    }
+
+    #[test]
     fn output_activity_clears_when_prompt_returns() {
         let mut output = Output::new(TerminalSize { cols: 80, rows: 24 }).unwrap();
         output.write(&b"\r\n".repeat(24));
@@ -964,6 +1247,33 @@ mod tests {
         let mut output = Output::new(TerminalSize { cols: 80, rows: 24 }).unwrap();
         let responses = output.write(b"abc\x1b[6nxyz");
         assert_eq!(responses, vec![b"\x1b[1;4R".to_vec()]);
+    }
+
+    #[test]
+    fn reports_actual_cursor_wrap_origin_and_visibility_across_split_queries() {
+        let mut output = Output::new(TerminalSize { cols: 12, rows: 8 }).unwrap();
+        let script = concat!(
+            "\x1b[?7$p\x1b[?25$p\x1b[?1$p",
+            "123456789012\x1b[6n",
+            "\x1b[?1h\x1b[?7l\x1b[?25l\x1b[?1$p\x1b[?7$p\x1b[?25$p",
+            "\x1b[3;6r\x1b[?6h\x1b[?6$p\x1b[2;4H\x1b[6n\x1b[?6n",
+            "\x1b[?6l\x1b[?6$p"
+        );
+        let replies = script
+            .as_bytes()
+            .iter()
+            .flat_map(|b| output.write(&[*b]))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            replies.concat(),
+            concat!(
+                "\x1b[?7;1$y\x1b[?25;1$y\x1b[?1;2$y",
+                "\x1b[1;12R",
+                "\x1b[?1;1$y\x1b[?7;2$y\x1b[?25;2$y",
+                "\x1b[?6;1$y\x1b[2;4R\x1b[?2;4R\x1b[?6;2$y"
+            )
+            .as_bytes()
+        );
     }
 
     #[test]

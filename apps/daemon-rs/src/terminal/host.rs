@@ -24,6 +24,13 @@ use std::{
     },
 };
 
+#[derive(Deserialize)]
+struct PhoneSizeRequest {
+    owner: String,
+    action: String,
+    size: Option<TerminalSize>,
+}
+
 const STREAM_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MUX_IDLE_EXIT_GRACE: Duration = Duration::from_millis(150);
 
@@ -248,6 +255,99 @@ impl Default for HostFallbackStream {
     }
 }
 
+// Reconstruction is only for hosts predating terminal.scrollback.v1.
+// A sequence number names an exact state. An incomplete tail must never
+// replace the authoritative viewport, even when its last line looks right.
+struct LegacyTail {
+    cursor: i64,
+    target: i64,
+    size: TerminalSize,
+    budget: usize,
+    events: Vec<TerminalEvent>,
+}
+
+impl LegacyTail {
+    const MAX_EVENTS: usize = 1024;
+
+    fn new(snapshot: &TerminalSnapshot) -> Self {
+        Self {
+            cursor: (snapshot.seq - Self::MAX_EVENTS as i64).max(0),
+            target: snapshot.seq,
+            size: snapshot.size,
+            budget: 2 * RETAINED_BYTES,
+            events: Vec::new(),
+        }
+    }
+
+    fn append(&mut self, page: TerminalPage) -> Option<bool> {
+        if page.latest_seq < self.target || page.base_seq != self.cursor {
+            return None;
+        }
+        if page.resync_required {
+            if !self.events.is_empty()
+                || page.floor_seq <= self.cursor
+                || page.floor_seq >= self.target
+            {
+                return None;
+            }
+            self.cursor = page.floor_seq;
+            return Some(false);
+        }
+        if page.floor_seq > self.cursor
+            || page.events.is_empty()
+            || self.cursor.checked_add(page.events.len() as i64)? != page.next_seq
+            || page.next_seq > page.latest_seq
+        {
+            return None;
+        }
+        if self.cursor == page.instance_start_seq.unwrap_or(0) {
+            self.size = validate_size(page.initial_size).ok()?;
+        }
+        for event in page.events {
+            if let TerminalEvent::Output { data_b64 } = &event {
+                self.budget = self.budget.checked_sub(data_b64.len())?;
+            }
+            self.events.push(event);
+            self.cursor += 1;
+            if self.cursor == self.target {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    fn restore(
+        self,
+        snapshot: TerminalSnapshot,
+        deadline: tokio::time::Instant,
+    ) -> Option<TerminalSnapshot> {
+        if self.cursor != snapshot.seq || !snapshot.size.is_valid() {
+            return None;
+        }
+        let mut screen = super::screen::Screen::new(self.size);
+        for event in self.events {
+            if tokio::time::Instant::now() >= deadline {
+                return None;
+            }
+            match event {
+                TerminalEvent::Output { data_b64 } => {
+                    screen.process(&STANDARD.decode(data_b64).ok()?)
+                }
+                TerminalEvent::Resize { size } => screen.resize(validate_size(size).ok()?),
+            }
+        }
+        if screen.size() != snapshot.size || screen.scrollback_len() == 0 {
+            return None;
+        }
+        let mut original = super::screen::Screen::new(snapshot.size);
+        original.process(&STANDARD.decode(snapshot.data_b64).ok()?);
+        if !screen.same_viewport(&original) {
+            return None;
+        }
+        screen.snapshot(snapshot.seq).ok()
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Host {
     pub directory: PathBuf,
@@ -409,109 +509,40 @@ impl Host {
         &self,
         fallback: Option<TerminalSnapshot>,
     ) -> Result<Option<TerminalSnapshot>> {
-        if self.scrollback_supported {
-            return match fallback {
-                Some(snapshot) => Ok(Some(snapshot)),
-                None => self.get("snapshot").await,
-            };
-        }
-        let Some(snap) = (match fallback {
-            Some(snapshot) => Some(snapshot),
+        let Some(snapshot) = (match fallback {
+            Some(s) => Some(s),
             None => self.get("snapshot").await?,
         }) else {
             return Ok(None);
         };
-        if snap.seq <= 0 {
-            return Ok(Some(snap));
+        if self.scrollback_supported || snapshot.seq <= 0 {
+            return Ok(Some(snapshot));
         }
-        let Ok(first_page) = self.get::<TerminalPage>("output?afterSeq=0&waitMs=0").await else {
-            return Ok(Some(snap));
+
+        // Old hosts send only the viewport. Adding a tail is optional, so
+        // never stall attachment waiting for a slow or rotating journal.
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(150);
+        let rebuild = async {
+            let mut tail = LegacyTail::new(&snapshot);
+            for _ in 0..24 {
+                let path = format!("output?afterSeq={}&waitMs=0", tail.cursor);
+                let page = self.get::<TerminalPage>(&path).await.ok()?;
+                if tail.append(page)? {
+                    let original = snapshot.clone();
+                    return tokio::task::spawn_blocking(move || tail.restore(original, deadline))
+                        .await
+                        .ok()?;
+                }
+            }
+            None
         };
-        let initial_size = first_page.initial_size;
-        let resynced = first_page.resync_required;
-        let mut cursor = if resynced { first_page.floor_seq } else { 0 };
-        if cursor > snap.seq {
-            return Ok(Some(snap));
-        }
-        let mut collected = Vec::new();
-        let mut pending_page = if !resynced { Some(first_page) } else { None };
-        while cursor < snap.seq {
-            let page = match pending_page.take() {
-                Some(page) => page,
-                None => match self
-                    .get::<TerminalPage>(&format!("output?afterSeq={cursor}&waitMs=0"))
-                    .await
-                {
-                    Ok(page) => page,
-                    Err(_) => return Ok(Some(snap)),
-                },
-            };
-            if page.resync_required {
-                if page.floor_seq > cursor && page.floor_seq <= snap.seq {
-                    cursor = page.floor_seq;
-                    continue;
-                }
-                return Ok(Some(snap));
-            }
-            if page.events.is_empty() || page.next_seq <= cursor {
-                break;
-            }
-            for (idx, event) in page.events.into_iter().enumerate() {
-                let event_seq = page.base_seq + idx as i64 + 1;
-                if event_seq > snap.seq {
-                    break;
-                }
-                collected.push(event);
-            }
-            cursor = page.next_seq;
-        }
-        if collected.is_empty() {
-            return Ok(Some(snap));
-        }
-        let fallback_snap = snap.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut screen = super::screen::Screen::new(if resynced {
-                fallback_snap.size
-            } else {
-                initial_size
-            });
-            let snap_screen = if resynced {
-                let mut parsed = super::screen::Screen::new(fallback_snap.size);
-                if let Ok(bytes) = STANDARD.decode(&fallback_snap.data_b64) {
-                    parsed.process(&bytes);
-                }
-                screen.seed_modes_from(&parsed);
-                Some(parsed)
-            } else {
-                None
-            };
-            for event in collected {
-                match event {
-                    TerminalEvent::Output { data_b64 } => {
-                        if let Ok(bytes) = STANDARD.decode(data_b64) {
-                            screen.process(&bytes);
-                        }
-                    }
-                    TerminalEvent::Resize { size } => screen.resize(size),
-                }
-            }
-            if screen.size() != fallback_snap.size {
-                screen.resize(fallback_snap.size);
-            }
-            if let Some(snap_screen) = snap_screen {
-                let rows = usize::from(fallback_snap.size.rows);
-                if screen.scrollback_len() == 0
-                    || screen.visible_tail_text(rows) != snap_screen.visible_tail_text(rows)
-                {
-                    return Ok(Some(fallback_snap));
-                }
-            }
-            Ok(Some(
-                screen.snapshot(fallback_snap.seq).unwrap_or(fallback_snap),
-            ))
-        })
-        .await
-        .map_err(|_| Error::Closed)?
+        Ok(Some(
+            tokio::time::timeout_at(deadline, rebuild)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(snapshot),
+        ))
     }
 
     /// Deliver bytes to an already-owned terminal without requiring the
@@ -989,6 +1020,19 @@ pub fn run(directory: PathBuf) -> Result<()> {
                         |State(o): State<Owner>, Json(i): Json<TerminalInput>| async move {
                             o.terminal
                                 .system_input(i)
+                                .await
+                                .map(|_| Json(true))
+                                .map_err(ApiError)
+                        },
+                    ),
+                )
+                .route(
+                    "/phone-size",
+                    post(
+                        |State(o): State<Owner>,
+                         Json(req): Json<PhoneSizeRequest>| async move {
+                            o.terminal
+                                .phone_size(&req.owner, &req.action, req.size)
                                 .await
                                 .map(|_| Json(true))
                                 .map_err(ApiError)
@@ -1521,6 +1565,19 @@ pub fn run_mux(directory: &std::path::Path) -> Result<()> {
                     ),
                 )
                 .route(
+                    "/s/{id}/phone-size",
+                    post(
+                        |Extension(s): Extension<Arc<MuxSession>>,
+                         Json(req): Json<PhoneSizeRequest>| async move {
+                            s.terminal
+                                .phone_size(&req.owner, &req.action, req.size)
+                                .await
+                                .map(|_| Json(true))
+                                .map_err(ApiError)
+                        },
+                    ),
+                )
+                .route(
                     "/s/{id}/resize",
                     post(
                         |Extension(s): Extension<Arc<MuxSession>>,
@@ -1833,6 +1890,80 @@ pub(crate) fn owner_alive(directory: &std::path::Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn legacy_page(data: &[u8]) -> TerminalPage {
+        TerminalPage {
+            instance_start_seq: None,
+            initial_size: TerminalSize { cols: 40, rows: 5 },
+            base_seq: 0,
+            next_seq: 1,
+            latest_seq: 1,
+            floor_seq: 0,
+            events: vec![TerminalEvent::Output {
+                data_b64: STANDARD.encode(data),
+            }],
+            resync_required: false,
+            exited: false,
+            exit_code: None,
+        }
+    }
+
+    #[test]
+    fn legacy_tail_must_reach_the_exact_snapshot() {
+        let page = legacy_page(b"prior\r\n1\r\n2\r\n3\r\n4\r\n5\x1b[?2004h");
+        let mut original = super::super::screen::Screen::new(page.initial_size);
+        original.process(b"1\r\n2\r\n3\r\n4\r\n5\x1b[?2004h");
+        let snapshot = original.snapshot(1).unwrap();
+        let rebuild = |mut page: TerminalPage| {
+            let mut tail = LegacyTail::new(&snapshot);
+            // A live event beyond the snapshot must be left for the stream.
+            page.events.push(TerminalEvent::Output {
+                data_b64: STANDARD.encode(b"live"),
+            });
+            page.next_seq += 1;
+            page.latest_seq += 1;
+            assert_eq!(tail.append(page), Some(true));
+            tail.restore(
+                snapshot.clone(),
+                tokio::time::Instant::now() + Duration::from_secs(2),
+            )
+        };
+        let rebuilt = rebuild(page).unwrap();
+        assert_eq!(rebuilt.seq, 1);
+        let mut screen = super::super::screen::Screen::new(rebuilt.size);
+        screen.process(&STANDARD.decode(rebuilt.data_b64).unwrap());
+        assert_eq!(screen.scrollback_len(), 1);
+        assert!(screen.same_viewport(&original));
+        assert!(rebuild(legacy_page(b"prior\r\n1\r\n2\r\n3\r\n4\r\n5")).is_none());
+        assert!(rebuild(legacy_page(b"prior\r\n1\r\n2\r\n3\r\n4\r\n5\x1b[?2004h\r")).is_none());
+        let mut invalid = legacy_page(b"");
+        invalid.events[0] = TerminalEvent::Output {
+            data_b64: "*".into(),
+        };
+        assert!(rebuild(invalid).is_none());
+    }
+
+    #[test]
+    fn legacy_tail_rejects_gaps_stalls_and_overflow() {
+        let mut page = legacy_page(b"1");
+        let mut tail = LegacyTail::new(&TerminalSnapshot {
+            seq: 2,
+            size: page.initial_size,
+            data_b64: String::new(),
+        });
+        assert!(tail.append(page.clone()).is_none());
+        page.latest_seq = 2;
+        assert_eq!(tail.append(page.clone()), Some(false));
+        assert!(tail.append(page.clone()).is_none());
+        page.base_seq = 1;
+        page.events.clear();
+        assert!(tail.append(page.clone()).is_none());
+        page.next_seq = 2;
+        page.events.push(TerminalEvent::Output {
+            data_b64: "x".repeat(tail.budget + 1),
+        });
+        assert!(tail.append(page).is_none());
+    }
 
     #[cfg(unix)]
     async fn stream_for_drain_test(

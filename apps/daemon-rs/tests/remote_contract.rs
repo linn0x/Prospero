@@ -866,6 +866,45 @@ async fn encrypted_ws_handshake_authenticates_and_routes_ping() {
             .any(|session| session["id"] == seeded.id)
     );
 
+    assert!(
+        hello_ok["host"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("push.v1"))
+    );
+    // The encrypted channel returns only correlated acknowledgements,
+    // including for an invalid action against a non-pending session.
+    for (request, ok) in [
+        (
+            json!({"type":"push.register","requestId":"register","token":"ab".repeat(32),
+            "key":key_b64(&[7;32]),"keyId":uuid::Uuid::new_v4().to_string(),"sandbox":true}),
+            true,
+        ),
+        (
+            json!({"type":"push.respond","requestId":"stale","sid":seeded.id,
+            "reqId":"old","stamp":1,"reply":"once"}),
+            false,
+        ),
+        (
+            json!({"type":"push.register","requestId":"disable","disabled":true}),
+            true,
+        ),
+    ] {
+        ws.send(Message::Text(
+            seal(&cipher, &mut send_count, &request).into(),
+        ))
+        .await
+        .unwrap();
+        let Message::Text(response) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected encrypted notification acknowledgement");
+        };
+        let response = open(&cipher, &mut recv_count, &response);
+        assert_eq!(
+            response,
+            json!({"type":"push.result","requestId":request["requestId"],"ok":ok})
+        );
+    }
+
     ws.send(Message::Text(
         seal(
             &cipher,

@@ -660,6 +660,8 @@ impl Store {
             updated_at: timestamp,
             revision: 1,
             busy_since: None,
+            agent_state: None,
+            agent_state_at: None,
         };
         let transaction = self.connection.transaction()?;
         Self::insert_session(&transaction, &session)?;
@@ -734,17 +736,22 @@ impl Store {
         Ok(true)
     }
 
-    pub(crate) fn set_session_busy_since(
+    pub(crate) fn set_terminal_activity(
         &mut self,
         id: &str,
         busy_since: Option<i64>,
+        signal: Option<(i64, String)>,
     ) -> Result<bool> {
         crate::database::validate_id(id)?;
         if busy_since.is_some_and(|value| !(0..MAX_SAFE_INTEGER).contains(&value)) {
             return Err(Error::Invalid("invalid busy timestamp".into()));
         }
         let mut session = self.session(id)?;
-        if session.busy_since == busy_since {
+        let (at, state) = signal.unzip();
+        if session.busy_since == busy_since
+            && session.agent_state == state
+            && session.agent_state_at == at
+        {
             return Ok(false);
         }
         if session.kind != SessionKind::Pty
@@ -755,6 +762,8 @@ impl Store {
         }
         let revision = session.revision;
         session.busy_since = busy_since;
+        session.agent_state = state;
+        session.agent_state_at = at;
         session.revision += 1;
         session.updated_at = now();
         let transaction = self.connection.transaction()?;
@@ -826,6 +835,33 @@ impl Store {
             }
         }
         if let Some(status) = update.status {
+            // Keep a turn stamp distinct from title, pin and lifecycle edits.
+            // Opening an empty chat or an idle shell is not a completed turn.
+            if status != session.status && session.lifecycle == SessionLifecycle::Active {
+                let state = match status {
+                    SessionStatus::WaitingPermission | SessionStatus::WaitingInput => {
+                        Some("waiting")
+                    }
+                    SessionStatus::Running if session.kind == SessionKind::Structured => {
+                        Some("working")
+                    }
+                    SessionStatus::Completed | SessionStatus::Failed => Some("finished"),
+                    SessionStatus::Idle
+                        if session.kind == SessionKind::Structured
+                            && matches!(
+                                session.status,
+                                SessionStatus::Running
+                                    | SessionStatus::WaitingInput
+                                    | SessionStatus::WaitingPermission
+                            ) =>
+                    {
+                        Some("finished")
+                    }
+                    _ => None,
+                };
+                session.agent_state = state.map(str::to_owned);
+                session.agent_state_at = state.map(|_| timestamp);
+            }
             session.status = status;
             session.busy_since = match status {
                 SessionStatus::Running if session.kind == SessionKind::Structured => {
@@ -1426,6 +1462,8 @@ impl Store {
                     updated_at: index as i64 + 1,
                     revision: 1,
                     busy_since: None,
+                    agent_state: None,
+                    agent_state_at: None,
                 },
             )?;
             let id = format!("session-{index:09}");

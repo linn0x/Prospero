@@ -2,6 +2,94 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use prosperod_rs::terminal::{TerminalSize, screen::Screen};
 
 #[test]
+fn reconnect_restores_latest_title_and_cwd_without_replaying_side_effects() {
+    let mut screen = Screen::new(TerminalSize { cols: 80, rows: 24 });
+    for byte in concat!(
+        "\x1b]0;old\x07\x1b]2;中文; editor\x1b\\",
+        "\x1b]7;file:///old\x1b\\\x1b]7;file:///work%20tree\x07",
+        "\x1b]9;notify\x07\x1b]52;c;YQ==\x07\x07",
+    )
+    .bytes()
+    {
+        screen.process(&[byte]);
+    }
+    let snapshot = |screen: &Screen| {
+        String::from_utf8(
+            STANDARD
+                .decode(screen.snapshot(1).unwrap().data_b64)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let ansi = snapshot(&screen);
+    assert!(ansi.contains("\x1b]2;中文; editor\x1b\\"));
+    assert!(ansi.contains("\x1b]7;file:///work%20tree\x1b\\"));
+    for stale in ["old", "notify", "YQ==", "\x07"] {
+        assert!(!ansi.contains(stale));
+    }
+    screen.process(b"\x1b]0;\x07");
+    assert!(snapshot(&screen).contains("\x1b]2;\x1b\\"));
+    screen.process(b"\x1bc");
+    let reset = snapshot(&screen);
+    assert!(!reset.contains("\x1b]2;") && !reset.contains("\x1b]7;"));
+}
+
+#[test]
+fn reconnect_restores_nested_keyboard_modes_in_both_buffers() {
+    let size = TerminalSize { cols: 80, rows: 24 };
+    let mut screen = Screen::new(size);
+    screen.process(b"\x1b[>1u\x1b[>5u\x1b[?1049h\x1b[>7u\x1b[>0u");
+    let mut restored = Screen::new(size);
+    restored.process(
+        &STANDARD
+            .decode(screen.snapshot(1).unwrap().data_b64)
+            .unwrap(),
+    );
+    assert_eq!(restored.kitty_keyboard_flags(), 0);
+    for (sequence, expected) in [
+        ("\x1b[<u", 7),
+        ("\x1b[?1049l", 5),
+        ("\x1b[<u", 1),
+        ("\x1b[<u", 0),
+    ] {
+        restored.process(sequence.as_bytes());
+        assert_eq!(restored.kitty_keyboard_flags(), expected);
+    }
+}
+
+#[test]
+fn emoji_sequences_keep_native_cell_width_after_split_reads_and_restore() {
+    let size = TerminalSize { cols: 32, rows: 6 };
+    for (text, width) in [
+        ("中文", 4),
+        ("👩‍💻", 2),
+        ("👍🏻", 2),
+        ("❤️", 2),
+        ("é", 1),
+        ("🇨🇳", 2),
+    ] {
+        let mut screen = Screen::new(size);
+        for byte in text.as_bytes() {
+            screen.process(&[*byte]);
+        }
+        assert_eq!(screen.cursor_position(), (0, width), "{text}");
+        let mut restored = Screen::new(size);
+        restored.process(
+            &STANDARD
+                .decode(screen.snapshot(1).unwrap().data_b64)
+                .unwrap(),
+        );
+        restored.process(b"!");
+        assert_eq!(restored.cursor_position(), (0, width + 1), "{text}");
+        assert!(
+            restored
+                .visible_tail_text(6)
+                .starts_with(&format!("{text}!"))
+        );
+    }
+}
+
+#[test]
 fn codex_activity_markers_preserve_checkpoint_and_cursor() {
     for terminator in ["\x07", "\x1b\\"] {
         let size = TerminalSize { cols: 80, rows: 24 };

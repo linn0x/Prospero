@@ -53,7 +53,7 @@ struct EventContext<'a> {
     auto_approve: bool,
 }
 
-fn binary() -> String {
+pub(crate) fn binary() -> String {
     std::env::var("PROSPERO_OPENCODE_BIN").unwrap_or_else(|_| "opencode".into())
 }
 

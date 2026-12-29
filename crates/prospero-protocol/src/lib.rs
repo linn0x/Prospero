@@ -177,6 +177,12 @@ pub struct SessionHead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "number | null")]
     pub busy_since: Option<i64>,
+    /// The current turn is independent of the lifetime of the PTY.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null")]
+    pub agent_state_at: Option<i64>,
     #[ts(type = "number")]
     pub created_at: i64,
     #[ts(type = "number")]
@@ -791,6 +797,8 @@ pub enum TimelineBody {
         request_id: String,
         tool: String,
         resolved: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowed: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         subagent: Option<String>,
     },
@@ -798,6 +806,8 @@ pub enum TimelineBody {
         request_id: String,
         questions: Vec<AgentQuestion>,
         resolved: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cancelled: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         subagent: Option<String>,
     },

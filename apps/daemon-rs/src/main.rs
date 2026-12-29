@@ -408,10 +408,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(code);
         }
         Command::TerminalBind => {
-            tokio::runtime::Builder::new_current_thread()
+            // Per-session callbacks are advisory. A stale or missing receiver
+            // must never leave an error or a failed hook in the user's terminal.
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
-                .build()?
-                .block_on(prosperod_rs::terminal::launcher::notify())?;
+                .build()
+            {
+                let _ = runtime.block_on(prosperod_rs::terminal::launcher::notify());
+            }
         }
         Command::Serve {
             data_dir,

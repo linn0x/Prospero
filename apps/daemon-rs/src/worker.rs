@@ -17,7 +17,7 @@ use crate::reader::{ReaderOptions, ReaderPool};
 
 pub use crate::reader::{ReadPoolHealth, ReadPoolMetrics, ReaderLatencyPercentiles};
 
-type Operation = Box<dyn FnOnce(&mut Store) + Send>;
+type Operation = Box<dyn FnOnce(&mut Store, InflightJob) + Send>;
 
 #[derive(Debug, Clone)]
 pub struct DatabaseOptions {
@@ -593,8 +593,7 @@ impl Job {
             mut queued,
         } = self;
         let state = queued.state.clone();
-        let _inflight = state.start(&mut queued);
-        operation(store);
+        operation(store, state.start(&mut queued));
     }
 }
 
@@ -895,7 +894,7 @@ impl Database {
         let (sender, receiver) = oneshot::channel();
         let operation_state = self.0.state.clone();
         let job = Job {
-            operation: Box::new(move |store| {
+            operation: Box::new(move |store, inflight| {
                 if sender.is_closed() {
                     return;
                 }
@@ -908,6 +907,9 @@ impl Database {
                             }
                             Err(Error::DatabaseOperationFailed(message))
                         });
+                // A waiter may read health immediately on another thread.
+                // Release this job's capacity before publishing its result.
+                drop(inflight);
                 let _ = sender.send(result);
             }),
             queued,

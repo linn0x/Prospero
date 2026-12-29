@@ -296,12 +296,16 @@ impl Harness {
                 .iter()
                 .filter(|item| matches!(item.body, TimelineBody::TurnEnd { .. }))
                 .count();
-            if count >= expected_turns {
+            // TurnEnd is published before the CLI exits and its handle is
+            // cleared. This harness has one active chat. Wait for its permit
+            // to be released before attempting a switch, just as on teardown.
+            if count >= expected_turns && self.api.agents.active_turn_permits() == 0 {
                 return;
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "timed out waiting for {expected_turns} turns on {session_id}; got {count}"
+                "timed out waiting for {expected_turns} turns on {session_id}; got {count}, {} active",
+                self.api.agents.active_turn_permits()
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }

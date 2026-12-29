@@ -106,6 +106,69 @@ with open(os.environ["CAPTURE"], "w") as f:
     database.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn pi_terminal_can_link_before_archive_and_resume_the_same_file() {
+    let _lock = ENV_LOCK.lock().await;
+    let directory = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = directory.path().join("custom-pi-sessions");
+    std::fs::create_dir(&sessions).unwrap();
+    let native = uuid::Uuid::new_v4().to_string();
+    let saved = sessions.join(format!("2026_{native}.jsonl"));
+    let header = json!({"type":"session","id":native,"cwd":workspace.path()});
+    std::fs::write(&saved, header.to_string()).unwrap();
+    let cli = directory.path().join("pi");
+    let capture = directory.path().join("resume.json");
+    executable_script(
+        &cli,
+        r#"#!/usr/bin/env python3
+import json, os, sys
+if "--session" in sys.argv:
+    with open(os.environ["CAPTURE"], "w") as file:
+        json.dump(sys.argv[1:], file)
+else:
+    sys.stdin.readline()
+"#,
+    );
+    let _env = EnvGuard::new(vec![
+        "PROSPERO_PI_BIN",
+        "PI_CODING_AGENT_SESSION_DIR",
+        "CAPTURE",
+    ]);
+    unsafe {
+        std::env::set_var("PROSPERO_PI_BIN", &cli);
+        std::env::set_var("PI_CODING_AGENT_SESSION_DIR", &sessions);
+        std::env::set_var("CAPTURE", &capture);
+    }
+    let database = Database::open(directory.path().into()).await.unwrap();
+    let api = Api::new(database.clone(), Token::parse("1".repeat(64)).unwrap());
+    let mut launch = input(&workspace);
+    launch.agent = Some(prosperod_rs::protocol::AgentKind::Pi);
+    launch.model = Some("test-model".into());
+    let id = api.terminals.create(launch).await.unwrap().id;
+    let found = api
+        .terminals
+        .native_candidates(&id, "".into())
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, native);
+    let linked = api
+        .terminals
+        .archive(&id, Some(native.clone()))
+        .await
+        .unwrap();
+    assert_eq!(linked.native_session.unwrap().native_id, Some(native));
+    api.terminals.resume(&id).await.unwrap();
+    settled(&api.terminals).await;
+    assert_eq!(
+        wait_for_json(&capture).await,
+        json!(["--model", "test-model", "--session", saved])
+    );
+    api.terminals.shutdown().await.unwrap();
+    database.shutdown().await.unwrap();
+}
+
 struct EnvGuard {
     keys: Vec<&'static str>,
 }
@@ -704,6 +767,10 @@ sys.stdout.flush()
         "NO_COLOR",
         "FORCE_COLOR",
         "TERM_PROGRAM",
+        "PROSPERO_CODEX_CTRL_C_GUARD",
+        "COLUMNS",
+        "LINES",
+        "TERM_PROGRAM_VERSION",
     ]);
     unsafe {
         std::env::set_var("PROSPERO_CODEX_BIN", &cli);
@@ -716,6 +783,10 @@ sys.stdout.flush()
         std::env::set_var("NO_COLOR", "1");
         std::env::set_var("FORCE_COLOR", "0");
         std::env::set_var("TERM_PROGRAM", "outer-host");
+        std::env::remove_var("PROSPERO_CODEX_CTRL_C_GUARD");
+        std::env::set_var("COLUMNS", "99");
+        std::env::set_var("LINES", "33");
+        std::env::set_var("TERM_PROGRAM_VERSION", "old");
     }
     let mut launch = input(&workspace);
     launch.agent = Some(prosperod_rs::protocol::AgentKind::Codex);
@@ -746,10 +817,6 @@ sys.stdout.flush()
                     .unwrap()
             ),
             "-c",
-            "tui.keymap.editor.kill_line_start=[]",
-            "-c",
-            "tui.keymap.chat.interrupt_turn=[\"esc\",\"ctrl-u\"]",
-            "-c",
             "model=\"gpt-6-test\"",
             "-c",
             "model_reasoning_effort=\"high\""
@@ -771,6 +838,11 @@ sys.stdout.flush()
     assert!(env.get("FORCE_COLOR").is_none());
     assert_eq!(env["TERM_PROGRAM"], "Prospero");
     assert_eq!(env["CLICOLOR"], "1");
+    assert_eq!(env["TERM"], "xterm-256color");
+    assert_eq!(env["COLORTERM"], "truecolor");
+    for key in ["COLUMNS", "LINES", "TERM_PROGRAM_VERSION"] {
+        assert!(env.get(key).is_none(), "{key} leaked from the parent");
+    }
     assert_eq!(
         std::fs::read_to_string(native_root.join("auth.json")).unwrap(),
         auth

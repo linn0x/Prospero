@@ -1,6 +1,9 @@
 //! One streaming state machine for local and detached-owner PTYs.
 use super::stream::{self, Frame, Kind};
-use super::{Terminal, TerminalEvent, TerminalInput, TerminalQuery, TerminalSize, validate_size};
+use super::{
+    Terminal, TerminalEvent, TerminalInput, TerminalPage, TerminalQuery, TerminalSize,
+    TerminalSnapshot, validate_size,
+};
 use crate::error::{Error, Result};
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
@@ -16,6 +19,8 @@ use std::time::{Duration, Instant};
 
 type Sink = SplitSink<WebSocket, Message>;
 type Source = SplitStream<WebSocket>;
+trait Outgoing: futures_util::Sink<Message> + Unpin {}
+impl<T: futures_util::Sink<Message> + Unpin> Outgoing for T {}
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PENDING_FRAMES: usize = 1024;
 
@@ -72,6 +77,13 @@ enum StreamTarget {
     HostedFallback(super::host::Host),
 }
 
+enum Batch {
+    Page(TerminalPage),
+    Reset(TerminalSnapshot, TerminalPage),
+    WaitForCredit,
+    Gap,
+}
+
 impl StreamTarget {
     fn stream_permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
         match self {
@@ -96,6 +108,9 @@ impl StreamTarget {
             Self::Local(t) => t.acquire_controller(client, takeover),
             Self::HostedFallback(h) => h.acquire_fallback_controller(client, takeover),
         }
+    }
+    fn phone_sizing(&self) -> bool {
+        matches!(self, Self::Local(t) if t.phone_sizing())
     }
     fn release_controller(&self, client: &str) -> Result<bool> {
         match self {
@@ -126,19 +141,51 @@ impl StreamTarget {
             Self::HostedFallback(_) => default,
         }
     }
-    async fn read(&self, query: TerminalQuery) -> Result<super::TerminalPage> {
+    async fn read(&self, after: i64) -> Result<TerminalPage> {
+        let query = TerminalQuery {
+            after_seq: Some(after),
+            wait_ms: Some(0),
+        };
         match self {
             Self::Local(t) => t.read(query).await,
-            Self::HostedFallback(h) => {
-                h.get(&format!(
-                    "output?afterSeq={}&waitMs={}",
-                    query.after_seq.unwrap_or(0),
-                    query.wait_ms.unwrap_or(0)
-                ))
-                .await
-            }
+            Self::HostedFallback(h) => h.get(&format!("output?afterSeq={after}&waitMs=0")).await,
         }
     }
+
+    async fn next_batch(&self, cursor: i64, ready: bool, credit: &Credit) -> Result<Batch> {
+        // Before Ready the client can still restore unsupported modes from
+        // retained history with query replies suppressed. Never do so live.
+        let behind = ready
+            && match self {
+                Self::Local(t) => {
+                    let output = t.0.output.lock().map_err(|_| Error::Closed)?;
+                    cursor < output.seq - output.events.len() as i64
+                }
+                Self::HostedFallback(_) => false,
+            };
+        if !behind {
+            let page = self.read(cursor).await?;
+            if !page.resync_required
+                && (!ready || page.latest_seq - cursor <= super::RETAINED_EVENTS as i64)
+            {
+                return Ok(Batch::Page(page));
+            }
+        }
+        // A slow client may owe Applied for a full window. Keep accepting
+        // input while it drains, then take a single up-to-date checkpoint.
+        if !credit.pending.is_empty() {
+            return Ok(Batch::WaitForCredit);
+        }
+        let Some(snapshot) = self.snapshot().await? else {
+            return Ok(Batch::Gap);
+        };
+        let page = self.read(snapshot.seq).await?;
+        if page.resync_required {
+            return Ok(Batch::Gap);
+        }
+        Ok(Batch::Reset(snapshot, page))
+    }
+
     fn spawn_input(
         &self,
         client: String,
@@ -337,13 +384,13 @@ async fn wait_target_output(
     }
 }
 
-async fn close_sink(sink: &mut Sink) {
+async fn close_sink(sink: &mut impl Outgoing) {
     let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
 }
 
 async fn serve_parts(
-    mut sink: Sink,
-    mut source: Source,
+    mut sink: impl Outgoing,
+    mut source: impl futures_util::Stream<Item = std::result::Result<Message, axum::Error>> + Unpin,
     target: StreamTarget,
     initial_attach: Option<Bytes>,
 ) -> Result<()> {
@@ -381,10 +428,10 @@ async fn serve_parts(
         let _lease = Lease { target: target.clone(), client: client.clone() };
         let mut lease_changes = target.controller_changes();
         let mut cursor = attach.after_seq.unwrap_or(0);
-        let mut snapshot = if attach.after_seq.is_none() {
-            target.snapshot().await?
-        } else { None };
-        let initial = target.read(TerminalQuery { after_seq: Some(snapshot.as_ref().map(|snapshot| snapshot.seq).unwrap_or(cursor as i64)), wait_ms: Some(0) }).await?;
+        // Resume the process identified by the epoch, never the old renderer
+        // state. An incremental cursor is a fallback for unsupported modes.
+        let mut snapshot = target.snapshot().await?;
+        let initial = target.read(snapshot.as_ref().map_or(cursor as i64, |s| s.seq)).await?;
         if attach.after_seq.is_none() && snapshot.is_none() && initial.resync_required {
             snapshot = Some(super::TerminalSnapshot {
                 seq: initial.floor_seq,
@@ -408,17 +455,10 @@ async fn serve_parts(
         let barrier = initial.latest_seq as u64;
         let mut exited = initial.exited;
         if attach.want_control && !exited { let _ = target.acquire_controller(&client, false)?; }
-        let owner = target.controller()?;
-        send_json(&mut sink, Kind::Hello, 0, json!({"version":1,"epoch":target.epoch(),"clientId":client,
-            "controllerId":owner,"cols":size.cols,"rows":size.rows,"windowBytes":stream::WINDOW_BYTES,
-            "latestSeq":barrier,"floorSeq":initial.floor_seq,"exited":exited})).await?;
+        send_hello(&mut sink, &target, &client, size, initial.latest_seq, initial.floor_seq, exited).await?;
         let mut credit = Credit { last_sent: cursor, acknowledged: cursor, ..Credit::default() };
         if let Some(snapshot) = snapshot {
-            let payload = STANDARD.decode(snapshot.data_b64).map_err(|_| Error::Closed)?;
-            if !credit.accepts(payload.len(), true) { return Err(Error::Invalid("snapshot exceeds stream limit".into())); }
-            cursor = snapshot.seq as u64;
-            credit.sent(cursor, payload.len());
-            send(&mut sink, Frame { kind: Kind::Snapshot, sequence: cursor, payload }).await?;
+            cursor = send_snapshot(&mut sink, &mut credit, snapshot).await?;
         }
         let mut ready = false;
         let mut exit_sent = false;
@@ -433,43 +473,61 @@ async fn serve_parts(
             // Pull one bounded page from the owner. Credit remains in force
             // during bootstrap replay as well as live output.
             if !output_blocked && !exit_sent {
-                let page = target.read(TerminalQuery { after_seq: Some(cursor as i64), wait_ms: Some(0) }).await?;
-                if page.resync_required {
-                    send_error(&mut sink, "history_gap", "This viewer fell behind retained terminal output").await?;
-                    return Ok(());
-                }
-                for event in page.events {
-                    let (kind, payload) = match event {
-                        TerminalEvent::Output { data_b64 } => (Kind::Output, STANDARD.decode(data_b64).map_err(|_| Error::Closed)?),
-                        TerminalEvent::Resize { size } => (Kind::Resize, [size.cols.to_be_bytes(), size.rows.to_be_bytes()].concat()),
-                    };
-                    if !credit.accepts(payload.len(), false) { output_blocked = true; break; }
-                    cursor += 1;
-                    credit.sent(cursor, payload.len());
-                    send(&mut sink, Frame { kind, sequence: cursor, payload }).await?;
-                }
-                exited = page.exited && cursor == page.latest_seq as u64;
-                if !ready && cursor >= barrier {
-                    // This marker follows all output sent through this cursor.
-                    send(&mut sink, Frame { kind: Kind::Ready, sequence: cursor, payload: vec![] }).await?;
-                    ready = true;
-                }
-                if exited && !exit_sent {
-                    let _ = target.release_controller(&client);
-                    send_json(&mut sink, Kind::Exit, cursor, json!({"exitCode":page.exit_code})).await?;
-                    exit_sent = true;
+                let page = match target.next_batch(cursor as i64, ready, &credit).await? {
+                    Batch::Page(page) => Some(page),
+                    Batch::Reset(snapshot, page) => {
+                        // A resize may be among the skipped events. Refresh
+                        // the grid without dropping control or resetting Ready.
+                        send_hello(&mut sink, &target, &client, snapshot.size, page.latest_seq, page.floor_seq, page.exited).await?;
+                        cursor = send_snapshot(&mut sink, &mut credit, snapshot).await?;
+                        Some(page)
+                    }
+                    Batch::WaitForCredit => { output_blocked = true; None }
+                    Batch::Gap => {
+                        send_error(&mut sink, "history_gap", "This viewer fell behind retained terminal output").await?;
+                        return Ok(());
+                    }
+                };
+                if let Some(page) = page {
+                    for event in page.events {
+                        let (kind, payload) = match event {
+                            TerminalEvent::Output { data_b64 } => (Kind::Output, STANDARD.decode(data_b64).map_err(|_| Error::Closed)?),
+                            TerminalEvent::Resize { size } => (Kind::Resize, [size.cols.to_be_bytes(), size.rows.to_be_bytes()].concat()),
+                        };
+                        if !credit.accepts(payload.len(), false) { output_blocked = true; break; }
+                        cursor += 1;
+                        credit.sent(cursor, payload.len());
+                        send(&mut sink, Frame { kind, sequence: cursor, payload }).await?;
+                    }
+                    exited = page.exited && cursor == page.latest_seq as u64;
+                    if !ready && cursor >= barrier {
+                        // This marker follows all output sent through this cursor.
+                        send(&mut sink, Frame { kind: Kind::Ready, sequence: cursor, payload: vec![] }).await?;
+                        ready = true;
+                    }
+                    if exited {
+                        let _ = target.release_controller(&client);
+                        send_json(&mut sink, Kind::Exit, cursor, json!({"exitCode":page.exit_code})).await?;
+                        exit_sent = true;
+                    }
                 }
             }
             let owner = target.controller()?;
-            if last_state.as_ref() != Some(&(owner.clone(), exited)) {
+            let phone_sizing = !exited && target.phone_sizing();
+            if last_state.as_ref() != Some(&(owner.clone(), exited, phone_sizing)) {
                 send_json(&mut sink, Kind::State, cursor, json!({"controllerId":owner,
-                    "readOnly":exited || owner.as_deref()!=Some(&client),"exited":exited})).await?;
-                last_state = Some((owner, exited));
+                    "readOnly":exited || owner.as_deref()!=Some(&client),"exited":exited,"phoneSizing":phone_sizing})).await?;
+                last_state = Some((owner, exited, phone_sizing));
             }
             // All final output has reached the renderer; do not keep an
             // already-exited Host alive solely for an idle viewer socket.
             if exit_sent && credit.pending.is_empty() { break; }
             tokio::select! {
+                biased;
+                completed = async { (&mut command.0.as_mut().expect("guarded command").1).await }, if command.0.is_some() => {
+                    let sequence = command.0.take().expect("completed command").0;
+                    send_result(&mut sink, sequence, completed.map_err(|_| Error::Closed)?).await?;
+                }
                 message = source.next() => {
                     let Some(message) = message else { break; };
                     last_received = Instant::now();
@@ -511,7 +569,12 @@ async fn serve_parts(
                             if frame.payload.len()>4096 { return Err(Error::Invalid("Acquire too large".into())); }
                             let request: Acquire = serde_json::from_slice(&frame.payload)?;
                             let acquired = !exited && target.acquire_controller(&client, request.takeover)?;
-                            send_result(&mut sink, frame.sequence, if acquired {Ok(())} else {Err(Error::Conflict)}).await?;
+                            let result = match &target {
+                                _ if !acquired => Err(Error::Conflict),
+                                StreamTarget::Local(t) if request.takeover => t.reclaim_size_as(&client).await,
+                                _ => Ok(()),
+                            };
+                            send_result(&mut sink, frame.sequence, result).await?;
                         }
                         Kind::Release => {
                             if !frame.payload.is_empty() { return Err(Error::Invalid("Release must be empty".into())); }
@@ -521,16 +584,12 @@ async fn serve_parts(
                         _ => return Err(Error::Invalid("unexpected client terminal frame".into())),
                     }
                 }
-                completed = async { (&mut command.0.as_mut().expect("guarded command").1).await }, if command.0.is_some() => {
-                    let sequence = command.0.take().expect("completed command").0;
-                    send_result(&mut sink, sequence, completed.map_err(|_| Error::Closed)?).await?;
-                }
-                _ = wait_target_output(&target, &mut hosted_watcher, cursor as i64), if !output_blocked && !exit_sent => {}
                 changed = lease_changes.changed() => { changed.map_err(|_| Error::Closed)?; }
                 _ = heartbeat.tick() => {
                     if last_received.elapsed() > Duration::from_secs(45) { return Err(Error::Timeout); }
                     send_message(&mut sink, Message::Ping(Vec::new().into())).await?;
                 }
+                _ = wait_target_output(&target, &mut hosted_watcher, cursor as i64), if !output_blocked && !exit_sent => {}
             }
         }
         Ok(())
@@ -554,17 +613,56 @@ async fn serve_parts(
     result
 }
 
-async fn send_message(sink: &mut Sink, message: Message) -> Result<()> {
+async fn send_hello(
+    sink: &mut impl Outgoing,
+    target: &StreamTarget,
+    client: &str,
+    size: TerminalSize,
+    latest: i64,
+    floor: i64,
+    exited: bool,
+) -> Result<()> {
+    send_json(sink, Kind::Hello, 0, json!({"version":1,"epoch":target.epoch(),"clientId":client,
+        "controllerId":target.controller()?,"cols":size.cols,"rows":size.rows,"windowBytes":stream::WINDOW_BYTES,
+        "latestSeq":latest,"floorSeq":floor,"exited":exited,"phoneSizing":!exited && target.phone_sizing()})).await
+}
+
+async fn send_snapshot(
+    sink: &mut impl Outgoing,
+    credit: &mut Credit,
+    snapshot: super::TerminalSnapshot,
+) -> Result<u64> {
+    let payload = STANDARD
+        .decode(snapshot.data_b64)
+        .map_err(|_| Error::Closed)?;
+    if !credit.accepts(payload.len(), true) {
+        return Err(Error::Invalid("snapshot exceeds stream limit".into()));
+    }
+    let sequence = snapshot.seq as u64;
+    credit.sent(sequence, payload.len());
+    send(
+        sink,
+        Frame {
+            kind: Kind::Snapshot,
+            sequence,
+            payload,
+        },
+    )
+    .await?;
+    Ok(sequence)
+}
+
+async fn send_message(sink: &mut impl Outgoing, message: Message) -> Result<()> {
     tokio::time::timeout(IO_TIMEOUT, sink.send(message))
         .await
         .map_err(|_| Error::Timeout)?
         .map_err(|_| Error::Closed)
 }
-async fn send(sink: &mut Sink, frame: Frame) -> Result<()> {
+async fn send(sink: &mut impl Outgoing, frame: Frame) -> Result<()> {
     send_message(sink, Message::Binary(stream::encode(&frame)?.into())).await
 }
 async fn send_json(
-    sink: &mut Sink,
+    sink: &mut impl Outgoing,
     kind: Kind,
     sequence: u64,
     value: serde_json::Value,
@@ -579,7 +677,7 @@ async fn send_json(
     )
     .await
 }
-async fn send_error(sink: &mut Sink, code: &str, message: &str) -> Result<()> {
+async fn send_error(sink: &mut impl Outgoing, code: &str, message: &str) -> Result<()> {
     send_json(
         sink,
         Kind::Error,
@@ -588,7 +686,7 @@ async fn send_error(sink: &mut Sink, code: &str, message: &str) -> Result<()> {
     )
     .await
 }
-async fn send_result(sink: &mut Sink, sequence: u64, result: Result<()>) -> Result<()> {
+async fn send_result(sink: &mut impl Outgoing, sequence: u64, result: Result<()>) -> Result<()> {
     let value = match result {
         Ok(()) => json!({"ok":true}),
         Err(Error::Conflict) => json!({"ok":false,"code":"not_controller"}),
@@ -627,6 +725,218 @@ mod tests {
         assert!(credit.accepts(1, false));
         credit.sent(5, stream::WINDOW_BYTES);
         assert!(!credit.accepts(1, false));
+    }
+
+    use tokio::sync::mpsc;
+
+    fn test_stream(
+        terminal: &Terminal,
+    ) -> (
+        mpsc::UnboundedSender<Message>,
+        mpsc::UnboundedReceiver<Message>,
+        tokio::task::JoinHandle<Result<()>>,
+    ) {
+        let (tx, rx) = mpsc::unbounded_channel::<Message>();
+        let (out, frames) = mpsc::unbounded_channel();
+        let source = Box::pin(futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv()
+                .await
+                .map(|message| (Ok::<_, axum::Error>(message), rx))
+        }));
+        let sink = Box::pin(futures_util::sink::unfold(out, |out, message| async move {
+            out.send(message).map_err(|_| ())?;
+            Ok::<_, ()>(out)
+        }));
+        let task = tokio::spawn(serve_parts(
+            sink,
+            source,
+            StreamTarget::Local(terminal.clone()),
+            None,
+        ));
+        (tx, frames, task)
+    }
+
+    async fn receive(rx: &mut mpsc::UnboundedReceiver<Message>) -> Frame {
+        loop {
+            if let Message::Binary(bytes) = rx.recv().await.expect("stream closed") {
+                return stream::decode(&bytes).unwrap();
+            }
+        }
+    }
+    fn message(kind: Kind, sequence: u64, payload: Vec<u8>) -> Message {
+        Message::Binary(
+            stream::encode(&Frame {
+                kind,
+                sequence,
+                payload,
+            })
+            .unwrap()
+            .into(),
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resume_and_stalled_viewer_reset_without_replaying_queries_or_blocking_input() {
+        async fn next(rx: &mut mpsc::UnboundedReceiver<Message>) -> Frame {
+            loop {
+                let frame = receive(rx).await;
+                if frame.kind != Kind::State {
+                    return frame;
+                }
+            }
+        }
+        let mut cmd = portable_pty::CommandBuilder::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "stty raw -echo; printf READY; dd bs=1 count=1 2>/dev/null | od -An -tx1; read line",
+        ]);
+        let terminal = super::super::spawn(cmd, TerminalSize { cols: 80, rows: 24 }).unwrap();
+        tokio::time::timeout(Duration::from_secs(8), async {
+            terminal.wait_output(0).await;
+            terminal.inject_output_for_test(b"\x1b]2;Window title\x07before\x1b[6n");
+            let (tx, mut frames, task) = test_stream(&terminal);
+            tx.send(message(
+                Kind::Attach,
+                0,
+                serde_json::to_vec(&json!({
+                    "afterSeq":0, "epoch":terminal.epoch(), "wantControl":true
+                }))
+                .unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(next(&mut frames).await.kind, Kind::Hello);
+            let first = next(&mut frames).await;
+            assert_eq!(first.kind, Kind::Snapshot);
+            let text = String::from_utf8_lossy(&first.payload);
+            assert!(text.contains("before") && !text.contains("\x1b[6n"));
+            let ready = next(&mut frames).await;
+            assert_eq!((ready.kind, ready.sequence), (Kind::Ready, first.sequence));
+
+            // Withhold Applied until the entire ring turns over. Ctrl-C must
+            // reach the PTY before either the acknowledgement or the reset.
+            for _ in 0..=super::super::RETAINED_EVENTS {
+                terminal.inject_output_for_test(b"x");
+            }
+            terminal.inject_output_for_test(b"\r\nTAIL_OK\r\n");
+            let tail = terminal.snapshot().unwrap().unwrap().seq;
+            tx.send(message(Kind::Input, 1, vec![3])).unwrap();
+            let result = next(&mut frames).await;
+            assert_eq!(result.kind, Kind::Result);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&result.payload).unwrap()["ok"],
+                true
+            );
+            terminal.wait_output(tail).await;
+            tx.send(message(Kind::Applied, first.sequence, vec![]))
+                .unwrap();
+            assert_eq!(next(&mut frames).await.kind, Kind::Hello);
+            let fresh = next(&mut frames).await;
+            assert_eq!(fresh.kind, Kind::Snapshot);
+            let text = String::from_utf8_lossy(&fresh.payload);
+            assert!(text.contains("TAIL_OK") && text.contains("03"), "{text:?}");
+            assert_eq!(
+                fresh.sequence,
+                terminal.snapshot().unwrap().unwrap().seq as u64
+            );
+
+            terminal.inject_output_for_test(b"LIVE");
+            let output = next(&mut frames).await;
+            assert_eq!(
+                (output.kind, output.sequence),
+                (Kind::Output, fresh.sequence + 1)
+            );
+            assert_eq!(output.payload, b"LIVE");
+            tx.send(Message::Close(None)).unwrap();
+            task.await.unwrap().unwrap();
+        })
+        .await
+        .expect("stream stalled");
+        terminal.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn phone_lease_restores_latest_mac_size_and_ignores_stale_release() {
+        fn field(frame: &Frame, name: &str) -> serde_json::Value {
+            serde_json::from_slice::<serde_json::Value>(&frame.payload).unwrap()[name].clone()
+        }
+
+        let mut cmd = portable_pty::CommandBuilder::new("/bin/sh");
+        cmd.args(["-c", "read line"]);
+        let original = TerminalSize {
+            cols: 100,
+            rows: 40,
+        };
+        let mac = TerminalSize {
+            cols: 130,
+            rows: 45,
+        };
+        let phone = TerminalSize { cols: 42, rows: 18 };
+        let terminal = super::super::spawn(cmd, original).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (tx, mut frames, task) = test_stream(&terminal);
+            tx.send(message(
+                Kind::Attach,
+                0,
+                br#"{"wantControl":true}"#.to_vec(),
+            ))
+            .unwrap();
+            let hello = receive(&mut frames).await;
+            assert_eq!(field(&hello, "phoneSizing"), false);
+            let client = field(&hello, "clientId").as_str().unwrap().to_owned();
+            assert_eq!(receive(&mut frames).await.kind, Kind::Snapshot);
+            assert_eq!(receive(&mut frames).await.kind, Kind::Ready);
+            assert_eq!(receive(&mut frames).await.kind, Kind::State);
+            assert_eq!(terminal.size().unwrap(), original);
+
+            terminal.phone_size("a", "take", Some(phone)).await.unwrap();
+            let state = loop {
+                let frame = receive(&mut frames).await;
+                if frame.kind == Kind::State {
+                    break frame;
+                }
+                assert_eq!(frame.kind, Kind::Resize);
+            };
+            assert_eq!(field(&state, "phoneSizing"), true);
+            assert_eq!(field(&state, "readOnly"), false);
+            terminal.resize_as(&client, mac).await.unwrap();
+            assert_eq!(terminal.size().unwrap(), phone);
+            terminal.phone_size("b", "take", None).await.unwrap();
+            for action in ["renew", "release", "fit"] {
+                assert!(matches!(
+                    terminal
+                        .phone_size("a", action, (action == "fit").then_some(original))
+                        .await,
+                    Err(Error::Conflict)
+                ));
+            }
+            assert_eq!(terminal.size().unwrap(), phone);
+            terminal.phone_size("b", "renew", None).await.unwrap();
+            terminal.phone_size("b", "release", None).await.unwrap();
+            assert_eq!(terminal.size().unwrap(), mac);
+            terminal.phone_size("c", "take", Some(phone)).await.unwrap();
+            tx.send(message(Kind::Acquire, 1, br#"{"takeover":true}"#.to_vec()))
+                .unwrap();
+            loop {
+                let frame = receive(&mut frames).await;
+                if frame.kind == Kind::Result {
+                    assert_eq!(field(&frame, "ok"), true);
+                    break;
+                }
+            }
+            assert!(!terminal.phone_sizing());
+            assert_eq!(terminal.size().unwrap(), mac);
+            assert!(matches!(
+                terminal.phone_size("c", "fit", Some(phone)).await,
+                Err(Error::Conflict)
+            ));
+            tx.send(Message::Close(None)).unwrap();
+            task.await.unwrap().unwrap();
+        })
+        .await
+        .expect("size operations stalled");
+        terminal.stop();
     }
 
     #[cfg(unix)]

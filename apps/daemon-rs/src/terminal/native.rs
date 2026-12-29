@@ -142,13 +142,11 @@ fn pty_size(size: TerminalSize) -> PtySize {
     }
 }
 
-fn is_codex_command(command: &CommandBuilder) -> bool {
-    let argv = command.get_argv();
-    argv.windows(2)
-        .any(|pair| pair[0] == "--agent" && pair[1] == "codex")
-        || argv
-            .iter()
-            .any(|arg| arg == "tui.keymap.chat.interrupt_turn=[\"esc\",\"ctrl-u\"]")
+fn codex_interrupt_remapped(command: &CommandBuilder) -> bool {
+    command
+        .get_argv()
+        .windows(2)
+        .any(|pair| pair[0] == "-c" && pair[1] == super::CODEX_INTERRUPT_BINDING)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,7 +239,7 @@ pub(crate) fn spawn_at(
     base_seq: i64,
 ) -> Result<Terminal> {
     validate_size(size)?;
-    let codex_ctrl_c_guard = is_codex_command(&command);
+    let codex_ctrl_c_guard = codex_interrupt_remapped(&command);
     let pair = native_pty_system()
         .openpty(pty_size(size))
         .map_err(|_| Error::Invalid("cannot allocate terminal".into()))?;
@@ -271,11 +269,13 @@ pub(crate) fn spawn_at(
         stop: stop.clone(),
         wake,
         controller: Mutex::new(None),
+        phone_sizing: Arc::new(AtomicBool::new(false)),
         controller_changed: watch::channel(0).0,
         stream_slots: Arc::new(tokio::sync::Semaphore::new(
             super::STREAM_VIEWER_SLOTS as usize,
         )),
     }));
+    let mut geometry = Geometry::new(&terminal, size);
     let (ready, started) = std::sync::mpsc::sync_channel(1);
     let reader_stop = stop.clone();
     std::thread::Builder::new()
@@ -328,7 +328,6 @@ pub(crate) fn spawn_at(
             if ready.send(Ok(())).is_err() {
                 stop.store(true, Ordering::Release);
             }
-            let mut current_size = size;
             let mut ended = None;
             let mut exit_code = None;
             let mut signalled = false;
@@ -343,10 +342,18 @@ pub(crate) fn spawn_at(
             loop {
                 if ended.is_none() && stop.load(Ordering::Acquire) && !signalled {
                     terminate(pair.master.as_ref(), pid);
-                    // Always terminate the owned child as well as its process
-                    // group; group discovery can race with shell job control.
-                    let _ = child.kill();
-                    signalled = true;
+                    // The owned child can move out of the foreground group.
+                    // Signal it directly on Unix. portable-pty's kill waits up
+                    // to 200 ms after SIGHUP while tty teardown may itself be
+                    // waiting for us to drop the master.
+                    #[cfg(unix)]
+                    {
+                        signalled = unsafe { libc::kill(pid as i32, libc::SIGKILL) == 0 };
+                    }
+                    #[cfg(windows)]
+                    {
+                        signalled = child.kill().is_ok();
+                    }
                     ended = Some(Instant::now());
                 }
                 if ended.is_none() {
@@ -412,7 +419,7 @@ pub(crate) fn spawn_at(
                 process_controls_and_drain_input(
                     &mut receiver,
                     pair.master.as_ref(),
-                    &mut current_size,
+                    &mut geometry,
                     &output,
                     &changed,
                     &mut pending_input,
@@ -423,7 +430,11 @@ pub(crate) fn spawn_at(
                 if !read_any
                     && pending_bytes(&pending_input) <= PENDING_WRITE_BYTES - RESPONSE_RESERVE_BYTES
                 {
-                    match output_queue.next_timeout(Duration::from_millis(20)) {
+                    // macOS can accept only ~1 KiB per write. Draining stdin
+                    // need not produce any output, so retry a partial paste
+                    // on the same short interval as backpressured replies.
+                    let wait_ms = if pending_input.is_empty() { 20 } else { 2 };
+                    match output_queue.next_timeout(Duration::from_millis(wait_ms)) {
                         Ok(ReaderEvent::Wake) => {}
                         Ok(ReaderEvent::Output(bytes)) => {
                             accept_output(&output, &changed, &mut pending_input, &bytes);
@@ -444,7 +455,7 @@ pub(crate) fn spawn_at(
                     std::thread::sleep(Duration::from_millis(2));
                 }
             }
-            if !exiting && child.try_wait().ok().flatten().is_none() {
+            if !signalled && !exiting && child.try_wait().ok().flatten().is_none() {
                 let _ = child.kill();
             }
             // Release every master handle before reaping. On macOS a process
@@ -494,10 +505,79 @@ fn pending_bytes(pending: &VecDeque<PendingWrite>) -> usize {
         .sum()
 }
 
+const PHONE_SIZE_TTL: Duration = Duration::from_secs(30);
+
+/// Only the PTY worker changes geometry. A phone lease overrides the latest
+/// Mac request until release, explicit takeover, or loss of its heartbeat.
+struct Geometry {
+    current: TerminalSize,
+    mac: TerminalSize,
+    phone: Option<(String, Instant)>,
+    phone_sizing: Arc<AtomicBool>,
+    controller_changed: watch::Sender<u64>,
+}
+
+impl Geometry {
+    fn new(terminal: &Terminal, size: TerminalSize) -> Self {
+        Self {
+            current: size,
+            mac: size,
+            phone: None,
+            phone_sizing: terminal.0.phone_sizing.clone(),
+            controller_changed: terminal.0.controller_changed.clone(),
+        }
+    }
+
+    fn apply(
+        &mut self,
+        request: SizeRequest,
+        master: &dyn MasterPty,
+        output: &Arc<Mutex<Output>>,
+        changed: &watch::Sender<u64>,
+    ) -> Result<()> {
+        let owns = |id: &str| self.phone.as_ref().is_some_and(|(owner, _)| owner == id);
+        let (size, phone) = match request {
+            SizeRequest::Mac(size) if self.phone.is_some() => {
+                self.mac = size;
+                return Ok(());
+            }
+            SizeRequest::Legacy(_) if self.phone.is_some() => return Err(Error::Conflict),
+            SizeRequest::Mac(size) | SizeRequest::Legacy(size) => (size, None),
+            SizeRequest::Take(id, size) => (size.unwrap_or(self.current), Some(id)),
+            SizeRequest::Fit(id, size) if owns(&id) => (size, Some(id)),
+            SizeRequest::Renew(id) if owns(&id) => (self.current, Some(id)),
+            SizeRequest::Release(id) if owns(&id) => (self.mac, None),
+            SizeRequest::Reclaim => (self.mac, None),
+            _ => return Err(Error::Conflict),
+        };
+        if size != self.current {
+            master.resize(pty_size(size)).map_err(|_| Error::Closed)?;
+            self.current = size;
+            output
+                .lock()
+                .map_err(|_| Error::Closed)?
+                .push(TerminalEvent::Resize { size }, 0);
+            changed.send_modify(|v| *v = v.wrapping_add(1));
+        }
+        if phone.is_none() {
+            self.mac = size;
+        }
+        let notify = phone.is_some() != self.phone.is_some();
+        self.phone = phone.map(|owner| (owner, Instant::now() + PHONE_SIZE_TTL));
+        if notify {
+            self.phone_sizing
+                .store(self.phone.is_some(), Ordering::Release);
+            self.controller_changed
+                .send_modify(|v| *v = v.wrapping_add(1));
+        }
+        Ok(())
+    }
+}
+
 fn handle_control(
     control: Control,
     master: &dyn MasterPty,
-    current_size: &mut TerminalSize,
+    geometry: &mut Geometry,
     output: &Arc<Mutex<Output>>,
     changed: &watch::Sender<u64>,
     pending_input: &mut VecDeque<PendingWrite>,
@@ -530,23 +610,9 @@ fn handle_control(
                 }
             }
         }
-        Control::Resize(size, reply) => {
+        Control::Resize(request, reply) => {
             if !reply.is_closed() {
-                let result = if *current_size == size {
-                    Ok(())
-                } else {
-                    master
-                        .resize(pty_size(size))
-                        .map_err(|_| Error::Closed)
-                        .map(|_| {
-                            *current_size = size;
-                            if let Ok(mut output) = output.lock() {
-                                output.push(TerminalEvent::Resize { size }, 0);
-                            }
-                            changed.send_modify(|v| *v = v.wrapping_add(1));
-                        })
-                };
-                let _ = reply.send(result);
+                let _ = reply.send(geometry.apply(request, master, output, changed));
             }
         }
     }
@@ -559,7 +625,7 @@ fn handle_control(
 fn process_controls_and_drain_input(
     receiver: &mut mpsc::Receiver<Control>,
     master: &dyn MasterPty,
-    current_size: &mut TerminalSize,
+    geometry: &mut Geometry,
     output: &Arc<Mutex<Output>>,
     changed: &watch::Sender<u64>,
     pending_input: &mut VecDeque<PendingWrite>,
@@ -567,11 +633,20 @@ fn process_controls_and_drain_input(
     stop: &AtomicBool,
     codex_ctrl_c_guard: bool,
 ) {
+    // This loop also runs while the PTY is idle. No external timer can race
+    // a lease renewal or accidentally restore an older phone's dimensions.
+    if geometry
+        .phone
+        .as_ref()
+        .is_some_and(|(_, until)| Instant::now() >= *until)
+    {
+        let _ = geometry.apply(SizeRequest::Reclaim, master, output, changed);
+    }
     while let Ok(control) = receiver.try_recv() {
         handle_control(
             control,
             master,
-            current_size,
+            geometry,
             output,
             changed,
             pending_input,
@@ -736,6 +811,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             wake: Wake(wake_sender),
             controller: Mutex::new(None),
+            phone_sizing: Arc::new(AtomicBool::new(false)),
             controller_changed: watch::channel(0).0,
             stream_slots: Arc::new(tokio::sync::Semaphore::new(
                 super::STREAM_VIEWER_SLOTS as usize,
@@ -896,6 +972,42 @@ mod tests {
     }
 
     #[test]
+    fn idle_worker_restores_mac_geometry_after_a_missing_phone_heartbeat() {
+        let terminal = fixture();
+        let mac = terminal.size().unwrap();
+        let pair = native_pty_system().openpty(pty_size(mac)).unwrap();
+        let mut geometry = Geometry::new(&terminal, mac);
+        let phone = TerminalSize { cols: 40, rows: 12 };
+        geometry
+            .apply(
+                SizeRequest::Take("a".into(), Some(phone)),
+                pair.master.as_ref(),
+                &terminal.0.output,
+                &terminal.0.notifier,
+            )
+            .unwrap();
+        assert!(terminal.phone_sizing());
+        assert_eq!(pair.master.get_size().unwrap().cols, phone.cols);
+        geometry.phone.as_mut().unwrap().1 = Instant::now();
+
+        let (_sender, mut receiver) = mpsc::channel(1);
+        process_controls_and_drain_input(
+            &mut receiver,
+            pair.master.as_ref(),
+            &mut geometry,
+            &terminal.0.output,
+            &terminal.0.notifier,
+            &mut VecDeque::new(),
+            &mut std::io::sink(),
+            &terminal.0.stop,
+            false,
+        );
+        assert!(!terminal.phone_sizing());
+        assert_eq!(terminal.size().unwrap(), mac);
+        assert_eq!(pair.master.get_size().unwrap().cols, mac.cols);
+    }
+
+    #[test]
     fn controls_are_written_before_the_worker_enters_its_idle_wait() {
         let terminal = fixture();
         let size = TerminalSize { cols: 80, rows: 24 };
@@ -911,14 +1023,14 @@ mod tests {
         Wake(wake_sender).signal();
         assert!(matches!(wake_receiver.try_recv(), Ok(ReaderEvent::Wake)));
 
-        let mut current_size = size;
+        let mut geometry = Geometry::new(&terminal, size);
         let mut pending = VecDeque::new();
         let stop = AtomicBool::new(false);
         let mut writer = std::io::Cursor::new(Vec::new());
         process_controls_and_drain_input(
             &mut receiver,
             pair.master.as_ref(),
-            &mut current_size,
+            &mut geometry,
             &terminal.0.output,
             &terminal.0.notifier,
             &mut pending,
@@ -934,6 +1046,11 @@ mod tests {
 
     #[test]
     fn codex_ctrl_c_guard_rewrites_press_and_strips_repeat_or_release() {
+        let mut command = CommandBuilder::new("prosperod-rs");
+        command.args(["agent-terminal", "--agent", "codex", "--"]);
+        assert!(!codex_interrupt_remapped(&command));
+        command.args(["-c", super::super::CODEX_INTERRUPT_BINDING]);
+        assert!(codex_interrupt_remapped(&command));
         assert_eq!(rewrite_codex_ctrl_c(b"\x03"), b"\x15");
         assert_eq!(rewrite_codex_ctrl_c(b"\x1b[99;5u"), b"\x15");
         assert_eq!(rewrite_codex_ctrl_c(b"\x1b[99;5:1u"), b"\x15");

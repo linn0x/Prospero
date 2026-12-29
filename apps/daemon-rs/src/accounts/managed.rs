@@ -429,6 +429,11 @@ fn pi_environment(
             "PI_CODING_AGENT_DIR".into(),
             agent_dir.to_string_lossy().into_owned(),
         ),
+        // A native session directory override must not leak into a managed profile.
+        (
+            "PI_CODING_AGENT_SESSION_DIR".into(),
+            agent_dir.join("sessions").to_string_lossy().into_owned(),
+        ),
         ("PI_SKIP_VERSION_CHECK".into(), "1".into()),
         ("PI_TELEMETRY".into(), "0".into()),
         ("PROSPERO_PI_API_KEY".into(), secret.to_owned()),

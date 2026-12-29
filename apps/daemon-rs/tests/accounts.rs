@@ -124,6 +124,7 @@ async fn logged_out_and_empty_output_map_to_signed_out() {
     }
     let result = list_accounts(&database, "req-2").await.unwrap();
     assert_eq!(result.accounts[0].status, AccountStatus::SignedOut);
+    assert!(!result.missing_agents.unwrap().contains(&AgentKind::Claude));
     assert_eq!(result.accounts[0].auth_method, None);
 
     let cli = write_cli(directory.path(), "");
@@ -152,6 +153,9 @@ async fn missing_cli_binary_reports_unavailable() {
     }
     let result = list_accounts(&database, "req-4").await.unwrap();
     assert_eq!(result.accounts[0].status, AccountStatus::Unavailable);
+    let missing = result.missing_agents.unwrap();
+    assert!(missing.contains(&AgentKind::Claude));
+    assert!(!missing.contains(&AgentKind::Shell));
     assert_eq!(result.accounts[0].detail.as_deref(), Some("未安装 claude"));
 }
 

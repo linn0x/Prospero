@@ -382,3 +382,58 @@ async fn live_pty_recovers_unicode_and_links_after_history_is_trimmed() {
     );
     assert_eq!(restored.cursor_position(), expected.cursor_position());
 }
+
+#[tokio::test]
+async fn raw_codex_input_matches_the_bytes_sent_by_the_terminal() {
+    // The launcher name alone must not install a key remapping. Use a raw
+    // reader so the line discipline can't consume Ctrl-C or edit pasted text.
+    let input = [
+        "\x03",
+        "\x15",
+        "\x1b[99;5u",
+        "\x1b[200~粘贴 👩‍💻\x1b[201~",
+        "\x1b[1;3D",
+        "\x1b[<0;3;4M",
+    ];
+    let expected = input.concat();
+    let mut command = CommandBuilder::new("python3");
+    command.args([
+        "-B",
+        "-c",
+        r#"import os, signal, sys, tty
+signal.alarm(8)
+tty.setraw(0)
+os.write(1, b'READY')
+data = b''
+while len(data) < int(sys.argv[1]):
+    data += os.read(0, 1024)
+os.write(1, data.hex().encode())
+"#,
+        &expected.len().to_string(),
+        "--agent",
+        "codex",
+    ]);
+    let terminal = spawn(command, TerminalSize { cols: 80, rows: 24 }).unwrap();
+    let page = terminal
+        .read(TerminalQuery {
+            after_seq: Some(0),
+            wait_ms: Some(5000),
+        })
+        .await
+        .unwrap();
+    assert!(!page.events.is_empty() && !page.exited);
+    for piece in input {
+        terminal
+            .input(TerminalInput {
+                data_b64: STANDARD.encode(piece),
+            })
+            .await
+            .unwrap();
+    }
+    wait(&terminal).await;
+    let hex = expected
+        .bytes()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(output(&terminal).await, format!("READY{hex}").as_bytes());
+}

@@ -763,6 +763,21 @@ impl Terminal {
 
     pub fn replace_character(&mut self, col: usize, row: usize, ch: char) {
         let cell = self.buffer[(col, row)];
+        // A variation selector can turn the last narrow character into a
+        // wide emoji. Reuse normal wrapping and occupancy handling, even
+        // when the selector arrived in a later read at the right margin.
+        if cell.width() == 1
+            && ch.width() == Some(2)
+            && row == self.cursor.row
+            && col + 1 == self.cursor.col
+        {
+            if self.insert_mode {
+                self.buffer.delete((col, row), 1, &self.pen);
+            }
+            self.cursor.col = col;
+            self.print(ch);
+            return;
+        }
         self.buffer[row].cells[col].set(ch, cell.occupancy(), *cell.pen());
         self.dirty_lines.add(row);
     }
@@ -773,6 +788,14 @@ impl Terminal {
 
     pub fn cursor_keys_app_mode(&self) -> bool {
         self.cursor_keys_mode == CursorKeysMode::Application
+    }
+
+    pub fn origin_mode(&self) -> bool {
+        self.origin_mode
+    }
+
+    pub fn auto_wrap_mode(&self) -> bool {
+        self.auto_wrap_mode
     }
 
     #[cfg(test)]

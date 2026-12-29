@@ -148,6 +148,7 @@ impl Store {
              WHERE h.lifecycle='active' AND t.active=1 \
                AND json_extract(h.payload,'$.kind')='pty' \
                AND json_extract(h.payload,'$.status')='running' \
+               AND coalesce(json_extract(h.payload,'$.agentState'),'') NOT IN ('working','waiting') \
                AND json_extract(h.payload,'$.agent') IN ('codex','claude') \
                AND json_extract(h.payload,'$.nativeSession.nativeId') IS NOT NULL \
                AND json_extract(h.payload,'$.updatedAt')<?1 \

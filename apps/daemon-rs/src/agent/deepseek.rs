@@ -43,7 +43,7 @@ struct EventLoop {
     lifecycle: ProcessLifecycle,
 }
 
-fn binary() -> String {
+pub(crate) fn binary() -> String {
     std::env::var("PROSPERO_DEEPSEEK_BIN").unwrap_or_else(|_| "dsh".into())
 }
 

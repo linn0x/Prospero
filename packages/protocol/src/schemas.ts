@@ -336,6 +336,8 @@ export const SessionInfoSchema = z.object({
   preview: z.string().optional(),
   /** 本轮开始时间戳,客户端据此显示"运行 12s" */
   busySince: z.number().int().nonnegative().optional(),
+  agentState: z.enum(["waiting", "working", "finished"]).optional(),
+  agentStateAt: z.number().int().nonnegative().optional(),
   /** 忙碌时等待发送的消息；正文用于手机展示与取消。 */
   messageQueue: z.array(QueuedChatMessageSchema).max(50).optional(),
   /** 原生 Agent 控制（压缩、模型选择）；PTY 与尚未实现的适配器可省略。 */
@@ -944,6 +946,7 @@ export const AgentUserAttachmentSchema = z.object({
  */
 export const C2SChatSendSchema = z.object({
   type: z.literal("chat.send"),
+  requestId: z.string().max(100).optional(),
   sid,
   text: z.string(),
   attachments: z.array(AttachmentSchema).max(6).optional(),
@@ -1075,6 +1078,7 @@ export const C2SSessionAttachSchema = z.object({
   sid,
   /** 客户端已收到的最后 seq;省略表示要全量快照 */
   lastSeq: seq.optional(),
+  preferSnapshot: z.boolean().optional(),
   tailEvents: z.number().int().min(1).max(512).optional(),
   /** 启用紧凑下行编码（去除 snapshot/output 中重复的 ansi 与 dataB64 双份字段）。 */
   compact: z.boolean().optional(),
@@ -1084,6 +1088,46 @@ export const C2STermInputSchema = z.object({
   type: z.literal("term.input"),
   sid,
   dataB64: z.string().min(1),
+});
+
+export const C2SPushRegisterSchema = z.object({
+  type: z.literal("push.register"),
+  requestId: z.string().min(1).max(100),
+  disabled: z.boolean().optional(),
+  token: z.string().regex(/^[0-9a-fA-F]{64,400}$/).optional(),
+  keyId: z.string().uuid().optional(),
+  key: z.string().length(44).optional(),
+  sandbox: z.boolean().optional(),
+});
+export const C2SPushRespondSchema = z.object({
+  type: z.literal("push.respond"),
+  requestId: z.string().min(1).max(100),
+  sid,
+  reqId: z.string().min(1),
+  stamp: z.number().int().positive(),
+  reply: z.enum(["once", "reject"]),
+});
+export const S2CPushResultSchema = z.object({
+  type: z.literal("push.result"),
+  requestId: z.string().min(1).max(100),
+  ok: z.boolean(),
+});
+
+const sizeAction = z.enum(["take", "fit", "renew", "release"]);
+export const C2STermSizeSchema = z.object({
+  type: z.literal("term.size"),
+  sid,
+  action: sizeAction,
+  cols: cols.optional(),
+  rows: rows.optional(),
+});
+
+export const S2CTermSizeStateSchema = z.object({
+  type: z.literal("term.size.state"),
+  sid,
+  action: sizeAction,
+  owned: z.boolean(),
+  error: z.string().optional(),
 });
 
 export const C2STermResizeSchema = z.object({
@@ -1764,6 +1808,9 @@ export const C2SMessageSchema = z.discriminatedUnion("type", [
   C2SToolOutputGetSchema,
   C2SChatAttachmentGetSchema,
   C2STermInputSchema,
+  C2SPushRegisterSchema,
+  C2SPushRespondSchema,
+  C2STermSizeSchema,
   C2STermResizeSchema,
   C2STermAckSchema,
   C2SPermissionRespondSchema,
@@ -1850,6 +1897,7 @@ export const S2CTermOutputSchema = z.object({
     z.object({ type: z.literal("resize"), size: z.object({ cols, rows }) }),
   ])).max(64).optional(),
   type: z.literal("term.output"),
+  baseSeq: seq.optional(),
   replay: z.boolean().optional(),
   sid,
   dataB64: z.string(),
@@ -1959,7 +2007,10 @@ export const AgentPermissionAutoSchema = z.object({
 export const AgentPermissionResolvedSchema = z.object({
   kind: z.literal("permission.resolved"),
   reqId: z.string(),
-  reply: PermissionReplySchema,
+  // Older records and interrupted requests have no decision.
+  reply: PermissionReplySchema.optional(),
+  action: z.string().optional(),
+  summary: z.string().optional(),
   agentId: z.string().min(1).max(500).optional(),
 });
 
@@ -1991,6 +2042,7 @@ export const AgentQuestionRequestSchema = z.object({
 export const AgentQuestionResolvedSchema = z.object({
   kind: z.literal("question.resolved"),
   reqId: z.string().min(1),
+  questions: z.array(AgentQuestionSchema).max(4).optional(),
   answers: z.array(AgentQuestionAnswerSchema).max(4),
   cancelled: z.boolean().optional(),
   agentId: z.string().min(1).max(500).optional(),
@@ -2177,6 +2229,9 @@ export const S2CPermissionRequestSchema = z.object({
 
 export const S2CErrorSchema = z.object({
   type: z.literal("error"),
+  requestId: z.string().optional(),
+  requestType: z.string().optional(),
+  path: z.string().optional(),
   code: z.enum([
     "auth_failed",
     "not_paired",
@@ -2282,6 +2337,7 @@ export const S2CAgentAccountsResultSchema = z.object({
   ]),
   ok: z.boolean(),
   accounts: z.array(AgentAccountSchema).max(100),
+  missingAgents: z.array(AgentKindSchema).optional(),
   accountId: z.string().min(1).max(100).optional(),
   validation: AgentApiValidationSchema.optional(),
   engineValidation: AgentApiEngineValidationSchema.optional(),
@@ -2453,6 +2509,8 @@ export const S2CMessageSchema = z.discriminatedUnion("type", [
   S2CConnectionPongSchema,
   S2CSessionStateSchema,
   S2CTermSnapshotSchema,
+  S2CPushResultSchema,
+  S2CTermSizeStateSchema,
   S2CTermOutputSchema,
   S2CAgentEventSchema,
   S2CChatSnapshotSchema,
@@ -2611,6 +2669,7 @@ export type FileDiff = z.infer<typeof FileDiffSchema>;
 export type S2CToolOutput = z.infer<typeof S2CToolOutputSchema>;
 export type S2CChatAttachmentChunk = z.infer<typeof S2CChatAttachmentChunkSchema>;
 export type C2STermInput = z.infer<typeof C2STermInputSchema>;
+export type C2STermSize = z.infer<typeof C2STermSizeSchema>;
 export type C2STermResize = z.infer<typeof C2STermResizeSchema>;
 export type C2STermAck = z.infer<typeof C2STermAckSchema>;
 export type C2SPermissionRespond = z.infer<typeof C2SPermissionRespondSchema>;
@@ -2657,6 +2716,7 @@ export type S2CConnectionPong = z.infer<typeof S2CConnectionPongSchema>;
 export type S2CSessionState = z.infer<typeof S2CSessionStateSchema>;
 export type S2CSessionCreateResult = z.infer<typeof S2CSessionCreateResultSchema>;
 export type S2CTermSnapshot = z.infer<typeof S2CTermSnapshotSchema>;
+export type S2CTermSizeState = z.infer<typeof S2CTermSizeStateSchema>;
 export type S2CTermOutput = z.infer<typeof S2CTermOutputSchema>;
 export type S2CAgentEvent = z.infer<typeof S2CAgentEventSchema>;
 export type S2CChatSnapshot = z.infer<typeof S2CChatSnapshotSchema>;

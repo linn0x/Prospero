@@ -12,6 +12,45 @@ use crate::worker::Database;
 const NATIVE_CODEX_ID: &str = "native-codex";
 pub const MAX_ACTIVE_TERMINALS: usize = 64;
 
+type Turn = (i64, String);
+
+async fn read_turn(path: Option<&Path>) -> Option<Turn> {
+    use tokio::io::AsyncReadExt;
+    let mut data = String::new();
+    tokio::fs::File::open(path?)
+        .await
+        .ok()?
+        .take(65)
+        .read_to_string(&mut data)
+        .await
+        .ok()?;
+    let (timestamp, phase) = data.trim().split_once(' ')?;
+    let at = timestamp.parse::<i64>().ok()?;
+    (data.len() <= 64
+        && at > 0
+        && at <= crate::database::now() + 1000
+        && matches!(phase, "working" | "waiting" | "finished"))
+    .then(|| (at, phase.to_owned()))
+}
+
+fn current_turn(
+    agent: crate::protocol::AgentKind,
+    hook: Option<Turn>,
+    terminal: Option<Turn>,
+    now: i64,
+) -> Option<Turn> {
+    // agy only confirms submission. It cannot tell us the turn has ended.
+    let Some((at, phase)) = hook else {
+        return terminal;
+    };
+    if agent == crate::protocol::AgentKind::Agy
+        && (terminal.as_ref().is_some_and(|s| s.0 > at) || now - at >= ACTIVITY_IDLE_MS)
+    {
+        return terminal;
+    }
+    Some((at, phase))
+}
+
 struct State {
     guard: Option<PathBuf>,
     guard_hash: Option<String>,
@@ -348,7 +387,7 @@ impl Terminals {
         let _ = runtime.sync_native_binding(&head.id).await;
         if terminal.lost() {
             activity_task.abort();
-            runtime.cleanup_agy_log(&head);
+            runtime.cleanup_launcher_files(&head);
             match runtime.fail(&head.id).await {
                 Ok(()) => {
                     if let Ok(mut entries) = runtime.0.entries.lock() {
@@ -395,7 +434,7 @@ impl Terminals {
             let _ = runtime.sync_native_binding(&head.id).await;
             let _ = terminal.release().await;
         }
-        runtime.cleanup_agy_log(&head);
+        runtime.cleanup_launcher_files(&head);
         if finalized.is_err() {
             runtime.0.failed.store(true, Ordering::Release);
             runtime.0.closed.store(true, Ordering::Release);
@@ -663,7 +702,7 @@ impl Terminals {
     }
 
     async fn persist_activity(&self, id: &str, terminal: &Handle) -> Result<()> {
-        let mut published: Option<Option<i64>> = None;
+        let mut published = None;
         let mut native_title_done = false;
         let mut first_seen_native_at: Option<tokio::time::Instant> = None;
         let mut last_native_title_check: Option<tokio::time::Instant> = None;
@@ -746,14 +785,34 @@ impl Terminals {
                 }
             }
             let activity = terminal.activity().await?;
-            if published != Some(activity.busy_since) {
+            let path = head.native_session.as_ref().filter(|n| n.managed).map(|n| {
+                super::session::binding_path(self.0.database.directory(), &n.runtime_id)
+                    .with_extension("activity")
+            });
+            let hook = read_turn(path.as_deref()).await;
+            let terminal_signal = activity
+                .signal
+                .clone()
+                .filter(|_| activity.structured || head.agent != crate::protocol::AgentKind::Shell);
+            let signal = current_turn(
+                head.agent,
+                hook.clone(),
+                terminal_signal,
+                crate::database::now(),
+            );
+            let busy_since = match &signal {
+                Some((at, state)) if state == "working" => Some(*at),
+                Some(_) => None,
+                None => activity.busy_since,
+            };
+            let next = (busy_since, signal.clone());
+            if !activity.exited && published.as_ref() != Some(&next) {
                 let id = id.to_owned();
-                let busy_since = activity.busy_since;
                 match self
                     .0
                     .database
                     .call_background("terminal.activity", move |store| {
-                        store.set_session_busy_since(&id, busy_since)
+                        store.set_terminal_activity(&id, busy_since, signal)
                     })
                     .await
                 {
@@ -766,7 +825,7 @@ impl Terminals {
                     }
                     Err(error) => return Err(error),
                 }
-                published = Some(activity.busy_since);
+                published = Some(next);
             }
             if activity.exited {
                 return Ok(());
@@ -782,10 +841,34 @@ impl Terminals {
                     )
                 })
                 .unwrap_or_else(|| Duration::from_secs(60));
+            if head.agent == crate::protocol::AgentKind::Agy
+                && let Some((at, _)) = &hook
+            {
+                let remaining = at
+                    .saturating_add(ACTIVITY_IDLE_MS)
+                    .saturating_sub(crate::database::now());
+                if remaining > 0 {
+                    timeout = timeout.min(Duration::from_millis(remaining as u64));
+                }
+            }
             if !native_title_done && let Some(remaining) = codex_grace_remaining {
                 timeout = timeout.min(remaining.max(Duration::from_millis(200)));
             }
-            terminal.wait_activity(activity.version, timeout).await;
+            if let Some(path) = path.as_deref() {
+                // A hook can arrive with a completely quiet PTY. Only re-read
+                // the session and host when a marker actually changes.
+                tokio::select! {
+                    _ = terminal.wait_activity(activity.version, timeout) => {}
+                    _ = async {
+                        loop {
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                            if read_turn(Some(path)).await != hook { break; }
+                        }
+                    } => {}
+                }
+            } else {
+                terminal.wait_activity(activity.version, timeout).await;
+            }
         }
     }
 
@@ -1221,7 +1304,7 @@ impl Terminals {
             {
                 command.env_remove("FORCE_COLOR");
             }
-            if command.get_env("LANG").is_none() {
+            if command.get_env("LANG").is_none_or(|lang| lang.is_empty()) {
                 command.env("LANG", "en_US.UTF-8");
             }
             if let Some(control) = control_environment {
@@ -1229,7 +1312,20 @@ impl Terminals {
                     command.env(key, value);
                 }
             }
-            for key in ["TMUX", "TMUX_PANE", "STY"] {
+            // Inherited rows/columns override TIOCGWINSZ in curses and other
+            // TUIs, even after a resize. The parent terminal's session and
+            // capabilities likewise say nothing about this new PTY.
+            for key in [
+                "TMUX",
+                "TMUX_PANE",
+                "STY",
+                "COLUMNS",
+                "LINES",
+                "TERMCAP",
+                "TERM_PROGRAM_VERSION",
+                "TERM_SESSION_ID",
+                "ITERM_SESSION_ID",
+            ] {
                 command.env_remove(key);
             }
             command
@@ -1257,7 +1353,7 @@ impl Terminals {
         let terminal = match child {
             Ok(terminal) => terminal,
             Err(error) => {
-                self.cleanup_agy_log(&head);
+                self.cleanup_launcher_files(&head);
                 let id = head.id;
                 self.finish(
                     &id,
@@ -1384,6 +1480,16 @@ impl Terminals {
     pub async fn remote_input(&self, id: &str, input: TerminalInput) -> Result<()> {
         self.terminal(id)?.remote_input(input).await
     }
+    pub(crate) async fn phone_size(
+        &self,
+        id: &str,
+        owner: &str,
+        action: &str,
+        size: Option<TerminalSize>,
+    ) -> Result<()> {
+        self.terminal(id)?.phone_size(owner, action, size).await
+    }
+
     pub async fn resize(&self, id: &str, size: TerminalSize) -> Result<()> {
         self.terminal(id)?.resize(size).await
     }
@@ -1393,13 +1499,15 @@ impl Terminals {
     pub(crate) fn local(&self, id: &str) -> Result<Option<Terminal>> {
         Ok(self.terminal(id)?.local())
     }
-    fn cleanup_agy_log(&self, head: &SessionHead) {
-        if head.agent == crate::protocol::AgentKind::Agy
-            && let Some(native) = head.native_session.as_ref()
-        {
-            let path =
-                super::session::agy_log_path(self.0.database.directory(), &native.runtime_id);
-            let _ = std::fs::remove_file(path);
+    fn cleanup_launcher_files(&self, head: &SessionHead) {
+        if let Some(native) = head.native_session.as_ref().filter(|n| n.managed) {
+            let binding =
+                super::session::binding_path(self.0.database.directory(), &native.runtime_id);
+            // A killed launcher never runs its Drop implementation.
+            let _ = std::fs::remove_file(binding.with_extension("activity"));
+            if head.agent == crate::protocol::AgentKind::Agy {
+                let _ = std::fs::remove_file(super::session::agy_log_path_for_binding(&binding));
+            }
         }
     }
 
@@ -1495,9 +1603,9 @@ impl Terminals {
             }
             crate::protocol::AgentKind::Pi => {
                 let (environment, _, _) = self.resolve_pi_terminal_account(head.account_id).await?;
-                let config = crate::agent::pi::pi_agent_dir(&environment);
+                let sessions = crate::agent::pi::pi_sessions_dir(&environment);
                 tokio::task::spawn_blocking(move || {
-                    crate::agent::conversations::search_pi_config_dir(&config, &query, Some(50))
+                    crate::agent::conversations::search_pi_sessions(&sessions, &query, Some(50))
                 })
                 .await
                 .map_err(|_| Error::Closed)??
@@ -2058,11 +2166,17 @@ impl Terminals {
                             crate::cross_model_tool::CODEX_DEVELOPER_INSTRUCTIONS
                         )?
                     ),
-                    "-c".into(),
-                    "tui.keymap.editor.kill_line_start=[]".into(),
-                    "-c".into(),
-                    "tui.keymap.chat.interrupt_turn=[\"esc\",\"ctrl-u\"]".into(),
                 ]);
+                // Keep Codex's own Ctrl-C and Ctrl-U bindings unless the daemon
+                // was explicitly started with the legacy exit guard.
+                if std::env::var_os("PROSPERO_CODEX_CTRL_C_GUARD").is_some_and(|v| v == "1") {
+                    args.extend([
+                        "-c".into(),
+                        "tui.keymap.editor.kill_line_start=[]".into(),
+                        "-c".into(),
+                        super::CODEX_INTERRUPT_BINDING.into(),
+                    ]);
+                }
                 if let Some(profile) = profile.as_ref() {
                     if profile.protocol() != "openai_responses" {
                         return Err(Error::Invalid(
@@ -2106,7 +2220,7 @@ impl Terminals {
                     ));
                 }
                 Ok(Some(ProgramSpec {
-                    program: "opencode".into(),
+                    program: crate::agent::opencode::binary(),
                     args: Vec::new(),
                     environment: Vec::new(),
                     account_id: None,
@@ -2985,7 +3099,13 @@ fn default_shell() -> Option<OsString> {
     }
     #[cfg(not(windows))]
     {
-        std::env::var_os("SHELL")
+        // A daemon started by launchd need not have SHELL. Ask the system
+        // for the login shell in that case, just as a new terminal would.
+        Some(
+            portable_pty::CommandBuilder::new_default_prog()
+                .get_shell()
+                .into(),
+        )
     }
 }
 
@@ -3001,7 +3121,10 @@ fn login_shell_command(shell: OsString) -> portable_pty::CommandBuilder {
         }
     }
     #[cfg(not(windows))]
-    command.arg("-l");
+    {
+        command.env("SHELL", shell);
+        command.arg("-l");
+    }
     command
 }
 
@@ -3169,5 +3292,44 @@ mod tests {
     #[test]
     fn default_shell_is_available() {
         assert!(!default_shell().unwrap_or_default().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+    use crate::protocol::AgentKind;
+
+    #[tokio::test]
+    async fn hooks_override_repaint_and_legacy_submission_yields_to_completion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("turn.activity");
+        let now = crate::database::now();
+        for invalid in [
+            "",
+            "12 noise",
+            "oops finished",
+            "-1 working",
+            "99999999999999999 waiting",
+        ] {
+            std::fs::write(&path, invalid).unwrap();
+            assert_eq!(read_turn(Some(&path)).await, None);
+        }
+        std::fs::write(&path, format!("{now} waiting")).unwrap();
+        let waiting = read_turn(Some(&path)).await;
+        let done = Some((now + 1, "finished".to_owned()));
+        assert_eq!(
+            current_turn(AgentKind::Claude, waiting, done.clone(), now),
+            Some((now, "waiting".into()))
+        );
+        let submitted = Some((now, "working".to_owned()));
+        assert_eq!(
+            current_turn(AgentKind::Agy, submitted.clone(), done.clone(), now),
+            done
+        );
+        assert_eq!(
+            current_turn(AgentKind::Agy, submitted, None, now + ACTIVITY_IDLE_MS),
+            None
+        );
     }
 }
