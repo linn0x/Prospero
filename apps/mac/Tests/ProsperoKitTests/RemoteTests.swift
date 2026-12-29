@@ -53,6 +53,31 @@ private func code(_ change: (inout [String: Any]) -> Void = { _ in }) throws -> 
   #expect(try client.open(server.seal(message)) == message)
 }
 
+@Test func bulkAndEchoHaveIndependentOrderAfterHello() throws {
+  let alice = NaClBox.keys(), bob = NaClBox.keys()
+  let key = try #require(NaClBox.shared(with: bob.publicKey, secret: alice.secretKey))
+  var client = SecureChannel(key: key, client: true), server = SecureChannel(key: key, client: false)
+  #expect(try server.open(client.seal(text("hello"))) == text("hello"))
+  #expect(try client.open(server.seal(text("ok"))) == text("ok"))
+  client.binary = true
+  server.binary = true
+  client.lanes = true
+  server.lanes = true
+  let page = server.seal(text("page"), bulk: true), next = server.seal(text("next"), bulk: true)
+  let keyDown = client.seal(text("key")), echo = server.seal(text("echo"))
+  #expect(throws: SecureChannel.Failure.format) { try server.open(Data([1]) + keyDown.dropFirst()) }
+  #expect(try server.open(keyDown) == text("key"))
+  #expect(throws: SecureChannel.Failure.damaged) { try client.open(Data([0]) + page.dropFirst()) }
+  #expect(throws: SecureChannel.Failure.damaged) { try client.open(next) }
+  #expect(try client.open(echo) == text("echo"))
+  #expect(client.bulkReceived == 0)
+  #expect(try client.open(page) == text("page"))
+  #expect(throws: SecureChannel.Failure.damaged) { try client.open(echo) }
+  #expect(throws: SecureChannel.Failure.damaged) { try client.open(page) }
+  #expect(try client.open(next) == text("next"))
+  #expect(client.bulkReceived == 2)
+}
+
 @Test func pairingCodes() throws {
   let host = try RemoteHost(code: " \(try code())\n")
   #expect(host.name == "Studio" && host.id == "vr6vr6vr6vr6" && host.keys.publicKey.count == 32)

@@ -48,21 +48,40 @@ struct SecureChannel {
   private var sent: UInt64 = 0, received: UInt64 = 0
   // Both hellos use the original envelope. Only the wrapper changes after agreement.
   var binary = false
+  var lanes = false
+  private(set) var bulkReceived: UInt64 = 0
+  private var bulkSent: UInt64 = 0
 
   init(key: NaClBox.SharedKey, client: Bool) { self.key = key; direction = client ? 1 : 2 }
 
   private static func nonce(_ direction: UInt8, _ count: UInt64) -> [UInt8] {
     [direction] + (0..<8).map { UInt8(truncatingIfNeeded: count >> (56 - 8 * $0)) } + [UInt8](repeating: 0, count: 15)
   }
-  mutating func seal(_ message: Data) -> Data {
+  mutating func seal(_ message: Data, bulk: Bool = false) -> Data {
+    // One command sequence, two independent reply sequences. Nonce
+    // prefixes 1 and 2 keep counting from hello, 3 is server bulk only.
+    if lanes && direction == 2 && bulk {
+      let box = NaClBox.seal(message, nonce: Self.nonce(3, bulkSent), key)
+      bulkSent += 1
+      return Data([1]) + box
+    }
     let box = NaClBox.seal(message, nonce: Self.nonce(direction, sent), key)
     sent += 1
+    if lanes { return Data([0]) + box }
     if binary { return box }
     return Data("{\"c\":\"".utf8) + box.base64EncodedData() + Data("\"}".utf8)
   }
   mutating func open(_ frame: Data) throws -> Data {
     let box: Data
-    if binary { box = frame }
+    if lanes {
+      guard let tag = frame.first, tag == 0 || (tag == 1 && direction == 1) else { throw Failure.format }
+      box = frame.dropFirst()
+      if tag == 1 {
+        guard let text = NaClBox.open(box, nonce: Self.nonce(3, bulkReceived), key) else { throw Failure.damaged }
+        bulkReceived += 1
+        return text
+      }
+    } else if binary { box = frame }
     else if let decoded = try? JSONDecoder().decode(Box.self, from: frame) { box = decoded.c }
     else { throw Failure.format }
     guard let text = NaClBox.open(box, nonce: Self.nonce(3 - direction, received), key) else { throw Failure.damaged }
