@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { isIP, type AddressInfo, type Socket } from "node:net";
+import { lstatSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute } from "node:path";
+import { createConnection, isIP, type AddressInfo, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import {
   MAX_RELAY_CONTROL_FRAME_BYTES,
@@ -36,6 +38,7 @@ type Data = Buffer | ArrayBuffer | Buffer[];
 
 interface HostConnection {
   id: string;
+  quic: boolean;
   routeId: string;
   ws: WebSocket;
   generation: number | null;
@@ -54,6 +57,7 @@ interface HostConnection {
 
 interface StreamConnection {
   id: string;
+  quic: boolean;
   routeId: string;
   clientDeviceId: string;
   hostConnectionId: string;
@@ -104,6 +108,25 @@ function closeCodeForSocketError(error: unknown): number {
   return error instanceof RangeError && /max payload size exceeded/i.test(error.message) ? 1009 : 1013;
 }
 
+// An abrupt Node exit leaves a filesystem socket behind. Clean up only
+// our own refused socket in the already-checked private directory. Never
+// replace a file, symlink, live listener or concurrently replaced socket.
+async function clearStaleSocket(path: string): Promise<void> {
+  const old = lstatSync(path, { throwIfNoEntry: false, bigint: true });
+  if (old === undefined) return;
+  if (!old.isSocket() || Number(old.uid) !== process.geteuid?.()) throw new Error("invalid RELAY_QUIC_SOCKET");
+  const refused = await new Promise<boolean>((resolve) => {
+    const probe = createConnection(path);
+    probe.setTimeout(500);
+    probe.once("connect", () => { probe.destroy(); resolve(false); });
+    probe.once("timeout", () => { probe.destroy(); resolve(false); });
+    probe.once("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ECONNREFUSED"));
+  });
+  if (!refused) throw new Error("RELAY_QUIC_SOCKET already in use");
+  const current = lstatSync(path, { throwIfNoEntry: false, bigint: true });
+  if (current?.isSocket() && current.dev === old.dev && current.ino === old.ino && current.ctimeNs === old.ctimeNs) unlinkSync(path);
+}
+
 export class RelayServer {
   private readonly routes: RouteStore;
   private readonly ephemeral: EphemeralStore;
@@ -111,6 +134,10 @@ export class RelayServer {
   private readonly logger: Logger;
   readonly metrics: RelayMetrics;
   private readonly http: Server;
+  private sidecar?: Server;
+  // This marker can only be set by the Unix listener, never by a header
+  // on the public WebSocket server, even behind a trusted reverse proxy.
+  private readonly quicPeers = new WeakMap<IncomingMessage, string>();
   private readonly shutdownGraceMs: number;
   // trackSocket already handles shutdown for all three endpoints.
   private readonly hostWss = new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: MAX_RELAY_DATA_FRAME_BYTES });
@@ -149,12 +176,14 @@ export class RelayServer {
     try {
       this.unsubscribe = await this.ephemeral.subscribe((event) => this.applyEvent(event));
       this.cleanupTimer = setInterval(() => void this.runCleanup(), this.config.cleanupIntervalMs).unref();
+      if (this.config.quicSocket !== undefined) await this.listenForQuic(this.config.quicSocket);
       await new Promise<void>((resolve, reject) => { this.http.once("error", reject); this.http.listen(this.config.port, this.config.host, () => { this.http.off("error", reject); resolve(); }); });
       const address = this.address();
       if (address === undefined) throw new Error("relay did not bind TCP");
       this.logger.info({ event: "relay.listening", port: address.port }, "relay listening");
       return address.port;
     } catch (error) {
+      await this.closeHttpWithDeadline();
       if (this.cleanupTimer !== undefined) clearInterval(this.cleanupTimer);
       this.cleanupTimer = undefined;
       const unsubscribe = this.unsubscribe;
@@ -162,6 +191,31 @@ export class RelayServer {
       await unsubscribe?.().catch(() => undefined);
       throw error;
     }
+  }
+
+  private async listenForQuic(path: string): Promise<void> {
+    const dir = lstatSync(dirname(path));
+    if (!isAbsolute(path) || Buffer.byteLength(path) > 103 || !dir.isDirectory() || dir.uid !== process.geteuid?.() || (dir.mode & 0o777) !== 0o700) {
+      throw new Error("RELAY_QUIC_SOCKET requires a short absolute path in a private 0700 directory");
+    }
+    await clearStaleSocket(path);
+    const server = this.sidecar = createServer((_request, response) => response.writeHead(404).end());
+    server.on("connection", (socket) => this.trackTcpSocket(socket));
+    server.on("upgrade", (request, socket, head) => {
+      const source = request.headers["x-prospero-source-ip"];
+      const ip = typeof source === "string" ? normalizedIp(source) : undefined;
+      if (ip === undefined || (request.url !== RELAY_CLIENT_PATH && request.url !== RELAY_STREAM_PATH)) { socket.destroy(); return; }
+      this.quicPeers.set(request, ip);
+      this.handleUpgrade(request, socket, head);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(path, () => { server.off("error", reject); resolve(); });
+    });
+  }
+
+  private peerIp(request: IncomingMessage): string {
+    return this.quicPeers.get(request) ?? sourceIp(request, this.config.trustedProxyIps);
   }
 
   async close(): Promise<void> {
@@ -242,7 +296,7 @@ export class RelayServer {
     const path = url.pathname;
     const server = path === RELAY_HOST_PATH ? this.hostWss : path === RELAY_CLIENT_PATH ? this.clientWss : path === RELAY_STREAM_PATH ? this.streamWss : undefined;
     if (server === undefined) { discard(); socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"); socket.destroy(); return; }
-    void this.allowConnection(sourceIp(request, this.config.trustedProxyIps)).then((allowed) => {
+    void this.allowConnection(this.peerIp(request)).then((allowed) => {
       // Admission is asynchronous. Shutdown may have begun after the TCP
       // connection was accepted but before Redis answered; never upgrade it.
       if (this.stopping || socket.destroyed) { discard(); socket.destroy(); return; }
@@ -266,7 +320,8 @@ export class RelayServer {
     socket.once("close", () => { this.tcpSockets.delete(socket); this.shutdownDrain?.(); });
   }
   private async closeHttpWithDeadline(): Promise<void> {
-    if (!this.http.listening) {
+    const servers = [this.http, this.sidecar].filter((server): server is Server => server?.listening === true);
+    if (servers.length === 0) {
       for (const socket of this.sockets.keys()) { try { socket.terminate(); } catch {} }
       for (const socket of this.upgradingSockets) { try { socket.destroy(); } catch {} }
       for (const socket of this.tcpSockets) { try { socket.destroy(); } catch {} }
@@ -275,8 +330,8 @@ export class RelayServer {
     await new Promise<void>((resolve) => {
       let finished = false;
       let deadline: NodeJS.Timeout | undefined;
-      let httpClosed = false;
-      const drain = () => { if (httpClosed && this.sockets.size === 0 && this.tcpSockets.size === 0 && this.upgradingSockets.size === 0) finish(); };
+      let remaining = servers.length;
+      const drain = () => { if (remaining === 0 && this.sockets.size === 0 && this.tcpSockets.size === 0 && this.upgradingSockets.size === 0) finish(); };
       const finish = () => {
         if (!finished) {
           finished = true;
@@ -292,7 +347,7 @@ export class RelayServer {
         for (const socket of this.tcpSockets) { try { socket.destroy(); } catch { /* already gone */ } }
         finish();
       }, this.shutdownGraceMs).unref();
-      this.http.close(() => { httpClosed = true; drain(); });
+      for (const server of servers) server.close(() => { remaining--; drain(); });
     });
   }
 
@@ -322,7 +377,7 @@ export class RelayServer {
         ws.off("message", pending).on("message", handler);
         if (queued !== undefined) handler(queued, false);
       };
-      const ip = sourceIp(request, this.config.trustedProxyIps);
+      const ip = this.peerIp(request);
       void onAuth(data, ip, install).catch((error) => { this.logger.warn({ event: "relay.auth_error", endpoint, ip, error: errorKind(error) }, "authentication failed"); this.metrics.authFailures.inc({ endpoint, reason: "internal" }); this.sendErrorAndClose(ws, "internal", "relay unavailable"); });
     });
   }
@@ -345,7 +400,8 @@ export class RelayServer {
       if (!isOpen(ws) || this.stopping) return;
       let host!: HostConnection;
       const readyTimeout = setTimeout(() => this.failHost(host, "initial snapshot timeout"), this.config.authTimeoutMs).unref();
-      host = { id: randomUUID(), routeId: auth.routeId, ws, generation: null, online: false, readySent: false, syncing: false, closed: false, lastHeartbeat: Date.now(), readyTimeout, controlChain: Promise.resolve(), authenticatedMetric: true };
+      const quic = request.headers["x-prospero-quic"] === "1";
+      host = { id: randomUUID(), routeId: auth.routeId, quic, ws, generation: null, online: false, readySent: false, syncing: false, closed: false, lastHeartbeat: Date.now(), readyTimeout, controlChain: Promise.resolve(), authenticatedMetric: true };
       const prior = this.hosts.get(host.routeId);
       this.hosts.set(host.routeId, host);
       if (prior !== undefined && prior.id !== host.id) {
@@ -536,7 +592,8 @@ export class RelayServer {
   }
 
   private handleClient(ws: WebSocket, request: IncomingMessage): void {
-    const early = request.headers["x-prospero-greeting"] === "1";
+    const quic = this.quicPeers.has(request);
+    const early = !quic && request.headers["x-prospero-greeting"] === "1";
     this.setupFirstFrame(ws, request, "client", async (data, ip, install) => {
       let control;
       try { control = parseRelayClientControlMessage(safeJson(data)); } catch { this.sendErrorAndClose(ws, "bad_frame", "expected client.open"); return; }
@@ -561,6 +618,7 @@ export class RelayServer {
         if (!isOpen(ws) || this.stopping) return;
         const host = this.hosts.get(control.routeId);
         if (host === undefined || !host.online || host.syncing || !this.isCurrentHost(host)) { this.sendErrorAndClose(ws, "route_unavailable", "route is offline"); return; }
+        if (quic && !host.quic) { this.sendErrorAndClose(ws, "route_unavailable", "use WebSocket"); return; }
         leaseId = randomOpaque(24);
         if (!(await this.ephemeral.acquireStreamLease(control.routeId, leaseId, this.config.maxStreamsPerRoute, STREAM_LEASE_TTL_MS))) { this.sendErrorAndClose(ws, "rate_limited", "stream limit reached", 1_000); return; }
         if (!isOpen(ws) || this.stopping || !this.isCurrentHost(host)) { await this.releaseLeaseAfterFailedOpen(control.routeId, leaseId); leaseId = undefined; return; }
@@ -578,7 +636,7 @@ export class RelayServer {
         }
         const timeout = setTimeout(() => { const stream = this.streams.get(streamId); if (stream !== undefined && !stream.ready) this.closeStream(stream, 1013, "host stream timeout"); }, this.config.ticketTimeoutMs).unref();
         const leaseWatch = setInterval(() => this.refreshStreamLease(streamId), Math.floor(STREAM_LEASE_TTL_MS / 2)).unref();
-        const stream: StreamConnection = { id: streamId, routeId: control.routeId, clientDeviceId: authenticated.device.deviceId, hostConnectionId: host.id, client: ws, ready: false, timeout, ticket: ticketValue, leaseId, leaseWatch, closed: false, clientMetric: true, hostMetric: false };
+        const stream: StreamConnection = { id: streamId, routeId: control.routeId, quic, clientDeviceId: authenticated.device.deviceId, hostConnectionId: host.id, client: ws, ready: false, timeout, ticket: ticketValue, leaseId, leaseWatch, closed: false, clientMetric: true, hostMetric: false };
         this.streams.set(streamId, stream); this.metrics.streams.inc(); this.metrics.connections.inc({ endpoint: "client", phase: "authenticated" });
         install((message, binary) => this.fromClient(stream, message, binary));
         ws.once("error", (error) => this.closeStream(stream, closeCodeForSocketError(error), "client socket error", false));
@@ -595,7 +653,7 @@ export class RelayServer {
             // already cancelled. The status write is the ordering boundary.
             if (stream.closed || !isOpen(ws) || !this.isCurrentHost(host)) { this.closeStream(stream, 1000, "client disappeared before offer", false); return; }
             if (early) stream.greeting = true;
-            this.sendControl(host.ws, { type: "stream.offer", v: RELAY_PROTOCOL_VERSION, streamId, ticket: ticketValue, deviceId: authenticated.device.deviceId, expiresAt }, () => this.failHost(host, "stream offer write failed"));
+            this.sendControl(host.ws, { type: "stream.offer", v: RELAY_PROTOCOL_VERSION, streamId, ticket: ticketValue, deviceId: authenticated.device.deviceId, expiresAt, ...(quic && { quic: true }) }, () => this.failHost(host, "stream offer write failed"));
           },
         );
         leaseId = undefined; // Stream ownership takes over exact release below.
@@ -664,6 +722,10 @@ export class RelayServer {
           return;
         }
         if (!isOpen(ws)) { if (expected !== undefined) this.closeStream(expected, 1008, "pre-ready stream frame"); return; }
+        if (expected !== undefined && expected.quic !== this.quicPeers.has(request)) {
+          this.sendErrorAndClose(ws, "ticket_invalid", "stream ticket invalid");
+          return;
+        }
         const redemption = await this.ephemeral.redeemTicket(control.ticket, control.streamId);
         if (redemption.status !== "ok") {
           const code: RelayErrorCode = redemption.status === "used" ? "ticket_used" : redemption.status === "expired" ? "ticket_expired" : "ticket_invalid";
