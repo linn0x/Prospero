@@ -15,6 +15,15 @@ describe("message schemas", () => {
     expect(parseC2S(hello)).toEqual(hello);
     const current = { ...hello, clientInfo: { ...clientInfo, binaryBox: true, terminalUtf8: true, boxLanes: true } };
     expect(parseC2S(current)).toEqual(current);
+    for (const type of ["connection.park", "connection.resume"]) {
+      expect(parseC2S({ type })).toEqual({ type });
+    }
+    expect(parseS2C({ type: "connection.parked" })).toEqual({ type: "connection.parked" });
+    const barrier = { type: "connection.pong", id: "test", bulkThrough: 13 };
+    expect(parseS2C(barrier)).toEqual(barrier);
+    expect(() => parseS2C({ ...barrier, bulkThrough: -1 })).toThrow();
+    const ack = { type: "term.ack", sid: "s", seq: 5, bulkThrough: 4 };
+    expect(parseC2S(ack)).toEqual(ack);
     const attach = { type: "session.attach", sid: "s", lastSeq: 5, compact: true, preferSnapshot: true, resume: true };
     expect(parseC2S(attach)).toEqual(attach);
     const output = { type: "term.output", sid: "s", seq: 6, baseSeq: 5, dataB64: "", ansi: "\u001b[31m你好\r\n" };

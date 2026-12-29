@@ -1188,12 +1188,14 @@ async fn handle_remote_ws(
     let mut channel = accepted.channel;
     let binary =
         accepted.protocol_version >= 16 && accepted.hello["clientInfo"]["binaryBox"] == true;
+    let lanes = binary && accepted.hello["clientInfo"]["boxLanes"] == true;
     let initial_sessions = match send_hello_ok(
         &api,
         &mut socket,
         &mut channel,
         accepted.protocol_version,
         binary,
+        lanes,
     )
     .await
     {
@@ -1201,6 +1203,7 @@ async fn handle_remote_ws(
         Err(_) => return,
     };
     channel.binary = binary;
+    channel.lanes = lanes;
     let (response_tx, mut response_rx) = tokio::sync::mpsc::channel(8);
     let mut state = RemoteWsState {
         terminal_utf8: accepted.protocol_version >= 16
@@ -1226,7 +1229,7 @@ async fn handle_remote_ws(
     revoke_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut socket = RemoteSocket::new(socket);
     loop {
-        let writable = socket.writable();
+        let writable = socket.writable() && !state.parked;
         if writable {
             state.schedule_terminal_reads(&api.terminals);
         }
@@ -1258,10 +1261,11 @@ async fn handle_remote_ws(
                     }
                 };
                 if remote_device_revoked(&home, &device.token) {
-                    close_ws(&mut socket.inner, CLOSE_REVOKED, "revoked").await;
+                    close_revoked(&mut socket, &mut channel).await;
                     return;
                 }
                 let context = RemoteRequest::from_message(&message);
+                let was_parked = state.parked;
                 if let Err(error) = route_remote_ws_message(
                     &api,
                     &mut socket,
@@ -1277,6 +1281,11 @@ async fn handle_remote_ws(
                         .is_err()
                 {
                     return;
+                }
+                if !was_parked && state.parked {
+                    let (sender, receiver) = tokio::sync::mpsc::channel(8);
+                    response_rx = receiver;
+                    state.response_tx = Some(sender);
                 }
             }
             Some(response) = response_rx.recv(), if writable => {
@@ -1322,7 +1331,7 @@ async fn handle_remote_ws(
             }
             _ = revoke_check.tick() => {
                 if remote_device_revoked(&home, &device.token) {
-                    close_ws(&mut socket.inner, CLOSE_REVOKED, "revoked").await;
+                    close_revoked(&mut socket, &mut channel).await;
                     return;
                 }
             }
@@ -1365,6 +1374,7 @@ impl Drop for PhoneSizing {
 
 #[derive(Default)]
 struct RemoteWsState {
+    parked: bool,
     terminal_utf8: bool,
     sizing: HashMap<String, PhoneSizing>,
     pty_attachments: HashMap<String, RemotePtyAttachment>,
@@ -1392,6 +1402,8 @@ struct RemotePtyAttachment {
     last_read: Option<Instant>,
     wait_ms: u32,
     interactive: bool,
+    fast_lane: bool,
+    snapshot_barrier: u64,
     collapse_after: i64,
     outstanding: VecDeque<i64>,
 }
@@ -1409,6 +1421,8 @@ impl RemotePtyAttachment {
             last_read: None,
             wait_ms: 0,
             interactive: false,
+            fast_lane: false,
+            snapshot_barrier: 0,
             replay_until: 0,
             collapse_after: 0,
             outstanding: VecDeque::new(),
@@ -1425,6 +1439,18 @@ impl RemotePtyAttachment {
     fn watch_echo(&mut self) {
         self.interactive = true;
         self.pending = true;
+    }
+
+    // Never let a small tail overtake a large page on the same terminal.
+    // Its next read starts at the same cursor once the old lane drains.
+    fn select_lane(&mut self, fast: bool) -> bool {
+        if self.fast_lane != fast && !self.outstanding.is_empty() {
+            self.draining = true;
+            self.pending = true;
+            return false;
+        }
+        self.fast_lane = fast;
+        true
     }
 
     fn empty_page(&mut self, exited: bool) {
@@ -1448,6 +1474,14 @@ impl RemotePtyAttachment {
         self.pending |= more;
         if self.snapshot_first {
             self.outstanding.push_back(seq);
+        }
+    }
+
+    fn acknowledge_frame(&mut self, seq: i64, bulk_through: u64) {
+        // A second viewer can replace an attachment at the same sequence.
+        // Its snapshot must arrive before an old fast ACK releases output.
+        if bulk_through >= self.snapshot_barrier {
+            self.acknowledge(seq);
         }
     }
 
@@ -1577,6 +1611,24 @@ async fn close_ws(socket: &mut WebSocket, code: u16, reason: &str) {
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.send(close)).await;
 }
 
+// The WS close code cannot reach a QUIC reader. Send the same decision
+// inside an authenticated frame when the writer has no outstanding replies.
+async fn close_revoked(socket: &mut RemoteSocket, channel: &mut SecureChannel) {
+    if channel.lanes
+        && socket.writable()
+        && let Ok(bytes) = channel.seal_box(
+            &json!({"type":"error","code":"auth_failed","revoked":true,"message":"device revoked"}),
+        )
+    {
+        let _ = tokio::time::timeout(
+            Duration::from_millis(250),
+            socket.inner.send(Message::Binary(bytes.into())),
+        )
+        .await;
+    }
+    close_ws(&mut socket.inner, CLOSE_REVOKED, "revoked").await;
+}
+
 fn remote_device_revoked(home: &FsPath, token: &str) -> bool {
     pairing::load_devices(home).map_or(true, |devices| {
         !devices.iter().any(|device| device.token == token)
@@ -1600,8 +1652,17 @@ async fn send_remote_json(
     channel: &mut SecureChannel,
     value: &JsonValue,
 ) -> Result<()> {
+    send_remote_reply(socket, channel, value, false).await
+}
+
+async fn send_remote_reply(
+    socket: &mut RemoteSocket,
+    channel: &mut SecureChannel,
+    value: &JsonValue,
+    fast: bool,
+) -> Result<()> {
     let frame = if channel.binary {
-        Message::Binary(channel.seal_box(value)?.into())
+        Message::Binary(channel.seal_reply(value, !fast)?.into())
     } else {
         Message::Text(channel.seal(value)?.into())
     };
@@ -1614,8 +1675,20 @@ async fn send_hello_ok(
     channel: &mut SecureChannel,
     protocol_version: u8,
     binary: bool,
+    lanes: bool,
 ) -> Result<Vec<JsonValue>> {
     let sessions = remote_session_infos(api, load_remote_sessions(api).await?).await?;
+    let host = negotiated_host(protocol_version, binary, lanes);
+    send_remote_handshake(
+        socket,
+        channel,
+        &json!({"type":"hello.ok","host":host,"sessions":sessions}),
+    )
+    .await?;
+    Ok(sessions)
+}
+
+fn negotiated_host(protocol_version: u8, binary: bool, lanes: bool) -> JsonValue {
     let mut host = remote_host_info(protocol_version);
     if binary {
         host["capabilities"]
@@ -1623,17 +1696,19 @@ async fn send_hello_ok(
             .unwrap()
             .push(json!("box.binary.v1"));
     }
-    send_remote_handshake(
-        socket,
-        channel,
-        &json!({
-            "type": "hello.ok",
-            "host": host,
-            "sessions": sessions,
-        }),
-    )
-    .await?;
-    Ok(sessions)
+    if lanes {
+        host["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("box.lanes.v1"));
+    }
+    if binary && !lanes {
+        host["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("relay.park.v1"));
+    }
+    host
 }
 
 fn remote_host_info(protocol_version: u8) -> JsonValue {
@@ -1928,14 +2003,44 @@ async fn route_remote_ws_message(
         .get("type")
         .and_then(JsonValue::as_str)
         .unwrap_or("");
+    if state.parked && !matches!(kind, "connection.resume" | "connection.ping") {
+        return Err(Error::Conflict);
+    }
     match kind {
+        // Keep the already admitted fallback idle after an upgrade. It owns
+        // no PTY, sizing lease, chat subscription or pending result channel.
+        // The main loop continues to check revocation and authenticate every
+        // frame. Neither direction resets its nonce on resume.
+        "connection.park" if channel.binary && !channel.lanes => {
+            *state = RemoteWsState {
+                parked: true,
+                terminal_utf8: state.terminal_utf8,
+                fork_requests: std::mem::take(&mut state.fork_requests),
+                ..RemoteWsState::default()
+            };
+            send_remote_json(socket, channel, &json!({"type":"connection.parked"})).await
+        }
+        "connection.resume" if state.parked => {
+            let sessions = remote_session_infos(api, load_remote_sessions(api).await?).await?;
+            let host = negotiated_host(protocol_version, true, false);
+            send_remote_json(socket, channel, &json!({"type":"hello.ok","host":host,"sessions":sessions})).await?;
+            state.session_revisions = sessions.into_iter().filter_map(|session| {
+                Some((session.get("id")?.as_str()?.to_owned(), serde_json::to_string(&session).ok()?))
+            }).collect();
+            state.parked = false;
+            Ok(())
+        }
         "push.register" | "push.respond" => {
             let result = push::remote(api, device, message).await;
             send_remote_json(socket, channel, &result).await
         }
         "connection.ping" => {
             let id = message.get("id").and_then(JsonValue::as_str).unwrap_or("");
-            send_remote_json(socket, channel, &json!({"type":"connection.pong","id":id})).await
+            let mut pong = json!({"type":"connection.pong","id":id});
+            if channel.lanes {
+                pong["bulkThrough"] = channel.bulk_sent().into();
+            }
+            send_remote_reply(socket, channel, &pong, true).await
         }
         "session.create" => remote_session_create(api, socket, channel, device, message).await,
         "session.history" => {
@@ -2200,7 +2305,7 @@ async fn route_remote_ws_message(
             let sid = require_str(&message, "sid")?;
             let seq = message.get("seq").and_then(JsonValue::as_i64).unwrap_or(0);
             if let Some(att) = state.pty_attachments.get_mut(sid) {
-                att.acknowledge(seq);
+                att.acknowledge_frame(seq, message["bulkThrough"].as_u64().unwrap_or(0));
             }
             Ok(())
         }
@@ -3930,9 +4035,11 @@ async fn remote_session_attach(
                     true,
                     compact,
                     state.terminal_utf8,
+                    false,
                 )
                 .await?;
                 att.sent(page.next_seq, false);
+                att.snapshot_barrier = channel.bulk_sent();
             }
             state.pty_attachments.insert(sid, att);
             return Ok(());
@@ -4037,6 +4144,7 @@ async fn remote_try_pty_attach(
                 .is_some_and(|att| page.base_seq < att.replay_until),
             compact,
             state.terminal_utf8,
+            false,
         )
         .await?;
         if let Some(att) = state.pty_attachments.get_mut(sid) {
@@ -4109,6 +4217,7 @@ async fn send_terminal_tail(
         true,
         compact,
         state.terminal_utf8,
+        false,
     )
     .await?;
     if let Some(att) = state.pty_attachments.get_mut(sid) {
@@ -4183,6 +4292,8 @@ async fn send_terminal_snapshot(
         .await?;
         if let Some(att) = state.pty_attachments.get_mut(sid) {
             att.last_ack_seq = snapshot.seq;
+            att.snapshot_barrier = channel.bulk_sent();
+            att.fast_lane = false;
             att.outstanding.clear();
             att.replay_until = next.latest_seq;
             att.draining = false;
@@ -4210,6 +4321,8 @@ async fn send_terminal_snapshot(
         send_remote_json(socket, channel, &json!({"type":"term.snapshot","sid":sid,"ansi":"","dataB64":"","seq":base,"cols":page.initial_size.cols,"rows":page.initial_size.rows})).await?;
         if let Some(att) = state.pty_attachments.get_mut(sid) {
             att.last_ack_seq = base;
+            att.snapshot_barrier = channel.bulk_sent();
+            att.fast_lane = false;
             att.outstanding.clear();
             att.replay_until = page.latest_seq;
             att.draining = false;
@@ -4219,6 +4332,23 @@ async fn send_terminal_snapshot(
     Ok(true)
 }
 
+// Compact live output up to about 1 KiB fits in a packet in the usual
+// case. Snapshots, resizes, replay and long runs go with the chat pages.
+fn fast_output(page: &TerminalPage, replay: bool, compact: bool) -> bool {
+    !replay
+        && compact
+        && page
+            .events
+            .iter()
+            .map(|event| match event {
+                TerminalEvent::Output { data_b64 } => data_b64.len(),
+                TerminalEvent::Resize { .. } => 1025,
+            })
+            .sum::<usize>()
+            <= 1024
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn send_terminal_page(
     socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
@@ -4227,6 +4357,7 @@ async fn send_terminal_page(
     replay: bool,
     compact: bool,
     utf8: bool,
+    fast: bool,
 ) -> Result<()> {
     if page.events.is_empty() {
         return Ok(());
@@ -4246,7 +4377,7 @@ async fn send_terminal_page(
             } else {
                 frame["dataB64"] = json!(BASE64_STANDARD.encode(bytes));
             }
-            send_remote_json(socket, channel, &frame).await?;
+            send_remote_reply(socket, channel, &frame, fast).await?;
         } else {
             send_remote_json(
                 socket,
@@ -4869,6 +5000,13 @@ async fn flush_remote_terminal_page(
         .pty_attachments
         .get(&sid)
         .is_some_and(|att| page.base_seq < att.replay_until);
+    let fast = state.pty_attachments[&sid].snapshot_first && fast_output(&page, replay, compact);
+    if channel.lanes
+        && let Some(att) = state.pty_attachments.get_mut(&sid)
+        && !att.select_lane(fast)
+    {
+        return Ok(());
+    }
     send_terminal_page(
         socket,
         channel,
@@ -4877,6 +5015,7 @@ async fn flush_remote_terminal_page(
         replay,
         compact,
         state.terminal_utf8,
+        fast,
     )
     .await?;
     let has_more = page.next_seq < page.latest_seq;
@@ -10885,6 +11024,27 @@ mod tests {
             exit_code: None,
         };
         assert!(terminal_page_output_b64(&page).is_err());
+    }
+
+    #[test]
+    fn small_echo_and_bulk_wait_only_for_the_same_pane() {
+        let mut pane = RemotePtyAttachment::watching(0, true);
+        let mut other = RemotePtyAttachment::watching(0, true);
+        pane.sent(1, true);
+        assert!(other.select_lane(true));
+        assert!(!pane.select_lane(true));
+        assert!(!pane.can_send());
+        pane.snapshot_barrier = 5;
+        pane.acknowledge_frame(1, 4);
+        assert!(!pane.can_send());
+        pane.acknowledge_frame(1, 5);
+        assert!(pane.can_send());
+        assert!(pane.select_lane(true));
+        pane.sent(2, true);
+        assert!(pane.select_lane(true));
+        assert!(!pane.select_lane(false));
+        pane.acknowledge(2);
+        assert!(pane.select_lane(false));
     }
 
     #[test]

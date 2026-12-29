@@ -1149,6 +1149,7 @@ export const C2STermAckSchema = z.object({
   type: z.literal("term.ack"),
   sid,
   seq,
+  bulkThrough: seq.optional(),
 });
 
 export const PermissionReplySchema = z.enum(["once", "always", "reject"]);
@@ -1780,6 +1781,10 @@ export const S2CScheduleResultSchema = z.object({
 export const C2SMessageSchema = z.discriminatedUnion("type", [
   C2SHelloSchema,
   C2SConnectionPingSchema,
+  // Only on a paired WS with relay.park.v1. Resume returns a fresh
+  // hello.ok on the existing channel, without resetting either counter.
+  z.object({ type: z.literal("connection.park") }),
+  z.object({ type: z.literal("connection.resume") }),
   C2SSessionCreateSchema,
   C2SSessionForkSchema,
   C2SSessionLifecycleSchema,
@@ -2241,6 +2246,7 @@ export const S2CPermissionRequestSchema = z.object({
 
 export const S2CErrorSchema = z.object({
   type: z.literal("error"),
+  revoked: z.boolean().optional(),
   requestId: z.string().optional(),
   requestType: z.string().optional(),
   path: z.string().optional(),
@@ -2519,6 +2525,7 @@ export const S2CMessageSchema = z.discriminatedUnion("type", [
   S2CSessionHistorySchema,
   S2CHelloOkSchema,
   S2CConnectionPongSchema,
+  z.object({ type: z.literal("connection.parked") }),
   S2CSessionStateSchema,
   S2CTermSnapshotSchema,
   S2CPushResultSchema,
