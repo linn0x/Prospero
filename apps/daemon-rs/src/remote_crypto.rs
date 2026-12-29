@@ -55,6 +55,8 @@ pub struct SecureChannel {
     send_dir: u8,
     send_count: u64,
     recv_count: u64,
+    // Set only after a mutually authenticated hello in the original text format.
+    pub(crate) binary: bool,
 }
 
 impl SecureChannel {
@@ -64,21 +66,25 @@ impl SecureChannel {
             send_dir,
             send_count: 0,
             recv_count: 0,
+            binary: false,
         }
     }
 
     pub fn seal(&mut self, value: &Value) -> Result<String> {
+        let ciphertext = self.seal_box(value)?;
+        Ok(json!({ "c": BASE64_STANDARD.encode(ciphertext) }).to_string())
+    }
+
+    pub(crate) fn seal_box(&mut self, value: &Value) -> Result<Vec<u8>> {
         let nonce = nonce_for(self.send_dir, self.send_count);
         self.send_count = self
             .send_count
             .checked_add(1)
             .ok_or_else(|| Error::Invalid("secure channel counter overflow".into()))?;
         let plaintext = serde_json::to_vec(value)?;
-        let ciphertext = self
-            .cipher
+        self.cipher
             .encrypt(&Nonce::from(nonce), plaintext.as_slice())
-            .map_err(|_| Error::Invalid("encrypt failed".into()))?;
-        Ok(json!({ "c": BASE64_STANDARD.encode(ciphertext) }).to_string())
+            .map_err(|_| Error::Invalid("encrypt failed".into()))
     }
 
     pub fn open(&mut self, text: &str) -> Result<Value> {
@@ -91,6 +97,10 @@ impl SecureChannel {
         let ciphertext = BASE64_STANDARD
             .decode(ciphertext)
             .map_err(|_| Error::Invalid("invalid ciphertext".into()))?;
+        self.open_box(&ciphertext)
+    }
+
+    pub(crate) fn open_box(&mut self, ciphertext: &[u8]) -> Result<Value> {
         let recv_dir = if self.send_dir == DIR_C2S {
             DIR_S2C
         } else {
@@ -99,7 +109,7 @@ impl SecureChannel {
         let nonce = nonce_for(recv_dir, self.recv_count);
         let plaintext = self
             .cipher
-            .decrypt(&Nonce::from(nonce), ciphertext.as_slice())
+            .decrypt(&Nonce::from(nonce), ciphertext)
             .map_err(|_| {
                 Error::Invalid("decrypt failed (tampered, replayed, or counter out of sync)".into())
             })?;
@@ -262,6 +272,24 @@ mod tests {
             .seal(&json!({"type":"connection.pong","id":"p1"}))
             .unwrap();
         assert_eq!(client.open(&pong).unwrap()["type"], "connection.pong");
+
+        // Switching wrappers must not reset a counter or change the authenticated bytes.
+        let value = json!({"type":"term.input","sid":"test","dataB64":"YQ=="});
+        let mut raw = client.seal_box(&value).unwrap();
+        raw[0] ^= 1;
+        assert!(server.open_box(&raw).is_err());
+        raw[0] ^= 1;
+        assert_eq!(server.open_box(&raw).unwrap(), value);
+        assert!(server.open_box(&raw).is_err());
+        assert!(
+            server
+                .open(&json!({"c": BASE64_STANDARD.encode(&raw)}).to_string())
+                .is_err()
+        );
+        assert_eq!(
+            client.open_box(&server.seal_box(&value).unwrap()).unwrap(),
+            value
+        );
     }
 
     #[test]

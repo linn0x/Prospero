@@ -392,6 +392,10 @@ export const C2SHelloSchema = z.object({
     /** desktop is a first-class Prospero client, not a local-daemon shortcut. */
     platform: z.enum(["ios", "android", "desktop"]),
     appVersion: z.string(),
+    /** After an encrypted hello.ok advertising box.binary.v1, send the same NaCl box as a binary WS message. */
+    binaryBox: z.boolean().optional(),
+    /** Accept lossless term.output.ansi when the daemon advertises terminal.utf8.v1. */
+    terminalUtf8: z.boolean().optional(),
   }),
 });
 
@@ -1079,6 +1083,8 @@ export const C2SSessionAttachSchema = z.object({
   /** 客户端已收到的最后 seq;省略表示要全量快照 */
   lastSeq: seq.optional(),
   preferSnapshot: z.boolean().optional(),
+  /** terminal.resume.v1：仍保有 lastSeq 的终端画面和解析状态，允许用连续的短增量恢复。 */
+  resume: z.boolean().optional(),
   tailEvents: z.number().int().min(1).max(512).optional(),
   /** 启用紧凑下行编码（去除 snapshot/output 中重复的 ansi 与 dataB64 双份字段）。 */
   compact: z.boolean().optional(),
@@ -1897,6 +1903,8 @@ export const S2CTermOutputSchema = z.object({
     z.object({ type: z.literal("resize"), size: z.object({ cols, rows }) }),
   ])).max(64).optional(),
   type: z.literal("term.output"),
+  /** Only after opt-in. dataB64 is empty when ansi carries the page. */
+  ansi: z.string().optional(),
   baseSeq: seq.optional(),
   replay: z.boolean().optional(),
   sid,

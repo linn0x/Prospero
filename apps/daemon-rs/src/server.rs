@@ -1171,7 +1171,7 @@ async fn handle_remote_ws(
         Ok(Ok(device)) => device,
         Ok(Err(AuthFailure::UnknownToken | AuthFailure::KeyMismatch)) => {
             let mut channel = accepted.channel;
-            let _ = send_remote_json(
+            let _ = send_remote_handshake(
                 &mut socket,
                 &mut channel,
                 &json!({"type":"error","code":"auth_failed","message":"invalid token, or device key changed"}),
@@ -1186,13 +1186,25 @@ async fn handle_remote_ws(
         }
     };
     let mut channel = accepted.channel;
-    let initial_sessions =
-        match send_hello_ok(&api, &mut socket, &mut channel, accepted.protocol_version).await {
-            Ok(sessions) => sessions,
-            Err(_) => return,
-        };
+    let binary =
+        accepted.protocol_version >= 16 && accepted.hello["clientInfo"]["binaryBox"] == true;
+    let initial_sessions = match send_hello_ok(
+        &api,
+        &mut socket,
+        &mut channel,
+        accepted.protocol_version,
+        binary,
+    )
+    .await
+    {
+        Ok(sessions) => sessions,
+        Err(_) => return,
+    };
+    channel.binary = binary;
     let (response_tx, mut response_rx) = tokio::sync::mpsc::channel(8);
     let mut state = RemoteWsState {
+        terminal_utf8: accepted.protocol_version >= 16
+            && accepted.hello["clientInfo"]["terminalUtf8"] == true,
         response_tx: Some(response_tx),
         session_revisions: initial_sessions
             .into_iter()
@@ -1208,43 +1220,45 @@ async fn handle_remote_ws(
     let mut changes = api.changes.subscribe();
     let mut bot_changes = api.bots.changes();
     let mut swarm_changes = api.swarm.changes();
-    let mut output_tick = tokio::time::interval(Duration::from_millis(12));
-    output_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut metadata_tick = tokio::time::interval(REMOTE_METADATA_MIN_INTERVAL);
     metadata_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut revoke_check = tokio::time::interval(Duration::from_millis(500));
     revoke_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut socket = RemoteSocket::new(socket);
     loop {
+        let writable = socket.writable();
+        if writable {
+            state.schedule_terminal_reads(&api.terminals);
+        }
         tokio::select! {
-            frame = socket.recv() => {
-                let text = match frame {
-                    Some(Ok(Message::Text(text))) => text.to_string(),
-                    Some(Ok(Message::Binary(bytes))) => match String::from_utf8(bytes.to_vec()) {
-                        Ok(text) => text,
-                        Err(_) => {
-                            close_ws(&mut socket, CLOSE_PROTOCOL, "binary WebSocket frame is not UTF-8").await;
-                            return;
-                        }
-                    },
-                    Some(Ok(Message::Ping(bytes))) => {
-                        if socket.send(Message::Pong(bytes)).await.is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    Some(Ok(Message::Pong(_))) => continue,
-                    Some(Ok(Message::Close(_))) | None => return,
-                    Some(Err(_)) => return,
+            event = socket.next_event() => {
+                let frame = match event {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => continue,
+                    Err(_) => return,
                 };
-                let message = match channel.open(&text) {
+                let opened = match frame {
+                    Message::Binary(bytes) if channel.binary => channel.open_box(&bytes),
+                    Message::Text(text) if !channel.binary => channel.open(&text),
+                    // Older clients may send the JSON envelope with either WS opcode.
+                    Message::Binary(bytes) => match std::str::from_utf8(&bytes) {
+                        Ok(text) => channel.open(text),
+                        Err(_) => Err(Error::Invalid("invalid envelope".into())),
+                    },
+                    Message::Text(_) => Err(Error::Invalid("expected binary box".into())),
+                    // Axum has already queued the Pong.
+                    Message::Ping(_) | Message::Pong(_) => continue,
+                    Message::Close(_) => return,
+                };
+                let message = match opened {
                     Ok(message) => message,
                     Err(_) => {
-                        close_ws(&mut socket, CLOSE_PROTOCOL, "crypto").await;
+                        close_ws(&mut socket.inner, CLOSE_PROTOCOL, "crypto").await;
                         return;
                     }
                 };
                 if remote_device_revoked(&home, &device.token) {
-                    close_ws(&mut socket, CLOSE_REVOKED, "revoked").await;
+                    close_ws(&mut socket.inner, CLOSE_REVOKED, "revoked").await;
                     return;
                 }
                 let context = RemoteRequest::from_message(&message);
@@ -1265,12 +1279,12 @@ async fn handle_remote_ws(
                     return;
                 }
             }
-            Some(response) = response_rx.recv() => {
+            Some(response) = response_rx.recv(), if writable => {
                 if send_remote_json(&mut socket, &mut channel, &response).await.is_err() {
                     return;
                 }
             }
-            changed = changes.changed() => {
+            changed = changes.changed(), if writable => {
                 if changed.is_err() {
                     return;
                 }
@@ -1278,7 +1292,7 @@ async fn handle_remote_ws(
                     return;
                 }
             }
-            bot_changed = bot_changes.changed() => {
+            bot_changed = bot_changes.changed(), if writable => {
                 if bot_changed.is_ok() {
                     let bots = api.bots.list_public().await;
                     if send_remote_json(&mut socket, &mut channel, &json!({ "type": "bots.changed", "bots": bots })).await.is_err() {
@@ -1286,7 +1300,7 @@ async fn handle_remote_ws(
                     }
                 }
             }
-            swarm_changed = swarm_changes.changed() => {
+            swarm_changed = swarm_changes.changed(), if writable => {
                 if swarm_changed.is_ok()
                     && let Ok(swarms) = api.swarm.list_summaries().await
                     && send_remote_json(&mut socket, &mut channel, &json!({ "type": "swarm.changed", "swarms": swarms })).await.is_err()
@@ -1294,15 +1308,21 @@ async fn handle_remote_ws(
                     return;
                 }
             }
-            _ = output_tick.tick(), if state.pty_attachments.values().any(|a| a.ready()) => {
-                if flush_remote_terminal_events(&api, &mut socket, &mut channel, &mut state, true).await.is_err() { return; }
+            Some(done) = state.pty_reads.join_next_with_id(), if writable && !state.pty_reads.is_empty() => {
+                let (task, (sid, page)) = match done {
+                    Ok(done) => done,
+                    Err(error) if error.is_cancelled() => continue,
+                    Err(_) => return,
+                };
+                if !state.finish_terminal_read(&sid, task) { continue; }
+                if flush_remote_terminal_page(&api, &mut socket, &mut channel, &mut state, sid, page).await.is_err() { return; }
             }
-            _ = metadata_tick.tick(), if state.metadata_dirty => {
+            _ = metadata_tick.tick(), if writable && state.metadata_dirty => {
                 if flush_remote_ws_metadata(&api, &mut socket, &mut channel, &mut state).await.is_err() { return; }
             }
             _ = revoke_check.tick() => {
                 if remote_device_revoked(&home, &device.token) {
-                    close_ws(&mut socket, CLOSE_REVOKED, "revoked").await;
+                    close_ws(&mut socket.inner, CLOSE_REVOKED, "revoked").await;
                     return;
                 }
             }
@@ -1310,9 +1330,14 @@ async fn handle_remote_ws(
     }
 }
 
+mod remote_socket;
+use remote_socket::RemoteSocket;
+
 const REMOTE_PTY_ACK_WINDOW: i64 = 2048;
 const REMOTE_PTY_PAGE_CREDIT: usize = 4;
 const REMOTE_PTY_COLLAPSE: i64 = 256;
+const REMOTE_PTY_READ_LIMIT: usize = 8;
+const REMOTE_PTY_LONG_READS: usize = 4;
 const REMOTE_METADATA_MIN_INTERVAL: Duration = Duration::from_millis(120);
 
 // A connection gets a new identity on every take. A delayed release from a
@@ -1340,8 +1365,10 @@ impl Drop for PhoneSizing {
 
 #[derive(Default)]
 struct RemoteWsState {
+    terminal_utf8: bool,
     sizing: HashMap<String, PhoneSizing>,
     pty_attachments: HashMap<String, RemotePtyAttachment>,
+    pty_reads: tokio::task::JoinSet<(String, Result<TerminalPage>)>,
     chat_attachments: HashMap<String, RemoteChatAttachment>,
     session_revisions: HashMap<String, String>,
     response_tx: Option<tokio::sync::mpsc::Sender<JsonValue>>,
@@ -1361,7 +1388,10 @@ struct RemotePtyAttachment {
     compact: bool,
     snapshot_first: bool,
     draining: bool,
-    prompt_until: Option<Instant>,
+    reading: Option<tokio::task::AbortHandle>,
+    last_read: Option<Instant>,
+    wait_ms: u32,
+    interactive: bool,
     collapse_after: i64,
     outstanding: VecDeque<i64>,
 }
@@ -1371,29 +1401,40 @@ impl RemotePtyAttachment {
         Self {
             last_ack_seq: last,
             last_sent_seq: last,
-            pending: false,
+            pending: true,
             compact,
             snapshot_first: true,
             draining: false,
-            prompt_until: None,
+            reading: None,
+            last_read: None,
+            wait_ms: 0,
+            interactive: false,
             replay_until: 0,
             collapse_after: 0,
             outstanding: VecDeque::new(),
         }
     }
 
-    fn watch_echo(&mut self) {
-        // A key's echo can precede the next durable checkpoint by 250ms.
-        // Poll just this attachment briefly, then go idle again.
-        self.prompt_until = Some(Instant::now() + Duration::from_millis(72));
+    fn legacy(last: i64, compact: bool, replay_until: i64) -> Self {
+        let mut att = Self::watching(last, compact);
+        att.snapshot_first = false;
+        att.replay_until = replay_until;
+        att
     }
 
-    fn ready(&self) -> bool {
-        self.can_send()
-            && (self.pending
-                || self
-                    .prompt_until
-                    .is_some_and(|until| Instant::now() < until))
+    fn watch_echo(&mut self) {
+        self.interactive = true;
+        self.pending = true;
+    }
+
+    fn empty_page(&mut self, exited: bool) {
+        // A zero-wait probe, archived session or old host returning early
+        // should sleep until input or a change, never spin on empty pages.
+        self.pending |= !exited
+            && self.wait_ms > 0
+            && self
+                .last_read
+                .is_some_and(|start| start.elapsed() >= Duration::from_millis(self.wait_ms.into()));
     }
 
     fn can_send(&self) -> bool {
@@ -1404,7 +1445,7 @@ impl RemotePtyAttachment {
 
     fn sent(&mut self, seq: i64, more: bool) {
         self.last_sent_seq = seq;
-        self.pending = more;
+        self.pending |= more;
         if self.snapshot_first {
             self.outstanding.push_back(seq);
         }
@@ -1430,6 +1471,73 @@ impl RemotePtyAttachment {
         self.snapshot_first
             && self.last_sent_seq >= self.replay_until.max(self.collapse_after)
             && latest.saturating_sub(self.last_sent_seq) > REMOTE_PTY_COLLAPSE
+    }
+}
+
+impl Drop for RemotePtyAttachment {
+    fn drop(&mut self) {
+        if let Some(read) = self.reading.take() {
+            read.abort();
+        }
+    }
+}
+
+impl RemoteWsState {
+    // Interactive panes first, then round-robin. A busy pane cannot keep
+    // claiming every free slot while another waits behind it.
+    fn next_terminal_read(
+        panes: &mut HashMap<String, RemotePtyAttachment>,
+    ) -> Option<(&String, &mut RemotePtyAttachment)> {
+        panes
+            .iter_mut()
+            .filter(|(_, att)| att.pending && att.reading.is_none() && att.can_send())
+            .min_by_key(|(_, att)| (!att.interactive, att.last_read))
+    }
+
+    // The PTY already wakes readers on output. Wait there instead of polling
+    // every 12ms or waiting up to 250ms for the next database checkpoint.
+    // One outstanding read per viewer, only while there is credit. Bound
+    // concurrent requests to the shared terminal host even with many panes.
+    fn schedule_terminal_reads(&mut self, terminals: &Terminals) {
+        while self.pty_reads.len() < REMOTE_PTY_READ_LIMIT {
+            let active = self.pty_reads.len();
+            let Some((sid, att)) = Self::next_terminal_read(&mut self.pty_attachments) else {
+                break;
+            };
+            let wait = if active < REMOTE_PTY_LONG_READS {
+                2000
+            } else if att.interactive && active + 1 < REMOTE_PTY_READ_LIMIT {
+                250
+            } else {
+                0
+            };
+            let query = TerminalQuery {
+                after_seq: Some(att.last_sent_seq),
+                wait_ms: Some(wait),
+            };
+            att.pending = false;
+            att.interactive = false;
+            att.last_read = Some(Instant::now());
+            att.wait_ms = wait;
+            let (sid, terminals) = (sid.clone(), terminals.clone());
+            att.reading = Some(self.pty_reads.spawn(async move {
+                let page = terminals.read(sid.clone(), query).await;
+                (sid, page)
+            }));
+        }
+    }
+
+    // A read may already have completed when detach or resync replaces its
+    // attachment. Its result must not advance the new screen's cursor.
+    fn finish_terminal_read(&mut self, sid: &str, task: tokio::task::Id) -> bool {
+        let Some(att) = self.pty_attachments.get_mut(sid) else {
+            return false;
+        };
+        if !att.reading.as_ref().is_some_and(|read| read.id() == task) {
+            return false;
+        }
+        att.reading = None;
+        true
     }
 }
 
@@ -1462,12 +1570,11 @@ async fn recv_text_frame(socket: &mut WebSocket) -> Result<Option<String>> {
 }
 
 async fn close_ws(socket: &mut WebSocket, code: u16, reason: &str) {
-    let _ = socket
-        .send(Message::Close(Some(CloseFrame {
-            code,
-            reason: reason.to_owned().into(),
-        })))
-        .await;
+    let close = Message::Close(Some(CloseFrame {
+        code,
+        reason: reason.to_owned().into(),
+    }));
+    let _ = tokio::time::timeout(Duration::from_secs(1), socket.send(close)).await;
 }
 
 fn remote_device_revoked(home: &FsPath, token: &str) -> bool {
@@ -1476,16 +1583,29 @@ fn remote_device_revoked(home: &FsPath, token: &str) -> bool {
     })
 }
 
-async fn send_remote_json(
+async fn send_remote_handshake(
     socket: &mut WebSocket,
     channel: &mut SecureChannel,
     value: &JsonValue,
 ) -> Result<()> {
-    let frame = channel.seal(value)?;
-    socket
-        .send(Message::Text(frame.into()))
+    let frame = Message::Text(channel.seal(value)?.into());
+    tokio::time::timeout(REMOTE_WS_HANDSHAKE_TIMEOUT, socket.send(frame))
         .await
+        .map_err(|_| Error::Timeout)?
         .map_err(|_| Error::Closed)
+}
+
+async fn send_remote_json(
+    socket: &mut RemoteSocket,
+    channel: &mut SecureChannel,
+    value: &JsonValue,
+) -> Result<()> {
+    let frame = if channel.binary {
+        Message::Binary(channel.seal_box(value)?.into())
+    } else {
+        Message::Text(channel.seal(value)?.into())
+    };
+    socket.enqueue(frame).await
 }
 
 async fn send_hello_ok(
@@ -1493,14 +1613,22 @@ async fn send_hello_ok(
     socket: &mut WebSocket,
     channel: &mut SecureChannel,
     protocol_version: u8,
+    binary: bool,
 ) -> Result<Vec<JsonValue>> {
     let sessions = remote_session_infos(api, load_remote_sessions(api).await?).await?;
-    send_remote_json(
+    let mut host = remote_host_info(protocol_version);
+    if binary {
+        host["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("box.binary.v1"));
+    }
+    send_remote_handshake(
         socket,
         channel,
         &json!({
             "type": "hello.ok",
-            "host": remote_host_info(protocol_version),
+            "host": host,
             "sessions": sessions,
         }),
     )
@@ -1521,6 +1649,8 @@ fn remote_host_info(protocol_version: u8) -> JsonValue {
         "session.terminal-fork-picker.v1",
         "terminal.remote.v1",
         "terminal.snapshot-base64.v1",
+        "terminal.resume.v1",
+        "terminal.utf8.v1",
         "terminal.tail-attach.v1",
         "agent.accounts.v1",
         "agent.api-profiles.v1",
@@ -1787,7 +1917,7 @@ fn remote_session_lifecycle(
 
 async fn route_remote_ws_message(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
     device: &DeviceRecord,
@@ -2130,7 +2260,7 @@ impl RemoteRequest {
 }
 
 async fn send_http_json_response(
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     response: Response,
 ) -> Result<()> {
@@ -2161,7 +2291,7 @@ async fn send_http_json_response(
 
 async fn remote_accounts_control(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2171,7 +2301,7 @@ async fn remote_accounts_control(
 
 async fn remote_model_sources_control(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2182,7 +2312,7 @@ async fn remote_model_sources_control(
 
 async fn remote_bots_control(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     device: &DeviceRecord,
     message: JsonValue,
@@ -2205,7 +2335,7 @@ async fn remote_bots_control(
 
 async fn remote_swarm_control(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     device: &DeviceRecord,
     message: JsonValue,
@@ -2234,7 +2364,7 @@ async fn remote_swarm_control(
 
 async fn remote_launch_models(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2326,7 +2456,7 @@ async fn remote_launch_models(
 
 async fn remote_agent_models(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2344,7 +2474,7 @@ async fn remote_agent_models(
 
 async fn remote_agent_modes(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2362,7 +2492,7 @@ async fn remote_agent_modes(
 
 async fn remote_agent_model_set(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2385,7 +2515,7 @@ async fn remote_agent_model_set(
 
 async fn remote_agent_mode_set(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2403,7 +2533,7 @@ async fn remote_agent_mode_set(
 
 async fn remote_agent_compact(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2415,7 +2545,7 @@ async fn remote_agent_compact(
 
 async fn remote_tool_output(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2447,7 +2577,7 @@ async fn remote_tool_output(
 
 async fn remote_chat_attachment(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2539,7 +2669,7 @@ async fn remote_subagent_send(api: &Api, message: JsonValue) -> Result<()> {
 
 async fn remote_subagent_history(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2556,7 +2686,7 @@ async fn remote_subagent_history(
 
 async fn remote_usage(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -2628,7 +2758,7 @@ async fn load_orchestration_snapshot(api: &Api) -> Result<JsonValue> {
 
 async fn send_orchestration_snapshot(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
 ) -> Result<()> {
     let snapshot = load_orchestration_snapshot(api).await?;
@@ -2642,7 +2772,7 @@ async fn send_orchestration_snapshot(
 
 async fn remote_schedule_control(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     device: &DeviceRecord,
     protocol_version: u8,
@@ -2727,7 +2857,7 @@ fn schedule_payload(mut message: JsonValue) -> JsonValue {
 
 async fn remote_execution_query(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     device: &DeviceRecord,
     message: JsonValue,
@@ -2770,7 +2900,7 @@ async fn remote_execution_query(
 
 async fn remote_orchestration_control(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     device: &DeviceRecord,
     message: JsonValue,
@@ -3056,7 +3186,7 @@ async fn remote_orchestration_control(
 
 async fn remote_conversation_search(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3130,7 +3260,7 @@ fn home_dir() -> Result<std::path::PathBuf> {
 }
 
 async fn remote_workspace_list(
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3213,7 +3343,7 @@ fn windows_workspace_drives() -> Vec<FsEntry> {
 
 async fn remote_workspace_summary(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3226,7 +3356,7 @@ async fn remote_workspace_summary(
 
 async fn remote_fs_list(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3252,7 +3382,7 @@ async fn remote_fs_list(
 
 async fn remote_fs_read(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3282,7 +3412,7 @@ async fn remote_fs_read(
 
 async fn remote_fs_get(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3321,7 +3451,7 @@ async fn remote_fs_get(
 
 async fn remote_fs_write(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3361,7 +3491,7 @@ async fn remote_fs_write(
 
 async fn remote_fs_put(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3396,7 +3526,7 @@ async fn remote_fs_put(
 
 async fn remote_fs_mkdir(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3422,7 +3552,7 @@ async fn remote_fs_mkdir(
 
 async fn remote_fs_remove(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3448,7 +3578,7 @@ async fn remote_fs_remove(
 
 async fn remote_fs_rename(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3475,7 +3605,7 @@ async fn remote_fs_rename(
 
 async fn remote_git_status(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3487,7 +3617,7 @@ async fn remote_git_status(
 
 async fn remote_git_diff(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3504,7 +3634,7 @@ async fn remote_git_diff(
 
 async fn remote_git_history(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3516,7 +3646,7 @@ async fn remote_git_history(
 
 async fn remote_git_stage(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3548,7 +3678,7 @@ async fn remote_git_stage(
 
 async fn remote_git_discard(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3571,7 +3701,7 @@ async fn remote_git_discard(
 
 async fn remote_git_commit(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     message: JsonValue,
 ) -> Result<()> {
@@ -3594,7 +3724,7 @@ async fn remote_git_commit(
 
 async fn remote_session_create(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     device: &DeviceRecord,
     message: JsonValue,
@@ -3751,7 +3881,7 @@ async fn remote_session_create(
 
 async fn remote_session_attach(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
     message: JsonValue,
@@ -3776,6 +3906,37 @@ async fn remote_session_attach(
     )
     .await?;
     if snapshot_first {
+        if message["resume"] == true
+            && let Some(last) = last_seq.filter(|seq| *seq > 0)
+            && let Ok(page) = api
+                .terminals
+                .read(
+                    sid.clone(),
+                    TerminalQuery {
+                        after_seq: Some(last),
+                        wait_ms: None,
+                    },
+                )
+                .await
+            && can_resume_terminal(&page, last)
+        {
+            let mut att = RemotePtyAttachment::watching(last, compact);
+            if !page.events.is_empty() {
+                send_terminal_page(
+                    socket,
+                    channel,
+                    &sid,
+                    &page,
+                    true,
+                    compact,
+                    state.terminal_utf8,
+                )
+                .await?;
+                att.sent(page.next_seq, false);
+            }
+            state.pty_attachments.insert(sid, att);
+            return Ok(());
+        }
         // A live checkpoint can be valid even when old journal bytes are
         // unreadable. Never require a read from byte zero to reach it.
         state.pty_attachments.insert(
@@ -3806,10 +3967,22 @@ async fn remote_session_attach(
     remote_chat_attach(api, socket, channel, state, message).await
 }
 
+// Only a client that kept its emulator can apply a tail. A cursor at the
+// start of a new PTY may belong to the previous instance. Large gaps are
+// cheaper to reset than to replay. Old hosts without instance IDs reset too.
+fn can_resume_terminal(page: &TerminalPage, last: i64) -> bool {
+    !page.resync_required
+        && page.base_seq == last
+        && last >= page.floor_seq
+        && page.instance_start_seq.is_some_and(|start| last > start)
+        && page.next_seq == page.latest_seq
+        && page.next_seq.checked_sub(last) == Some(page.events.len() as i64)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn remote_try_pty_attach(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
     sid: &str,
@@ -3850,18 +4023,7 @@ async fn remote_try_pty_attach(
     }
     state.pty_attachments.insert(
         sid.to_owned(),
-        RemotePtyAttachment {
-            last_sent_seq: last_seq.unwrap_or(0),
-            last_ack_seq: last_seq.unwrap_or(0),
-            pending: false,
-            replay_until: page.latest_seq,
-            compact,
-            snapshot_first: false,
-            draining: false,
-            prompt_until: None,
-            collapse_after: 0,
-            outstanding: VecDeque::new(),
-        },
+        RemotePtyAttachment::legacy(last_seq.unwrap_or(0), compact, page.latest_seq),
     );
     if last_seq.is_some() && !page.resync_required {
         send_terminal_page(
@@ -3874,11 +4036,12 @@ async fn remote_try_pty_attach(
                 .get(sid)
                 .is_some_and(|att| page.base_seq < att.replay_until),
             compact,
+            state.terminal_utf8,
         )
         .await?;
         if let Some(att) = state.pty_attachments.get_mut(sid) {
             att.last_sent_seq = page.next_seq;
-            att.pending = page.next_seq < page.latest_seq;
+            att.pending = !page.exited || page.next_seq < page.latest_seq;
         }
         return Ok(true);
     }
@@ -3889,7 +4052,7 @@ async fn remote_try_pty_attach(
 #[allow(clippy::too_many_arguments)]
 async fn send_terminal_tail(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
     sid: &str,
@@ -3930,18 +4093,7 @@ async fn send_terminal_tail(
         .unwrap_or(page.initial_size);
     state.pty_attachments.insert(
         sid.to_owned(),
-        RemotePtyAttachment {
-            last_sent_seq: base,
-            last_ack_seq: base,
-            pending: false,
-            replay_until: page.latest_seq,
-            compact,
-            snapshot_first: false,
-            draining: false,
-            prompt_until: None,
-            collapse_after: 0,
-            outstanding: VecDeque::new(),
-        },
+        RemotePtyAttachment::legacy(base, compact, page.latest_seq),
     );
     send_remote_json(
         socket,
@@ -3949,17 +4101,26 @@ async fn send_terminal_tail(
         &json!({"type":"term.snapshot","sid":sid,"ansi":"","dataB64":"","seq":base,"cols":size.cols,"rows":size.rows}),
     )
     .await?;
-    send_terminal_page(socket, channel, sid, &page, true, compact).await?;
+    send_terminal_page(
+        socket,
+        channel,
+        sid,
+        &page,
+        true,
+        compact,
+        state.terminal_utf8,
+    )
+    .await?;
     if let Some(att) = state.pty_attachments.get_mut(sid) {
         att.last_sent_seq = page.next_seq;
-        att.pending = page.next_seq < page.latest_seq;
+        att.pending = !page.exited || page.next_seq < page.latest_seq;
     }
     Ok(())
 }
 
 async fn send_terminal_snapshot(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
     sid: &str,
@@ -4025,7 +4186,7 @@ async fn send_terminal_snapshot(
             att.outstanding.clear();
             att.replay_until = next.latest_seq;
             att.draining = false;
-            att.sent(snapshot.seq, next.latest_seq > snapshot.seq);
+            att.sent(snapshot.seq, !next.exited || next.latest_seq > snapshot.seq);
         }
         return Ok(true);
     }
@@ -4052,19 +4213,20 @@ async fn send_terminal_snapshot(
             att.outstanding.clear();
             att.replay_until = page.latest_seq;
             att.draining = false;
-            att.sent(base, base < page.latest_seq);
+            att.sent(base, !page.exited || base < page.latest_seq);
         }
     }
     Ok(true)
 }
 
 async fn send_terminal_page(
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     sid: &str,
     page: &TerminalPage,
     replay: bool,
     compact: bool,
+    utf8: bool,
 ) -> Result<()> {
     if page.events.is_empty() {
         return Ok(());
@@ -4075,13 +4237,16 @@ async fn send_terminal_page(
             .iter()
             .any(|event| matches!(event, TerminalEvent::Resize { .. }));
         if !replay && !has_resize {
-            let data_b64 = terminal_page_output_b64(page)?;
-            send_remote_json(
-                socket,
-                channel,
-                &json!({"type":"term.output","sid":sid,"baseSeq":page.base_seq,"dataB64":data_b64,"seq":page.next_seq}),
-            )
-            .await?;
+            let mut frame =
+                json!({"type":"term.output","sid":sid,"baseSeq":page.base_seq,"seq":page.next_seq});
+            let bytes = terminal_page_bytes(page)?;
+            if let Some(text) = compact_text(&bytes, utf8) {
+                frame["ansi"] = json!(text);
+                frame["dataB64"] = json!("");
+            } else {
+                frame["dataB64"] = json!(BASE64_STANDARD.encode(bytes));
+            }
+            send_remote_json(socket, channel, &frame).await?;
         } else {
             send_remote_json(
                 socket,
@@ -4102,7 +4267,32 @@ async fn send_terminal_page(
     Ok(())
 }
 
+// A page may split a UTF-8 scalar or consist mostly of control codes.
+// Never perform lossy conversion, or spend more bytes on JSON escapes than base64.
+fn compact_text(bytes: &[u8], enabled: bool) -> Option<&str> {
+    if !enabled || bytes.len() < 48 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut extra = 10; // ,"ansi":""
+    for byte in bytes {
+        extra += match byte {
+            b'\\' | b'"' | b'\n' | b'\r' | b'\t' | 8 | 12 => 1,
+            0..=31 => 5,
+            _ => 0,
+        };
+        if extra >= bytes.len() / 3 {
+            return None;
+        }
+    }
+    Some(text)
+}
+
 fn terminal_page_output_b64(page: &TerminalPage) -> Result<String> {
+    Ok(BASE64_STANDARD.encode(terminal_page_bytes(page)?))
+}
+
+fn terminal_page_bytes(page: &TerminalPage) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     for event in &page.events {
         if let TerminalEvent::Output { data_b64 } = event {
@@ -4113,17 +4303,17 @@ fn terminal_page_output_b64(page: &TerminalPage) -> Result<String> {
             );
         }
     }
-    Ok(BASE64_STANDARD.encode(bytes))
+    Ok(bytes)
 }
 
-fn timeline_text_or_preview(store: &mut Store, sid: &str, record: &TimelineRecord) -> String {
+fn timeline_text_or_preview(store: &Store, sid: &str, record: &TimelineRecord) -> String {
     store
-        .timeline_text(sid, &record.id, TimelineTextQuery::default())
+        .timeline_text_for_record(sid, record, 0)
         .map(|page| page.text)
         .unwrap_or_else(|_| record.preview.clone())
 }
 
-fn timeline_record_events(store: &mut Store, sid: &str, record: &TimelineRecord) -> Vec<JsonValue> {
+fn timeline_record_events(store: &Store, sid: &str, record: &TimelineRecord) -> Vec<JsonValue> {
     match &record.body {
         TimelineBody::Message {
             role,
@@ -4285,7 +4475,7 @@ fn timeline_record_events(store: &mut Store, sid: &str, record: &TimelineRecord)
 }
 
 fn timeline_record_delta_events(
-    store: &mut Store,
+    store: &Store,
     sid: &str,
     record: &TimelineRecord,
     started_tools: &mut HashSet<String>,
@@ -4312,17 +4502,19 @@ async fn load_remote_timeline_snapshot(
 ) -> Result<(i64, Vec<JsonValue>, HashSet<String>)> {
     let sid = sid.to_owned();
     api.call(move |store| {
-        let (latest_seq, items) =
-            store.remote_timeline_snapshot(&sid, crate::timeline::REMOTE_SNAPSHOT_RECORD_LIMIT)?;
-        let mut started_tools = HashSet::new();
-        let mut events = Vec::new();
-        for (_, record) in &items {
-            if matches!(record.body, TimelineBody::Tool { .. }) {
-                started_tools.insert(record.id.clone());
+        store.read_snapshot(|| {
+            let (latest_seq, items) = store
+                .remote_timeline_snapshot(&sid, crate::timeline::REMOTE_SNAPSHOT_RECORD_LIMIT)?;
+            let mut started_tools = HashSet::new();
+            let mut events = Vec::new();
+            for (_, record) in &items {
+                if matches!(record.body, TimelineBody::Tool { .. }) {
+                    started_tools.insert(record.id.clone());
+                }
+                events.extend(timeline_record_events(store, &sid, record));
             }
-            events.extend(timeline_record_events(store, &sid, record));
-        }
-        Ok((latest_seq, events, started_tools))
+            Ok((latest_seq, events, started_tools))
+        })
     })
     .await
 }
@@ -4335,20 +4527,22 @@ async fn load_remote_timeline_updates(
 ) -> Result<(i64, bool, Vec<(i64, Vec<JsonValue>)>, HashSet<String>)> {
     let sid = sid.to_owned();
     api.call(move |store| {
-        let (latest_seq, resync, items) = store.remote_timeline_updates_after(
-            &sid,
-            after_updated_seq,
-            crate::timeline::REMOTE_SNAPSHOT_RECORD_LIMIT,
-        )?;
-        if resync {
-            return Ok((latest_seq, true, Vec::new(), started_tools));
-        }
-        let mut batches = Vec::with_capacity(items.len());
-        for (seq, record) in &items {
-            let events = timeline_record_delta_events(store, &sid, record, &mut started_tools);
-            batches.push((*seq, events));
-        }
-        Ok((latest_seq, false, batches, started_tools))
+        store.read_snapshot(|| {
+            let (latest_seq, resync, items) = store.remote_timeline_updates_after(
+                &sid,
+                after_updated_seq,
+                crate::timeline::REMOTE_SNAPSHOT_RECORD_LIMIT,
+            )?;
+            if resync {
+                return Ok((latest_seq, true, Vec::new(), started_tools));
+            }
+            let mut batches = Vec::with_capacity(items.len());
+            for (seq, record) in &items {
+                let events = timeline_record_delta_events(store, &sid, record, &mut started_tools);
+                batches.push((*seq, events));
+            }
+            Ok((latest_seq, false, batches, started_tools))
+        })
     })
     .await
 }
@@ -4382,7 +4576,7 @@ async fn remote_orchestration_stamp(api: &Api) -> Result<(i64, u64)> {
 
 async fn remote_chat_attach(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
     message: JsonValue,
@@ -4438,11 +4632,15 @@ async fn remote_chat_attach(
 
 async fn flush_remote_ws_changes(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
 ) -> Result<()> {
-    flush_remote_terminal_events(api, socket, channel, state, false).await?;
+    for att in state.pty_attachments.values_mut() {
+        if att.reading.is_none() {
+            att.pending = true;
+        }
+    }
     flush_remote_chat_events(api, socket, channel, state).await?;
     if state
         .last_metadata_flush
@@ -4457,7 +4655,7 @@ async fn flush_remote_ws_changes(
 
 async fn flush_remote_ws_metadata(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
 ) -> Result<()> {
@@ -4469,7 +4667,7 @@ async fn flush_remote_ws_metadata(
 
 async fn flush_remote_session_states(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
 ) -> Result<()> {
@@ -4499,7 +4697,7 @@ async fn flush_remote_session_states(
 
 async fn flush_remote_orchestration_snapshot(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
 ) -> Result<()> {
@@ -4527,7 +4725,7 @@ async fn flush_remote_orchestration_snapshot(
 
 async fn flush_remote_chat_events(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
 ) -> Result<()> {
@@ -4606,93 +4804,84 @@ async fn flush_remote_chat_events(
     Ok(())
 }
 
-async fn flush_remote_terminal_events(
+// At most one page per select turn, even with several busy terminals.
+async fn flush_remote_terminal_page(
     api: &Api,
-    socket: &mut WebSocket,
+    socket: &mut RemoteSocket,
     channel: &mut SecureChannel,
     state: &mut RemoteWsState,
-    tick: bool,
+    sid: String,
+    page: Result<TerminalPage>,
 ) -> Result<()> {
-    let sids: Vec<String> = state.pty_attachments.keys().cloned().collect();
-    for sid in sids {
-        let Some((last_seq, compact)) = state.pty_attachments.get(&sid).and_then(|att| {
-            (if tick { att.ready() } else { att.can_send() })
-                .then_some((att.last_sent_seq, att.compact))
-        }) else {
-            continue;
-        };
-
-        let page = match api
-            .terminals
-            .read(
-                sid.clone(),
-                TerminalQuery {
-                    after_seq: Some(last_seq),
-                    wait_ms: None,
-                },
-            )
-            .await
-        {
-            Ok(page) => page,
-            Err(Error::NotFound) => {
-                state.sizing.remove(&sid);
-                state.pty_attachments.remove(&sid);
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        if page.resync_required
-            || state
-                .pty_attachments
-                .get(&sid)
-                .is_some_and(|att| att.should_collapse(page.latest_seq))
-        {
-            // Don't enqueue multiple full snapshots behind a stalled client.
-            if let Some(att) = state.pty_attachments.get_mut(&sid)
-                && !att.outstanding.is_empty()
-            {
-                att.draining = true;
-                att.pending = true;
-                continue;
-            }
-            match send_terminal_snapshot(api, socket, channel, state, &sid, page.resync_required)
-                .await
-            {
-                Ok(true) => continue,
-                Ok(false) => {
-                    // An unsupported mode is still readable incrementally.
-                    // Do not keep restarting its replay from the beginning.
-                    if let Some(att) = state.pty_attachments.get_mut(&sid) {
-                        att.collapse_after = page.latest_seq;
-                    }
-                }
-                Err(error @ Error::Feature(_, _)) => {
-                    state.pty_attachments.remove(&sid);
-                    state.sizing.remove(&sid);
-                    let request =
-                        RemoteRequest::from_message(&json!({"type":"session.attach", "sid":sid}));
-                    send_remote_json(socket, channel, &request.failure(&error)).await?;
-                    continue;
-                }
-                Err(error) => return Err(error),
-            }
+    let compact = state.pty_attachments[&sid].compact;
+    let page = match page {
+        Ok(page) => page,
+        Err(Error::NotFound) => {
+            state.sizing.remove(&sid);
+            state.pty_attachments.remove(&sid);
+            return Ok(());
         }
-        if page.events.is_empty() {
-            if let Some(att) = state.pty_attachments.get_mut(&sid) {
-                att.last_sent_seq = page.next_seq;
-                att.pending = false;
-            }
-            continue;
-        }
-        let replay = state
+        Err(error) => return Err(error),
+    };
+    if page.resync_required
+        || state
             .pty_attachments
             .get(&sid)
-            .is_some_and(|att| page.base_seq < att.replay_until);
-        send_terminal_page(socket, channel, &sid, &page, replay, compact).await?;
-        let has_more = page.next_seq < page.latest_seq;
-        if let Some(att) = state.pty_attachments.get_mut(&sid) {
-            att.sent(page.next_seq, has_more);
+            .is_some_and(|att| att.should_collapse(page.latest_seq))
+    {
+        // Don't enqueue multiple full snapshots behind a stalled client.
+        if let Some(att) = state.pty_attachments.get_mut(&sid)
+            && !att.outstanding.is_empty()
+        {
+            att.draining = true;
+            att.pending = true;
+            return Ok(());
         }
+        match send_terminal_snapshot(api, socket, channel, state, &sid, page.resync_required).await
+        {
+            Ok(true) => return Ok(()),
+            Ok(false) => {
+                // An unsupported mode is still readable incrementally.
+                // Do not keep restarting its replay from the beginning.
+                if let Some(att) = state.pty_attachments.get_mut(&sid) {
+                    att.collapse_after = page.latest_seq;
+                }
+            }
+            Err(error @ Error::Feature(_, _)) => {
+                state.pty_attachments.remove(&sid);
+                state.sizing.remove(&sid);
+                let request =
+                    RemoteRequest::from_message(&json!({"type":"session.attach", "sid":sid}));
+                send_remote_json(socket, channel, &request.failure(&error)).await?;
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if page.events.is_empty() {
+        if let Some(att) = state.pty_attachments.get_mut(&sid) {
+            att.last_sent_seq = page.next_seq;
+            att.empty_page(page.exited);
+        }
+        return Ok(());
+    }
+    let replay = state
+        .pty_attachments
+        .get(&sid)
+        .is_some_and(|att| page.base_seq < att.replay_until);
+    send_terminal_page(
+        socket,
+        channel,
+        &sid,
+        &page,
+        replay,
+        compact,
+        state.terminal_utf8,
+    )
+    .await?;
+    let has_more = page.next_seq < page.latest_seq;
+    if let Some(att) = state.pty_attachments.get_mut(&sid) {
+        att.sent(page.next_seq, has_more || !page.exited);
     }
     Ok(())
 }
@@ -10699,19 +10888,112 @@ mod tests {
     }
 
     #[test]
-    fn remote_terminal_credit_tracks_rendered_pages_and_collapses_lag() {
-        let mut a = RemotePtyAttachment {
-            last_sent_seq: 0,
-            last_ack_seq: 0,
-            pending: false,
-            compact: true,
-            snapshot_first: true,
-            replay_until: 0,
-            draining: false,
-            prompt_until: None,
-            collapse_after: 0,
-            outstanding: VecDeque::new(),
+    fn remote_terminal_schedules_input_first_and_sleeps_on_empty_probes() {
+        let now = Instant::now();
+        let mut panes = (0..2 * REMOTE_PTY_READ_LIMIT)
+            .map(|n| (n.to_string(), RemotePtyAttachment::watching(1, true)))
+            .collect::<HashMap<_, _>>();
+        panes.get_mut("0").unwrap().watch_echo();
+        let (sid, next) = RemoteWsState::next_terminal_read(&mut panes).unwrap();
+        assert_eq!(sid, "0");
+        next.interactive = false;
+        next.last_read = Some(now);
+        // Even if every single pane always has another page, all get a turn.
+        let mut seen = HashSet::new();
+        for _ in 1..panes.len() {
+            let (sid, next) = RemoteWsState::next_terminal_read(&mut panes).unwrap();
+            assert!(seen.insert(sid.clone()) && sid != "0");
+            next.last_read = Some(now);
+        }
+        let att = panes.get_mut("0").unwrap();
+        att.pending = false;
+        att.empty_page(false);
+        assert!(!att.pending);
+        att.wait_ms = 2000;
+        att.last_read = Some(now - Duration::from_secs(3));
+        att.empty_page(true);
+        assert!(!att.pending);
+        att.empty_page(false);
+        assert!(att.pending);
+    }
+
+    #[test]
+    fn remote_terminal_resume_requires_contiguous_short_tail_in_same_instance() {
+        let mut tail = TerminalPage {
+            instance_start_seq: Some(5),
+            initial_size: TerminalSize { cols: 80, rows: 24 },
+            base_seq: 8,
+            next_seq: 8,
+            latest_seq: 8,
+            floor_seq: 7,
+            events: vec![],
+            resync_required: false,
+            exited: false,
+            exit_code: None,
         };
+        assert!(can_resume_terminal(&tail, 8));
+        assert!(!can_resume_terminal(&tail, 7));
+        tail.events.push(TerminalEvent::Resize {
+            size: TerminalSize { cols: 40, rows: 20 },
+        });
+        tail.next_seq = 9;
+        assert!(!can_resume_terminal(&tail, 8));
+        tail.latest_seq = 10;
+        assert!(!can_resume_terminal(&tail, 8));
+        tail.latest_seq = 9;
+        assert!(can_resume_terminal(&tail, 8));
+        tail.resync_required = true;
+        assert!(!can_resume_terminal(&tail, 8));
+        tail.resync_required = false;
+        tail.instance_start_seq = Some(8);
+        assert!(!can_resume_terminal(&tail, 8));
+        tail.instance_start_seq = None;
+        assert!(!can_resume_terminal(&tail, 8));
+    }
+
+    #[tokio::test]
+    async fn remote_terminal_ignores_completed_read_after_reattach() {
+        let mut state = RemoteWsState::default();
+        let mut prior = RemotePtyAttachment::watching(4, true);
+        prior.reading = Some(
+            state
+                .pty_reads
+                .spawn(async { ("pty".into(), Err(Error::Closed)) }),
+        );
+        state.pty_attachments.insert("pty".into(), prior);
+        let (old, _) = state.pty_reads.join_next_with_id().await.unwrap().unwrap();
+        let mut fresh = RemotePtyAttachment::watching(6, true);
+        fresh.reading = Some(state.pty_reads.spawn(std::future::pending()));
+        state.pty_attachments.insert("pty".into(), fresh);
+        assert!(!state.finish_terminal_read("pty", old));
+        assert_eq!(state.pty_attachments["pty"].last_sent_seq, 6);
+        state.pty_attachments.remove("pty");
+        assert!(
+            state
+                .pty_reads
+                .join_next()
+                .await
+                .unwrap()
+                .unwrap_err()
+                .is_cancelled()
+        );
+    }
+
+    #[test]
+    fn compact_output_only_uses_smaller_lossless_utf8() {
+        let line = "中文 e\u{301} 🦀\r\n".repeat(16);
+        assert_eq!(compact_text(line.as_bytes(), true), Some(line.as_str()));
+        assert!(compact_text(line.as_bytes(), false).is_none());
+        assert!(compact_text(&[27; 256], true).is_none());
+        assert!(compact_text(&[b'a'; 4], true).is_none());
+        let mut split = line.into_bytes();
+        split.push(0xe2);
+        assert!(compact_text(&split, true).is_none());
+    }
+
+    #[test]
+    fn remote_terminal_credit_tracks_rendered_pages_and_collapses_lag() {
+        let mut a = RemotePtyAttachment::watching(0, true);
         for n in 0..REMOTE_PTY_PAGE_CREDIT {
             assert!(a.can_send());
             a.sent(n as i64, true);
