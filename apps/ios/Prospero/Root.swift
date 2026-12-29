@@ -79,7 +79,7 @@ struct RootView: View {
   }
 }
 
-/// The old app's shell: 助理 or 编码 at the top, and in 编码 the sessions with a floating bar under them.
+/// The old app's shell: 助理 or 编码 at the top, and in 编码 the sessions, with a button in the corner for a new one.
 /// Terminals, runs and everything else are pages on top of the sessions.
 struct Shell: View {
   @Environment(AppModel.self) private var model

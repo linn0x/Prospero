@@ -77,54 +77,6 @@ private struct HomeHeader: ViewModifier {
   }
 }
 
-/// The floating glass bar at the bottom of a mode: icons over words, the chosen one tinted.
-struct ModeTabBar<Key: Hashable>: View {
-  struct Item { var key: Key; var label: String; var symbol: String; var name: String? = nil; var badge = 0; var dot = false }
-  var items: [Item]
-  var active: Key?
-  var tint = Theme.accent
-  var select: (Key) -> Void
-
-  private static var margin: Double {
-    Double(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom ?? 0)
-  }
-
-  var body: some View {
-    HStack(spacing: 0) {
-      ForEach(items, id: \.key) { item in
-        let on = item.key == active, color = on ? tint : Theme.text
-        Button { Haptics.select(); select(item.key) } label: {
-          VStack(spacing: 2) {
-            Image(systemName: item.symbol).font(.system(size: 20, weight: on ? .semibold : .regular)).foregroundStyle(color)
-              .frame(width: 30, height: 22)
-              .overlay(alignment: .topTrailing) {
-                if item.badge > 0 {
-                  Text(item.badge > 99 ? "99+" : "\(item.badge)").font(.system(size: 10.5, weight: .bold)).monospacedDigit().foregroundStyle(.white)
-                    .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16).background(Theme.danger, in: Capsule()).offset(x: 6, y: -4)
-                } else if item.dot {
-                  Circle().fill(Theme.success).frame(width: 7, height: 7).overlay { Circle().strokeBorder(Theme.bg, lineWidth: 1.5).padding(-1.5) }.offset(x: -1, y: -1)
-                }
-              }
-            Text(item.label).font(.system(size: 12, weight: on ? .bold : .semibold)).foregroundStyle(color).lineLimit(1)
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(on ? Theme.pressed.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(PressFade(to: 0.6))
-        .accessibilityLabel(item.name ?? item.label).accessibilityAddTraits(on ? [.isSelected] : [])
-      }
-    }
-    .padding(4).frame(height: 62)
-    .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 31, style: .continuous))
-    // The old bar stood 8 points into the bottom margin of a phone with a home bar, and 10 above the edge of one without.
-    .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, Self.margin > 18 ? -8 : 10 - Self.margin)
-    .frame(maxWidth: 560)
-    .frame(maxWidth: .infinity)
-    .background(Theme.bg.ignoresSafeArea(edges: .bottom))
-  }
-}
-
 /// What the "more" button of the home screen offers, under the name of the computer.
 struct MoreSheet: View {
   @Environment(AppModel.self) private var model

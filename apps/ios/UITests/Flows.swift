@@ -79,7 +79,7 @@ final class Flows: XCTestCase {
 
   @MainActor private func terminal() {
     home()
-    tap("终端"); tap("新建终端")
+    tap("终端"); tap("打开终端页"); tap("新建终端")
     // The bars leave by themselves; a tap on the screen brings them.
     sleep(5); at(0.5, 0.3)
     sees("Control 组合键", 20)
@@ -158,11 +158,19 @@ final class Flows: XCTestCase {
 
   /// A swipe on a session's row shows 归档 beside 置顶, and it archives the session.
   @MainActor func testSwipeArchive() {
-    begin(); back(); home(); sees("已归档 0")
-    // The rows sit under their sliding cover, out of the accessibility tree's buttons: by place, the first row of the only workspace.
-    let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.428)), to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.428))
-    from.press(forDuration: 0.05, thenDragTo: to); sleep(1); shot("90-swipe")
-    tap("归档"); sees("已归档 1"); shot("91-archived")
+    begin(); back(); home()
+    // Whatever the earlier tests left behind: count before, and find the row by a search instead of by its place.
+    let chip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "已归档 ")).firstMatch
+    XCTAssertTrue(chip.waitForExistence(timeout: 10))
+    let before = Int(chip.label.dropFirst(4)) ?? 0
+    fill("搜索会话", "webshop")
+    let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "打开会话")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10), "no session row")
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+    sleep(1); shot("90-swipe")
+    tap("归档"); sleep(1)
+    app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7))
+    sees("已归档 \(before + 1)"); shot("91-archived")
   }
 
   @MainActor func testNewSessionLook() {

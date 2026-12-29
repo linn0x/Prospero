@@ -142,8 +142,7 @@ struct SessionsHome: View {
   @State private var expanded: Set<String> = []
   @FocusState private var searching: Bool
 
-  enum Filter: Hashable { case all, running, archived }
-  private enum Tab: Hashable { case sessions, terminals, create }
+  enum Filter: Hashable { case all, running, terminals, archived }
 
   private struct Project: Identifiable {
     var path: String
@@ -162,8 +161,8 @@ struct SessionsHome: View {
       .refreshable { model.computer?.wake(); try? await Task.sleep(for: .milliseconds(600)) }
     }
     .background(Theme.bg)
-    .safeAreaInset(edge: .bottom, spacing: 0) { if !searching { bar } }
-    // The old bar stood on the bottom edge whatever the keyboard did, also the keyboard of a prompt above the page.
+    // No bar of tabs: terminals are sessions in this list, and a new one starts from the button in the corner.
+    .overlay(alignment: .bottomTrailing) { if !searching, model.computer != nil { create } }
     .ignoresSafeArea(.keyboard, edges: .bottom)
     .navigationBarTitleDisplayMode(.inline)
     .homeHeader()
@@ -204,19 +203,14 @@ struct SessionsHome: View {
     return ArchiveLoad(host: computer?.id, version: computer?.listVersion, wanted: wanted && computer?.isOnline == true)
   }
 
-  private var bar: some View {
-    let shells = model.computer?.sessions.values.contains { $0.agent == .shell && !$0.isOver && !$0.isArchived } ?? false
-    return ModeTabBar<Tab>(items: [
-      .init(key: .sessions, label: "会话", symbol: "square.stack.3d.up"),
-      .init(key: .terminals, label: "终端", symbol: "terminal", dot: shells),
-      .init(key: .create, label: "新建", symbol: "plus", name: "新建会话"),
-    ], active: .sessions) { key in
-      switch key {
-      case .sessions: break
-      case .terminals: model.tab = .terminals
-      case .create: model.sheet = .newSession(cwd: nil)
-      }
+  private var create: some View {
+    Button { Haptics.select(); model.sheet = .newSession(cwd: nil) } label: {
+      Image(systemName: "plus").font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 56, height: 56)
     }
+    .buttonStyle(PressFade(to: 0.6))
+    .glassEffect(.regular.interactive(), in: Circle())
+    .padding(.trailing, 20).padding(.bottom, 6)
+    .accessibilityLabel("新建会话")
   }
 
   // MARK: What is shown
@@ -253,7 +247,7 @@ struct SessionsHome: View {
     let prefs = model.prefs(computer.id), pinned = prefs.pinnedSessions
     let all = Array(computer.sessions.values)
     let live = prefs.ordered(all.filter { !$0.isArchived })
-    let running = live.filter(isLive)
+    let running = live.filter(isLive), shells = live.filter { $0.agent == .shell }
     let old = all.filter(\.isArchived).sorted { $0.createdAt > $1.createdAt }
     let inbox = live.filter { prefs.attention($0).rank < 2 }
     let groups = projects(live, prefs)
@@ -274,6 +268,7 @@ struct SessionsHome: View {
           HStack(spacing: 6) {
             chip("全部", .all)
             chip("运行中 \(running.count)", .running)
+            chip("终端 \(shells.count)", .terminals, name: "终端")
             chip("已归档 \(old.count)", .archived)
           }
           switch filter {
@@ -285,6 +280,18 @@ struct SessionsHome: View {
             let recent = live.filter { !waiting.contains($0.id) }.sorted { latest($0, prefs) > latest($1, prefs) }.prefix(model.settings.recentCount)
             if !recent.isEmpty { recentStrip(Array(recent), computer, prefs) }
           case .running: table(running, computer, prefs, empty: "当前没有运行中的会话")
+          case .terminals:
+            table(shells, computer, prefs, empty: "还没有打开的 Shell 终端")
+            Button { model.tab = .terminals } label: {
+              HStack(spacing: 8) {
+                Image(systemName: "terminal").font(.system(size: 15, weight: .semibold))
+                Text("新建或管理 Shell 终端").font(.system(size: 15.5, weight: .semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textFaint)
+              }
+              .foregroundStyle(Theme.text).padding(.horizontal, 14).frame(minHeight: 46)
+            }
+            .buttonStyle(PressRow(radius: Theme.Radius.md, fill: Theme.surface)).accessibilityLabel("打开终端页")
           case .archived:
             table(old, computer, prefs, empty: "当前没有已归档会话")
             if computer.hasMoreArchive { moreButton(computer) }
@@ -298,6 +305,8 @@ struct SessionsHome: View {
         }
         if groups.isEmpty { empty(computer).frame(minHeight: max(200, height - (computer.isOnline ? 258 : 308))) }
       }
+      // Room for the button in the corner under the last row.
+      Color.clear.frame(height: 64)
     }
     .padding(.horizontal, Theme.Space.md).padding(.top, Theme.Space.xs).padding(.bottom, Theme.Space.md)
     .frame(maxWidth: 720).frame(maxWidth: .infinity)
@@ -355,14 +364,14 @@ struct SessionsHome: View {
     .contentShape(Rectangle()).onTapGesture { searching = true }
   }
 
-  private func chip(_ title: String, _ value: Filter) -> some View {
+  private func chip(_ title: String, _ value: Filter, name: String? = nil) -> some View {
     let on = filter == value
     return Button { filter = value } label: {
       Text(title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.textDim).lineLimit(1)
         .padding(.horizontal, 14).frame(minHeight: 36)
     }
     .buttonStyle(PressRow(radius: 22, fill: on ? Theme.accentBg : .clear))
-    .accessibilityAddTraits(on ? [.isSelected] : [])
+    .accessibilityLabel(name ?? title).accessibilityAddTraits(on ? [.isSelected] : [])
   }
 
   private func sectionHead(_ title: String, symbol: String? = nil, badge: Int? = nil) -> some View {
