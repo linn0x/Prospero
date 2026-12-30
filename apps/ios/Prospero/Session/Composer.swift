@@ -28,8 +28,6 @@ struct Composer: View, Equatable {
   @State private var expanded = false
   /// The keyboard is up, for this field or for another one of the page.
   @State private var keyboard = false
-  /// While the agent works: wait for the turn to end, or change its course now.
-  @State private var delivery = "queue"
   /// The files that the path being typed after an @ may mean.
   @State private var found: [String]?
   /// The skills that the word being typed after a $ may mean.
@@ -152,7 +150,7 @@ struct Composer: View, Equatable {
 
   private var placeholder: String {
     if let subagent { return "给 \(subagent) 发消息…" }
-    if busy { return delivery == "steer" ? "引导当前任务…" : "排队下一条消息…" }
+    if busy { return "排队，或引导当前任务…" }
     return "发消息给 \(session?.agent.rawValue ?? "Agent")…"
   }
 
@@ -178,11 +176,6 @@ struct Composer: View, Equatable {
             } else {
               pill(Policy.label(policy), tone: policy == "yolo" ? .danger : .plain, label: "审批策略：\(Policy.label(policy))", action: self.policy)
             }
-            if busy {
-              pill(delivery == "steer" ? "引导" : "排队", tone: delivery == "steer" ? .warn : .plain, label: "当前发送方式：\(delivery == "steer" ? "引导当前任务" : "排到队尾")，点按切换") {
-                Haptics.select(); delivery = delivery == "queue" ? "steer" : "queue"
-              }
-            }
           }.padding(.horizontal, 2)
         }.frame(maxWidth: .infinity)
       } else { Spacer(minLength: 0) }
@@ -192,7 +185,10 @@ struct Composer: View, Equatable {
         Button { Haptics.medium(); computer.interrupt(sid) } label: {
           Image(systemName: "stop.circle").font(.system(size: 18)).foregroundStyle(Theme.danger).frame(width: 34, height: 34).background(Theme.dangerBg, in: Circle())
         }.buttonStyle(Shrink()).accessibilityLabel("停止当前任务")
-      } else { sendButton }
+      } else {
+        if busy, !plain { steerButton }
+        sendButton
+      }
     }.padding(.horizontal, 2)
   }
 
@@ -216,6 +212,7 @@ struct Composer: View, Equatable {
           }.padding(.horizontal, 2)
         }.frame(maxWidth: .infinity)
         VoiceButton { spoken in text = Speech.append(spoken, to: text) }
+        if busy, !plain, canSend { steerButton }
         sendButton
       }.padding(.horizontal, 2).frame(minHeight: 40)
     }
@@ -229,13 +226,22 @@ struct Composer: View, Equatable {
     }.buttonStyle(Pressed(shape: Circle())).accessibilityLabel("收起键盘")
   }
 
+  /// While the agent works the arrow queues; this one says it to the agent now.
+  private var steerButton: some View {
+    Button { deliver("steer") } label: {
+      Text("引导").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.warn)
+        .padding(.horizontal, 12).frame(height: 34).background(Theme.warnBg, in: Capsule())
+    }
+    .buttonStyle(Shrink()).accessibilityLabel("发送引导")
+  }
+
   private var sendButton: some View {
-    Button { deliver(busy && !plain ? delivery : nil) } label: {
+    Button { deliver(busy && !plain ? "queue" : nil) } label: {
       Image(systemName: "arrow.up").font(.system(size: 17.5, weight: .semibold)).foregroundStyle(canSend ? Theme.bg : Theme.textFaint)
         .frame(width: 34, height: 34).background(canSend ? Theme.text : Theme.surfaceRaised, in: Circle()).opacity(canSend ? 1 : 0.55)
     }
     .buttonStyle(Shrink()).disabled(!canSend)
-    .accessibilityLabel(busy && !plain ? (delivery == "steer" ? "发送引导" : "加入消息队列") : "发送消息")
+    .accessibilityLabel(busy && !plain ? "加入消息队列" : "发送消息")
   }
 
   private enum Tone { case plain, accent, warn, danger }
@@ -285,7 +291,7 @@ struct Composer: View, Equatable {
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
               ForEach(replies, id: \.self) { reply in
-                Button { tools = false; Haptics.light(); send(reply, [], busy && !plain ? delivery : nil) } label: {
+                Button { tools = false; Haptics.light(); send(reply, [], busy && !plain ? "queue" : nil) } label: {
                   Text(reply).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.textDim).padding(.horizontal, 14).padding(.vertical, 7).frame(minHeight: 32).background(Theme.surfaceRaised, in: Capsule())
                 }.buttonStyle(Pressed(shape: Capsule())).accessibilityLabel("快速发送：\(reply)")
               }
@@ -427,7 +433,7 @@ struct Composer: View, Equatable {
       }
       ForEach(Array(queue.prefix(4).enumerated()), id: \.element.id) { index, item in
         HStack(spacing: 8) {
-          Text(item.kind == "guide" ? "引导" : "#\(index + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
+          Text(item.kind == "guide" ? "引导" : "#\(index + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(item.kind == "guide" ? Theme.warn : Theme.textDim)
             .padding(.horizontal, 5).padding(.vertical, 2).frame(minWidth: 28).background(item.kind == "guide" ? Theme.warnBg : Theme.accentBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
           Text(item.text.isEmpty ? "\(item.attachmentCount) 张图片" : item.text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
           if item.kind == "queue", busy, item.internal != true {

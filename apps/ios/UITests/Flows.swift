@@ -77,6 +77,21 @@ final class Flows: XCTestCase {
     tap("更多会话操作"); sees("置顶会话"); shot("08-menu")
   }
 
+  /// While the agent waits, the arrow queues and the button beside it steers.
+  @MainActor func testQueueAndSteer() {
+    begin()
+    say("approve")
+    sees("允许一次", 20)
+    at(0.3, 0.88); sleep(1)
+    app.typeText("then run the tests")
+    sees("发送引导"); shot("20-busy-typing")
+    tap("加入消息队列")
+    sees("待发送 · 1", 10); shot("21-queued")
+    at(0.3, 0.88); sleep(1)
+    app.typeText("use the staging database")
+    tap("发送引导"); sleep(2); shot("22-steered")
+  }
+
   @MainActor private func terminal() {
     home()
     tap("终端"); tap("打开终端页"); tap("新建终端")

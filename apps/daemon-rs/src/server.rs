@@ -1866,13 +1866,20 @@ fn remote_approval_policy(policy: &str) -> &str {
 
 async fn remote_session_infos(api: &Api, heads: Vec<SessionHead>) -> Result<Vec<JsonValue>> {
     let controls = api.agents.controls().await?.controls;
+    // What waits for a turn to end: the phone lists it above its message
+    // field, and takes its own copy of the message out of the conversation.
+    let queues = api.agents.queues().await?.queues;
     heads
         .into_iter()
         .map(|head| {
             let control = controls
                 .iter()
                 .find(|control| control.session_id == head.id);
+            let queue = queues.iter().find(|queue| queue.session_id == head.id);
             let mut value = remote_session_info(head);
+            if let Some(queue) = queue {
+                value["messageQueue"] = serde_json::to_value(&queue.items)?;
+            }
             if let Some(control) = control {
                 value["agentControls"] = serde_json::to_value(control)?;
                 value["approvalPolicy"] = remote_approval_policy(&control.approval_policy).into();
