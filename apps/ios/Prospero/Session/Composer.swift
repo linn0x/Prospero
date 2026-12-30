@@ -435,7 +435,17 @@ struct Composer: View, Equatable {
         HStack(spacing: 8) {
           Text(item.kind == "guide" ? "引导" : "#\(index + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(item.kind == "guide" ? Theme.warn : Theme.textDim)
             .padding(.horizontal, 5).padding(.vertical, 2).frame(minWidth: 28).background(item.kind == "guide" ? Theme.warnBg : Theme.accentBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-          Text(item.text.isEmpty ? "\(item.attachmentCount) 张图片" : item.text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+          if item.internal != true, item.attachmentCount == 0, !item.text.isEmpty {
+            // Its pictures could not come back with it, so only plain text is taken back.
+            Button { Haptics.select(); computer.unqueue(sid, item.id); text = trimmed.isEmpty ? item.text : item.text + "\n\n" + trimmed; focused = true } label: {
+              HStack(spacing: 5) {
+                Text(item.text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1)
+                Image(systemName: "pencil").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+              }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(PressFade(to: 0.68)).accessibilityLabel("取回修改排队消息 \(index + 1)")
+          } else {
+            Text(item.text.isEmpty ? "\(item.attachmentCount) 张图片" : item.text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+          }
           if item.kind == "queue", busy, item.internal != true {
             Button { Haptics.select(); computer.steer(sid, queued: item.id) } label: {
               Text("改为引导").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.warn).padding(.horizontal, 7).padding(.vertical, 4).background(Theme.warnBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).contentShape(Rectangle().inset(by: -5))

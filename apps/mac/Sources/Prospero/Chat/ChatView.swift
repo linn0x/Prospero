@@ -159,6 +159,13 @@ final class ChatView: NSView, LinkOpener {
     let load = queueLoads
     Task { if let items = try? await client().queue(id).items, load == queueLoads { composer.setQueue(items) } }
   }
+  /// Out of the queue first: what has already left for the agent is not offered for a change.
+  func editQueued(_ item: QueuedMessage) {
+    Task {
+      do { try await client().queue(id, item.id, guide: false); composer.takeBack(item.text) } catch { composer.report(error.localizedDescription) }
+      loadQueue()
+    }
+  }
   func changeQueue(_ item: String, guide: Bool) {
     Task { do { try await client().queue(id, item, guide: guide) } catch { composer.report(error.localizedDescription) }; loadQueue() }
   }

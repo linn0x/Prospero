@@ -87,25 +87,31 @@ final class Composer: NSView {
   }
 
   private final class QueueRow: NSView {
-    private let text: NSTextField, guide: IconButton, remove: IconButton
-    init(_ item: QueuedMessage, _ act: @escaping (Bool) -> Void) {
+    private let text: NSTextField, guide: IconButton, remove: IconButton, edit: IconButton
+    /// `nil` takes the message back into the field to be changed.
+    init(_ item: QueuedMessage, _ act: @escaping (Bool?) -> Void) {
       text = NSTextField(labelWithString: item.text.isEmpty ? L("Picture", "图片") : item.text.replacingOccurrences(of: "\n", with: " "))
       guide = IconButton(nil, L("Send now to steer the agent", "现在引导"), title: L("Steer Now", "现在引导")) { act(true) }
       remove = IconButton("x", L("Remove from the queue", "移出排队"), size: 13) { act(false) }
+      edit = IconButton("pencil", L("Take back to edit", "取回修改"), size: 13) { act(nil) }
+      // Its pictures cannot come back with it, and a report of the daemon is not the user's to change.
+      edit.isHidden = item.internal == true || (item.attachmentCount ?? 0) > 0 || item.text.isEmpty
       super.init(frame: .zero)
       text.font = .ui(ofSize: 13)
       text.textColor = Theme.muted
       text.lineBreakMode = .byTruncatingTail
       guide.isHidden = item.internal == true
-      [text, guide, remove].forEach(addSubview)
+      [text, guide, edit, remove].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
     override var isFlipped: Bool { true }
     override func layout() {
       super.layout()
       remove.frame = NSRect(x: bounds.width - 32, y: 2, width: 26, height: 24)
-      guide.frame = NSRect(x: bounds.width - 36 - guide.wantedWidth, y: 2, width: guide.wantedWidth, height: 24)
-      text.frame = NSRect(x: 14, y: 6, width: max(0, (guide.isHidden ? remove : guide).frame.minX - 20), height: 17)
+      edit.frame = NSRect(x: remove.frame.minX - 28, y: 2, width: 26, height: 24)
+      let right = edit.isHidden ? remove.frame.minX : edit.frame.minX
+      guide.frame = NSRect(x: right - 4 - guide.wantedWidth, y: 2, width: guide.wantedWidth, height: 24)
+      text.frame = NSRect(x: 14, y: 6, width: max(0, (guide.isHidden ? right : guide.frame.minX) - 20), height: 17)
     }
   }
 
@@ -162,11 +168,22 @@ final class Composer: NSView {
   func setOptions(_ name: String) { options.label = name; needsLayout = true }
   func report(_ problem: String?) { note.stringValue = problem ?? ""; note.textColor = Theme.red; note.toolTip = problem; note.isHidden = problem == nil; owner?.composerResized() }
 
+  /// A message taken back from the queue, before what is already typed.
+  func takeBack(_ text: String) {
+    let typed = field.string.trimmingCharacters(in: .whitespacesAndNewlines)
+    field.string = typed.isEmpty ? text : text + "\n\n" + typed
+    field.setSelectedRange(NSRange(location: (field.string as NSString).length, length: 0))
+    window?.makeFirstResponder(field)
+    edited()
+  }
+
   func setQueue(_ items: [QueuedMessage]) {
     guard items != rows.map(\.item) else { return }
     rows.forEach { $0.view.removeFromSuperview() }
     rows = items.map { item in
-      let view = QueueRow(item) { [weak self] guide in self?.owner?.changeQueue(item.id, guide: guide) }
+      let view = QueueRow(item) { [weak self] guide in
+        if let guide { self?.owner?.changeQueue(item.id, guide: guide) } else { self?.owner?.editQueued(item) }
+      }
       box.addSubview(view)
       return (item, view)
     }

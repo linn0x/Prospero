@@ -107,6 +107,8 @@ public struct TimelineText: Decodable, Sendable {
 
 public struct QueuedMessage: Decodable, Hashable, Identifiable, Sendable {
   public var id, text: String
+  /// Pictures wait with it; the app never sees them again.
+  public var attachmentCount: Int?
   /// A report the daemon queued itself: it starts its own turn and cannot steer the running one.
   public var `internal`: Bool?
 }
