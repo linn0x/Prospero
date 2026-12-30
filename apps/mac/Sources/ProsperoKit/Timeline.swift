@@ -105,7 +105,11 @@ public struct TimelineText: Decodable, Sendable {
   public var totalBytes, generation: Int64
 }
 
-public struct QueuedMessage: Decodable, Hashable, Identifiable, Sendable { public var id, text: String }
+public struct QueuedMessage: Decodable, Hashable, Identifiable, Sendable {
+  public var id, text: String
+  /// A report the daemon queued itself: it starts its own turn and cannot steer the running one.
+  public var `internal`: Bool?
+}
 public struct AgentQueue: Decodable, Sendable { public var items: [QueuedMessage] }
 public struct ChatAttachment: Codable, Hashable, Sendable {
   public var mimeType, dataB64: String

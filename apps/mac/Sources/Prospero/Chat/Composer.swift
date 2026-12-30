@@ -96,6 +96,7 @@ final class Composer: NSView {
       text.font = .ui(ofSize: 13)
       text.textColor = Theme.muted
       text.lineBreakMode = .byTruncatingTail
+      guide.isHidden = item.internal == true
       [text, guide, remove].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -104,7 +105,7 @@ final class Composer: NSView {
       super.layout()
       remove.frame = NSRect(x: bounds.width - 32, y: 2, width: 26, height: 24)
       guide.frame = NSRect(x: bounds.width - 36 - guide.wantedWidth, y: 2, width: guide.wantedWidth, height: 24)
-      text.frame = NSRect(x: 14, y: 6, width: max(0, guide.frame.minX - 20), height: 17)
+      text.frame = NSRect(x: 14, y: 6, width: max(0, (guide.isHidden ? remove : guide).frame.minX - 20), height: 17)
     }
   }
 

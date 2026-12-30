@@ -430,7 +430,7 @@ struct Composer: View, Equatable {
           Text(item.kind == "guide" ? "引导" : "#\(index + 1)").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
             .padding(.horizontal, 5).padding(.vertical, 2).frame(minWidth: 28).background(item.kind == "guide" ? Theme.warnBg : Theme.accentBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
           Text(item.text.isEmpty ? "\(item.attachmentCount) 张图片" : item.text).font(.system(size: 12.5)).foregroundStyle(Theme.textDim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-          if item.kind == "queue", busy {
+          if item.kind == "queue", busy, item.internal != true {
             Button { Haptics.select(); computer.steer(sid, queued: item.id) } label: {
               Text("改为引导").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.warn).padding(.horizontal, 7).padding(.vertical, 4).background(Theme.warnBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).contentShape(Rectangle().inset(by: -5))
             }.buttonStyle(PressFade(to: 0.68)).accessibilityLabel("把排队消息 \(index + 1) 改为引导")

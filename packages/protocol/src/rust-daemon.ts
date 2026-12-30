@@ -132,7 +132,12 @@ kind: string, createdAt: number,
 /**
  * Number of images parked with the message (bytes are never projected).
  */
-attachmentCount: number, };
+attachmentCount: number,
+/**
+ * A report the daemon queued itself (a cross-model fan-in). It starts
+ * its own turn and cannot be turned into a steer.
+ */
+internal: boolean, };
 export type AgentQueue = { sessionId: string, items: Array<QueuedMessage>, };
 export type AgentQueues = { queues: Array<AgentQueue>, };
 export type UsageWindow = { label: string, utilization: number, resetsAt?: string | null, };

@@ -580,6 +580,9 @@ pub struct QueuedMessage {
     /// Number of images parked with the message (bytes are never projected).
     #[serde(rename = "attachmentCount")]
     pub attachment_count: usize,
+    /// A report the daemon queued itself (a cross-model fan-in). It starts
+    /// its own turn and cannot be turned into a steer.
+    pub internal: bool,
 }
 
 /// Per-session queue projection for the desktop session list.

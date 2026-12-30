@@ -21,6 +21,8 @@ public struct WireQueued: Codable, Hashable, Identifiable, Sendable {
   public var id, text, kind: String
   public var createdAt: Int64
   public var attachmentCount: Int
+  /// A report the daemon queued itself: it starts its own turn and cannot steer the running one.
+  public var `internal`: Bool?
 }
 
 public struct AgentControls: Codable, Hashable, Sendable {

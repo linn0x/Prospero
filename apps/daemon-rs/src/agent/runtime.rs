@@ -4689,6 +4689,7 @@ impl Agents {
                 kind: row.kind,
                 created_at: row.created_at,
                 attachment_count: row.attachments.len(),
+                internal: row.cross_model_claim_id.is_some(),
             })
             .collect())
     }
@@ -4709,6 +4710,7 @@ impl Agents {
                             kind: row.kind,
                             created_at: row.created_at,
                             attachment_count: row.attachments.len(),
+                            internal: row.cross_model_claim_id.is_some(),
                         })
                         .collect(),
                 })
