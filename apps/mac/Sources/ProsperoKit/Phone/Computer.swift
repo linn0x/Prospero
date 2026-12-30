@@ -181,6 +181,16 @@ public struct WireFailure: Error, LocalizedError, Equatable, Sendable {
     case "hello.ok":
       info = push.host
       capabilities = Set(push.host?.capabilities ?? [])
+      // A seamless relay-to-LAN handoff keeps the same daemon and list.
+      // It can deliver an older hello after a newer session update from
+      // the relay. Keep loaded archive pages and monotonic turn stamps.
+      if state.isOnline {
+        for next in push.sessions ?? [] {
+          if let old = sessions[next.id], (next.revision ?? -1) <= (old.revision ?? -1) { continue }
+          note(next)
+        }
+        return
+      }
       listVersion &+= 1
       archiveCursor = nil; readingArchive = false; readArchive = false
       sessions = Dictionary((push.sessions ?? []).map { ($0.id, $0) }) { $1 }

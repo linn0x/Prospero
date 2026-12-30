@@ -392,6 +392,12 @@ export const C2SHelloSchema = z.object({
     /** desktop is a first-class Prospero client, not a local-daemon shortcut. */
     platform: z.enum(["ios", "android", "desktop"]),
     appVersion: z.string(),
+    /** After an encrypted hello.ok advertising box.binary.v1, send the same NaCl box as a binary WS message. */
+    binaryBox: z.boolean().optional(),
+    /** After box.lanes.v1, binary frames carry the lane before the box. */
+    boxLanes: z.boolean().optional(),
+    /** Accept lossless term.output.ansi when the daemon advertises terminal.utf8.v1. */
+    terminalUtf8: z.boolean().optional(),
   }),
 });
 
@@ -1079,6 +1085,8 @@ export const C2SSessionAttachSchema = z.object({
   /** 客户端已收到的最后 seq;省略表示要全量快照 */
   lastSeq: seq.optional(),
   preferSnapshot: z.boolean().optional(),
+  /** terminal.resume.v1：仍保有 lastSeq 的终端画面和解析状态，允许用连续的短增量恢复。 */
+  resume: z.boolean().optional(),
   tailEvents: z.number().int().min(1).max(512).optional(),
   /** 启用紧凑下行编码（去除 snapshot/output 中重复的 ansi 与 dataB64 双份字段）。 */
   compact: z.boolean().optional(),
@@ -1141,6 +1149,7 @@ export const C2STermAckSchema = z.object({
   type: z.literal("term.ack"),
   sid,
   seq,
+  bulkThrough: seq.optional(),
 });
 
 export const PermissionReplySchema = z.enum(["once", "always", "reject"]);
@@ -1772,6 +1781,10 @@ export const S2CScheduleResultSchema = z.object({
 export const C2SMessageSchema = z.discriminatedUnion("type", [
   C2SHelloSchema,
   C2SConnectionPingSchema,
+  // Only on a paired WS with relay.park.v1. Resume returns a fresh
+  // hello.ok on the existing channel, without resetting either counter.
+  z.object({ type: z.literal("connection.park") }),
+  z.object({ type: z.literal("connection.resume") }),
   C2SSessionCreateSchema,
   C2SSessionForkSchema,
   C2SSessionLifecycleSchema,
@@ -1873,6 +1886,8 @@ export const S2CHelloOkSchema = z.object({
 export const S2CConnectionPongSchema = z.object({
   type: z.literal("connection.pong"),
   id: z.string().min(1).max(128),
+  /** On split transports a handoff also waits for this many bulk replies. */
+  bulkThrough: z.number().int().nonnegative().optional(),
 });
 
 export const S2CSessionStateSchema = z.object({
@@ -1897,6 +1912,8 @@ export const S2CTermOutputSchema = z.object({
     z.object({ type: z.literal("resize"), size: z.object({ cols, rows }) }),
   ])).max(64).optional(),
   type: z.literal("term.output"),
+  /** Only after opt-in. dataB64 is empty when ansi carries the page. */
+  ansi: z.string().optional(),
   baseSeq: seq.optional(),
   replay: z.boolean().optional(),
   sid,
@@ -2229,6 +2246,7 @@ export const S2CPermissionRequestSchema = z.object({
 
 export const S2CErrorSchema = z.object({
   type: z.literal("error"),
+  revoked: z.boolean().optional(),
   requestId: z.string().optional(),
   requestType: z.string().optional(),
   path: z.string().optional(),
@@ -2507,6 +2525,7 @@ export const S2CMessageSchema = z.discriminatedUnion("type", [
   S2CSessionHistorySchema,
   S2CHelloOkSchema,
   S2CConnectionPongSchema,
+  z.object({ type: z.literal("connection.parked") }),
   S2CSessionStateSchema,
   S2CTermSnapshotSchema,
   S2CPushResultSchema,

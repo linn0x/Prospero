@@ -16,10 +16,13 @@ use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use url::Url;
 
 use crate::error::{Error, Result};
 use crate::pairing::DeviceRecord;
+
+mod quic;
 
 pub const RELAY_PROTOCOL_VERSION: u8 = 1;
 pub const RELAY_HOST_PATH: &str = "/v1/host";
@@ -988,52 +991,23 @@ impl RelayHostSession {
             if value["type"].as_str() != Some("stream.offer") {
                 continue;
             }
-            if value["v"] != RELAY_PROTOCOL_VERSION {
-                return Err(Error::Invalid(
-                    "relay stream.offer version is invalid".into(),
-                ));
-            }
-            let stream_id = value["streamId"]
-                .as_str()
-                .ok_or_else(|| Error::Invalid("stream.offer missing streamId".into()))?
-                .to_owned();
-            let ticket = value["ticket"]
-                .as_str()
-                .ok_or_else(|| Error::Invalid("stream.offer missing ticket".into()))?
-                .to_owned();
-            let device_id = value["deviceId"]
-                .as_str()
-                .ok_or_else(|| Error::Invalid("stream.offer missing deviceId".into()))?
-                .to_owned();
-            let expires_at = value["expiresAt"]
-                .as_u64()
-                .ok_or_else(|| Error::Invalid("stream.offer missing expiresAt".into()))?;
-            validate_opaque_id(&stream_id, MAX_RELAY_STREAM_ID_CHARS, "streamId")?;
-            validate_opaque_id(&ticket, MAX_RELAY_TICKET_CHARS, "stream ticket")?;
-            validate_opaque_id(&device_id, MAX_RELAY_DEVICE_ID_CHARS, "deviceId")?;
-            if !self.ready_device_ids.contains(&device_id) {
-                self.revoke_stream(&stream_id, "revoked").await?;
+            let offer = parse_stream_offer(&value)?;
+            if !self.ready_device_ids.contains(&offer.device_id) {
+                self.revoke_stream(&offer.stream_id, "revoked").await?;
                 continue;
             }
-            if expires_at == 0
-                || expires_at > MAX_RELAY_EXPIRES_AT_MS
-                || expires_at <= crate::database::now() as u64
+            if offer.expires_at > MAX_RELAY_EXPIRES_AT_MS
+                || offer.expires_at <= crate::database::now() as u64
             {
-                self.revoke_stream(&stream_id, "expired").await?;
+                self.revoke_stream(&offer.stream_id, "expired").await?;
                 continue;
             }
             if self.active_stream_ids.len() >= MAX_ACTIVE_RELAY_STREAMS
-                || !self.active_stream_ids.insert(stream_id.clone())
+                || !self.active_stream_ids.insert(offer.stream_id.clone())
             {
-                self.revoke_stream(&stream_id, "normal").await?;
+                self.revoke_stream(&offer.stream_id, "normal").await?;
                 continue;
             }
-            let offer = RelayStreamOffer {
-                stream_id,
-                ticket,
-                device_id,
-                expires_at,
-            };
             let stream_id = offer.stream_id.clone();
             return match open_relay_stream(self.url.clone(), offer, self.timeouts).await {
                 Ok(stream) => Ok(stream),
@@ -1047,12 +1021,37 @@ impl RelayHostSession {
 
     pub async fn run<F, Fut>(
         &mut self,
-        mut stopping: tokio::sync::watch::Receiver<bool>,
+        stopping: tokio::sync::watch::Receiver<bool>,
         on_stream: F,
         on_status: impl Fn(RelayRuntimeStatus) + Clone + Send + Sync + 'static,
     ) -> Result<()>
     where
         F: Fn(RelayDataStream) -> Fut + Clone + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<()>> + Send + 'static,
+    {
+        let url = self.url.clone();
+        let timeouts = self.timeouts;
+        self.run_offers(
+            stopping,
+            move |offer| {
+                let url = url.clone();
+                let handler = on_stream.clone();
+                async move { handler(open_relay_stream(url, offer, timeouts).await?).await }
+            },
+            on_status,
+        )
+        .await
+    }
+
+    // Admission, status and revocation have one owner for both transports.
+    async fn run_offers<F, Fut>(
+        &mut self,
+        mut stopping: tokio::sync::watch::Receiver<bool>,
+        on_offer: F,
+        on_status: impl Fn(RelayRuntimeStatus) + Clone + Send + Sync + 'static,
+    ) -> Result<()>
+    where
+        F: Fn(RelayStreamOffer) -> Fut + Clone + Send + Sync + 'static,
         Fut: std::future::Future<Output = Result<()>> + Send + 'static,
     {
         use futures_util::{FutureExt, SinkExt, StreamExt};
@@ -1145,26 +1144,17 @@ impl RelayHostSession {
                                 self.revoke_stream(&offer.stream_id, "normal").await?;
                                 continue;
                             }
-                            let url = self.url.clone();
-                            let timeouts = self.timeouts;
-                            let handler = on_stream.clone();
+                            let handler = on_offer.clone();
                             let status_callback = on_status.clone();
                             let stream_id = offer.stream_id.clone();
                             status_callback(self.status());
                             streams.spawn(async move {
-                                let result = match open_relay_stream(url, offer, timeouts).await {
-                                    Ok(stream) => {
-                                        match std::panic::AssertUnwindSafe(handler(stream))
-                                            .catch_unwind()
-                                            .await
-                                        {
-                                            Ok(result) => result,
-                                            Err(_) => Err(Error::Invalid(
-                                                "relay stream task panicked".into(),
-                                            )),
-                                        }
-                                    }
-                                    Err(error) => Err(error),
+                                let result = match std::panic::AssertUnwindSafe(handler(offer))
+                                    .catch_unwind()
+                                    .await
+                                {
+                                    Ok(result) => result,
+                                    Err(_) => Err(Error::Invalid("relay stream task panicked".into())),
                                 };
                                 (stream_id, result)
                             });
@@ -1204,6 +1194,7 @@ impl RelayHostSession {
 
 #[derive(Clone)]
 struct RelayStreamOffer {
+    quic: bool,
     stream_id: String,
     ticket: String,
     device_id: String,
@@ -1217,6 +1208,11 @@ fn parse_stream_offer(value: &serde_json::Value) -> Result<RelayStreamOffer> {
         ));
     }
     let offer = RelayStreamOffer {
+        quic: match value.get("quic") {
+            Some(serde_json::Value::Bool(quic)) => *quic,
+            None => false,
+            _ => return Err(Error::Invalid("invalid stream transport".into())),
+        },
         stream_id: value["streamId"]
             .as_str()
             .ok_or_else(|| Error::Invalid("stream.offer missing streamId".into()))?
@@ -1251,7 +1247,7 @@ fn websocket_config(
 }
 
 async fn connect_relay_socket(
-    endpoint: String,
+    endpoint: impl IntoClientRequest + Unpin,
     max_payload: usize,
     timeout: Duration,
 ) -> Result<RelayDataStream> {
@@ -1277,6 +1273,11 @@ async fn open_relay_stream(
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
 
+    // An offer is bound to one transport. A fallback always requests a
+    // fresh ticket, even if this one has not been redeemed yet.
+    if offer.quic {
+        return Err(Error::Invalid("expected a WebSocket offer".into()));
+    }
     let accept = stream_accept_frame(&offer.stream_id, &offer.ticket)?;
     let endpoint = relay_endpoint(&url, RELAY_STREAM_PATH)?;
     let mut stream =
@@ -1292,17 +1293,25 @@ async fn open_relay_stream(
         return Err(Error::Invalid("relay stream closed before ready".into()));
     };
     let frame = frame.map_err(|error| Error::Invalid(format!("relay stream failed: {error}")))?;
-    let Message::Text(text) = frame else {
+    require_stream_ready(frame, &offer.stream_id)?;
+    Ok(stream)
+}
+
+fn require_stream_ready(
+    frame: tokio_tungstenite::tungstenite::Message,
+    stream_id: &str,
+) -> Result<()> {
+    let tokio_tungstenite::tungstenite::Message::Text(text) = frame else {
         return Err(Error::Invalid("relay stream control must be text".into()));
     };
     let ready: serde_json::Value = serde_json::from_str(&text)?;
     if ready["type"].as_str() != Some("stream.ready")
         || ready["v"] != RELAY_PROTOCOL_VERSION
-        || ready["streamId"].as_str() != Some(offer.stream_id.as_str())
+        || ready["streamId"].as_str() != Some(stream_id)
     {
         return Err(Error::Invalid("relay stream did not become ready".into()));
     }
-    Ok(stream)
+    Ok(())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1601,7 +1610,9 @@ pub async fn run_relay_supervisor(
             0,
             crate::database::now(),
         ));
-        let control = match relay_endpoint(&target.url, RELAY_HOST_PATH) {
+        // Only the supervisor knows how to handle two lanes. One-shot WS
+        // clients keep the old upgrade, without advertising QUIC support.
+        let control = match quic::host_request(&target.url) {
             Ok(endpoint) => {
                 connect_relay_socket(
                     endpoint,
@@ -1675,12 +1686,22 @@ pub async fn run_relay_supervisor(
         let proxy_url = local_ws_url.clone();
         let proxy_stop = stopping.clone();
         let status_update = status.clone();
-        let run = session.run(
+        let url = target.url.clone();
+        let quic = quic::Dialer::new(&session.control);
+        let run = session.run_offers(
             stopping.clone(),
-            move |stream| {
+            move |offer| {
                 let local_ws_url = proxy_url.clone();
                 let stopping = proxy_stop.clone();
-                async move { proxy_relay_stream(stream, local_ws_url, stopping).await }
+                let url = url.clone();
+                let quic = quic.clone();
+                async move {
+                    if offer.quic {
+                        return quic.proxy(&url, offer, local_ws_url, stopping).await;
+                    }
+                    let stream = open_relay_stream(url, offer, options.timeouts).await?;
+                    proxy_relay_stream(stream, local_ws_url, stopping).await
+                }
             },
             move |next| status_update.set(next),
         );
@@ -1726,135 +1747,15 @@ pub async fn run_relay_supervisor(
     }
 }
 
-const RELAY_PROXY_QUEUE_CAPACITY: usize = 256;
-const RELAY_PROXY_BATCH_MAX: usize = 32;
-const RELAY_PROXY_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+const RELAY_PROXY_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
-async fn pump_ws_sink<S>(
-    mut sink: S,
-    mut rx: tokio::sync::mpsc::Receiver<tokio_tungstenite::tungstenite::Message>,
-    flush_notify: Arc<tokio::sync::Notify>,
-) -> Result<()>
-where
-    S: futures_util::Sink<
-            tokio_tungstenite::tungstenite::Message,
-            Error = tokio_tungstenite::tungstenite::Error,
-        > + Unpin,
-{
-    use futures_util::SinkExt;
-
-    loop {
-        tokio::select! {
-            biased;
-            maybe_first = rx.recv() => {
-                let Some(first) = maybe_first else { break; };
-                sink.feed(first).await.map_err(|_| Error::Closed)?;
-                for _ in 1..RELAY_PROXY_BATCH_MAX {
-                    match rx.try_recv() {
-                        Ok(next) => {
-                            sink.feed(next).await.map_err(|_| Error::Closed)?;
-                        }
-                        Err(_) => break,
-                    }
-                }
-                sink.flush().await.map_err(|_| Error::Closed)?;
-            }
-            _ = flush_notify.notified() => {
-                // Flush tungstenite's auto-queued Pong frames even when no outbound data arrives.
-                sink.flush().await.map_err(|_| Error::Closed)?;
-            }
-        }
-    }
-    let _ = sink.flush().await;
-    let _ = sink.close().await;
-    Ok(())
-}
-
-async fn pump_ws_reader<S>(
-    mut stream: S,
-    tx_peer: tokio::sync::mpsc::Sender<tokio_tungstenite::tungstenite::Message>,
-    reverse_flush: Arc<tokio::sync::Notify>,
-    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
-    mut stopping: tokio::sync::watch::Receiver<bool>,
-    shutdown_tx: tokio::sync::watch::Sender<bool>,
-    invalid_frame_msg: &'static str,
-) -> Result<()>
-where
-    S: futures_util::Stream<
-            Item = std::result::Result<
-                tokio_tungstenite::tungstenite::Message,
-                tokio_tungstenite::tungstenite::Error,
-            >,
-        > + Unpin,
-{
-    use futures_util::StreamExt;
-    use tokio_tungstenite::tungstenite::Message;
-
-    let mut result = Ok(());
-    loop {
-        if *shutdown_rx.borrow() || *stopping.borrow() {
-            break;
-        }
-        tokio::select! {
-            changed = stopping.changed() => {
-                if changed.is_err() || *stopping.borrow() {
-                    break;
-                }
-            }
-            changed = shutdown_rx.changed() => {
-                if changed.is_err() || *shutdown_rx.borrow() {
-                    break;
-                }
-            }
-            frame = stream.next() => {
-                let Some(frame) = frame else { break; };
-                let Ok(frame) = frame else {
-                    result = Err(Error::Closed);
-                    break;
-                };
-                match frame {
-                    Message::Text(_) | Message::Binary(_) => {
-                        tokio::select! {
-                            changed = stopping.changed() => {
-                                if changed.is_err() || *stopping.borrow() {
-                                    break;
-                                }
-                            }
-                            changed = shutdown_rx.changed() => {
-                                if changed.is_err() || *shutdown_rx.borrow() {
-                                    break;
-                                }
-                            }
-                            sent = tx_peer.send(frame) => {
-                                if sent.is_err() {
-                                    result = Err(Error::Closed);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    Message::Ping(_) => {
-                        // tungstenite queues the matching Pong in this socket's write state; flush its sink.
-                        reverse_flush.notify_one();
-                    }
-                    Message::Pong(_) => {}
-                    Message::Close(_) => break,
-                    Message::Frame(_) => {
-                        result = Err(Error::Invalid(invalid_frame_msg.into()));
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    let _ = shutdown_tx.send_replace(true);
-    result
-}
-
-async fn proxy_relay_stream_connected<R, L>(
-    relay: R,
-    local: L,
-    stopping: tokio::sync::watch::Receiver<bool>,
+// No queue between the two WebSockets. Keep each direction independent so
+// accepting input never depends on draining a screenful in the other one.
+async fn forward_relay_frames<R, W>(
+    mut source: R,
+    mut target: W,
+    source_flush: &tokio::sync::Notify,
+    target_flush: &tokio::sync::Notify,
 ) -> Result<()>
 where
     R: futures_util::Stream<
@@ -1862,78 +1763,61 @@ where
                 tokio_tungstenite::tungstenite::Message,
                 tokio_tungstenite::tungstenite::Error,
             >,
-        > + futures_util::Sink<
-            tokio_tungstenite::tungstenite::Message,
-            Error = tokio_tungstenite::tungstenite::Error,
-        > + Unpin
-        + Send
-        + 'static,
-    L: futures_util::Stream<
-            Item = std::result::Result<
-                tokio_tungstenite::tungstenite::Message,
-                tokio_tungstenite::tungstenite::Error,
-            >,
-        > + futures_util::Sink<
-            tokio_tungstenite::tungstenite::Message,
-            Error = tokio_tungstenite::tungstenite::Error,
-        > + Unpin
-        + Send
-        + 'static,
+        > + Unpin,
+    W: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    loop {
+        tokio::select! {
+            frame = source.next() => {
+                match frame {
+                    Some(Ok(frame @ (Message::Text(_) | Message::Binary(_)))) => {
+                        tokio::time::timeout(RELAY_PROXY_STALL_TIMEOUT, target.send(frame))
+                            .await.map_err(|_| Error::Timeout)?.map_err(|_| Error::Closed)?;
+                    }
+                    Some(Ok(Message::Ping(_))) => source_flush.notify_one(),
+                    Some(Ok(Message::Pong(_))) => {}
+                    Some(Ok(Message::Close(_))) | None => {
+                        let _ = tokio::time::timeout(Duration::from_secs(2), target.close()).await;
+                        return Ok(());
+                    }
+                    _ => return Err(Error::Closed),
+                }
+            }
+            _ = target_flush.notified() => {
+                // Flush tungstenite's auto-queued Pong even without traffic.
+                tokio::time::timeout(RELAY_PROXY_STALL_TIMEOUT, target.flush())
+                    .await.map_err(|_| Error::Timeout)?.map_err(|_| Error::Closed)?;
+            }
+        }
+    }
+}
+
+async fn proxy_relay_stream_connected<R, L>(
+    relay: tokio_tungstenite::WebSocketStream<R>,
+    local: tokio_tungstenite::WebSocketStream<L>,
+    mut stopping: tokio::sync::watch::Receiver<bool>,
+) -> Result<()>
+where
+    R: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    L: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     use futures_util::StreamExt;
-    use tokio_tungstenite::tungstenite::Message;
 
     let (relay_sink, relay_stream) = relay.split();
     let (local_sink, local_stream) = local.split();
+    let relay_flush = tokio::sync::Notify::new();
+    let local_flush = tokio::sync::Notify::new();
 
-    let (to_local_tx, to_local_rx) =
-        tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
-    let (to_relay_tx, to_relay_rx) =
-        tokio::sync::mpsc::channel::<Message>(RELAY_PROXY_QUEUE_CAPACITY);
-    let relay_flush = Arc::new(tokio::sync::Notify::new());
-    let local_flush = Arc::new(tokio::sync::Notify::new());
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-
-    let relay_reader = tokio::spawn(pump_ws_reader(
-        relay_stream,
-        to_local_tx,
-        relay_flush.clone(),
-        shutdown_rx.clone(),
-        stopping.clone(),
-        shutdown_tx.clone(),
-        "relay data frame is invalid",
-    ));
-    let local_reader = tokio::spawn(pump_ws_reader(
-        local_stream,
-        to_relay_tx,
-        local_flush.clone(),
-        shutdown_rx,
-        stopping,
-        shutdown_tx,
-        "local data frame is invalid",
-    ));
-    let mut relay_writer = tokio::spawn(pump_ws_sink(relay_sink, to_relay_rx, relay_flush));
-    let mut local_writer = tokio::spawn(pump_ws_sink(local_sink, to_local_rx, local_flush));
-
-    let (relay_res, local_res) = tokio::join!(relay_reader, local_reader);
-    let _ = tokio::time::timeout(RELAY_PROXY_DRAIN_TIMEOUT, async {
-        tokio::join!(&mut relay_writer, &mut local_writer)
-    })
-    .await;
-    relay_writer.abort();
-    local_writer.abort();
-
-    match relay_res {
-        Ok(Err(error)) => return Err(error),
-        Err(_) => return Err(Error::Closed),
-        Ok(Ok(())) => {}
+    // The supervisor can cancel this connection on a configuration change
+    // or disconnect. Dropping the futures also drops both socket halves.
+    tokio::select! {
+        result = forward_relay_frames(relay_stream, local_sink, &relay_flush, &local_flush) => result,
+        result = forward_relay_frames(local_stream, relay_sink, &local_flush, &relay_flush) => result,
+        _ = stopping.wait_for(|stop| *stop) => Ok(()),
     }
-    match local_res {
-        Ok(Err(error)) => return Err(error),
-        Err(_) => return Err(Error::Closed),
-        Ok(Ok(())) => {}
-    }
-    Ok(())
 }
 
 async fn proxy_relay_stream(
@@ -3199,6 +3083,59 @@ mod runtime_tests {
     }
 
     #[tokio::test]
+    async fn stalled_relay_bounds_output_but_allows_binary_input_and_cancellation() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::time::timeout;
+        use tokio_tungstenite::{
+            WebSocketStream,
+            tungstenite::{Message, protocol::Role},
+        };
+
+        let (a, b) = tokio::io::duplex(8192);
+        let (c, d) = tokio::io::duplex(8192);
+        let mut phone = WebSocketStream::from_raw_socket(a, Role::Server, None).await;
+        let relay = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
+        let local = WebSocketStream::from_raw_socket(c, Role::Client, None).await;
+        let (mut output, mut input) = WebSocketStream::from_raw_socket(d, Role::Server, None)
+            .await
+            .split();
+        let (_stop, rx) = tokio::sync::watch::channel(false);
+        let proxy = tokio::spawn(proxy_relay_stream_connected(relay, local, rx));
+
+        // Leave the phone unread. A frame larger than its buffer blocks the
+        // first forward, so the next complete frame must stay upstream.
+        let page = Message::Binary(vec![0x88; 65536].into());
+        let deadline = Duration::from_secs(2);
+        timeout(deadline, output.send(page.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            timeout(Duration::from_millis(50), output.send(page))
+                .await
+                .is_err()
+        );
+        let key = Message::Binary(vec![0xff, 0x03].into());
+        phone.send(key.clone()).await.unwrap();
+        assert_eq!(
+            timeout(deadline, input.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+            key
+        );
+
+        // The supervisor cancels the entire route on a config change.
+        proxy.abort();
+        let _ = proxy.await;
+        assert!(matches!(
+            timeout(deadline, input.next()).await.unwrap(),
+            None | Some(Err(_)) | Some(Ok(Message::Close(_)))
+        ));
+    }
+
+    #[tokio::test]
     async fn proxy_relay_stream_forwards_full_duplex_bursts_and_pongs() {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::{accept_async, connect_async, tungstenite::Message};
@@ -3208,6 +3145,9 @@ mod runtime_tests {
         let local_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local_addr = local_listener.local_addr().unwrap();
 
+        // Test a pong with no application traffic to flush it. Independent
+        // pumps can otherwise deliver the local burst before seeing the ping.
+        let (start, ready) = tokio::sync::oneshot::channel();
         let relay_peer = tokio::spawn(async move {
             let (tcp, _) = relay_listener.accept().await.unwrap();
             let mut ws = accept_async(tcp).await.unwrap();
@@ -3218,6 +3158,7 @@ mod runtime_tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(pong, Message::Pong(vec![1, 2, 3].into()));
+            start.send(()).unwrap();
             for idx in 0..40 {
                 ws.send(Message::Text(format!("r2l-{idx}").into()))
                     .await
@@ -3234,15 +3175,17 @@ mod runtime_tests {
                     Some(other) => panic!("unexpected relay frame: {other:?}"),
                 }
             }
-            assert_eq!(received.len(), 40);
-            assert_eq!(received[0], "l2r-0");
-            assert_eq!(received[39], "l2r-39");
+            assert_eq!(
+                received,
+                (0..40).map(|i| format!("l2r-{i}")).collect::<Vec<_>>()
+            );
             let _ = ws.close(None).await;
         });
 
         let local_peer = tokio::spawn(async move {
             let (tcp, _) = local_listener.accept().await.unwrap();
             let mut ws = accept_async(tcp).await.unwrap();
+            ready.await.unwrap();
             for idx in 0..40 {
                 ws.send(Message::Text(format!("l2r-{idx}").into()))
                     .await
@@ -3259,9 +3202,10 @@ mod runtime_tests {
                     Some(other) => panic!("unexpected local frame: {other:?}"),
                 }
             }
-            assert_eq!(received.len(), 40);
-            assert_eq!(received[0], "r2l-0");
-            assert_eq!(received[39], "r2l-39");
+            assert_eq!(
+                received,
+                (0..40).map(|i| format!("r2l-{i}")).collect::<Vec<_>>()
+            );
             let _ = ws.close(None).await;
         });
 

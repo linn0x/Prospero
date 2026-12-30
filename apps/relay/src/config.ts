@@ -48,6 +48,8 @@ export interface RelayConfig {
   logLevel: string;
   /** Exact proxy source addresses permitted to supply the sanitized client IP header. */
   trustedProxyIps?: readonly string[];
+  /** Optional private Unix listener for the local QUIC sidecar. */
+  quicSocket?: string;
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): RelayConfig {
@@ -76,5 +78,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): RelayConfig {
       cleanupIntervalMs: integer(env, "CLEANUP_INTERVAL_MS", 3_600_000, 60_000, 86_400_000),
       logLevel: env.LOG_LEVEL ?? "info",
       trustedProxyIps: ipList(env, "RELAY_TRUSTED_PROXY_IPS"),
+      ...(env.RELAY_QUIC_SOCKET && { quicSocket: env.RELAY_QUIC_SOCKET }),
     };
 }

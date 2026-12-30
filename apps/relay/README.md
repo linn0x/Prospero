@@ -6,6 +6,10 @@ never decrypts, parses, transforms, compresses, or reframes application
 payloads on `/v1/client` or `/v1/stream`. Text/binary WebSocket frame boundaries
 are forwarded one for one.
 
+The default deployment serves WebSockets. The [optional QUIC sidecar](quic/README.md)
+adds UDP on the same public port for upgraded data connections. The Node
+service continues to own route admission, leases and forwarding.
+
 > [!IMPORTANT]
 > This repository ships deployable artifacts and an operator runbook; it does **not** claim a completed public deployment.
 > Capacity qualification is **inconclusive/waived**: the stable local tier was 2,500 host controls / 500 active pairs / 60 s;
@@ -93,6 +97,14 @@ in a first `/v1/stream` `stream.accept`. Tickets are control-frame fields only,
 never URL query parameters. It emits `stream.ready` to both data sockets before
 either side becomes opaque.
 
+The optional `X-Prospero-Greeting: 1` upgrade header requests an earlier
+public key exchange. Only after the relay confirms `earlyGreeting: true`
+in `client.status` may a phone send its fresh public greeting during the
+host dial. The relay holds at most one text frame of 256 bytes and releases
+it after ticket redemption and both ready frames. No token or key is put
+in the header. Without confirmation the phone waits for `stream.ready`.
+The daemon proof and encrypted device authentication are unchanged.
+
 Routes are deleted after 30 days without a seen host/device activity, unless
 disabled. Disabled routes are tombstones and are retained. Disable/revoke is
 published via Redis and closes matching live sockets on every relay instance.
@@ -145,6 +157,37 @@ are expected to reconnect and re-send their snapshot; clients receive a
 fail-closed disconnect rather than opaque bytes being replayed or transformed.
 Validate reconnect and readiness with the fault harness before treating an
 upgrade procedure as reusable.
+
+### Loopback forwarding benchmark
+
+For the complete phone, relay and daemon path, including the WireGuard
+comparison and loss tests, see [the end-to-end runner](bench/round3/README.md).
+
+From the repository root with workspace dependencies installed, build the
+protocol and run the isolated forwarding check:
+
+```sh
+npm run build -w @prospero/protocol
+node apps/relay/bench/forwarding.mjs
+```
+
+The runner forks the real relay on 127.0.0.1 with in-memory stores and random
+test credentials. It warms up 16 routes, adds 128 more (384 new WebSockets),
+then measures 512 sequential text/binary echoes and three bursts of 256-byte
+binary frames. CPU time includes user and kernel time in the relay process
+only. The per-socket heap figure uses forced GC before and after setup. RSS
+deltas can be negative when the allocator returns pages to the OS.
+
+The last check stops reading on one client, starts a 48 MiB transfer to it,
+then sends a probe in the other direction. A failed probe or missing or
+reordered frame fails the run. The retained-buffer sample is the change in
+relay ArrayBuffer bytes during the stall. These measurements exclude TLS,
+MySQL, Redis, E2E encryption and application work.
+
+The relay pauses reads from the sender at 256 KiB of queued output and
+resumes at 64 KiB. The reverse direction remains open. A large frame can
+exceed that soft threshold. The existing 32 MiB hard limit still applies,
+and a writer that stays blocked for 30 seconds closes the pair with 1013.
 
 ### Capacity and topology boundaries
 

@@ -31,6 +31,53 @@ private func code(_ change: (inout [String: Any]) -> Void = { _ in }) throws -> 
   return "prospero://pair?d=" + data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
 }
 
+@Test func binaryBoxesKeepTheHelloCounters() throws {
+  let alice = NaClBox.keys(), bob = NaClBox.keys()
+  var client = SecureChannel(key: try #require(NaClBox.shared(with: bob.publicKey, secret: alice.secretKey)), client: true)
+  var server = SecureChannel(key: try #require(NaClBox.shared(with: alice.publicKey, secret: bob.secretKey)), client: false)
+  let message = text(#"{"type":"connection.ping","id":"one"}"#)
+  let hello = client.seal(message)
+  #expect(try server.open(hello) == message)
+  #expect(try client.open(server.seal(message)) == message)
+  server.binary = true
+  client.binary = true
+  let frame = client.seal(message)
+  #expect(frame.count == message.count + 16)
+  let previous = try #require(try JSONDecoder().decode([String: Data].self, from: hello)["c"])
+  #expect(throws: SecureChannel.Failure.damaged) { try server.open(previous) }
+  var damaged = frame
+  damaged[0] ^= 1
+  #expect(throws: SecureChannel.Failure.damaged) { try server.open(damaged) }
+  #expect(try server.open(frame) == message)
+  #expect(throws: SecureChannel.Failure.damaged) { try server.open(frame) }
+  #expect(try client.open(server.seal(message)) == message)
+}
+
+@Test func bulkAndEchoHaveIndependentOrderAfterHello() throws {
+  let alice = NaClBox.keys(), bob = NaClBox.keys()
+  let key = try #require(NaClBox.shared(with: bob.publicKey, secret: alice.secretKey))
+  var client = SecureChannel(key: key, client: true), server = SecureChannel(key: key, client: false)
+  #expect(try server.open(client.seal(text("hello"))) == text("hello"))
+  #expect(try client.open(server.seal(text("ok"))) == text("ok"))
+  client.binary = true
+  server.binary = true
+  client.lanes = true
+  server.lanes = true
+  let page = server.seal(text("page"), bulk: true), next = server.seal(text("next"), bulk: true)
+  let keyDown = client.seal(text("key")), echo = server.seal(text("echo"))
+  #expect(throws: SecureChannel.Failure.format) { try server.open(Data([1]) + keyDown.dropFirst()) }
+  #expect(try server.open(keyDown) == text("key"))
+  #expect(throws: SecureChannel.Failure.damaged) { try client.open(Data([0]) + page.dropFirst()) }
+  #expect(throws: SecureChannel.Failure.damaged) { try client.open(next) }
+  #expect(try client.open(echo) == text("echo"))
+  #expect(client.bulkReceived == 0)
+  #expect(try client.open(page) == text("page"))
+  #expect(throws: SecureChannel.Failure.damaged) { try client.open(echo) }
+  #expect(throws: SecureChannel.Failure.damaged) { try client.open(page) }
+  #expect(try client.open(next) == text("next"))
+  #expect(client.bulkReceived == 2)
+}
+
 @Test func pairingCodes() throws {
   let host = try RemoteHost(code: " \(try code())\n")
   #expect(host.name == "Studio" && host.id == "vr6vr6vr6vr6" && host.keys.publicKey.count == 32)
@@ -212,4 +259,142 @@ private func until(_ what: String, seconds: Double = 15, seen: () -> String = { 
   try show(#"{"type":"term.snapshot","seq":111,"ansi":"replacement"}"#)
   try show(#"{"type":"term.output","seq":112,"baseSeq":111,"ansi":"live"}"#)
   #expect(log.output.hasSuffix("\u{18}\u{1b}creplacementlive"))
+}
+
+// Requires PROSPERO_TEST_NODE (absolute path to node) and the relay's ws dependency.
+private let node = ProcessInfo.processInfo.environment["PROSPERO_TEST_NODE"]
+@Test(.enabled(if: binary != nil && node != nil)) func remoteRouteSwitch() async throws {
+  let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("p-route-\(UUID().uuidString.prefix(6))")
+  let data = folder.appendingPathComponent("daemon")
+  try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+  let port = UInt16.random(in: 20000..<40000)
+  try text(#"{"port":\#(port),"bind":"127.0.0.1"}"#).write(to: data.appendingPathComponent("config.json"))
+  func route(_ name: String) throws { try text(name).write(to: folder.appendingPathComponent("route"), options: .atomic) }
+  func read(_ name: String) -> String? { try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
+  try route("silent")
+  var env = ["HOME": folder.path, "CFFIXED_USER_HOME": folder.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/sh", "PROSPERO_RUST_HOME": folder.path, "TMPDIR": NSTemporaryDirectory()]
+  for agent in ["CLAUDE", "CODEX", "PI", "AGY", "OPENCODE", "DEEPSEEK"] { env["PROSPERO_\(agent)_BIN"] = "/usr/bin/false" }
+  func run(_ path: String, _ args: [String]) throws -> Process {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.currentDirectoryURL = folder
+    process.arguments = args
+    process.environment = env
+    process.standardOutput = FileHandle.nullDevice
+    try process.run()
+    return process
+  }
+  let daemon = try run(binary!, ["serve", "--data-dir", data.path, "--remote-ws"])
+  defer { if daemon.isRunning { daemon.terminate(); daemon.waitUntilExit() }; try? FileManager.default.removeItem(at: folder) }
+  let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("perf/route-switch.mjs")
+  let proxy = try run(node!, [fixture.path, String(port)])
+  defer { if proxy.isRunning { proxy.terminate(); proxy.waitUntilExit() } }
+  try await until("route listeners") { read("ports") != nil && read("daemon/connection.json") != nil }
+  let endpoint = try JSONDecoder().decode(DaemonEndpoint.self, from: text(read("daemon/connection.json")!))
+  var host = try RemoteHost(code: await DaemonClient(endpoint).pair(name: "Route", shell: true, orchestration: false))
+  let ports = read("ports")!.split(separator: " ").compactMap { UInt16($0) }
+  try #require(ports.count == 2)
+  host.addrs = ["127.0.0.1"]; host.port = ports[1]
+  host.relay = .init(url: "ws://127.0.0.1:\(ports[0])", routeId: "test", deviceId: "test", token: "fixture-token")
+  var options = RemoteLink.Options()
+  options.platform = "ios"; options.persistent = true
+  let log = Log(), link = RemoteLink(host, options: options, handlers: log.link)
+  defer { link.disconnect() }
+  try await link.connect()
+  #expect(log.state == .online(relay: true))
+  let session = try await link.create(in: folder.path)
+  let terminal = RemoteTerminal(session: session.id, link: link, handlers: log.terminal)
+  terminal.open()
+  try await until("terminal") { log.status.acceptsInput }
+  terminal.input(text("stty -echo; echo ready$((40+2))\r"))
+  try await until("echo") { log.output.contains("ready42") }
+
+  // A different computer at the old address cannot displace the authenticated one.
+  try route("wrong")
+  link.wake()
+  try await until("probe") { read("probed") != nil }
+  _ = try await link.folder(RemotePlace())
+  #expect(log.state == .online(relay: true))
+  try route("direct")
+  link.wake()
+  link.wake()
+  for index in 0..<30 {
+    terminal.input(text("echo \(index) >> received; echo key\(index)\r"))
+    try await Task.sleep(for: .milliseconds(17))
+  }
+  try await until("switching to direct") { log.state == .online(relay: false) && log.output.contains("key29") }
+  #expect(log.history == [.connecting, .online(relay: true), .online(relay: false)])
+  terminal.input(text("echo direct$((1+3))\r"))
+  try await until("direct echo") { log.output.contains("direct4") }
+  try route("disconnect")
+  try await until("fallback") { log.state == .online(relay: true) && log.status.acceptsInput }
+  terminal.input(text("echo relay$((1+3))\r"))
+  try await until("relay echo") { log.output.contains("relay4") }
+  let old = log.history.count
+  try route("drop")
+  try await until("relay reconnect") { log.history.count > old && log.state == .online(relay: true) && log.status.acceptsInput }
+  terminal.input(text("echo resumed$((1+3))\r"))
+  try await until("resumed echo") { log.output.contains("resumed4") }
+  #expect(read("received") == (0..<30).map { "\($0)\n" }.joined())
+
+  // An explicit route change can race the previous keystrokes too.
+  try route("direct")
+  for index in 0..<8 { terminal.input(text("echo \(index) >> manual\r")) }
+  link.update(host, way: .direct)
+  try await until("manual direct") { log.state == .online(relay: false) && log.status.acceptsInput }
+  terminal.input(text("echo directdone$((1+3))\r"))
+  try await until("manual echo") { log.output.contains("directdone4") }
+  #expect(read("manual") == (0..<8).map { "\($0)\n" }.joined())
+  link.update(host, way: .auto)
+  link.update(host, way: .relay)
+  try await until("latest preference") { log.state == .online(relay: true) && log.status.acceptsInput }
+
+  // Simulate a newer turn arriving on the relay while a direct hello
+  // containing the previous revision is in flight.
+  try route("silent")
+  let phone = await Computer(PairedComputer(host: host))
+  await phone.connect()
+  try await until("phone over relay") { await phone.state == .online(relay: true) }
+  let current = await phone.sessions[session.id]
+  var recent = try #require(current)
+  recent.revision = .max; recent.agentStateAt = 123456
+  var archived = recent
+  archived.id = "older-page"; archived.archived = true
+  await phone.learn([recent, archived])
+  let version = await phone.listVersion
+  try route("direct")
+  await phone.wake()
+  try await until("phone over LAN") { await phone.state == .online(relay: false) }
+  let kept = await phone.sessions
+  #expect(kept[session.id]?.agentStateAt == 123456 && kept[archived.id] == archived)
+  #expect(await phone.listVersion == version)
+  await phone.disconnect()
+
+  await withCheckedContinuation { done in terminal.close { done.resume() } }
+  link.end(session.id)
+  try await until("exited") { log.list[session.id] == nil }
+  link.disconnect()
+  try await until("offline") { log.state == .idle }
+  // A stale LAN entry cannot poison a fresh race either.
+  try route("wrong")
+  link.update(host, way: .auto)
+  try await link.connect()
+  #expect(log.state == .online(relay: true))
+
+  var wrong = host
+  wrong.id = "another-host"
+  link.update(wrong, way: .direct)
+  _ = try await link.folder(RemotePlace())
+  #expect(log.state == .online(relay: true))
+  wrong = host; wrong.token = "invalid-token-000000"
+  link.update(wrong, way: .relay)
+  try await until("rechecking credentials") { log.state == .failed(.unpaired) }
+  link.update(host, way: .relay)
+  try await link.connect()
+  // Closing during a manual handoff also cancels its timeout.
+  link.update(host, way: .direct)
+  link.disconnect()
+  try await until("closing during switch") { log.state == .idle }
+  try await Task.sleep(for: .milliseconds(4200))
+  #expect(log.state == .idle)
 }

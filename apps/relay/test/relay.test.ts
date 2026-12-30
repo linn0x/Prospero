@@ -1,12 +1,16 @@
 import { once } from "node:events";
 import { randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import { deriveRelayRouteId, MAX_RELAY_CONTROL_FRAME_BYTES, MAX_RELAY_DATA_FRAME_BYTES } from "@prospero/protocol";
 import { createLogger } from "../src/log.js";
 import { RelayServer } from "../src/relay.js";
 import type { RelayConfig } from "../src/config.js";
 import { WebSocket } from "ws";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { activeCredential, MemoryEphemeralStore, MemoryRouteStore } from "./helpers.js";
 
 const hostSecret = randomBytes(32).toString("base64url");
@@ -18,7 +22,7 @@ function config(): RelayConfig { return { host: "127.0.0.1", port: 0, mysqlUrl: 
 interface Inbox { queue: Array<{ data: Buffer; binary: boolean }>; waiting: Array<(value: { data: Buffer; binary: boolean }) => void>; }
 const inboxes = new WeakMap<WebSocket, Inbox>();
 function inbox(ws: WebSocket): Inbox { let value = inboxes.get(ws); if (value !== undefined) return value; value = { queue: [], waiting: [] }; ws.on("message", (data, binary) => { const item = { data: Buffer.from(data), binary: Boolean(binary) }; const listener = value!.waiting.shift(); if (listener !== undefined) listener(item); else value!.queue.push(item); }); inboxes.set(ws, value); return value; }
-async function open(url: string): Promise<WebSocket> { const ws = new WebSocket(url); await once(ws, "open"); inbox(ws); return ws; }
+async function open(url: string, headers: Record<string, string> = {}): Promise<WebSocket> { const ws = new WebSocket(url, { headers }); await once(ws, "open"); inbox(ws); return ws; }
 async function next(ws: WebSocket): Promise<{ data: Buffer; binary: boolean }> { const state = inbox(ws); const item = state.queue.shift(); return item === undefined ? new Promise((resolve) => state.waiting.push(resolve)) : item; }
 async function close(ws: WebSocket): Promise<void> { if (ws.readyState >= WebSocket.CLOSING) return; const done = once(ws, "close"); ws.close(); await done; }
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -180,8 +184,8 @@ describe("relay v1 independent data-plane service", () => {
     await new Promise<void>((resolve, reject) => blocker.close((error) => error ? reject(error) : resolve()));
   });
 
-  async function hostOnline(url: string, generation = 1): Promise<WebSocket> {
-    const host = await open(`${url}/v1/host`);
+  async function hostOnline(url: string, generation = 1, quic = false): Promise<WebSocket> {
+    const host = await open(`${url}/v1/host`, quic ? { "X-Prospero-Quic": "1" } : {});
     host.send(JSON.stringify({ v: 1, routeId, hostSecret }));
     host.send(JSON.stringify({ type: "host.device-sync", v: 1, generation, credentials: [activeCredential(deviceId, token)] }));
     expect(JSON.parse((await next(host)).data.toString())).toMatchObject({ type: "host.device-sync.ack", generation });
@@ -196,6 +200,110 @@ describe("relay v1 independent data-plane service", () => {
     expect(pending).toMatchObject({ streamId: expect.any(String), expiresAt: expect.any(Number) });
     return { client, pending };
   }
+
+  describe("QUIC sidecar", () => {
+    const source = { "X-Prospero-Source-IP": "192.0.2.4" };
+    const hello = JSON.stringify({ type: "client.open", v: 1, routeId, deviceId, token });
+    const dirs: string[] = [];
+    function socket() {
+      const dir = mkdtempSync(join(tmpdir(), "relay-"));
+      dirs.push(dir);
+      return join(dir, "q");
+    }
+    afterEach(async () => {
+      await Promise.all(running.splice(0).map((relay) => relay.close()));
+      for (const dir of dirs.splice(0)) rmdirSync(dir);
+    });
+
+    it("rejects shared socket directories and cleans up private listeners", async () => {
+      const path = socket();
+      chmodSync(dirs[0]!, 0o750);
+      await expect(start({ quicSocket: path })).rejects.toThrow(/0700/);
+      const quicSocket = socket();
+      const { relay } = await start({ quicSocket });
+      await expect(open(`ws+unix://${quicSocket}:/v1/host`, source)).rejects.toThrow();
+      await expect(open(`ws+unix://${quicSocket}:/v1/client`)).rejects.toThrow();
+      await relay.close();
+      expect(existsSync(quicSocket)).toBe(false);
+    });
+
+    it("preserves a live listener and recovers its socket after a crash", async () => {
+      const quicSocket = socket();
+      const child = spawn(process.execPath, ["-e", `
+        require("node:net").createServer().listen(process.argv[1], () => console.log("ready"));
+      `, quicSocket]);
+      try {
+        await once(child.stdout, "data");
+        await expect(start({ quicSocket })).rejects.toThrow(/already in use/);
+      } finally {
+        const exited = once(child, "exit");
+        child.kill("SIGKILL");
+        await exited;
+      }
+      expect(existsSync(quicSocket)).toBe(true);
+      await start({ quicSocket });
+      const client = await open(`ws+unix://${quicSocket}:/v1/client`, source);
+      client.send(hello);
+      expect(JSON.parse((await next(client)).data.toString()).code).toBe("unauthorized");
+    });
+
+    it("rejects a QUIC client on a legacy host without a lease or ticket", async () => {
+      const quicSocket = socket();
+      const { url, ephemeral } = await start({ quicSocket });
+      await hostOnline(url);
+      const client = await open(`ws+unix://${quicSocket}:/v1/client`, source);
+      client.send(hello);
+      expect(JSON.parse((await next(client)).data.toString()).code).toBe("route_unavailable");
+      expect(ephemeral.leases.size + ephemeral.tickets.size).toBe(0);
+    });
+
+    it("keeps a public WebSocket on its own transport and rate limits its actual peer", async () => {
+      const quicSocket = socket();
+      const { url, ephemeral } = await start({ quicSocket });
+      const host = await hostOnline(url, 1, true);
+      const limits = vi.spyOn(ephemeral, "consumeRateLimit");
+      const client = await open(`${url}/v1/client`, { ...source, "X-Prospero-Quic": "1" });
+      client.send(hello);
+      const offer = JSON.parse((await next(host)).data.toString());
+      expect(offer.quic).toBeUndefined();
+      expect(limits.mock.calls.map(([key]) => key)).toEqual(["connection:127.0.0.1", "auth:client:127.0.0.1"]);
+      const stream = await open(`ws+unix://${quicSocket}:/v1/stream`, source);
+      stream.send(JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket }));
+      expect(JSON.parse((await next(stream)).data.toString()).code).toBe("ticket_invalid");
+      expect(ephemeral.tickets.size).toBe(1);
+    });
+
+    it("uses the validated UDP peer and enforces the original one-time ticket, lease and revocation", async () => {
+      const quicSocket = socket();
+      const { url, ephemeral } = await start({ quicSocket });
+      const host = await hostOnline(url, 1, true);
+      const limits = vi.spyOn(ephemeral, "consumeRateLimit");
+      const client = await open(`ws+unix://${quicSocket}:/v1/client`, source);
+      client.send(hello);
+      const pending = JSON.parse((await next(client)).data.toString());
+      const offer = JSON.parse((await next(host)).data.toString());
+      expect(offer).toMatchObject({ quic: true, streamId: pending.streamId });
+      expect(limits.mock.calls.map(([key]) => key)).toEqual(["connection:192.0.2.4", "auth:client:192.0.2.4"]);
+      const accept = JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket });
+      const publicStream = await open(`${url}/v1/stream`);
+      publicStream.send(accept);
+      expect(JSON.parse((await next(publicStream)).data.toString()).code).toBe("ticket_invalid");
+      const stream = await open(`ws+unix://${quicSocket}:/v1/stream`, source);
+      stream.send(accept);
+      for (const ws of [stream, client]) expect(JSON.parse((await next(ws)).data.toString()).type).toBe("stream.ready");
+      const reused = await open(`ws+unix://${quicSocket}:/v1/stream`, source);
+      reused.send(accept);
+      expect(JSON.parse((await next(reused)).data.toString()).code).toBe("ticket_used");
+      expect(ephemeral.leases.get(routeId)?.size).toBe(1);
+      const bulk = Buffer.from([1, 255, 3]);
+      stream.send(bulk);
+      expect((await next(client)).data.equals(bulk)).toBe(true);
+      const closed = Promise.all([client, stream].map((ws) => once(ws, "close")));
+      await ephemeral.publish({ type: "device.revoked", routeId, deviceId });
+      expect((await closed).map(([code]) => code)).toEqual([1008, 1008]);
+      expect(ephemeral.leases.size).toBe(0);
+    });
+  });
 
   it("authenticates host secrets, atomically syncs credentials before online, and fails closed", async () => {
     const { url, routes, ephemeral } = await start();
@@ -243,9 +351,49 @@ describe("relay v1 independent data-plane service", () => {
     expect(JSON.parse((await next(client)).data.toString())).toMatchObject({ type: "stream.ready", streamId: offer.streamId });
     client.send("opaque text"); expect((await next(stream)).data.toString()).toBe("opaque text");
     stream.send(Buffer.from([1, 2, 3])); const binary = await next(client); expect(binary.binary).toBe(true); expect([...binary.data]).toEqual([1, 2, 3]);
+    const packets = [Buffer.from([0, 0xff, 3]), "opaque 文本", randomBytes(64), randomBytes(65_536), "last"];
+    for (const packet of packets) { client.send(packet); stream.send(packet); }
+    for (const packet of packets) {
+      for (const peer of [client, stream]) {
+        const received = await next(peer);
+        expect(received.binary).toBe(Buffer.isBuffer(packet));
+        expect(received.data.equals(Buffer.from(packet))).toBe(true);
+      }
+    }
     const reused = await open(`${url}/v1/stream`); reused.send(JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket }));
     expect(JSON.parse((await next(reused)).data.toString()).code).toBe("ticket_used");
     await close(stream); await close(client); await close(host);
+  });
+
+  it("times out a blocked writer and frees its lease without stopping the reverse lane", async () => {
+    const { url, ephemeral } = await start();
+    const host = await hostOnline(url);
+    const { client } = await clientPending(url);
+    const offer = JSON.parse((await next(host)).data.toString());
+    const stream = await open(`${url}/v1/stream`);
+    stream.send(JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket }));
+    await next(stream); await next(client);
+    // Model a persistently full client write queue independently of the OS TCP window.
+    let blocked: WebSocket | undefined;
+    const queued = vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockImplementation(function (this: WebSocket) {
+      blocked ??= this;
+      return this === blocked ? 256 * 1024 : 0;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      stream.send("slow output");
+      expect((await next(client)).data.toString()).toBe("slow output");
+      client.send(Buffer.from([0xff, 3]));
+      expect([...(await next(stream)).data]).toEqual([0xff, 3]);
+      const closed = once(stream, "close");
+      vi.advanceTimersByTime(30_000);
+      expect((await closed)[0]).toBe(1013);
+      expect(ephemeral.leases.size).toBe(0);
+    } finally {
+      queued.mockRestore();
+      vi.useRealTimers();
+      await close(client); await close(stream); await close(host);
+    }
   });
 
   it("propagates a full-snapshot revocation to live streams", async () => {
@@ -541,8 +689,46 @@ describe("relay v1 independent data-plane service", () => {
     delayed.terminate();
   });
 
-  it("rejects URL query credentials and closes both peers for pre-ready stream data", async () => {
+  it("holds a negotiated public greeting until ticket redemption and sends it once after ready", async () => {
     const { url } = await start({ ticketTimeoutMs: 5_000 });
+    const host = await hostOnline(url);
+    const client = new WebSocket(`${url}/v1/client`, { headers: { "X-Prospero-Greeting": "1" } });
+    await once(client, "open");
+    inbox(client);
+    client.send(JSON.stringify({ type: "client.open", v: 1, routeId, deviceId, token }));
+    expect(JSON.parse((await next(client)).data.toString())).toMatchObject({ type: "client.status", earlyGreeting: true });
+    const offer = JSON.parse((await next(host)).data.toString()) as { streamId: string; ticket: string };
+    client.send("public greeting");
+    const stream = await open(`${url}/v1/stream`);
+    expect(inbox(host).queue).toHaveLength(0);
+    stream.send(JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket }));
+    expect(JSON.parse((await next(stream)).data.toString()).type).toBe("stream.ready");
+    expect(JSON.parse((await next(client)).data.toString()).type).toBe("stream.ready");
+    client.send("second frame");
+    for (const text of ["public greeting", "second frame"]) {
+      expect(await next(stream)).toEqual({ data: Buffer.from(text), binary: false });
+    }
+    await close(client); await close(stream); await close(host);
+  });
+
+  it("limits the negotiated greeting to a single small text frame", async () => {
+    const { url } = await start({ ticketTimeoutMs: 5_000 });
+    const host = await hostOnline(url);
+    for (const frames of [["x".repeat(257)], [Buffer.from("binary")], ["one", "two"]]) {
+      const client = new WebSocket(`${url}/v1/client`, { headers: { "X-Prospero-Greeting": "1" } });
+      await once(client, "open");
+      inbox(client);
+      client.send(JSON.stringify({ type: "client.open", v: 1, routeId, deviceId, token }));
+      expect(JSON.parse((await next(client)).data.toString()).earlyGreeting).toBe(true);
+      const closed = once(client, "close");
+      for (const frame of frames) client.send(frame);
+      expect((await closed)[0]).toBe(1008);
+    }
+    await close(host);
+  });
+
+  it("rejects URL query credentials and closes both peers for pre-ready stream data", async () => {
+    const { url, ephemeral } = await start({ ticketTimeoutMs: 5_000 });
     const rejected = new WebSocket(`${url}/v1/stream?ticket=must-not-be-here`);
     rejected.on("error", () => undefined);
     const status = await new Promise<number | undefined>((resolve) => {
@@ -554,9 +740,17 @@ describe("relay v1 independent data-plane service", () => {
     const offer = JSON.parse((await next(host)).data.toString()) as { streamId: string; ticket: string };
     const stream = await open(`${url}/v1/stream`);
     const clientClosed = once(client, "close"); const streamClosed = once(stream, "close");
+    // Separate TCP reads can let the in-memory store finish admission
+    // before the second send. Keep that send unambiguously pre-ready.
+    const gate = new DeferredGate();
+    vi.spyOn(ephemeral, "consumeRateLimit").mockImplementationOnce(async () => {
+      await gate.wait();
+      return { allowed: true, retryAfterMs: 0 };
+    });
     stream.send(JSON.stringify({ type: "stream.accept", v: 1, streamId: offer.streamId, ticket: offer.ticket }));
     stream.send("application data before stream.ready");
-    expect((await streamClosed)[0]).toBe(1008);
+    try { expect((await streamClosed)[0]).toBe(1008); }
+    finally { gate.release(); }
     expect((await clientClosed)[0]).toBe(1008);
     await close(host);
   });

@@ -1,0 +1,42 @@
+# Optional overlay. See quic/README.md for certificate and UID requirements.
+services:
+  relay:
+    environment:
+      RELAY_QUIC_SOCKET: /run/prospero/relay.sock
+    volumes:
+      - type: bind
+        source: ${RELAY_QUIC_RUNTIME:?set private runtime directory}
+        target: /run/prospero
+        bind: { create_host_path: false }
+
+  quic:
+    build: ./quic
+    command: ["0.0.0.0:8443", "/run/prospero/relay.sock", "/tls/leaf.der", "/tls/key.der", "/tls/intermediate.der"]
+    depends_on:
+      relay:
+        condition: service_healthy
+    ports:
+      - "443:8443/udp"
+    networks: [relay-public]
+    volumes:
+      - type: bind
+        source: ${RELAY_QUIC_RUNTIME:?set private runtime directory}
+        target: /run/prospero
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${RELAY_QUIC_TLS:?set private TLS directory}
+        target: /tls
+        read_only: true
+        bind: { create_host_path: false }
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    environment:
+      TOKIO_WORKER_THREADS: "2"
+    ulimits:
+      core: 0
+      nofile: { soft: 4096, hard: 4096 }

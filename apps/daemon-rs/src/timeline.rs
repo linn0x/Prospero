@@ -805,7 +805,18 @@ impl Store {
         {
             return Err(Error::Conflict);
         }
-        let part = query.part.unwrap_or(0);
+        self.timeline_text_for_record(session_id, &head, query.part.unwrap_or(0))
+    }
+
+    // Remote snapshots already have every head. Read the body in the same
+    // SQLite snapshot so it cannot belong to a later revision of that head.
+    pub(crate) fn timeline_text_for_record(
+        &self,
+        session_id: &str,
+        head: &TimelineRecord,
+        part: u32,
+    ) -> Result<TimelineTextPage> {
+        let id = &head.id;
         let offset = i64::from(part) * CONTENT_CHUNK_BYTES as i64;
         if offset > head.bytes || offset == head.bytes && part != 0 {
             return Err(Error::Invalid("body page is beyond the content".into()));

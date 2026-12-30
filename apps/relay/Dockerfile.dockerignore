@@ -1,0 +1,13 @@
+# Only Node build inputs. Keep the relay .env, local TLS material, sidecar
+# target directory and other apps out of the Node build context and cache.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!packages/protocol/package.json
+!packages/protocol/tsconfig.json
+!packages/protocol/src
+!apps/relay/package.json
+!apps/relay/tsconfig.json
+!apps/relay/src
+!apps/relay/migrations

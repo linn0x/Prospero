@@ -21,6 +21,8 @@ pub const MIN_PROTOCOL_VERSION: u8 = 5;
 pub const SUPPORTED_PROTOCOL_VERSIONS: &[u8] = &[16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 5];
 const DIR_C2S: u8 = 1;
 const DIR_S2C: u8 = 2;
+// Lane 1 only carries server replies. Commands retain one total order.
+const DIR_S2C_BULK: u8 = 3;
 const PROOF_NONCE: [u8; 24] = [0; 24];
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +57,10 @@ pub struct SecureChannel {
     send_dir: u8,
     send_count: u64,
     recv_count: u64,
+    // Set only after a mutually authenticated hello in the original text format.
+    pub(crate) binary: bool,
+    pub(crate) lanes: bool,
+    bulk_count: u64,
 }
 
 impl SecureChannel {
@@ -64,21 +70,47 @@ impl SecureChannel {
             send_dir,
             send_count: 0,
             recv_count: 0,
+            binary: false,
+            lanes: false,
+            bulk_count: 0,
         }
     }
 
     pub fn seal(&mut self, value: &Value) -> Result<String> {
-        let nonce = nonce_for(self.send_dir, self.send_count);
-        self.send_count = self
-            .send_count
+        let ciphertext = self.seal_box(value)?;
+        Ok(json!({ "c": BASE64_STANDARD.encode(ciphertext) }).to_string())
+    }
+
+    pub(crate) fn seal_box(&mut self, value: &Value) -> Result<Vec<u8>> {
+        self.seal_reply(value, false)
+    }
+
+    pub(crate) fn bulk_sent(&self) -> u64 {
+        self.bulk_count
+    }
+
+    // The visible routing byte selects a separate authenticated nonce
+    // domain. A relay cannot move a box to the other lane or replay it.
+    pub(crate) fn seal_reply(&mut self, value: &Value, bulk: bool) -> Result<Vec<u8>> {
+        let bulk = self.lanes && bulk && self.send_dir == DIR_S2C;
+        let (dir, count) = if bulk {
+            (DIR_S2C_BULK, &mut self.bulk_count)
+        } else {
+            (self.send_dir, &mut self.send_count)
+        };
+        let nonce = nonce_for(dir, *count);
+        *count = count
             .checked_add(1)
             .ok_or_else(|| Error::Invalid("secure channel counter overflow".into()))?;
         let plaintext = serde_json::to_vec(value)?;
-        let ciphertext = self
+        let mut bytes = self
             .cipher
             .encrypt(&Nonce::from(nonce), plaintext.as_slice())
             .map_err(|_| Error::Invalid("encrypt failed".into()))?;
-        Ok(json!({ "c": BASE64_STANDARD.encode(ciphertext) }).to_string())
+        if self.lanes {
+            bytes.insert(0, u8::from(bulk));
+        }
+        Ok(bytes)
     }
 
     pub fn open(&mut self, text: &str) -> Result<Value> {
@@ -91,20 +123,31 @@ impl SecureChannel {
         let ciphertext = BASE64_STANDARD
             .decode(ciphertext)
             .map_err(|_| Error::Invalid("invalid ciphertext".into()))?;
+        self.open_box(&ciphertext)
+    }
+
+    pub(crate) fn open_box(&mut self, ciphertext: &[u8]) -> Result<Value> {
         let recv_dir = if self.send_dir == DIR_C2S {
             DIR_S2C
         } else {
             DIR_C2S
         };
-        let nonce = nonce_for(recv_dir, self.recv_count);
+        let (dir, count, ciphertext) = match (self.lanes, ciphertext) {
+            (false, _) => (recv_dir, &mut self.recv_count, ciphertext),
+            (true, [0, rest @ ..]) => (recv_dir, &mut self.recv_count, rest),
+            (true, [1, rest @ ..]) if recv_dir == DIR_S2C => {
+                (DIR_S2C_BULK, &mut self.bulk_count, rest)
+            }
+            _ => return Err(Error::Invalid("invalid box lane".into())),
+        };
+        let nonce = nonce_for(dir, *count);
         let plaintext = self
             .cipher
-            .decrypt(&Nonce::from(nonce), ciphertext.as_slice())
+            .decrypt(&Nonce::from(nonce), ciphertext)
             .map_err(|_| {
                 Error::Invalid("decrypt failed (tampered, replayed, or counter out of sync)".into())
             })?;
-        self.recv_count = self
-            .recv_count
+        *count = count
             .checked_add(1)
             .ok_or_else(|| Error::Invalid("secure channel counter overflow".into()))?;
         serde_json::from_slice(&plaintext)
@@ -262,6 +305,55 @@ mod tests {
             .seal(&json!({"type":"connection.pong","id":"p1"}))
             .unwrap();
         assert_eq!(client.open(&pong).unwrap()["type"], "connection.pong");
+
+        // Switching wrappers must not reset a counter or change the authenticated bytes.
+        let value = json!({"type":"term.input","sid":"test","dataB64":"YQ=="});
+        let mut raw = client.seal_box(&value).unwrap();
+        raw[0] ^= 1;
+        assert!(server.open_box(&raw).is_err());
+        raw[0] ^= 1;
+        assert_eq!(server.open_box(&raw).unwrap(), value);
+        assert!(server.open_box(&raw).is_err());
+        assert!(
+            server
+                .open(&json!({"c": BASE64_STANDARD.encode(&raw)}).to_string())
+                .is_err()
+        );
+        assert_eq!(
+            client.open_box(&server.seal_box(&value).unwrap()).unwrap(),
+            value
+        );
+    }
+
+    #[test]
+    fn independent_reply_order_and_one_command_order() {
+        let mut rng = crypto_box::aead::OsRng;
+        let a = SecretKey::generate(&mut rng);
+        let b = SecretKey::generate(&mut rng);
+        let mut client = SecureChannel::new(SalsaBox::new(&b.public_key(), &a), DIR_C2S);
+        let mut server = SecureChannel::new(SalsaBox::new(&a.public_key(), &b), DIR_S2C);
+        for channel in [&mut client, &mut server] {
+            channel.binary = true;
+            channel.lanes = true;
+        }
+        let mut command = client.seal_box(&json!("key")).unwrap();
+        command[0] = 1;
+        assert!(server.open_box(&command).is_err());
+        command[0] = 0;
+        assert_eq!(server.open_box(&command).unwrap(), "key");
+        let mut first = server.seal_reply(&json!("chat"), true).unwrap();
+        let second = server.seal_reply(&json!("page"), true).unwrap();
+        let key = server.seal_reply(&json!("echo"), false).unwrap();
+        assert_eq!(server.bulk_sent(), 2);
+        first[0] = 0;
+        assert!(client.open_box(&first).is_err());
+        first[0] = 1;
+        assert!(client.open_box(&second).is_err());
+        assert_eq!(client.open_box(&key).unwrap(), "echo");
+        assert_eq!(client.open_box(&first).unwrap(), "chat");
+        assert!(client.open_box(&first).is_err());
+        assert_eq!(client.open_box(&second).unwrap(), "page");
+        assert!(client.open_box(&key).is_err());
     }
 
     #[test]

@@ -408,6 +408,8 @@ export const RelayStreamOfferSchema = z
   .object({
     type: z.literal("stream.offer"),
     v: relayVersion,
+    /** Only for a QUIC client and a host advertising X-Prospero-Quic. */
+    quic: z.literal(true).optional(),
     streamId: RelayStreamIdSchema,
     ticket: RelayStreamTicketSchema,
     deviceId: RelayDeviceIdSchema,
@@ -486,6 +488,8 @@ export const RelayClientPendingSchema = z
     type: z.literal("client.status"),
     v: relayVersion,
     status: z.literal("pending"),
+    /** Only for upgrades with X-Prospero-Greeting: 1. Hold one short public greeting until stream.ready. */
+    earlyGreeting: z.literal(true).optional(),
     streamId: RelayStreamIdSchema,
     expiresAt: RelayExpiresAtSchema,
   })
