@@ -3753,6 +3753,9 @@ impl Agents {
         };
         // Revision counters for streaming records that get rewritten in place.
         let mut revisions: HashMap<String, i64> = HashMap::new();
+        // What each tool was asked to do. The record is replaced whole when the
+        // result arrives, and a finished step still has to say what it ran.
+        let mut tool_inputs: HashMap<String, String> = HashMap::new();
         // Per-owner multi-step segment trackers so post-tool prose/reasoning
         // writes to `turn{turn}-answer-2`, etc., instead of overwriting pre-tool text.
         let mut text_segments: HashMap<Option<String>, StreamSegmentTracker> = HashMap::new();
@@ -4036,6 +4039,7 @@ impl Agents {
                         Some(slug) => format!("sub-{slug}-{call_id}"),
                         None => call_id.clone(),
                     };
+                    tool_inputs.insert(record.clone(), summary.clone());
                     pending.push(TimelineWrite {
                         id: record.clone(),
                         turn_id: format!("turn{turn}"),
@@ -4088,7 +4092,7 @@ impl Agents {
                             } else {
                                 ToolState::Success
                             },
-                            summary: String::new(),
+                            summary: tool_inputs.get(&record).cloned().unwrap_or_default(),
                             diff,
                             has_more,
                         },

@@ -1533,12 +1533,21 @@ fn summarize(mut value: String, maximum: usize) -> String {
 }
 
 fn tool_summary(input: &Value) -> String {
-    let picked = input
-        .get("command")
-        .or_else(|| input.get("file_path"))
-        .or_else(|| input.get("path"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    // The first that is there says best what the tool is about.
+    let picked = [
+        "command",
+        "file_path",
+        "notebook_path",
+        "pattern",
+        "query",
+        "url",
+        "path",
+        "description",
+        "prompt",
+    ]
+    .iter()
+    .find_map(|key| input.get(*key).and_then(Value::as_str))
+    .unwrap_or_default();
     summarize(picked.to_owned(), 2000)
 }
 

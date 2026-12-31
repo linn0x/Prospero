@@ -218,70 +218,167 @@ private final class TraceText: Block {
   override var texts: [ChatTextView] { open ? text.texts : [] }
 }
 
-private final class ToolView: Block {
-  private let mark = IconMark("code-xml", 15), name = label("", 14), state = label("", 12, Theme.muted), summary = Prose(.trace), line = Surface(Theme.hairline)
-  private var output: CodeBox?, record: TimelineRecord?, loading = false, shown = ""
-  private lazy var more = IconButton("external-link", L("Show output", "查看输出"), title: L("Show Output", "查看输出"), size: 13, font: .ui(ofSize: 12, weight: .medium), tint: Theme.text) { [weak self] in self?.toggle() }
+/// What a tool does, said in a word.
+private struct ToolKind {
+  var icon: String, verb: String
+  var command = false, path = false
+  static func of(_ name: String) -> ToolKind {
+    let key = name.lowercased()
+    func has(_ words: String...) -> Bool { words.contains { key.contains($0) } }
+    if has("bash", "shell", "exec", "command", "terminal") { return ToolKind(icon: "square-terminal", verb: L("Ran", "运行"), command: true) }
+    if has("web", "fetch", "browser") { return ToolKind(icon: "globe", verb: L("Web", "网页")) }
+    if has("todo", "plan") { return ToolKind(icon: "list-checks", verb: L("Plan", "计划")) }
+    if has("task", "agent") { return ToolKind(icon: "bot", verb: L("Task", "子任务")) }
+    if has("grep", "glob", "search", "find") || key == "ls" || has("list_dir") { return ToolKind(icon: "search", verb: L("Searched", "搜索")) }
+    if has("read", "view", "cat") { return ToolKind(icon: "file-text", verb: L("Read", "读取"), path: true) }
+    if has("write", "create") { return ToolKind(icon: "file-plus-2", verb: L("Wrote", "写入"), path: true) }
+    if has("edit", "patch", "replace", "filechange") { return ToolKind(icon: "pencil", verb: L("Edited", "编辑"), path: true) }
+    return ToolKind(icon: key.contains("__") ? "plug" : "wrench", verb: name)
+  }
+}
 
-  override init(frame: NSRect) {
-    super.init(frame: frame)
-    [mark, name, state, summary, more, line].forEach(addSubview)
-    state.alignment = .right
-    name.maximumNumberOfLines = 1
+/// One step on one line; a press opens it.
+private final class ToolRow: NSButton {
+  private let run: () -> Void
+  private let spinner = Spinner()
+  private var kind = ToolKind.of(""), detail = "", faint = false, status = TimelineRecord.ToolState.success, counts: (Int, Int)?
+  var open = false { didSet { needsDisplay = true } }
+  var opens = false { didSet { needsDisplay = true } }
+  private var hovering = false { didSet { needsDisplay = true } }
+  init(_ run: @escaping () -> Void) {
+    self.run = run
+    super.init(frame: .zero)
+    title = ""
+    isBordered = false
+    refusesFirstResponder = true
+    target = self
+    action = #selector(fire)
+    addSubview(spinner)
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
   }
   required init?(coder: NSCoder) { fatalError("not used") }
+  override func accessibilityPerformPress() -> Bool { DispatchQueue.main.async { self.performClick(nil) }; return true }
+  @objc private func fire() { run() }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func mouseEntered(with event: NSEvent) { hovering = true }
+  override func mouseExited(with event: NSEvent) { hovering = false }
 
-  func show(_ record: TimelineRecord, _ tool: String, _ status: TimelineRecord.ToolState, _ text: String) {
-    guard record != self.record else { return }
-    if self.record?.revision != record.revision, let output { output.removeFromSuperview(); self.output = nil }
-    self.record = record
-    name.stringValue = tool
-    state.stringValue = switch status { case .running: L("Running", "运行中"); case .success: L("Done", "已完成"); case .failed: L("Failed", "失败") }
-    state.textColor = status == .failed ? Theme.red : Theme.muted
-    let source = ChatRender.uncolored(status == .running || !text.isEmpty ? text : record.preview)
-    var lines = source.split(separator: "\n", maxSplits: 9, omittingEmptySubsequences: false).prefix(9).map { String($0.prefix(400)) }
-    if lines.count > 8 { lines[8] = "…" }
-    let short = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    if short != shown {
-      shown = short
-      summary.show(ChatRender.plain(ChatRender.code(short, size: 14, line: 22.4, color: Theme.muted), .trace))
-    }
-    changed()
+  /// `faint` marks a detail that is the step's output, for want of what it was asked.
+  func show(_ kind: ToolKind, _ detail: String, faint: Bool, _ state: TimelineRecord.ToolState, _ counts: (Int, Int)?) {
+    self.kind = kind; self.detail = detail; self.faint = faint; self.status = state; self.counts = counts
+    spinner.isHidden = state != .running
+    spinner.frame = NSRect(x: 6, y: 5, width: 16, height: 16)
+    let said = kind.verb + (detail.isEmpty ? "" : " " + detail)
+    setAccessibilityLabel(said)
+    toolTip = detail.count > 60 ? detail : nil
+    needsDisplay = true
   }
 
-  private func toggle() {
-    if let output { output.removeFromSuperview(); self.output = nil; more.label = L("Show Output", "查看输出"); changed(); ChatView.of(self)?.resized(); return }
-    guard let record, !loading, let chat = ChatView.of(self) else { return }
-    loading = true
-    Task {
-      defer { loading = false }
-      let text: String
-      do { text = try await chat.body(of: record) } catch { text = error.localizedDescription }
-      let box = CodeBox(limit: 360)
-      box.show(text, language: "", title: L("Output", "输出"))
-      output = box
-      addSubview(box)
-      more.label = L("Hide Output", "收起输出")
-      changed()
-      chat.resized()
+  override func draw(_ rect: NSRect) {
+    if opens, hovering || isHighlighted { Theme.hover.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill() }
+    let failed = status == .failed, middle = bounds.height / 2
+    if status != .running { Icon.image(kind.icon, 15).drawTemplate(in: NSRect(x: 6, y: middle - 7.5, width: 15, height: 15), failed ? Theme.red : Theme.muted, 1) }
+    var right = bounds.width - 8
+    if opens, hovering || open { Icon.image(open ? "chevron-down" : "chevron-right", 13).drawTemplate(in: NSRect(x: right - 13, y: middle - 6.5, width: 13, height: 13), Theme.muted, 1); right -= 19 }
+    let tail = NSMutableAttributedString()
+    if let counts {
+      tail.append(NSAttributedString(string: "+\(counts.0)", attributes: [.foregroundColor: Theme.added]))
+      tail.append(NSAttributedString(string: " −\(counts.1)", attributes: [.foregroundColor: Theme.removed]))
+      tail.addAttribute(.font, value: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), range: NSRange(location: 0, length: tail.length))
     }
+    if failed { tail.append(NSAttributedString(string: (tail.length > 0 ? "  " : "") + L("Failed", "失败"), attributes: [.font: NSFont.ui(ofSize: 12), .foregroundColor: Theme.red])) }
+    if tail.length > 0 { let size = tail.size(); tail.draw(at: NSPoint(x: right - size.width, y: (middle - size.height / 2).rounded())); right -= size.width + 10 }
+    let verb = NSAttributedString(string: kind.verb, attributes: [.font: NSFont.ui(ofSize: 13.5), .foregroundColor: failed ? Theme.red : Theme.muted])
+    let wide = min(verb.size().width, max(0, right - 29))
+    verb.draw(with: NSRect(x: 29, y: (middle - verb.size().height / 2).rounded(), width: wide, height: verb.size().height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    let x = 29 + wide + 8
+    guard !detail.isEmpty, right - x > 24 else { return }
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = kind.path ? .byTruncatingMiddle : .byTruncatingTail
+    let words = NSAttributedString(string: detail, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular), .foregroundColor: faint ? Theme.muted : Theme.text, .paragraphStyle: style])
+    let high = ceil(words.size().height)
+    words.draw(with: NSRect(x: x, y: (middle - high / 2).rounded(), width: right - x, height: high), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+  }
+}
+
+/// A step of the agent: what it ran, and behind a press what came of it.
+private final class ToolView: Block {
+  private lazy var row = ToolRow { [weak self] in self?.toggle() }
+  private var record: TimelineRecord?, input = "", diff: FileDiff?, command = false
+  private var boxes: [CodeBox] = [], output: CodeBox?, loaded: Int64 = -1
+  private(set) var open = false
+
+  override init(frame: NSRect) { super.init(frame: frame); addSubview(row) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  func show(_ record: TimelineRecord, _ tool: String, _ status: TimelineRecord.ToolState, _ text: String, _ diff: FileDiff?) {
+    guard record != self.record else { return }
+    self.record = record
+    self.diff = diff
+    let kind = ToolKind.of(tool)
+    command = kind.command
+    input = ChatRender.uncolored(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    // Entries of before the daemon kept the input have only their output to show.
+    let source = input.isEmpty ? ChatRender.uncolored(record.preview).trimmingCharacters(in: .whitespacesAndNewlines) : input
+    let lines = source.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
+    let first = lines.first.map { String($0.prefix(300)) } ?? ""
+    row.show(kind, lines.count > 1 ? first + " …" : first, faint: input.isEmpty, status, diff.map { ($0.additions, $0.deletions) })
+    row.opens = record.bytes > 0 || diff?.patch.isEmpty == false || long
+    if open { fill() }
+    changed()
+  }
+  /// More than its line holds.
+  private var long: Bool { input.contains("\n") || input.count > 90 }
+
+  private func toggle() {
+    guard row.opens || open else { return }
+    open.toggle()
+    row.open = open
+    if open { fill() } else { boxes.forEach { $0.removeFromSuperview() }; boxes = []; output = nil; loaded = -1 }
+    changed()
+    ChatView.of(self)?.resized()
+  }
+
+  private func fill() {
+    guard let record else { return }
+    boxes.forEach { $0.removeFromSuperview() }
+    boxes = []
+    if long {
+      let box = CodeBox(limit: 240)
+      box.show(input, language: command ? "bash" : "", title: command ? L("Command", "命令") : L("Input", "输入"))
+      boxes.append(box)
+    }
+    if let diff, !diff.patch.isEmpty {
+      let box = CodeBox(limit: 480)
+      box.show(diff.patch + (diff.truncated == true ? "\n…" : ""), language: "diff", title: diff.path)
+      boxes.append(box)
+    }
+    if record.bytes > 0 {
+      let box = output ?? CodeBox(limit: 360)
+      if output == nil { box.show(record.preview, language: "", title: L("Output", "输出")) }
+      output = box
+      boxes.append(box)
+      // The preview is the beginning; the rest is read once for each state of the entry.
+      if record.bytes > Int64(TimelineRecord.previewBytes), loaded != record.revision, let chat = ChatView.of(self) {
+        loaded = record.revision
+        Task { [weak self] in
+          guard let text = try? await chat.body(of: record), let self, self.output === box, self.record?.revision == record.revision else { return }
+          box.show(text, language: "", title: L("Output", "输出"))
+          changed()
+          chat.resized()
+        }
+      } else if record.bytes <= Int64(TimelineRecord.previewBytes) { box.show(record.preview, language: "", title: L("Output", "输出")) }
+    } else { output = nil }
+    boxes.forEach(addSubview)
   }
 
   override func arrange(_ width: CGFloat) -> CGFloat {
-    mark.frame = NSRect(x: 0, y: 3, width: 15, height: 15)
-    name.frame = NSRect(x: 21, y: 1, width: width - 121, height: 19)
-    state.frame = NSRect(x: width - 90, y: 3, width: 90, height: 16)
-    var y: CGFloat = 27
-    if !shown.isEmpty { let height = summary.fit(width); summary.frame = NSRect(x: 0, y: y, width: width, height: height); y += height + 6 }
-    summary.isHidden = shown.isEmpty
-    more.isHidden = (record?.bytes ?? 0) == 0
-    if !more.isHidden { more.frame = NSRect(x: 0, y: y, width: more.wantedWidth, height: 26); y += 30 }
-    if let output { let height = output.fit(width); output.frame = NSRect(x: 0, y: y, width: width, height: height); y += height + 8 }
-    y += 6
-    line.frame = NSRect(x: 0, y: y, width: width, height: 1)
-    return y + 1
+    row.frame = NSRect(x: -6, y: 0, width: width + 6, height: 26)
+    var y: CGFloat = 26
+    for box in boxes { let height = box.fit(width - 23); box.frame = NSRect(x: 23, y: y + 4, width: width - 23, height: height); y += height + 8 }
+    return boxes.isEmpty ? y : y + 4
   }
-  override var texts: [ChatTextView] { summary.texts + (output?.texts ?? []) }
+  override var texts: [ChatTextView] { boxes.flatMap(\.texts) }
 }
 
 /// One line: something that was asked or done and needs nothing more.
@@ -734,8 +831,7 @@ final class TurnView: Block {
   private var views: [String: Block] = [:]
   private var users: [Block] = [], trace: [Block] = [], outcomes: [Block] = []
   private lazy var process = ProcessButton { [weak self] in self?.toggle() }
-  private let rail = Surface(Theme.borderStrong), status = label("", 12, Theme.muted)
-  private var dots: [Surface] = []
+  private let status = label("", 12, Theme.muted)
   private var changes: ChangesView?, results: ResultFiles?
   /// What the user chose; otherwise open while the turn runs.
   private var chosen: Bool?
@@ -746,7 +842,7 @@ final class TurnView: Block {
     super.init(frame: frame)
     // All turns move on every frame of a resize, and nobody listens.
     postsFrameChangedNotifications = false
-    [process, rail, status].forEach(addSubview)
+    [process, status].forEach(addSubview)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -776,7 +872,7 @@ final class TurnView: Block {
         text.show(store.text(record))
         return text
       case .reasoning: let text = view(record, "r") { TraceText(thoughts: true) }; text.show(store.text(record)); return text
-      case .tool(let name, let state, let summary, _): let tool = view(record, "c") { ToolView() }; tool.show(record, name, state, summary); return tool
+      case .tool(let name, let state, let summary, let diff): let tool = view(record, "c") { ToolView() }; tool.show(record, name, state, summary, diff); return tool
       case .permission(let request, let name, let resolved):
         if resolved {
           let label = record.allowed.map { $0 ? L("Allowed", "已允许") : L("Denied", "已拒绝") } ?? L("Handled", "已处理")
@@ -827,8 +923,6 @@ final class TurnView: Block {
       if turn.activity.contains(where: { key.hasSuffix($0.id) }) { view.removeFromSuperview() } else { view.removeFromSuperview(); views[key] = nil }
     }
     for view in users + trace + outcomes where view.superview !== self { addSubview(view) }
-    while dots.count < trace.count { let dot = Surface(Theme.muted, radius: 3.5); dots.append(dot); addSubview(dot) }
-    while dots.count > trace.count { dots.removeLast().removeFromSuperview() }
     // Also before the first step, so a message that was sent shows that it is being answered.
     process.isHidden = turn.activity.isEmpty && (turn.completed || turn.job != nil || !turn.outcomes.isEmpty)
     process.show(turn.activity.count, open: isOpen, done: turn.completed, now: Self.doing(turn.activity.last))
@@ -857,7 +951,9 @@ final class TurnView: Block {
   private static func doing(_ record: TimelineRecord?) -> String {
     switch record?.body {
     case .reasoning: L("Reasoning", "正在思考")
-    case .tool(let name, .running, _, _): L("Running \(name.prefix(40))", "正在运行 \(name.prefix(40))")
+    case .tool(let name, .running, let summary, _):
+      { let kind = ToolKind.of(name), what = summary.split(separator: "\n").first.map { String($0.prefix(48)) } ?? ""
+        return kind.command || kind.path ? "\(kind.verb) \(what)" : L("Running \(name.prefix(40))", "正在运行 \(name.prefix(40))") }()
     case .subagent: L("Working with a helper", "正在协调子任务")
     case .message: L("Writing", "正在生成回答")
     default: L("Working", "执行过程")
@@ -876,16 +972,12 @@ final class TurnView: Block {
       y += height + gap
     }
     users.forEach { place($0) }
-    if !process.isHidden { process.frame = NSRect(x: -11, y: y, width: process.wantedWidth, height: 28); y += 28 + (trace.isEmpty ? 22 : 16) }
-    rail.isHidden = trace.isEmpty
-    if !trace.isEmpty {
-      let top = y
-      for (index, view) in trace.enumerated() {
-        dots[index].frame = NSRect(x: 4, y: y + 7, width: 7, height: 7)
-        place(view, x: 23, gap: 18)
-      }
-      rail.frame = NSRect(x: 7, y: top - 8, width: 1, height: y - top - 6)
-      y += 4
+    if !process.isHidden { process.frame = NSRect(x: -11, y: y, width: min(width + 11, process.wantedWidth), height: 28); y += 28 + (trace.isEmpty ? 22 : 8) }
+    // Steps stand close as one list; words between them have air.
+    for (index, view) in trace.enumerated() {
+      let next = index + 1 < trace.count ? trace[index + 1] : nil
+      let close = (view as? ToolView)?.open == false && (next as? ToolView)?.open == false
+      place(view, gap: next == nil ? 22 : close ? 2 : 12)
     }
     outcomes.forEach { place($0) }
     if let results { place(results) }

@@ -78,10 +78,10 @@ try:
     paste("line\n" * 9); time.sleep(.5); assert latest not in buttons(), "a taller field leaves the end in view"; key(0, "c"); key(51); time.sleep(.5); assert latest not in buttons(), "and so does a shorter one"; ok("the end stays in view")
     # A picture alone on the clipboard can be pasted, whatever the user's own clipboard holds.
     run("board", board); key(9, "c"); picture = T("Pasted picture.png", "粘贴的图片.png"); until(lambda: picture in buttons(), "the picture"); assert press(T("Remove ", "移除 ") + picture) or press(picture); until(lambda: picture not in buttons(), "the picture is gone"); ok("paste a picture")
-    button = T("Work", "查看过程") + "  3"; assert press(button), "work button"; until(lambda: "12 passed" in texts(), "the work unfolds"); up(); shot("chat-process")
+    button = T("Work", "查看过程") + "  3"; step = T("Ran", "运行") + " npm test"; assert press(button), "work button"; until(lambda: step in buttons(), "the work unfolds"); assert T("Read", "读取") + " src/login.ts" in buttons() and "12 passed" not in texts(), "a step is one line that says what ran"; up(); shot("chat-process")
     assert press("+问题出在"); key(8, "c"); copied = run("board", board, "-").stdout
     assert "问题出在 redirectAfterLogin()：" in copied and not any(c in copied for c in "\u2009\u200a\u2028"), repr(copied[:300]); ok("copied text has nothing invisible in it"); key(119)
-    assert press(T("Show output", "查看输出")); until(lambda: T("Output", "输出") + "\n" in texts(), "output of a tool"); assert press(button); until(lambda: "12 passed" not in texts(), "the work folds"); ok("work and tool output")
+    assert press(step); until(lambda: T("Output", "输出") + "\n" in texts() and "12 passed" in texts(), "output of a tool"); shot("chat-step"); assert press(button); until(lambda: "12 passed" not in texts() and step not in buttons(), "the work folds"); ok("work and tool output")
 
     say("approve this"); until(lambda: T("Check whether", "请确认这项") in texts(), "approval card"); shot("chat-permission"); assert press(T("Deny", "拒绝")); until(lambda: "refused" in texts(), "denied"); until(idle, "idle")
     say("approve this"); until(lambda: T("Check whether", "请确认这项") in texts(), "second approval"); assert press(T("Allow Once", "允许一次")); until(lambda: "allowed" in texts(), "allowed"); until(idle, "idle"); ok("approvals")

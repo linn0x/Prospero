@@ -4508,7 +4508,8 @@ fn timeline_record_events(store: &Store, sid: &str, record: &TimelineRecord) -> 
                     "kind":"tool.end",
                     "callId":record.id,
                     "state":state_wire,
-                    "summary":summary,
+                    // The phone reads this as the result, and the record's summary is the input.
+                    "summary":"",
                     "hasMore":has_more,
                     "diff":diff,
                 }));
