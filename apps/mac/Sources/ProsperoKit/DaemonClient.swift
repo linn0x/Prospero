@@ -170,15 +170,26 @@ public struct DaemonClient: Sendable {
 
   // MARK: Events
 
-  public enum Event: Equatable, Sendable { case change(ChangeEvent), resync }
+  public enum Event: Equatable, Sendable { case change(ChangeEvent), resync, live(LiveText) }
+  /// More text of an entry, ahead of the store: what follows its first `offset` bytes.
+  public struct LiveText: Decodable, Equatable, Sendable {
+    public var id: String
+    public var offset: Int
+    public var text: String
+    public init(id: String, offset: Int, text: String) { self.id = id; self.offset = offset; self.text = text }
+  }
 
-  /// Changes after `sequence`, until the daemon closes the stream.
-  public func events(scope: String, after sequence: Int64) -> AsyncThrowingStream<Event, Error> {
+  /// Changes after `sequence`, until the daemon closes the stream. With `live`,
+  /// the text of a session's entries also comes as it arrives, before it is
+  /// stored; the daemon then stores it less often.
+  public func events(scope: String, after sequence: Int64, live: Bool = false) -> AsyncThrowingStream<Event, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         do {
           var request = try request("GET", "/v1/events/stream", ["scope": scope, "afterSeq": String(sequence)], timeout: 86_400 * 365)
           request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+          // A header, not a query item: a daemon that does not know it ignores it.
+          if live { request.setValue("1", forHTTPHeaderField: "prospero-live") }
           let (bytes, response) = try await Self.session.bytes(for: request)
           let status = (response as? HTTPURLResponse)?.statusCode ?? 0
           guard status == 200 else { throw Self.failure(status, Data()) }
@@ -187,6 +198,7 @@ public struct DaemonClient: Sendable {
             guard let frame = try parser.push(byte) else { continue }
             switch frame.event {
             case "change": continuation.yield(.change(try JSONDecoder().decode(ChangeEvent.self, from: frame.data)))
+            case "live": continuation.yield(.live(try JSONDecoder().decode(LiveText.self, from: frame.data)))
             case "resync": continuation.yield(.resync)
             case "failure": throw URLError(.badServerResponse)
             default: break

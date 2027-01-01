@@ -94,6 +94,8 @@ try:
 
     say("stream"); until(lambda: "第 3 节" in texts(), "text while it arrives"); assert not idle(); shot("chat-stream")
     def crash(): old = connection()["pid"]; os.kill(old, signal.SIGKILL); until(lambda: connection()["pid"] != old and call("/v1/health")["status"], "daemon again", 20)
+    # The screen is up to a second ahead of the store, and a killed daemon keeps only what it stored.
+    until(lambda: "第 3 节" in items()[-1]["preview"], "the store has it within a second", 4)
     crash(); until(lambda: call("/v1/sessions/" + s)["lifecycle"] == "archived", "an interrupted conversation is archived")
     call(f"/v1/sessions/{s}/resume", {"nativeId": None}); time.sleep(1.5); key(18, "c"); until(lambda: "第 3 节" in texts(), "its messages are there after resuming"); say("333 again"); until(lambda: "echo 333 again" in texts(), "and it goes on", 20); until(idle, "idle"); ok("daemon crash during an answer")
 

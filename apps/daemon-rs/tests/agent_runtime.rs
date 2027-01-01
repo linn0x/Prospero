@@ -280,6 +280,14 @@ elif scenario == "hang":
     with open(os.path.join(cwd, "fake.pid"), "w") as pid:
         pid.write(str(os.getpid()))
     time.sleep(30)
+elif scenario == "saying":
+    # In the middle of an answer, and no more of it comes.
+    emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}})
+    emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "said so far"}}})
+    sys.stdout.flush()
+    with open(os.path.join(cwd, "said"), "w") as said:
+        said.write("1")
+    time.sleep(30)
 elif scenario == "queuedrain":
     # Each chained turn is a fresh process (with --resume); log every prompt
     # so tests can prove FIFO queue dispatch reached the CLI.
@@ -2485,6 +2493,41 @@ async fn recovery_archives_active_run_without_replaying_turn() {
     unsafe {
         std::env::remove_var("PROSPERO_CLAUDE_BIN");
     }
+}
+
+/// Text waits up to a second for the store. A daemon that is asked to stop
+/// in that second stores it first: it may have been on someone's screen.
+#[tokio::test]
+async fn text_that_waits_is_stored_when_the_daemon_stops() {
+    let _guard = SERIAL.lock().await;
+    let harness = Harness::new("saying").await;
+    let head = harness.create().await;
+    harness
+        .agents
+        .send(&head.id, "go".into(), None, Vec::new())
+        .await
+        .unwrap();
+    let said = harness.workspace.path().join("said");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !said.exists() {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The daemon has read it by now, and holds it.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    harness.agents.shutdown().await.unwrap();
+    let records = harness.records(&head.id).await;
+    assert!(
+        records.iter().any(|(_, body, preview)| matches!(
+            body,
+            TimelineBody::Message {
+                role: prosperod_rs::protocol::MessageRole::Assistant,
+                ..
+            }
+        ) && preview == "said so far"),
+        "{records:?}"
+    );
+    harness.database.shutdown().await.unwrap();
 }
 
 #[tokio::test]

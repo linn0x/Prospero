@@ -41,6 +41,9 @@ public struct TimelineRecord: Decodable, Hashable, Identifiable, Sendable {
   public var allowed, cancelled: Bool?
   public var preview: String
   public var bytes, generation: Int64
+  /// How far its text is known beyond what is stored, in bytes: it says that
+  /// the entry looks different now, though the store has nothing new of it.
+  public var ahead = 0
 
   public init(id: String, turn: String = "t", position: Int64, revision: Int64 = 1, body: Body, preview: String = "", bytes: Int64? = nil, generation: Int64 = 1) {
     self.id = id; turnId = turn; self.position = position; self.revision = revision; self.body = body
@@ -250,6 +253,10 @@ public final class TimelineStore {
 
   private struct Text { var parts: [String]; var bytes, generation: Int64; lazy var whole = parts.joined() }
   private var texts: [String: Text] = [:]
+  /// Text that came ahead of the store: the bytes of an entry from `start` on,
+  /// and the whole text it makes with what is stored up to `over` bytes.
+  private struct Ahead { var start: Int; var bytes: Data; var whole: (over: Int, count: Int, text: String)? }
+  private var ahead: [String: Ahead] = [:]
   private let endpoint: @Sendable () -> DaemonEndpoint?
   private var client: DaemonClient?
   private var sequence: Int64 = 0
@@ -260,7 +267,46 @@ public final class TimelineStore {
 
   public init(_ session: String, endpoint: @escaping @Sendable () -> DaemonEndpoint?) { self.session = session; self.endpoint = endpoint }
 
-  public func text(_ record: TimelineRecord) -> String { texts[record.id]?.whole ?? record.preview }
+  public func text(_ record: TimelineRecord) -> String {
+    let stored = texts[record.id]?.whole ?? record.preview
+    guard var more = ahead[record.id] else { return stored }
+    // How far the stored text goes, in the bytes the daemon counts.
+    let over = Int(texts[record.id]?.bytes ?? record.bytes)
+    if over >= more.start + more.bytes.count { ahead[record.id] = nil; return stored }
+    // A text too long to be read whole is not all here: nothing can follow it.
+    if stored.utf8.count != over { return stored }
+    // What lies between the two has not been read yet; it is on its way.
+    if over < more.start { return stored }
+    if let whole = more.whole, whole.over == over, whole.count == more.bytes.count { return whole.text }
+    let text = stored + String(decoding: more.bytes.dropFirst(over - more.start), as: UTF8.self)
+    more.whole = (over, more.bytes.count, text)
+    ahead[record.id] = more
+    return text
+  }
+
+  /// Text arrived before the store has it. It joins what came before it. Where
+  /// some is missing in between, the store fills that within a second; until
+  /// then the text that is shown stays as it is, and never gets shorter.
+  func arrived(_ live: DaemonClient.LiveText) {
+    let bytes = Data(live.text.utf8), at = records.lastIndex { $0.id == live.id }
+    if var run = ahead[live.id] {
+      let end = run.start + run.bytes.count
+      if live.offset >= run.start, live.offset <= end {
+        guard end - live.offset < bytes.count else { return }
+        run.bytes.append(bytes.dropFirst(end - live.offset))
+        ahead[live.id] = run
+      } else {
+        let over = at.map { Int(texts[live.id]?.bytes ?? records[$0].bytes) } ?? 0
+        if end > over, run.start <= over { return }
+        ahead[live.id] = Ahead(start: live.offset, bytes: bytes)
+      }
+    } else {
+      ahead[live.id] = Ahead(start: live.offset, bytes: bytes)
+    }
+    guard let at, let run = ahead[live.id] else { return }
+    records[at].ahead = run.start + run.bytes.count
+    publish()
+  }
 
   public func start() {
     guard loop == nil else { return }
@@ -294,14 +340,26 @@ public final class TimelineStore {
       if !loaded { try await load(client) }
       reached = true
       report(nil)
-      for try await event in client.events(scope: "timeline:\(session)", after: sequence) {
+      for try await event in client.events(scope: "timeline:\(session)", after: sequence, live: true) {
+        if case .live(let text) = event { arrived(text); continue }
         guard case .change(let change) = event else { loaded = false; break }
         sequence = max(sequence, change.seq)
         pending.insert(change.entityId)
         flushSoon(client)
       }
     } catch {}
+    // No more text comes this way: the store says what there is from here on.
+    if dropAhead() { publish() }
     return reached
+  }
+
+  /// Forgets the text that came ahead of the store. True when an entry looks different for it.
+  private func dropAhead() -> Bool {
+    guard !ahead.isEmpty else { return false }
+    ahead = [:]
+    var changed = false
+    for at in records.indices where records[at].ahead != 0 { records[at].ahead = 0; changed = true }
+    return changed
   }
 
   private func load(_ client: DaemonClient) async throws {
@@ -311,6 +369,7 @@ public final class TimelineStore {
     let next = try await read(items, client)
     try Task.checkCancellation()
     texts = next
+    ahead = [:]
     records = items
     sequence = page.revision
     hasOlder = (items.first?.position ?? 1) > 1
@@ -386,13 +445,23 @@ public final class TimelineStore {
     var places = Dictionary(uniqueKeysWithValues: records.enumerated().map { ($1.id, $0) }), changed = false, added = false
     for record in found {
       if let at = places[record.id] {
-        if record.revision > records[at].revision { records[at] = record; changed = true }
+        // What came ahead belongs to the text as it was; a rewritten one starts over.
+        if record.generation != records[at].generation { ahead[record.id] = nil }
+        if record.revision > records[at].revision {
+          records[at] = record
+          records[at].ahead = ahead[record.id].map { $0.start + $0.bytes.count } ?? 0
+          changed = true
+        }
       } else if record.position > (records.first?.position ?? 0) || !hasOlder {
         places[record.id] = records.count
         records.append(record)
+        records[records.count - 1].ahead = ahead[record.id].map { $0.start + $0.bytes.count } ?? 0
         added = true
       }
     }
+    // A turn that is over has all of its text in the store. What came ahead
+    // and is not there was lost on the way, and is not shown as if it were kept.
+    if found.contains(where: { if case .turnEnd = $0.body { true } else { false } }), dropAhead() { changed = true }
     if added { records.sort { $0.position < $1.position } }
     if added || changed { publish() }
   }

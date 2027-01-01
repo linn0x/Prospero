@@ -4739,7 +4739,7 @@ async fn remote_chat_attach(
     if !state.chat_watches.contains_key(&sid) {
         state
             .chat_watches
-            .insert(sid.clone(), api.agents.watch(&sid));
+            .insert(sid.clone(), api.agents.watch(&sid, false));
     }
     if let Some(after) = last_seq {
         let prior_tools = state
@@ -8953,9 +8953,38 @@ struct Subscription {
     stopped: watch::Receiver<bool>,
     ended: bool,
     announced: bool,
+    /// The store has to be asked: something changed, or nothing was asked yet.
+    asking: bool,
     _permit: tokio::sync::OwnedSemaphorePermit,
     /// A listener to the entries of a session has it on screen.
     _watching: Option<crate::agent::Watching>,
+    /// The session whose text this listener takes as it arrives, and that text.
+    live: Option<(
+        String,
+        tokio::sync::broadcast::Receiver<crate::agent::LiveText>,
+    )>,
+}
+
+/// Text that arrived for the session, when this listener asked for it.
+async fn next_live_text(
+    live: &mut Option<(
+        String,
+        tokio::sync::broadcast::Receiver<crate::agent::LiveText>,
+    )>,
+) -> crate::agent::LiveText {
+    let Some((session, texts)) = live else {
+        return std::future::pending().await;
+    };
+    loop {
+        match texts.recv().await {
+            Ok(text) if *text.session == **session => return text,
+            // What was missed is read from the store when it gets there.
+            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                return std::future::pending().await;
+            }
+        }
+    }
 }
 
 async fn subscribe(
@@ -8990,10 +9019,16 @@ async fn subscribe(
             store.events(&scope, cursor, 1)
         })
         .await?;
-    let watching = query
-        .scope
-        .strip_prefix("timeline:")
-        .map(|session| api.agents.watch(session));
+    // A listener that shows text as it arrives says so. The store may then lag
+    // behind for this session; one that does not say so reads all of it there.
+    let takes_live = headers
+        .get("prospero-live")
+        .is_some_and(|value| value.as_bytes() == b"1");
+    let session = query.scope.strip_prefix("timeline:");
+    let live = session
+        .filter(|_| takes_live)
+        .map(|session| (session.to_owned(), api.agents.live_text()));
+    let watching = session.map(|session| api.agents.watch(session, takes_live));
     let state = Subscription {
         api,
         scope: query.scope,
@@ -9003,8 +9038,10 @@ async fn subscribe(
         stopped,
         ended: false,
         announced: false,
+        asking: true,
         _permit: permit,
         _watching: watching,
+        live,
     };
     let stream = stream::unfold(state, |mut state| async move {
         loop {
@@ -9025,6 +9062,20 @@ async fn subscribe(
                         .data(data)),
                     state,
                 ));
+            }
+            if !std::mem::take(&mut state.asking) {
+                tokio::select! {
+                    result = state.changed.changed() => {
+                        if result.is_err() { return None; }
+                        state.asking = true;
+                    }
+                    _ = state.stopped.changed() => return None,
+                    text = next_live_text(&mut state.live) => {
+                        let data = json!({"id": text.record, "offset": text.offset, "text": text.text});
+                        return Some((Ok(Event::default().event("live").data(data.to_string())), state));
+                    }
+                }
+                continue;
             }
             state.changed.borrow_and_update();
             let scope = state.scope.clone();
@@ -9048,6 +9099,8 @@ async fn subscribe(
                     return Some((Ok(Event::default().event("resync").data(data)), state));
                 }
                 Ok(page) if !page.items.is_empty() => {
+                    // A full page may have more behind it.
+                    state.asking = true;
                     state.pending = page.items.into();
                     continue;
                 }
@@ -9061,10 +9114,6 @@ async fn subscribe(
                         state,
                     ));
                 }
-            }
-            tokio::select! {
-                result = state.changed.changed() => { if result.is_err() { return None; } }
-                _ = state.stopped.changed() => return None,
             }
         }
     });

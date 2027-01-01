@@ -31,9 +31,36 @@ use crate::worker::Database;
 pub(crate) const MAX_TURNS: usize = 512;
 const CROSS_MODEL_CHECK_LEASE_MILLIS: i64 = 60_000;
 const STREAM_FLUSH_COALESCE_DELAY: Duration = Duration::from_millis(45);
-/// Text that nobody is looking at is stored this often. Every store of a
-/// growing text costs about a dozen pages of the database, whatever its size.
+/// Text that nobody needs from the store at once is stored this often. Every
+/// store of a growing text costs a dozen pages of the database or more.
 const STREAM_FLUSH_UNWATCHED_DELAY: Duration = Duration::from_secs(1);
+
+/// More text of an entry that is stored: what follows its first `offset`
+/// bytes. It is sent as it arrives to those who can show it before the store
+/// has it.
+#[derive(Clone, Debug)]
+pub struct LiveText {
+    pub session: Arc<str>,
+    pub record: String,
+    pub offset: usize,
+    pub text: String,
+}
+
+/// Who follows a session as its text arrives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Watchers {
+    /// Those who read the text from the store, and need it there at once.
+    stored: usize,
+    /// Those who take the text as it arrives; see [`LiveText`].
+    live: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Watched {
+    No,
+    Live,
+    Stored,
+}
 const FAN_IN_CLAIM_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
 
 struct TurnOutcome {
@@ -155,6 +182,51 @@ fn remember_stored(stored: &mut HashMap<String, String>, written: Vec<TimelineWr
             text.push_str(&write.text);
         }
     }
+}
+
+/// Sends on what the texts that wait have grown by since they were last sent
+/// or stored. False when one of them did not grow but changed: what was sent
+/// of it is then wrong, and the store has to be written to put it right.
+fn send_live_text(
+    live: &tokio::sync::broadcast::Sender<LiveText>,
+    session: &Arc<str>,
+    pending: &[TimelineWrite],
+    stored: &HashMap<String, String>,
+    shown: &mut HashMap<String, String>,
+) -> bool {
+    let mut grown = true;
+    for write in pending {
+        if !write.replace
+            || !matches!(
+                write.body,
+                TimelineBody::Message { .. } | TimelineBody::Reasoning
+            )
+        {
+            continue;
+        }
+        // An entry the store does not have yet is not known to anyone.
+        let Some(known) = shown.get(&write.id).or_else(|| stored.get(&write.id)) else {
+            continue;
+        };
+        if !write.text.starts_with(known.as_str()) {
+            shown.remove(&write.id);
+            grown = false;
+            continue;
+        }
+        if write.text.len() == known.len() {
+            continue;
+        }
+        let offset = known.len();
+        // Nobody listening is no failure.
+        let _ = live.send(LiveText {
+            session: session.clone(),
+            record: write.id.clone(),
+            offset,
+            text: write.text[offset..].to_owned(),
+        });
+        shown.insert(write.id.clone(), write.text.clone());
+    }
+    grown
 }
 
 fn upsert_pending_write(
@@ -837,10 +909,11 @@ struct State {
     closed: AtomicBool,
     failed: AtomicBool,
     changed: watch::Sender<u64>,
-    /// How many are looking at each session right now, and a count that moves
+    /// Who is looking at each session right now, and a count that moves
     /// whenever one begins to.
-    watchers: std::sync::Mutex<HashMap<String, usize>>,
+    watchers: std::sync::Mutex<HashMap<String, Watchers>>,
     watching: watch::Sender<u64>,
+    live: tokio::sync::broadcast::Sender<LiveText>,
     control_environment: std::sync::Mutex<Option<crate::control_cli::ControlEnvironment>>,
     execution_environment: Mutex<HashMap<String, Vec<(String, String)>>>,
     swarm_environment: std::sync::Mutex<HashMap<String, Vec<(String, String)>>>,
@@ -883,6 +956,7 @@ pub struct Agents(Arc<State>);
 pub struct Watching {
     state: Arc<State>,
     session: String,
+    live: bool,
 }
 
 impl Drop for Watching {
@@ -890,8 +964,12 @@ impl Drop for Watching {
         if let Ok(mut watchers) = self.state.watchers.lock()
             && let Some(count) = watchers.get_mut(&self.session)
         {
-            *count -= 1;
-            if *count == 0 {
+            if self.live {
+                count.live -= 1;
+            } else {
+                count.stored -= 1;
+            }
+            if *count == Watchers::default() {
                 watchers.remove(&self.session);
             }
         }
@@ -912,6 +990,7 @@ impl Agents {
             changed: watch::channel(0).0,
             watchers: std::sync::Mutex::new(HashMap::new()),
             watching: watch::channel(0).0,
+            live: tokio::sync::broadcast::channel(256).0,
             control_environment: std::sync::Mutex::new(None),
             execution_environment: Mutex::new(HashMap::new()),
             swarm_environment: std::sync::Mutex::new(HashMap::new()),
@@ -923,10 +1002,17 @@ impl Agents {
     }
 
     /// Says that someone follows the text of this session as it arrives, until
-    /// the value is dropped. Its text is then stored as fast as it is shown.
-    pub fn watch(&self, session_id: &str) -> Watching {
+    /// the value is dropped. One who reads it from the store has it stored as
+    /// fast as it is shown. One who is `live` listens to [`Agents::live_text`]
+    /// as well, and the store may then lag a second behind.
+    pub fn watch(&self, session_id: &str, live: bool) -> Watching {
         if let Ok(mut watchers) = self.0.watchers.lock() {
-            *watchers.entry(session_id.to_owned()).or_default() += 1;
+            let count = watchers.entry(session_id.to_owned()).or_default();
+            if live {
+                count.live += 1;
+            } else {
+                count.stored += 1;
+            }
         }
         self.0
             .watching
@@ -934,19 +1020,41 @@ impl Agents {
         Watching {
             state: self.0.clone(),
             session: session_id.to_owned(),
+            live,
         }
     }
 
-    fn stream_flush_delay(&self, session_id: &str) -> Duration {
-        let watched = self
+    /// Text of every session as it arrives, for those who watch one `live`.
+    pub fn live_text(&self) -> tokio::sync::broadcast::Receiver<LiveText> {
+        self.0.live.subscribe()
+    }
+
+    fn watched(&self, session_id: &str) -> Watched {
+        let count = self
             .0
             .watchers
             .lock()
-            .is_ok_and(|watchers| watchers.contains_key(session_id));
-        if watched {
-            STREAM_FLUSH_COALESCE_DELAY
+            .ok()
+            .and_then(|watchers| watchers.get(session_id).copied())
+            .unwrap_or_default();
+        if count.stored > 0 {
+            Watched::Stored
+        } else if count.live > 0 {
+            Watched::Live
         } else {
-            STREAM_FLUSH_UNWATCHED_DELAY
+            Watched::No
+        }
+    }
+
+    /// How long text that arrived may wait for the store. Text of an entry the
+    /// store does not have yet has no place on a screen, so that is stored as
+    /// soon as anyone looks; what only grows is stored at once for those who
+    /// read it there, and once a second for those who take it as it comes.
+    fn store_delay(&self, session_id: &str, fresh: bool) -> Duration {
+        match self.watched(session_id) {
+            Watched::Stored => STREAM_FLUSH_COALESCE_DELAY,
+            Watched::Live if fresh => STREAM_FLUSH_COALESCE_DELAY,
+            Watched::Live | Watched::No => STREAM_FLUSH_UNWATCHED_DELAY,
         }
     }
 
@@ -3628,6 +3736,32 @@ impl Agents {
         });
     }
 
+    /// Stores what a turn still holds when the daemon stops under it. Nothing
+    /// else is written for the turn after [`Agents::shutdown`] began.
+    async fn append_timeline_closing(&self, id: &str, writes: &[TimelineWrite]) -> Result<()> {
+        for _ in 0..40 {
+            if !self.0.database.health().alive {
+                break;
+            }
+            let id = id.to_owned();
+            let batch = clone_timeline_writes(writes);
+            let result = self
+                .0
+                .database
+                .call_background("event.timeline", move |store| {
+                    store.append_agent_records(&id, batch)
+                })
+                .await;
+            match result {
+                Err(Error::Backpressure(_) | Error::Busy) => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                result => return result,
+            }
+        }
+        Err(Error::Closed)
+    }
+
     async fn append_timeline_resilient(
         &self,
         id: &str,
@@ -3864,9 +3998,13 @@ impl Agents {
         // replaced wholesale on every update).
         let mut cards: HashMap<String, CardState> = HashMap::new();
         let mut pending: Vec<TimelineWrite> = Vec::new();
-        // The texts of this turn as the store holds them.
+        // The texts of this turn as the store holds them, and as far as they
+        // were sent on ahead of it.
         let mut stored: HashMap<String, String> = HashMap::new();
+        let mut shown: HashMap<String, String> = HashMap::new();
         let mut flush_deadline: Option<tokio::time::Instant> = None;
+        let mut live_deadline: Option<tokio::time::Instant> = None;
+        let live_session: Arc<str> = Arc::from(id.as_str());
         let mut watching = self.0.watching.subscribe();
         let mut fan_in_heartbeat = tokio::time::interval_at(
             tokio::time::Instant::now() + FAN_IN_CLAIM_HEARTBEAT_INTERVAL,
@@ -3882,8 +4020,23 @@ impl Agents {
             () => {{
                 let _ = flush_deadline.take();
                 if !pending.is_empty() {
+                    // Those who take the text as it arrives get all of it that
+                    // way: what is stored now must not reach them by the store
+                    // alone, or their text would stop and start at every store.
+                    let _ = live_deadline.take();
+                    if self.watched(&id) == Watched::Live {
+                        send_live_text(&self.0.live, &live_session, &pending, &stored, &mut shown);
+                    }
                     let writes = growing_writes(&pending, &stored);
-                    let result = self.append_timeline_resilient(&id, &writes, None).await;
+                    let mut result = self.append_timeline_resilient(&id, &writes, None).await;
+                    if matches!(result, Err(Error::Closed)) {
+                        // The daemon stops, and this turn with it. What it said
+                        // so far may be on a screen: it is stored before that.
+                        result = self
+                            .append_timeline_closing(&id, &writes)
+                            .await
+                            .and(Err(Error::Closed));
+                    }
                     if let Err(error) = result {
                         if !matches!(error, Error::Closed) {
                             self.0.failed.store(true, Ordering::Release);
@@ -3892,6 +4045,23 @@ impl Agents {
                         break;
                     }
                     remember_stored(&mut stored, std::mem::take(&mut pending));
+                    shown.retain(|id, text| {
+                        stored
+                            .get(id)
+                            .is_some_and(|kept| kept.len() < text.len() && text.starts_with(kept))
+                    });
+                }
+            }};
+        }
+        // More text came for this entry: it is stored in a while, and before
+        // that sent to those who take it as it comes.
+        macro_rules! text_arrived {
+            ($fresh:expr) => {{
+                let now = tokio::time::Instant::now();
+                let due = now + self.store_delay(&id, $fresh);
+                flush_deadline = Some(flush_deadline.map_or(due, |at| at.min(due)));
+                if self.watched(&id) == Watched::Live {
+                    live_deadline.get_or_insert(now + STREAM_FLUSH_COALESCE_DELAY);
                 }
             }};
         }
@@ -3907,11 +4077,27 @@ impl Agents {
                         std::future::pending::<()>().await;
                     }
                 }, if flush_deadline.is_some() => None,
-                // Someone begins to look: what waits is stored without more delay.
+                // Someone begins to look: what waits is stored without more delay,
+                // for that is where a newcomer starts from.
                 changed = watching.changed(), if flush_deadline.is_some() => {
                     if changed.is_ok() {
-                        let soon = tokio::time::Instant::now() + self.stream_flush_delay(&id);
+                        let soon = tokio::time::Instant::now() + STREAM_FLUSH_COALESCE_DELAY;
                         flush_deadline = flush_deadline.map(|deadline| deadline.min(soon));
+                    }
+                    continue;
+                }
+                _ = async {
+                    match live_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                }, if live_deadline.is_some() => {
+                    live_deadline = None;
+                    if self.watched(&id) == Watched::Live
+                        && !send_live_text(&self.0.live, &live_session, &pending, &stored, &mut shown)
+                    {
+                        // A text was rewritten: only the store can say that.
+                        flush_deadline = Some(tokio::time::Instant::now());
                     }
                     continue;
                 }
@@ -4085,6 +4271,7 @@ impl Agents {
                         .or_default()
                         .resolve(text, &base)
                     {
+                        let fresh = !stored.contains_key(&record);
                         upsert_pending_write(
                             &mut pending,
                             &mut revisions,
@@ -4098,9 +4285,7 @@ impl Agents {
                             bounded_text(segment_text),
                             owner,
                         );
-                        flush_deadline.get_or_insert_with(|| {
-                            tokio::time::Instant::now() + self.stream_flush_delay(&id)
-                        });
+                        text_arrived!(fresh);
                     }
                 }
                 AdapterEvent::Thinking { subagent, text } => {
@@ -4114,6 +4299,7 @@ impl Agents {
                         .or_default()
                         .resolve(text, &base)
                     {
+                        let fresh = !stored.contains_key(&record);
                         upsert_pending_write(
                             &mut pending,
                             &mut revisions,
@@ -4123,9 +4309,7 @@ impl Agents {
                             bounded_text(segment_text),
                             owner,
                         );
-                        flush_deadline.get_or_insert_with(|| {
-                            tokio::time::Instant::now() + self.stream_flush_delay(&id)
-                        });
+                        text_arrived!(fresh);
                     }
                 }
                 AdapterEvent::ToolCall {
@@ -7536,23 +7720,81 @@ mod persistence_tests {
         assert!(!stored.contains_key("tool"));
     }
 
+    #[test]
+    fn text_that_grows_is_sent_on_by_what_is_new() {
+        let write = |id: &str, text: &str| TimelineWrite {
+            id: id.into(),
+            turn_id: "turn1".into(),
+            expected_revision: 0,
+            body: TimelineBody::Reasoning,
+            text: text.into(),
+            replace: true,
+            subagent_id: None,
+        };
+        let (live, mut heard) = tokio::sync::broadcast::channel(8);
+        let session: Arc<str> = Arc::from("s");
+        let mut stored = HashMap::new();
+        let mut shown = HashMap::new();
+        // An entry the store does not have is not sent: nobody could place it.
+        let pending = vec![write("a", "你好")];
+        assert!(send_live_text(
+            &live, &session, &pending, &stored, &mut shown
+        ));
+        assert!(heard.try_recv().is_err());
+        remember_stored(&mut stored, pending);
+        // From then on, what is new goes out with where it begins.
+        let pending = vec![write("a", "你好，世界")];
+        assert!(send_live_text(
+            &live, &session, &pending, &stored, &mut shown
+        ));
+        let sent = heard.try_recv().unwrap();
+        assert_eq!((&*sent.session, sent.record.as_str()), ("s", "a"));
+        assert_eq!((sent.offset, sent.text.as_str()), (6, "，世界"));
+        // Nothing new, nothing sent; more text continues where the last ended.
+        assert!(send_live_text(
+            &live, &session, &pending, &stored, &mut shown
+        ));
+        assert!(heard.try_recv().is_err());
+        let pending = vec![write("a", "你好，世界！")];
+        assert!(send_live_text(
+            &live, &session, &pending, &stored, &mut shown
+        ));
+        let sent = heard.try_recv().unwrap();
+        assert_eq!((sent.offset, sent.text.as_str()), (15, "！"));
+        // A text that changed and did not grow cannot be sent on: the store is asked.
+        let rewritten = vec![write("a", "你们好")];
+        assert!(!send_live_text(
+            &live, &session, &rewritten, &stored, &mut shown
+        ));
+        assert!(heard.try_recv().is_err() && !shown.contains_key("a"));
+    }
+
     #[tokio::test]
     async fn text_is_stored_fast_only_while_someone_watches() {
         let directory = tempfile::TempDir::new().unwrap();
         let database = Database::open(directory.path().into()).await.unwrap();
         let agents = Agents::new(database.clone());
-        assert_eq!(agents.stream_flush_delay("s"), STREAM_FLUSH_UNWATCHED_DELAY);
-        let first = agents.watch("s");
-        let second = agents.watch("s");
-        assert_eq!(agents.stream_flush_delay("s"), STREAM_FLUSH_COALESCE_DELAY);
-        assert_eq!(
-            agents.stream_flush_delay("other"),
-            STREAM_FLUSH_UNWATCHED_DELAY
-        );
+        let (fast, slow) = (STREAM_FLUSH_COALESCE_DELAY, STREAM_FLUSH_UNWATCHED_DELAY);
+        assert_eq!(agents.store_delay("s", true), slow);
+        // One who takes the text as it arrives needs the store only for an
+        // entry that it does not have yet.
+        let live = agents.watch("s", true);
+        assert_eq!(agents.watched("s"), Watched::Live);
+        assert_eq!(agents.store_delay("s", true), fast);
+        assert_eq!(agents.store_delay("s", false), slow);
+        let first = agents.watch("s", false);
+        let second = agents.watch("s", false);
+        assert_eq!(agents.watched("s"), Watched::Stored);
+        assert_eq!(agents.store_delay("s", false), fast);
+        assert_eq!(agents.store_delay("other", true), slow);
         drop(first);
-        assert_eq!(agents.stream_flush_delay("s"), STREAM_FLUSH_COALESCE_DELAY);
+        assert_eq!(agents.store_delay("s", false), fast);
         drop(second);
-        assert_eq!(agents.stream_flush_delay("s"), STREAM_FLUSH_UNWATCHED_DELAY);
+        assert_eq!(agents.watched("s"), Watched::Live);
+        assert_eq!(agents.store_delay("s", false), slow);
+        drop(live);
+        assert_eq!(agents.watched("s"), Watched::No);
+        assert_eq!(agents.store_delay("s", true), slow);
         database.shutdown().await.unwrap();
     }
 

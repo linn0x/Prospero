@@ -62,6 +62,48 @@ final class ChatTests: XCTestCase {
     XCTAssertEqual(store.records.map(\.preview), ["new", "b"])
   }
 
+  @MainActor func testTextAheadOfTheStoreIsShownAndNeverGetsShorter() {
+    let store = TimelineStore("s") { nil }
+    func stored(_ text: String, revision: Int64, generation: Int64 = 1) -> TimelineRecord {
+      TimelineRecord(id: "a", position: 2, revision: revision, body: .message(user: false, final: true, attachments: []), preview: text, generation: generation)
+    }
+    func live(_ offset: Int, _ text: String) { store.arrived(.init(id: "a", offset: offset, text: text)) }
+    var changes = 0
+    store.onChange = { changes += 1 }
+    // Text for an entry that is not there yet waits for it.
+    live(6, "，世界")
+    XCTAssertEqual(changes, 0)
+    store.merge([user("u"), stored("你好", revision: 1)])
+    XCTAssertEqual(store.text(store.records[1]), "你好，世界")
+    // More joins it; what is already there is not added twice.
+    let before = store.turns
+    live(15, "！")
+    // The entry is another one for it, so that whoever shows it draws it again.
+    XCTAssertNotEqual(store.turns, before)
+    live(12, "界！?")
+    XCTAssertEqual(store.text(store.records[1]), "你好，世界！?")
+    XCTAssertEqual(changes, 3)
+    // The store catches up to the middle of it: nothing is lost and nothing doubled.
+    store.merge([stored("你好，世", revision: 2)])
+    XCTAssertEqual(store.text(store.records[1]), "你好，世界！?")
+    // Some is missing before what comes next. The text stays until the store has it.
+    live(42, "later")
+    XCTAssertEqual(store.text(store.records[1]), "你好，世界！?")
+    store.merge([stored("你好，世界！? and more, up to here: ", revision: 3)])
+    XCTAssertEqual(store.text(store.records[1]), "你好，世界！? and more, up to here: ")
+    live(42, "later")
+    XCTAssertEqual(store.text(store.records[1]), "你好，世界！? and more, up to here: later")
+    // A rewritten text starts over.
+    store.merge([stored("Other", revision: 4, generation: 2)])
+    XCTAssertEqual(store.text(store.records[1]), "Other")
+    // What the store never got is gone when the turn is over.
+    live(5, ", never kept")
+    XCTAssertEqual(store.text(store.records[1]), "Other, never kept")
+    store.merge([TimelineRecord(id: "end", position: 3, body: .turnEnd(finish: "failed", diffs: nil))])
+    XCTAssertEqual(store.text(store.records[1]), "Other")
+    XCTAssertEqual(store.records[1].ahead, 0)
+  }
+
   func testBlocks() {
     let text = """
     # Title ##
