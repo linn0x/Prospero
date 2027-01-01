@@ -200,9 +200,9 @@ struct Decision {
 impl Decision {
     fn validate(&self, context: &Context, now: i64) -> Result<bool> {
         if self.stamp != context.stamp
-            || !context
+            || context
                 .approval_at(now)
-                .is_some_and(|(id, _)| id == &self.req_id)
+                .is_none_or(|(id, _)| id != &self.req_id)
         {
             return Err(Error::Conflict);
         }

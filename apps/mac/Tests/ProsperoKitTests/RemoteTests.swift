@@ -216,7 +216,8 @@ private func until(_ what: String, seconds: Double = 15, seen: () -> String = { 
 
   // The daemon restarts; the terminal lives on and comes back without a gap.
   terminal.input(text("sleep 1; echo while$((2+1))away\r"))
-  try await until("typing", seen: { "\(first.status.phase) \(log.history.suffix(4)) \(first.output.suffix(200).debugDescription)" }) { first.output.contains("+1))away") }
+  // The shell echoes what is typed, and breaks it where the line is full: a long host name puts that in the middle.
+  try await until("typing", seen: { "\(first.status.phase) \(log.history.suffix(4)) \(first.output.suffix(200).debugDescription)" }) { first.output.suffix(400).filter { !$0.isWhitespace }.contains("+1))away") }
   process.terminate(); process.waitUntilExit()
   try await until("noticing") { if case .reconnecting = first.status.phase { true } else { false } }
   process = try daemon()
@@ -234,7 +235,8 @@ private func until(_ what: String, seconds: Double = 15, seen: () -> String = { 
   wrong.daemonKey = NaClBox.keys().publicKey
   await #expect(throws: RemoteProblem.untrusted) { try await RemoteLink(wrong, handlers: Log().link).connect() }
   wrong = host; wrong.token = "0000000000000000"
-  await #expect(throws: RemoteProblem.unpaired) { try await RemoteLink(wrong, handlers: Log().link).connect() }
+  // The daemon says why and hangs up at once. Its reason is read every time, also when it comes with the hanging up.
+  for _ in 0..<40 { await #expect(throws: RemoteProblem.unpaired) { try await RemoteLink(wrong, handlers: Log().link).connect() } }
   wrong = host; wrong.port = 1
   await #expect(throws: RemoteProblem.unreachable) { try await RemoteLink(wrong, handlers: Log().link).connect() }
   let client = DaemonClient(endpoint()!)

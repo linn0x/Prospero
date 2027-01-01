@@ -421,9 +421,12 @@ public final class RemoteLink: @unchecked Sendable {
         if !state.isOnline { revoked = Self.removed(context) }
         return failed(attempt, problem)
       }
-      guard error == nil, let data, !data.isEmpty else { return failed(attempt, .closed) }
+      // The other side may say why and hang up at once; its last message then
+      // comes together with the error, and is the answer.
+      guard let data, !data.isEmpty else { return failed(attempt, .closed) }
       do { if try welcome(attempt, data) { return receive() } } catch let error as RemoteProblem { return failed(attempt, error) } catch SecureChannel.Failure.untrusted { return failed(attempt, .untrusted) }
       catch SecureChannel.Failure.version { return failed(attempt, .outdated) } catch { return failed(attempt, .closed) }
+      if error != nil { return failed(attempt, .closed) }
       // The new socket can buffer updates until the old route drains.
       if handoff?.attempt !== attempt, standby !== attempt { receive(attempt) }
     }
@@ -702,7 +705,8 @@ public final class RemoteLink: @unchecked Sendable {
       guard let self, let connection, self.connection === connection else { return }
       if Self.keepAlive(context) { return receive() }
       if let problem = Self.ending(context) { revoked = Self.removed(context); return lost(problem) }
-      guard error == nil, let data, !data.isEmpty, let text = try? channel?.open(data) else { return lost(.closed) }
+      // A last message may come together with the error that ends the connection.
+      guard let data, !data.isEmpty, let text = try? channel?.open(data) else { return lost(.closed) }
       heard = .now()
       if let message = try? JSONDecoder().decode(Message.self, from: text) {
         handle(message)
@@ -716,7 +720,7 @@ public final class RemoteLink: @unchecked Sendable {
         deferredPong = nil
         handle(pong)
       }
-      if self.connection === connection { receive() }
+      if self.connection === connection { error == nil ? receive() : lost(.closed) }
     }
   }
 

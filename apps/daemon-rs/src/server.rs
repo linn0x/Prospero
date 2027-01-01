@@ -1569,7 +1569,7 @@ impl RemoteWsState {
         let Some(att) = self.pty_attachments.get_mut(sid) else {
             return false;
         };
-        if !att.reading.as_ref().is_some_and(|read| read.id() == task) {
+        if att.reading.as_ref().is_none_or(|read| read.id() != task) {
             return false;
         }
         att.reading = None;
@@ -1611,6 +1611,17 @@ async fn close_ws(socket: &mut WebSocket, code: u16, reason: &str) {
         reason: reason.to_owned().into(),
     }));
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.send(close)).await;
+    // The other side answers a close with one of its own. A connection that is
+    // dropped before that answer arrives is reset, and the reset can reach the
+    // other side before it has read why it was refused.
+    let _ = tokio::time::timeout(Duration::from_millis(500), async {
+        while let Some(Ok(message)) = socket.recv().await {
+            if matches!(message, Message::Close(_)) {
+                break;
+            }
+        }
+    })
+    .await;
 }
 
 // The WS close code cannot reach a QUIC reader. Send the same decision
