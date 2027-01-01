@@ -1157,7 +1157,8 @@ async fn conversation_search_route_reads_managed_claude_history() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri("/v1/conversations?agent=deepseek&query=&limit=5")
+                // DeepSeek and Pi have histories of their own by now; a shell has none.
+                .uri("/v1/conversations?agent=shell&query=&limit=5")
                 .header("authorization", &auth)
                 .body(Body::empty())
                 .unwrap(),

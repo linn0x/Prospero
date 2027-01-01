@@ -55,15 +55,13 @@ pub fn run(parent: u32, shell: OsString, args: Vec<OsString>) -> Result<i32> {
             Ok(())
         });
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| {
-            Error::Invalid(if error.kind() == std::io::ErrorKind::NotFound {
-                format!("{program} is not installed, or is not on the PATH")
-            } else {
-                format!("cannot start {program}: {error}")
-            })
-        })?;
+    let mut child = command.spawn().map_err(|error| {
+        Error::Invalid(if error.kind() == std::io::ErrorKind::NotFound {
+            format!("{program} is not installed, or is not on the PATH")
+        } else {
+            format!("cannot start {program}: {error}")
+        })
+    })?;
     let outcome = loop {
         if STOP.load(Ordering::Relaxed) || unsafe { libc::getppid() } != parent as i32 {
             break Ok(None);

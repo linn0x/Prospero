@@ -216,7 +216,7 @@ private func until(_ what: String, seconds: Double = 15, seen: () -> String = { 
 
   // The daemon restarts; the terminal lives on and comes back without a gap.
   terminal.input(text("sleep 1; echo while$((2+1))away\r"))
-  try await until("typing") { first.output.contains("+1))away") }
+  try await until("typing", seen: { "\(first.status.phase) \(log.history.suffix(4)) \(first.output.suffix(200).debugDescription)" }) { first.output.contains("+1))away") }
   process.terminate(); process.waitUntilExit()
   try await until("noticing") { if case .reconnecting = first.status.phase { true } else { false } }
   process = try daemon()

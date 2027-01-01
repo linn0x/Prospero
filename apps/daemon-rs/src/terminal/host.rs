@@ -2343,10 +2343,16 @@ mod tests {
         use sha2::{Digest, Sha256};
         static BUILD_ONCE: std::sync::Once = std::sync::Once::new();
         let current = std::env::current_exe().unwrap();
+        // Cargo keeps test binaries in target/<profile>/deps, newer ones in
+        // target/<profile>/build/<package>/<hash>/out.
         let target_dir = current
-            .parent()
-            .and_then(|deps| deps.parent())
-            .expect("test binary lives under target/<profile>/deps");
+            .ancestors()
+            .find(|dir| {
+                dir.file_name()
+                    .is_some_and(|name| name == "deps" || name == "build")
+            })
+            .and_then(|dir| dir.parent())
+            .expect("test binary lives under target/<profile>");
         let bin = target_dir.join("prosperod-rs");
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let bin_mtime = std::fs::metadata(&bin).and_then(|m| m.modified()).ok();

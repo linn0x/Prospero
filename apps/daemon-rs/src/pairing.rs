@@ -80,7 +80,7 @@ pub(crate) struct PushTarget {
 impl PushTarget {
     fn valid(&self) -> bool {
         (64..=400).contains(&self.token.len())
-            && self.token.len() % 2 == 0
+            && self.token.len().is_multiple_of(2)
             && self.token.bytes().all(|b| b.is_ascii_hexdigit())
             && self.key.len() == 44
             && BASE64_STANDARD

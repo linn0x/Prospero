@@ -256,7 +256,8 @@ async fn http_route_serves_native_and_managed_claude_accounts() {
     assert_eq!(codex_value["models"][0]["id"], "gpt-test");
     assert_eq!(codex_value["currentModel"], "gpt-test");
 
-    for uri in ["/v1/launch/models?agent=deepseek"] {
+    // Every agent has a catalog by now; a shell has no models.
+    for uri in ["/v1/launch/models?agent=shell"] {
         let response = app
             .clone()
             .oneshot(

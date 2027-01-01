@@ -222,12 +222,15 @@ private func until(_ what: String, seconds: Double = 15, seen: @MainActor () -> 
   computer.send(session.id, "lost")
   #expect(again.sending.map(\.text) == ["lost"] && computer.queued == 1)
   for _ in 0..<60 { computer.setPolicy(session.id, "strict") }
-  #expect(computer.queued == 50 && again.sending.isEmpty)
+  // What fell out of the queue is not sent, and says so until it is dismissed.
+  #expect(computer.queued == 50 && again.sending.map(\.text) == ["lost"] && again.sending[0].failure != nil)
   computer.send(session.id, "turns")
-  #expect(again.sending.map(\.text) == ["turns"] && computer.queued == 50)
+  #expect(again.sending.map(\.text) == ["lost", "turns"] && again.sending[1].failure == nil && computer.queued == 50)
   computer.connect()
-  try await until("sent after coming back", seen: { "\(again.sending) \(computer.queued)" }) { computer.isOnline && computer.queued == 0 && again.sending.isEmpty && ended() == turns + 1 }
+  try await until("sent after coming back", seen: { "\(again.sending) \(computer.queued)" }) { computer.isOnline && computer.queued == 0 && again.sending.map(\.text) == ["lost"] && ended() == turns + 1 }
   #expect(said("turns") == told + 1 && said("lost") == 0)
+  again.dismissFailure(again.sending[0].id)
+  #expect(again.sending.isEmpty)
   try await until("idle") { computer.sessions[session.id]?.isBusy == false }
 
   // Archived, it leaves the list of what is open and can be read again.
