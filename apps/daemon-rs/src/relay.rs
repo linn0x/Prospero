@@ -1383,12 +1383,26 @@ pub struct RustDaemonPersistence {
     pub structured: bool,
 }
 
+/// The status file says `builtAt` anew at least this often, so that it still
+/// tells a daemon that lives from one that is gone.
+const STATUS_HEARTBEAT: Duration = Duration::from_secs(30);
+
+#[derive(Debug)]
+struct WrittenStatus {
+    content: Vec<u8>,
+    at: std::time::Instant,
+}
+
 #[derive(Clone, Debug)]
 pub struct RelayStatusHandle {
     home: PathBuf,
     started_at: i64,
     status: Arc<Mutex<Option<RelayRuntimeStatus>>>,
     notify: Arc<tokio::sync::Notify>,
+    /// What the status file holds, without the time it was built, and when
+    /// it was written. Most of the time nothing in it has changed.
+    written: Arc<Mutex<Option<WrittenStatus>>>,
+    heartbeat: Duration,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1413,11 +1427,23 @@ impl RelayStatusHandle {
             started_at: crate::database::now(),
             status: Arc::new(Mutex::new(None)),
             notify: Arc::new(tokio::sync::Notify::new()),
+            written: Arc::new(Mutex::new(None)),
+            heartbeat: STATUS_HEARTBEAT,
         }
     }
 
-    pub fn set(&self, status: RelayRuntimeStatus) {
+    /// `updated_at` is when the state last changed: a supervisor that finds
+    /// the same state again twice a second does not make it new.
+    pub fn set(&self, mut status: RelayRuntimeStatus) {
         if let Ok(mut current) = self.status.lock() {
+            if let Some(previous) = current.as_ref() {
+                let said = status.updated_at;
+                status.updated_at = previous.updated_at;
+                if status == *previous {
+                    return;
+                }
+                status.updated_at = said;
+            }
             *current = Some(status);
         }
     }
@@ -1443,41 +1469,57 @@ impl RelayStatusHandle {
         let included = sessions.len();
         let terminal = session_summary.archived;
         let omitted = session_summary.total.saturating_sub(included as i64);
-        write_status_file(
-            &self.home,
-            &RustDaemonStatusSnapshot {
-                pid: std::process::id(),
-                full_access: false,
-                started_at: self.started_at,
-                built_at: crate::database::now(),
-                port,
-                bind,
-                control_token,
-                persistence: RustDaemonPersistence {
-                    pty: true,
-                    structured: true,
-                },
-                capabilities,
-                relay: self.get(),
-                session_summary: RustDaemonStatusSummary {
-                    total: session_summary.total,
-                    active: session_summary.active,
-                    attention: session_summary.attention,
-                    terminal,
-                    included,
-                    omitted,
-                    active_limit: 100,
-                    attention_limit: 100,
-                    recent_terminal_limit: 20,
-                    truncated: omitted > 0,
-                },
-                sessions: sessions
-                    .into_iter()
-                    .map(RustDaemonStatusSession::from)
-                    .collect(),
-                schedules,
+        let mut snapshot = RustDaemonStatusSnapshot {
+            pid: std::process::id(),
+            full_access: false,
+            started_at: self.started_at,
+            built_at: 0,
+            port,
+            bind,
+            control_token,
+            persistence: RustDaemonPersistence {
+                pty: true,
+                structured: true,
             },
-        )
+            capabilities,
+            relay: self.get(),
+            session_summary: RustDaemonStatusSummary {
+                total: session_summary.total,
+                active: session_summary.active,
+                attention: session_summary.attention,
+                terminal,
+                included,
+                omitted,
+                active_limit: 100,
+                attention_limit: 100,
+                recent_terminal_limit: 20,
+                truncated: omitted > 0,
+            },
+            sessions: sessions
+                .into_iter()
+                .map(RustDaemonStatusSession::from)
+                .collect(),
+            schedules,
+        };
+        // This is asked for every second and after every change of a session.
+        // A file that would say the same is left alone: rewriting it wrote
+        // gigabytes a day.
+        let content = serde_json::to_vec(&snapshot)?;
+        let mut written = self.written.lock().map_err(|_| Error::Closed)?;
+        if let Some(last) = written.as_ref()
+            && last.content == content
+            && last.at.elapsed() < self.heartbeat
+            && self.home.join("status.json").exists()
+        {
+            return Ok(());
+        }
+        snapshot.built_at = crate::database::now();
+        write_status_file(&self.home, &snapshot)?;
+        *written = Some(WrittenStatus {
+            content,
+            at: std::time::Instant::now(),
+        });
+        Ok(())
     }
 }
 
@@ -2061,6 +2103,56 @@ mod runtime_tests {
         assert_eq!(status["relay"]["state"], "offline");
         assert_eq!(status["relay"]["lastError"], "relay network");
         assert_eq!(status["capabilities"][0], "relay.host.v1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_file_is_rewritten_only_for_a_change_or_a_heartbeat() {
+        use std::os::unix::fs::MetadataExt;
+        let home = tempfile::TempDir::new().unwrap();
+        let mut handle = RelayStatusHandle::new(home.path());
+        handle.heartbeat = Duration::from_millis(200);
+        let input = |title: &str| RustDaemonStatusInput {
+            port: 7423,
+            bind: None,
+            control_token: "local-control-token".into(),
+            capabilities: vec![title.into()],
+            session_summary: crate::protocol::SessionSummary::default(),
+            sessions: Vec::new(),
+            schedules: Vec::new(),
+        };
+        // Every write is a new file; the pause keeps two of them apart in time
+        // where a file system gives the old number to the new file.
+        let file = || {
+            let data = fs::metadata(home.path().join("status.json")).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            (data.ino(), data.mtime(), data.mtime_nsec())
+        };
+        handle.write_minimal_status(input("one")).unwrap();
+        let first = file();
+        // The supervisor finds the same state again; that is no news.
+        let disabled = publish_status(RelayConnectionState::Disabled, None, None, None, &[], 0, 1);
+        handle.set(disabled.clone());
+        handle.write_minimal_status(input("one")).unwrap();
+        let with_relay = file();
+        assert_ne!(with_relay, first);
+        let mut later = disabled;
+        later.updated_at = 2;
+        handle.set(later);
+        assert_eq!(handle.get().unwrap().updated_at, 1);
+        handle.write_minimal_status(input("one")).unwrap();
+        assert_eq!(file(), with_relay, "an unchanged status was written again");
+        handle.write_minimal_status(input("two")).unwrap();
+        let changed = file();
+        assert_ne!(changed, with_relay);
+        // A file that was taken away comes back.
+        fs::remove_file(home.path().join("status.json")).unwrap();
+        handle.write_minimal_status(input("two")).unwrap();
+        assert!(home.path().join("status.json").exists());
+        let restored = file();
+        std::thread::sleep(Duration::from_millis(200));
+        handle.write_minimal_status(input("two")).unwrap();
+        assert_ne!(file(), restored, "the heartbeat was not written");
     }
 
     #[test]

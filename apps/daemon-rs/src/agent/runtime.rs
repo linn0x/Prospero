@@ -31,6 +31,9 @@ use crate::worker::Database;
 pub(crate) const MAX_TURNS: usize = 512;
 const CROSS_MODEL_CHECK_LEASE_MILLIS: i64 = 60_000;
 const STREAM_FLUSH_COALESCE_DELAY: Duration = Duration::from_millis(45);
+/// Text that nobody is looking at is stored this often. Every store of a
+/// growing text costs about a dozen pages of the database, whatever its size.
+const STREAM_FLUSH_UNWATCHED_DELAY: Duration = Duration::from_secs(1);
 const FAN_IN_CLAIM_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
 
 struct TurnOutcome {
@@ -110,6 +113,47 @@ impl StreamSegmentTracker {
             format!("{base_id}-{}", self.index + 1)
         };
         Some((record_id, segment_text))
+    }
+}
+
+/// What goes to the store for these writes. A text that grows is sent whole by
+/// its adapter every time; where the stored text is the beginning of the new
+/// one, only the rest is written. Rewriting the whole text on every step wrote
+/// megabytes for an answer of kilobytes, and made every reader fetch it anew.
+fn growing_writes(
+    pending: &[TimelineWrite],
+    stored: &HashMap<String, String>,
+) -> Vec<TimelineWrite> {
+    let mut writes = clone_timeline_writes(pending);
+    for write in &mut writes {
+        if write.replace
+            && let Some(old) = stored.get(&write.id)
+            && !old.is_empty()
+            && write.text.starts_with(old.as_str())
+        {
+            write.text.drain(..old.len());
+            write.replace = false;
+        }
+    }
+    writes
+}
+
+/// Keeps what the store now holds of the texts that grow: what the agent says
+/// and thinks. The output of a tool is written once and is not kept here.
+fn remember_stored(stored: &mut HashMap<String, String>, written: Vec<TimelineWrite>) {
+    for write in written {
+        if write.replace {
+            if matches!(
+                write.body,
+                TimelineBody::Message { .. } | TimelineBody::Reasoning
+            ) {
+                stored.insert(write.id, write.text);
+            } else {
+                stored.remove(&write.id);
+            }
+        } else if let Some(text) = stored.get_mut(&write.id) {
+            text.push_str(&write.text);
+        }
     }
 }
 
@@ -793,6 +837,10 @@ struct State {
     closed: AtomicBool,
     failed: AtomicBool,
     changed: watch::Sender<u64>,
+    /// How many are looking at each session right now, and a count that moves
+    /// whenever one begins to.
+    watchers: std::sync::Mutex<HashMap<String, usize>>,
+    watching: watch::Sender<u64>,
     control_environment: std::sync::Mutex<Option<crate::control_cli::ControlEnvironment>>,
     execution_environment: Mutex<HashMap<String, Vec<(String, String)>>>,
     swarm_environment: std::sync::Mutex<HashMap<String, Vec<(String, String)>>>,
@@ -831,6 +879,25 @@ fn profile_model_catalog(
 #[derive(Clone)]
 pub struct Agents(Arc<State>);
 
+/// Someone follows a session; see [`Agents::watch`].
+pub struct Watching {
+    state: Arc<State>,
+    session: String,
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        if let Ok(mut watchers) = self.state.watchers.lock()
+            && let Some(count) = watchers.get_mut(&self.session)
+        {
+            *count -= 1;
+            if *count == 0 {
+                watchers.remove(&self.session);
+            }
+        }
+    }
+}
+
 impl Agents {
     pub fn new(database: Database) -> Self {
         Self(Arc::new(State {
@@ -843,6 +910,8 @@ impl Agents {
             closed: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             changed: watch::channel(0).0,
+            watchers: std::sync::Mutex::new(HashMap::new()),
+            watching: watch::channel(0).0,
             control_environment: std::sync::Mutex::new(None),
             execution_environment: Mutex::new(HashMap::new()),
             swarm_environment: std::sync::Mutex::new(HashMap::new()),
@@ -851,6 +920,34 @@ impl Agents {
             ),
             control_restricted_sessions: std::sync::Mutex::new(std::collections::HashSet::new()),
         }))
+    }
+
+    /// Says that someone follows the text of this session as it arrives, until
+    /// the value is dropped. Its text is then stored as fast as it is shown.
+    pub fn watch(&self, session_id: &str) -> Watching {
+        if let Ok(mut watchers) = self.0.watchers.lock() {
+            *watchers.entry(session_id.to_owned()).or_default() += 1;
+        }
+        self.0
+            .watching
+            .send_modify(|count| *count = count.wrapping_add(1));
+        Watching {
+            state: self.0.clone(),
+            session: session_id.to_owned(),
+        }
+    }
+
+    fn stream_flush_delay(&self, session_id: &str) -> Duration {
+        let watched = self
+            .0
+            .watchers
+            .lock()
+            .is_ok_and(|watchers| watchers.contains_key(session_id));
+        if watched {
+            STREAM_FLUSH_COALESCE_DELAY
+        } else {
+            STREAM_FLUSH_UNWATCHED_DELAY
+        }
     }
 
     pub fn set_swarm_environment(&self, session_id: &str, swarm_id: &str, member_name: &str) {
@@ -3767,7 +3864,10 @@ impl Agents {
         // replaced wholesale on every update).
         let mut cards: HashMap<String, CardState> = HashMap::new();
         let mut pending: Vec<TimelineWrite> = Vec::new();
+        // The texts of this turn as the store holds them.
+        let mut stored: HashMap<String, String> = HashMap::new();
         let mut flush_deadline: Option<tokio::time::Instant> = None;
+        let mut watching = self.0.watching.subscribe();
         let mut fan_in_heartbeat = tokio::time::interval_at(
             tokio::time::Instant::now() + FAN_IN_CLAIM_HEARTBEAT_INTERVAL,
             FAN_IN_CLAIM_HEARTBEAT_INTERVAL,
@@ -3782,7 +3882,8 @@ impl Agents {
             () => {{
                 let _ = flush_deadline.take();
                 if !pending.is_empty() {
-                    let result = self.append_timeline_resilient(&id, &pending, None).await;
+                    let writes = growing_writes(&pending, &stored);
+                    let result = self.append_timeline_resilient(&id, &writes, None).await;
                     if let Err(error) = result {
                         if !matches!(error, Error::Closed) {
                             self.0.failed.store(true, Ordering::Release);
@@ -3790,7 +3891,7 @@ impl Agents {
                         failure = Some(error.to_string());
                         break;
                     }
-                    pending.clear();
+                    remember_stored(&mut stored, std::mem::take(&mut pending));
                 }
             }};
         }
@@ -3806,6 +3907,14 @@ impl Agents {
                         std::future::pending::<()>().await;
                     }
                 }, if flush_deadline.is_some() => None,
+                // Someone begins to look: what waits is stored without more delay.
+                changed = watching.changed(), if flush_deadline.is_some() => {
+                    if changed.is_ok() {
+                        let soon = tokio::time::Instant::now() + self.stream_flush_delay(&id);
+                        flush_deadline = flush_deadline.map(|deadline| deadline.min(soon));
+                    }
+                    continue;
+                }
                 _ = fan_in_heartbeat.tick() => {
                     let parent_id = id.clone();
                     let _ = self
@@ -3990,7 +4099,7 @@ impl Agents {
                             owner,
                         );
                         flush_deadline.get_or_insert_with(|| {
-                            tokio::time::Instant::now() + STREAM_FLUSH_COALESCE_DELAY
+                            tokio::time::Instant::now() + self.stream_flush_delay(&id)
                         });
                     }
                 }
@@ -4015,7 +4124,7 @@ impl Agents {
                             owner,
                         );
                         flush_deadline.get_or_insert_with(|| {
-                            tokio::time::Instant::now() + STREAM_FLUSH_COALESCE_DELAY
+                            tokio::time::Instant::now() + self.stream_flush_delay(&id)
                         });
                     }
                 }
@@ -6927,7 +7036,7 @@ async fn wait_for_quiescence(receiver: &mut watch::Receiver<bool>, timeout: Dura
 /// Cap text persisted with a single streaming rewrite (512 KiB UTF-8-safe;
 /// `timeline.rs` slices large bodies into 64 KiB storage chunks).
 fn bounded_text(mut text: String) -> String {
-    const LIMIT: usize = 512 * 1024;
+    const LIMIT: usize = crate::timeline::MAX_AGENT_WRITE_BYTES;
     if text.len() <= LIMIT {
         return text;
     }
@@ -7375,6 +7484,76 @@ mod persistence_tests {
         let capped = bounded_text(over_512kb);
         assert!(capped.len() <= 512 * 1024);
         assert!(capped.len() + 4 > 512 * 1024);
+    }
+
+    #[test]
+    fn a_growing_text_is_stored_by_what_is_new() {
+        let write = |id: &str, text: &str| TimelineWrite {
+            id: id.into(),
+            turn_id: "turn1".into(),
+            expected_revision: 0,
+            body: TimelineBody::Reasoning,
+            text: text.into(),
+            replace: true,
+            subagent_id: None,
+        };
+        let mut stored = HashMap::new();
+        // The first write of a text goes whole.
+        let pending = vec![write("a", "你好")];
+        let first = growing_writes(&pending, &stored);
+        assert!(first[0].replace && first[0].text == "你好");
+        remember_stored(&mut stored, pending);
+        // What extends it is appended, cut where the stored text ends.
+        let pending = vec![write("a", "你好，世界"), write("b", "other")];
+        let next = growing_writes(&pending, &stored);
+        assert!(!next[0].replace && next[0].text == "，世界");
+        assert!(next[1].replace && next[1].text == "other");
+        remember_stored(&mut stored, pending);
+        assert_eq!(stored["a"], "你好，世界");
+        // An append by another hand is kept in step.
+        let mut more = write("a", "!");
+        more.replace = false;
+        remember_stored(&mut stored, vec![more]);
+        assert_eq!(stored["a"], "你好，世界!");
+        // A text that was rewritten replaces what is there.
+        let pending = vec![write("a", "你好吗")];
+        let rewritten = growing_writes(&pending, &stored);
+        assert!(rewritten[0].replace && rewritten[0].text == "你好吗");
+        // The same text again touches the record and writes no text.
+        remember_stored(&mut stored, pending);
+        let same = growing_writes(&[write("a", "你好吗")], &stored);
+        assert!(!same[0].replace && same[0].text.is_empty());
+        // What a tool put out is written once; no copy of it is held.
+        let mut output = write("tool", "12 passed");
+        output.body = TimelineBody::Tool {
+            name: "Bash".into(),
+            state: ToolState::Success,
+            summary: "npm test".into(),
+            diff: None,
+            has_more: false,
+        };
+        remember_stored(&mut stored, vec![output]);
+        assert!(!stored.contains_key("tool"));
+    }
+
+    #[tokio::test]
+    async fn text_is_stored_fast_only_while_someone_watches() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let database = Database::open(directory.path().into()).await.unwrap();
+        let agents = Agents::new(database.clone());
+        assert_eq!(agents.stream_flush_delay("s"), STREAM_FLUSH_UNWATCHED_DELAY);
+        let first = agents.watch("s");
+        let second = agents.watch("s");
+        assert_eq!(agents.stream_flush_delay("s"), STREAM_FLUSH_COALESCE_DELAY);
+        assert_eq!(
+            agents.stream_flush_delay("other"),
+            STREAM_FLUSH_UNWATCHED_DELAY
+        );
+        drop(first);
+        assert_eq!(agents.stream_flush_delay("s"), STREAM_FLUSH_COALESCE_DELAY);
+        drop(second);
+        assert_eq!(agents.stream_flush_delay("s"), STREAM_FLUSH_UNWATCHED_DELAY);
+        database.shutdown().await.unwrap();
     }
 
     #[test]

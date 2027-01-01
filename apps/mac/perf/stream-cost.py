@@ -38,7 +38,11 @@ try:
         if items and items[-1]["body"]["kind"] == "turn_end": break
     else: raise SystemExit("FAIL did not finish")
     took = time.time() - began
-    print(json.dumps({"seconds": round(took, 1), "daemonCpuPercent": round(100 * (cpu() - before) / took, 1), "filesGrewKB": (peak - size) // 1024, "revision": max(i.get("revision", 0) for i in items), **seen}))
+    # It is longer than one part of the store holds; it ended well all the same, and all of it is kept.
+    answer = next(i for i in reversed(items) if i["body"]["kind"] == "message")
+    if items[-1]["body"]["finish"] != "completed" or answer["bytes"] < 70_000: raise SystemExit(f"FAIL the answer ended {items[-1]['body']['finish']} with {answer['bytes']} bytes kept")
+    if answer["generation"] != 1: raise SystemExit(f"FAIL the answer was rewritten {answer['generation'] - 1} times while it grew")
+    print(json.dumps({"seconds": round(took, 1), "daemonCpuPercent": round(100 * (cpu() - before) / took, 1), "filesGrewKB": (peak - size) // 1024, "revision": max(i.get("revision", 0) for i in items), "answerBytes": answer["bytes"], **seen}))
 finally:
     try: call("/v1/shutdown", {})
     except Exception: pass

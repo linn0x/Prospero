@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use ts_rs::TS;
 
 use crate::database::Store;
@@ -207,6 +207,8 @@ struct WorkerState {
     recent_errors: StdMutex<VecDeque<RecentResourceError>>,
     last_error: RwLock<Option<String>>,
     stopping: AtomicBool,
+    /// Moves after every job that changed a row.
+    written: watch::Sender<u64>,
     options: DatabaseOptions,
 }
 
@@ -673,6 +675,7 @@ impl Database {
             recent_errors: StdMutex::new(VecDeque::new()),
             last_error: RwLock::new(None),
             stopping: AtomicBool::new(false),
+            written: watch::channel(0).0,
             options,
         });
         let worker_state = state.clone();
@@ -737,6 +740,7 @@ impl Database {
                 let _alive = WorkerAliveGuard(worker_state.clone());
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut control_streak = 0;
+                    let mut changes = store.connection.total_changes();
                     while !worker_state.stopping.load(Ordering::Acquire) {
                         let weight = worker_state.options.control_weight.max(1);
                         let job = if control_streak >= weight {
@@ -767,6 +771,13 @@ impl Database {
                                 if let Ok(mut current) = worker_state.last_error.write() {
                                     *current = Some(message);
                                 }
+                            }
+                            let total = store.connection.total_changes();
+                            if total != changes {
+                                changes = total;
+                                worker_state
+                                    .written
+                                    .send_modify(|count| *count = count.wrapping_add(1));
                             }
                         } else if control_receiver.is_closed() && background_receiver.is_closed()
                             || worker_state.stopping.load(Ordering::Acquire)
@@ -817,6 +828,12 @@ impl Database {
 
     pub fn directory(&self) -> &std::path::Path {
         &self.0.directory
+    }
+
+    /// Changes whenever rows were written. One who waits for rows to appear
+    /// waits on this, and need not ask again and again.
+    pub fn written(&self) -> watch::Receiver<u64> {
+        self.0.state.written.subscribe()
     }
 
     pub async fn call<T, F>(&self, operation: F) -> Result<T>

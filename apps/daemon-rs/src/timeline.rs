@@ -9,6 +9,9 @@ use crate::protocol::*;
 const MAX_POSITION: i64 = 9_007_199_254_740_991;
 const MAX_BODY: i64 = 1024 * 1024 * 1024;
 const PREVIEW_BYTES: usize = 4096;
+/// The most text that an agent's record takes in one write. The runtime cuts
+/// its texts to this, so a long answer is kept and does not fail its turn.
+pub(crate) const MAX_AGENT_WRITE_BYTES: usize = 512 * 1024;
 const MAX_METADATA_BYTES: usize = 8192;
 pub(crate) const REMOTE_SNAPSHOT_RECORD_LIMIT: usize = 400;
 const REMOTE_SNAPSHOT_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -394,7 +397,7 @@ impl Store {
             if let Some(subagent) = &input.subagent_id {
                 validate_id(subagent)?;
             }
-            if input.text.len() > CONTENT_CHUNK_BYTES {
+            if input.text.len() > MAX_AGENT_WRITE_BYTES {
                 return Err(Error::Invalid("invalid timeline write".into()));
             }
             if let TimelineBody::Tool { name, summary, .. } = &input.body {
@@ -1269,6 +1272,45 @@ mod diff_metadata_tests {
         assert!(
             matches!(store.timeline_record(&id, "large-end").unwrap().body,
         TimelineBody::TurnEnd { ref finish, ref diffs } if finish == "completed" && diffs.len() == 2)
+        );
+    }
+
+    #[test]
+    fn an_agent_text_longer_than_one_chunk_is_kept_and_grows() {
+        let directory = TempDir::new().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        let id = session(&mut store);
+        // One write of more than a chunk: an answer that arrives whole.
+        let long = "长文本 long text. ".repeat(12_000);
+        assert!(long.len() > 3 * CONTENT_CHUNK_BYTES && long.len() <= MAX_AGENT_WRITE_BYTES);
+        store
+            .append_agent_records(&id, vec![write("answer", 0, &long)])
+            .unwrap();
+        // And what is added to it afterwards.
+        let mut more = write("answer", 1, "尾 tail");
+        more.replace = false;
+        store.append_agent_records(&id, vec![more]).unwrap();
+        // The same text once more adds nothing to it.
+        let mut same = write("answer", 2, "");
+        same.replace = false;
+        store.append_agent_records(&id, vec![same]).unwrap();
+        let head = store.timeline_record(&id, "answer").unwrap();
+        assert_eq!(head.bytes as usize, long.len() + "尾 tail".len());
+        assert_eq!(head.generation, 1, "growing is not rewriting");
+        let mut text = String::new();
+        let mut part = Some(0);
+        while let Some(index) = part {
+            let page = store.timeline_text_for_record(&id, &head, index).unwrap();
+            text.push_str(&page.text);
+            part = page.next_part;
+        }
+        assert_eq!(text, long.clone() + "尾 tail");
+        // More than the runtime ever sends is still refused.
+        let over = "x".repeat(MAX_AGENT_WRITE_BYTES + 1);
+        assert!(
+            store
+                .append_agent_records(&id, vec![write("over", 0, &over)])
+                .is_err()
         );
     }
 

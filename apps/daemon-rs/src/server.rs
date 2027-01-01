@@ -1380,6 +1380,8 @@ struct RemoteWsState {
     pty_attachments: HashMap<String, RemotePtyAttachment>,
     pty_reads: tokio::task::JoinSet<(String, Result<TerminalPage>)>,
     chat_attachments: HashMap<String, RemoteChatAttachment>,
+    /// One for each conversation that a phone has open.
+    chat_watches: HashMap<String, crate::agent::Watching>,
     session_revisions: HashMap<String, String>,
     response_tx: Option<tokio::sync::mpsc::Sender<JsonValue>>,
     fork_requests: HashSet<String>,
@@ -2081,6 +2083,7 @@ async fn route_remote_ws_message(
             state.sizing.remove(sid);
             state.pty_attachments.remove(sid);
             state.chat_attachments.remove(sid);
+            state.chat_watches.remove(sid);
             Ok(())
         }
         "agent.accounts.list"
@@ -4722,6 +4725,11 @@ async fn remote_chat_attach(
 ) -> Result<()> {
     let sid = require_str(&message, "sid")?.to_owned();
     let last_seq = message.get("lastSeq").and_then(JsonValue::as_i64);
+    if !state.chat_watches.contains_key(&sid) {
+        state
+            .chat_watches
+            .insert(sid.clone(), api.agents.watch(&sid));
+    }
     if let Some(after) = last_seq {
         let prior_tools = state
             .chat_attachments
@@ -4873,6 +4881,9 @@ async fn flush_remote_chat_events(
         .iter()
         .map(|(sid, att)| (sid.clone(), att.clone()))
         .collect();
+    state
+        .chat_watches
+        .retain(|sid, _| state.chat_attachments.contains_key(sid));
     for (sid, att) in attached {
         let updates =
             load_remote_timeline_updates(api, &sid, att.cursor_updated_seq, att.started_tools)
@@ -8932,6 +8943,8 @@ struct Subscription {
     ended: bool,
     announced: bool,
     _permit: tokio::sync::OwnedSemaphorePermit,
+    /// A listener to the entries of a session has it on screen.
+    _watching: Option<crate::agent::Watching>,
 }
 
 async fn subscribe(
@@ -8966,6 +8979,10 @@ async fn subscribe(
             store.events(&scope, cursor, 1)
         })
         .await?;
+    let watching = query
+        .scope
+        .strip_prefix("timeline:")
+        .map(|session| api.agents.watch(session));
     let state = Subscription {
         api,
         scope: query.scope,
@@ -8976,6 +8993,7 @@ async fn subscribe(
         ended: false,
         announced: false,
         _permit: permit,
+        _watching: watching,
     };
     let stream = stream::unfold(state, |mut state| async move {
         loop {
@@ -10927,7 +10945,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn projection_coalesces_bursts_but_keeps_heartbeat() {
+    async fn projection_writes_what_changed_and_nothing_else() {
         let dir = tempfile::TempDir::new().unwrap();
         let database = Database::open(dir.path().into()).await.unwrap();
         let mut api = Api::new(
@@ -10960,18 +10978,39 @@ mod tests {
                 serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             times.insert(status["builtAt"].as_i64().unwrap());
         }
-        // One write in 100 ms, however long a slow machine takes for the burst.
-        let most = started.elapsed().as_millis() as usize / 100 + 4;
-        assert!(
-            times.len() <= most,
-            "burst wrote too often: {} of {most}",
-            times.len()
-        );
-        let before = *times.iter().max().unwrap();
+        // Nothing changed, so the file was written once, whatever was announced
+        // and however many seconds passed.
+        let _ = started;
         tokio::time::sleep(Duration::from_millis(1100)).await;
         let status: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert!(status["builtAt"].as_i64().unwrap() > before);
+        times.insert(status["builtAt"].as_i64().unwrap());
+        assert_eq!(times.len(), 1, "an unchanged status was written again");
+        // A change is there within the time that bursts are gathered.
+        database
+            .call(|store| {
+                store.create_session(CreateSession {
+                    agent: AgentKind::Claude,
+                    kind: SessionKind::Structured,
+                    title: "new".into(),
+                    workspace: "/synthetic".into(),
+                })
+            })
+            .await
+            .unwrap();
+        api.publish();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let status: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                if status["sessions"][0]["title"] == "new" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         stop.send(true).unwrap();
         task.await.unwrap();
         database.shutdown().await.unwrap();
@@ -11254,13 +11293,11 @@ mod tests {
             } else {
                 assert_eq!(store.resolve_all_agent_requests(&sid).unwrap(), 2);
             }
-            let mut replay = |id| {
+            let replay = |id| {
                 let record = store.timeline_record(&sid, id).unwrap();
                 let chat =
                     crate::timeline::timeline_chat_event(&record, &|_| Ok(String::new())).unwrap();
-                let remote = timeline_record_events(&mut store, &sid, &record)
-                    .pop()
-                    .unwrap();
+                let remote = timeline_record_events(&store, &sid, &record).pop().unwrap();
                 assert_eq!(remote["reqId"], id);
                 assert_eq!(chat["resolved"], true);
                 (remote, chat)

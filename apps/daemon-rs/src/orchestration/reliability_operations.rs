@@ -927,6 +927,33 @@ fn runtime_digest(binary: &Path) -> Result<String> {
         .collect())
 }
 
+/// With nothing to send and nothing due, the outbox is looked at this often
+/// all the same, in case a row came by a way that is not announced.
+const OUTBOX_IDLE_POLL: Duration = Duration::from_secs(2);
+
+/// When the outbox has to be looked at again if no row is written before:
+/// `Some(0)` at once, `Some(time)` when the earliest of the jobs it works on
+/// falls due, `None` when nothing waits at all.
+async fn outbox_due(database: &Database) -> Result<Option<i64>> {
+    database
+        .call_control("reliability.outbox.due", |store| {
+            let receipts: bool = store.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM orch_result_receipts WHERE state IN ('received','submitted'))",
+                [],
+                |row| row.get(0),
+            )?;
+            if receipts {
+                return Ok(Some(0));
+            }
+            Ok(store.connection.query_row(
+                "SELECT MIN(next_check_at) FROM orch_recovery_jobs WHERE state='pending' AND (kind='operation' OR (kind='reservation' AND owner='execution-budget'))",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+}
+
 pub async fn run_outbox_dispatcher(
     database: Database,
     data_dir: std::path::PathBuf,
@@ -937,17 +964,40 @@ pub async fn run_outbox_dispatcher(
         Duration::from_millis(100),
     );
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut written = database.written();
+    // How long the outbox may rest while no row is written. Asking ten times
+    // a second whether there is work kept an idle daemon awake all day.
+    let mut rest = Duration::ZERO;
     loop {
+        let turn = async {
+            if !rest.is_zero() {
+                tokio::select! {
+                    _ = written.changed() => {}
+                    _ = tokio::time::sleep(rest) => {}
+                }
+            }
+            interval.tick().await;
+        };
         tokio::select! {
             changed = shutdown.changed() => {
                 if changed.is_err() || *shutdown.borrow() {
                     return Ok(());
                 }
             }
-            _ = interval.tick() => {
-                if let Err(error) = dispatch_outbox_once(&database, &data_dir, 32).await {
+            _ = turn => {
+                // What is written from here on, by this pass too, is news.
+                written.borrow_and_update();
+                let sent = dispatch_outbox_once(&database, &data_dir, 32).await;
+                if let Err(error) = &sent {
                     eprintln!("reliability outbox dispatch failed: {error}");
                 }
+                rest = match (sent, outbox_due(&database).await) {
+                    (Ok(0), Ok(None)) => OUTBOX_IDLE_POLL,
+                    (Ok(0), Ok(Some(due))) => Duration::from_millis(
+                        due.saturating_sub(now()).clamp(0, OUTBOX_IDLE_POLL.as_millis() as i64) as u64,
+                    ),
+                    _ => Duration::ZERO,
+                };
             }
         }
     }
@@ -1898,6 +1948,41 @@ mod tests {
                 .unwrap(),
             1
         );
+        database.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_empty_outbox_rests_until_rows_are_written() {
+        let (_directory, database, identity) = fixture().await;
+        // Nothing to send: the dispatcher has no reason to ask again soon.
+        assert_eq!(outbox_due(&database).await.unwrap(), None);
+        let mut written = database.written();
+        written.borrow_and_update();
+        // Reading is no news to it.
+        database
+            .call_control("test.read", |store| {
+                Ok(store.connection.query_row(
+                    "SELECT count(*) FROM orch_recovery_jobs",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert!(!written.has_changed().unwrap());
+        // A command for a host is: it wakes the dispatcher, and falls due soon.
+        submit_execution_operation(
+            &database,
+            &identity.attempt_id,
+            "stop-wakes",
+            OperationKind::Stop,
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert!(written.has_changed().unwrap());
+        let due = outbox_due(&database).await.unwrap();
+        assert!(due.is_some_and(|at| at <= now() + 5000), "{due:?}");
         database.shutdown().await.unwrap();
     }
 

@@ -23,7 +23,7 @@ pub use codex::{
     AppServerDiagnostic, AppServerDiagnosticPage, app_server_diagnostics,
     app_server_diagnostics_page,
 };
-pub use runtime::Agents;
+pub use runtime::{Agents, Watching};
 pub use store::{ApprovalPolicy, PermissionMode};
 pub(crate) use usage::{
     NATIVE_CODEX_ID, fast_codex_catalog_for_account, native_codex_environment,
