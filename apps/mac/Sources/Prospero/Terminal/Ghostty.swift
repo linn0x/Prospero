@@ -50,7 +50,11 @@ final class Ghostty {
     let config = ghostty_config_new()
     ghostty_config_load_file(config, resources.appendingPathComponent("terminal.conf").path)
     var lines = "font-size = \(size)\n" + (mouseSelects ? "mouse-reporting = false\n" : "")
-    let names = fonts.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains(where: \.isNewline) }
+    var names = fonts.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains(where: \.isNewline) }
+    if names.isEmpty { names = ["Menlo"] }
+    // Left to itself the terminal looks up each Chinese character alone and mixes
+    // Song, Kai and Hei in one line; one family after the user's own keeps them alike.
+    if !names.contains("PingFang SC") { names.append("PingFang SC") }
     if !names.isEmpty {
       // An empty value forgets the fonts named before it.
       lines += (["font-family = \"\""] + names.map { "font-family = \"\($0.replacingOccurrences(of: "\"", with: ""))\"" }).joined(separator: "\n") + "\n"
