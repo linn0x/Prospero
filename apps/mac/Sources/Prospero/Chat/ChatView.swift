@@ -187,6 +187,10 @@ final class ChatView: NSView, LinkOpener, ComposerOwner {
     await names.find(query, in: id) { [weak self, id] in self?.app.store.client.map { ProjectAccess($0, session: id) } }
   }
   func focused() { onFocus?() }
+  /// The request that waits is allowed or denied from the keyboard.
+  func confirm() -> Bool { turns.reversed().contains { $0.view.superview != nil && $0.view.permit(true) } }
+  func cancel() -> Bool { composer.empty && turns.reversed().contains { $0.view.superview != nil && $0.view.permit(false) } }
+  func review() { (window?.windowController as? WindowController)?.showTool(.git) }
 
   private var commandList: [(name: String, detail: String, run: (ChatView) -> Void)] {
     let controller = { (chat: ChatView) in chat.window?.windowController as? WindowController }

@@ -9,6 +9,13 @@ final class PillButton: NSButton {
   var chosen = false { didSet { needsDisplay = true } }
   /// Shows that a menu opens.
   var opens = false
+  /// The key that does the same, shown after the title.
+  var key = "" { didSet { needsDisplay = true } }
+  private var hint: NSAttributedString {
+    let color = switch look { case .primary: Theme.onAccent; case .danger: Theme.red; default: Theme.muted }
+    return NSAttributedString(string: key, attributes: [.font: NSFont.ui(ofSize: 12), .foregroundColor: color.withAlphaComponent(0.65)])
+  }
+  private var hintWidth: CGFloat { key.isEmpty ? 0 : ceil(hint.size().width) + 7 }
   private var radius: CGFloat?
   init(_ title: String, _ look: Look, icon: String? = nil, radius: CGFloat? = nil, _ run: @escaping () -> Void) {
     self.run = run; self.look = look; self.radius = radius
@@ -31,7 +38,7 @@ final class PillButton: NSButton {
     let color = switch look { case .primary: Theme.onAccent; case .danger: Theme.red; case .quiet: chosen ? Theme.text : Theme.muted; default: Theme.text }
     return NSAttributedString(string: title, attributes: [.font: font!, .foregroundColor: color])
   }
-  var wantedWidth: CGFloat { ceil(words.size().width) + (look == .quiet ? 16 : 22) + (icon == nil ? 0 : 22) + (opens ? 18 : 0) }
+  var wantedWidth: CGFloat { ceil(words.size().width) + (look == .quiet ? 16 : 22) + (icon == nil ? 0 : 22) + (opens ? 18 : 0) + hintWidth }
   override func draw(_ rect: NSRect) {
     let round = radius ?? bounds.height / 2, path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: round, yRadius: round)
     let faded: CGFloat = isEnabled ? isHighlighted ? 0.8 : 1 : 0.5
@@ -49,9 +56,10 @@ final class PillButton: NSButton {
       (chosen ? Theme.accent.withAlphaComponent(0.55) : Theme.border).setStroke(); path.stroke()
     }
     let words = words, size = words.size(), mark: CGFloat = icon == nil ? 0 : 22
-    let x = ((bounds.width - size.width - mark - (opens ? 18 : 0)) / 2).rounded()
+    let x = ((bounds.width - size.width - mark - (opens ? 18 : 0) - hintWidth) / 2).rounded()
     icon?.drawTemplate(in: NSRect(x: x, y: ((bounds.height - 15) / 2).rounded(), width: 15, height: 15), look == .primary ? Theme.onAccent : Theme.text, 1)
     words.draw(at: NSPoint(x: x + mark, y: ((bounds.height - size.height) / 2).rounded()))
+    if !key.isEmpty { let hint = hint; hint.draw(at: NSPoint(x: x + mark + size.width + 7, y: ((bounds.height - hint.size().height) / 2).rounded())) }
     if opens { Icon.image("chevron-down", 13).drawTemplate(in: NSRect(x: x + mark + size.width + 5, y: ((bounds.height - 13) / 2).rounded(), width: 13, height: 13), Theme.muted, 1) }
   }
 }
@@ -92,6 +100,19 @@ private final class UserMessage: Block {
   private let bubble = Bubble()
   private let text: RichText
   private var chips: [NSView] = []
+  /// What was said, as it is copied and written again.
+  private var said = ""
+  private lazy var copier: IconButton = IconButton("copy", L("Copy Message", "复制消息"), size: 13) { [weak self] in
+    guard let self else { return }
+    Clipboard.set(said)
+    copier.icon = Icon.image("check", 13)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.copier.icon = Icon.image("copy", 13) }
+  }
+  private lazy var again: IconButton = IconButton("pencil", L("Write It Again", "取回修改"), size: 13) { [weak self] in if let self { ChatView.of(self)?.composer.takeBack(said) } }
+  /// Seen while the pointer is on the message.
+  private var acts: [IconButton] { [copier, again] }
+  override func mouseEntered(with event: NSEvent) { acts.forEach { $0.animator().alphaValue = 1 } }
+  override func mouseExited(with event: NSEvent) { acts.forEach { $0.animator().alphaValue = 0 } }
 
   /// Three round corners and one small one, towards the speaker.
   private final class Bubble: Block {
@@ -114,6 +135,8 @@ private final class UserMessage: Block {
     super.init(frame: frame)
     [name, bubble].forEach(addSubview)
     bubble.addSubview(text)
+    acts.forEach { $0.alphaValue = 0; addSubview($0) }
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -129,7 +152,11 @@ private final class UserMessage: Block {
       let who = said.sender.map { voices.speaker($0) ?? BotText.short($0) } ?? "?"
       name.stringValue = who + (said.isAdmin ? L(" (admin)", "（管理员）") : "")
       text.show(said.body)
-    } else { text.show(BotText.plain(content)) }
+      self.said = said.body
+    } else { self.said = BotText.plain(content); text.show(self.said) }
+    copier.isHidden = self.said.allSatisfy(\.isWhitespace)
+    // Only one's own words are written again.
+    again.isHidden = copier.isHidden || (voices.agent != nil && said.channel != nil)
     let names = attachments.enumerated().map { $1.name ?? L("Image \($0 + 1)", "图片 \($0 + 1)") }
     guard names != chips.compactMap({ ($0 as? IconButton)?.label }) else { return }
     chips.forEach { $0.removeFromSuperview() }
@@ -153,6 +180,8 @@ private final class UserMessage: Block {
     name.frame = NSRect(x: width - 252, y: 0, width: 240, height: 16)
     bubble.frame = NSRect(x: width - wide - 26, y: top, width: wide + 26, height: height)
     bubble.needsDisplay = true
+    // Beside its foot, where they take no room of their own.
+    for (index, button) in acts.enumerated() { button.frame = NSRect(x: bubble.frame.minX - 30 - CGFloat(acts.count - 1 - index) * 26, y: top + height - 26, width: 24, height: 24) }
     return top + height
   }
   override var texts: [ChatTextView] { text.texts }
@@ -222,6 +251,10 @@ private final class TraceText: Block {
 private struct ToolKind {
   var icon: String, verb: String
   var command = false, path = false
+  /// Looking around, and changing a file: such steps that follow each other are shown as one.
+  var reads = false, searches = false, edits = false
+  /// What the step is about: the file, or the first line of what it was given.
+  static func subject(_ summary: String, _ diff: FileDiff?) -> String { diff?.path ?? summary.split(separator: "\n", omittingEmptySubsequences: true).first.map { String($0.prefix(300)) } ?? "" }
   static func of(_ name: String) -> ToolKind {
     let key = name.lowercased()
     func has(_ words: String...) -> Bool { words.contains { key.contains($0) } }
@@ -229,10 +262,10 @@ private struct ToolKind {
     if has("web", "fetch", "browser") { return ToolKind(icon: "globe", verb: L("Web", "网页")) }
     if has("todo", "plan") { return ToolKind(icon: "list-checks", verb: L("Plan", "计划")) }
     if has("task", "agent") { return ToolKind(icon: "bot", verb: L("Task", "子任务")) }
-    if has("grep", "glob", "search", "find") || key == "ls" || has("list_dir") { return ToolKind(icon: "search", verb: L("Searched", "搜索")) }
-    if has("read", "view", "cat") { return ToolKind(icon: "file-text", verb: L("Read", "读取"), path: true) }
-    if has("write", "create") { return ToolKind(icon: "file-plus-2", verb: L("Wrote", "写入"), path: true) }
-    if has("edit", "patch", "replace", "filechange") { return ToolKind(icon: "pencil", verb: L("Edited", "编辑"), path: true) }
+    if has("grep", "glob", "search", "find") || key == "ls" || has("list_dir") { return ToolKind(icon: "search", verb: L("Searched", "搜索"), searches: true) }
+    if has("read", "view", "cat") { return ToolKind(icon: "file-text", verb: L("Read", "读取"), path: true, reads: true) }
+    if has("write", "create") { return ToolKind(icon: "file-plus-2", verb: L("Wrote", "写入"), path: true, edits: true) }
+    if has("edit", "patch", "replace", "filechange") { return ToolKind(icon: "pencil", verb: L("Edited", "编辑"), path: true, edits: true) }
     return ToolKind(icon: key.contains("__") ? "plug" : "wrench", verb: name)
   }
 }
@@ -242,6 +275,10 @@ private final class ToolRow: NSButton {
   private let run: () -> Void
   private let spinner = Spinner()
   private var kind = ToolKind.of(""), detail = "", faint = false, status = TimelineRecord.ToolState.success, counts: (Int, Int)?
+  /// The detail counts things and names nothing: it is set like the words around it.
+  var plain = false
+  /// How many steps the line stands for, when it is more than one.
+  var times = 1
   var open = false { didSet { needsDisplay = true } }
   var opens = false { didSet { needsDisplay = true } }
   private var hovering = false { didSet { needsDisplay = true } }
@@ -281,6 +318,7 @@ private final class ToolRow: NSButton {
     var right = bounds.width - 8
     if opens, hovering || open { Icon.image(open ? "chevron-down" : "chevron-right", 13).drawTemplate(in: NSRect(x: right - 13, y: middle - 6.5, width: 13, height: 13), Theme.muted, 1); right -= 19 }
     let tail = NSMutableAttributedString()
+    if times > 1 { tail.append(NSAttributedString(string: "×\(times)" + (counts == nil ? "" : "  "), attributes: [.foregroundColor: Theme.muted])); tail.addAttribute(.font, value: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), range: NSRange(location: 0, length: tail.length)) }
     if let counts {
       tail.append(NSAttributedString(string: "+\(counts.0)", attributes: [.foregroundColor: Theme.added]))
       tail.append(NSAttributedString(string: " −\(counts.1)", attributes: [.foregroundColor: Theme.removed]))
@@ -295,14 +333,68 @@ private final class ToolRow: NSButton {
     guard !detail.isEmpty, right - x > 24 else { return }
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = kind.path ? .byTruncatingMiddle : .byTruncatingTail
-    let words = NSAttributedString(string: detail, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular), .foregroundColor: faint ? Theme.muted : Theme.text, .paragraphStyle: style])
+    let words = NSAttributedString(string: detail, attributes: [.font: plain ? NSFont.ui(ofSize: 13.5) : NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular), .foregroundColor: faint ? Theme.muted : Theme.text, .paragraphStyle: style])
     let high = ceil(words.size().height)
     words.draw(with: NSRect(x: x, y: (middle - high / 2).rounded(), width: right - x, height: high), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
   }
 }
 
+/// A line of the work that a press opens.
+@MainActor private protocol Step { var open: Bool { get } }
+
+/// Steps of one kind that follow each other, on one line: the files looked at
+/// and the searches, or the changes to one file. A press shows each of them.
+private final class StepGroup: Block, Step {
+  private lazy var row = ToolRow { [weak self] in self?.toggle() }
+  private var members: [ToolView] = []
+  private(set) var open = false
+
+  override init(frame: NSRect) { super.init(frame: frame); addSubview(row) }
+  required init?(coder: NSCoder) { fatalError("not used") }
+
+  func show(_ records: [TimelineRecord], _ views: [ToolView]) {
+    var files: Set<String> = [], searches = 0, added = 0, removed = 0, counted = false, failed = false, path = ""
+    for record in records {
+      guard case .tool(let name, let state, let summary, let diff) = record.body else { continue }
+      let kind = ToolKind.of(name), subject = ToolKind.subject(summary, diff)
+      if kind.edits {
+        path = subject; failed = failed || state == .failed
+        if let diff { counted = true; added += diff.additions; removed += diff.deletions }
+      } else if kind.reads { files.insert(subject) } else { searches += 1 }
+    }
+    row.plain = path.isEmpty
+    row.times = path.isEmpty ? 1 : records.count
+    if path.isEmpty {
+      let parts = [files.isEmpty ? nil : L(files.count.of("file"), "\(files.count) 个文件"), searches == 0 ? nil : L(searches == 1 ? "1 search" : "\(searches) searches", "\(searches) 次搜索")].compactMap { $0 }
+      row.show(ToolKind(icon: files.isEmpty ? "search" : "file-search", verb: files.isEmpty ? L("Searched", "搜索") : L("Explored", "浏览")), parts.joined(separator: L(", ", "，")), faint: true, .success, nil)
+    } else { row.show(ToolKind(icon: "pencil", verb: L("Edited", "编辑"), path: true), path, faint: false, failed ? .failed : .success, counted ? (added, removed) : nil) }
+    row.opens = true
+    for view in members where !views.contains(where: { $0 === view }) { view.removeFromSuperview() }
+    members = views
+    place()
+    changed()
+  }
+  /// Those of a closed group are nowhere, wherever they were before.
+  private func place() { for view in members { if !open { view.removeFromSuperview() } else if view.superview !== self { addSubview(view) } } }
+  private func toggle() {
+    open.toggle()
+    row.open = open
+    place()
+    changed()
+    ChatView.of(self)?.resized()
+  }
+  override func arrange(_ width: CGFloat) -> CGFloat {
+    row.frame = NSRect(x: -6, y: 0, width: width + 6, height: 26)
+    guard open else { return 26 }
+    var y: CGFloat = 28
+    for view in members { let height = view.fit(width - 20); view.frame = NSRect(x: 20, y: y, width: width - 20, height: height); y += height + 2 }
+    return y
+  }
+  override var texts: [ChatTextView] { open ? members.flatMap(\.texts) : [] }
+}
+
 /// A step of the agent: what it ran, and behind a press what came of it.
-private final class ToolView: Block {
+private final class ToolView: Block, Step {
   private lazy var row = ToolRow { [weak self] in self?.toggle() }
   private var record: TimelineRecord?, input = "", diff: FileDiff?, command = false
   private var boxes: [CodeBox] = [], output: CodeBox?, loaded: Int64 = -1
@@ -494,15 +586,21 @@ private class Card: Block {
 private final class PermissionCard: Card {
   private let field = Surface(Theme.secondary, radius: 8), tool = label("", 13)
   init(_ request: String) {
+    self.request = request
     super.init("shield-alert")
     note.stringValue = L("Check whether this may go on.", "请确认这项操作是否可以继续。")
     tool.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
     box.addSubview(field)
     field.addSubview(tool)
-    buttons = [PillButton(L("Deny", "拒绝"), .danger) { [weak self] in self?.reply(request, false) },
-      PillButton(L("Allow Once", "允许一次"), .primary) { [weak self] in self?.reply(request, true) }]
+    buttons = [PillButton(L("Deny", "拒绝"), .danger) { [weak self] in self?.reply(false) },
+      PillButton(L("Allow Once", "允许一次"), .primary) { [weak self] in self?.reply(true) }]
+    buttons[0].key = "esc"; buttons[0].toolTip = L("Escape, while nothing is written", "Esc（输入框为空时）")
+    buttons[1].key = "⏎"; buttons[1].toolTip = L("Return, while nothing is written", "回车（输入框为空时）")
   }
-  private func reply(_ request: String, _ allow: Bool) { send { [asker] in try await $0.client().permit(asker ?? $0.id, request, allow) } }
+  private let request: String
+  /// False when it was answered already.
+  var waits: Bool { buttons.allSatisfy(\.isEnabled) }
+  func reply(_ allow: Bool) { send { [asker, request] in try await $0.client().permit(asker ?? $0.id, request, allow) } }
   required init?(coder: NSCoder) { fatalError("not used") }
   func show(_ summary: String, _ name: String) {
     let text = summary.isEmpty ? name : summary
@@ -660,14 +758,19 @@ private final class ResultFiles: Block {
 /// The files that a turn changed.
 private final class ChangesView: Block {
   private let title = label("", 13, Theme.muted)
+  private lazy var review = IconButton("git-branch", L("Review the Changes", "审查改动"), title: L("Review", "审查"), size: 13, font: .ui(ofSize: 13)) { [weak self] in if let self { ChatView.of(self)?.review() } }
   private var rows: [(diff: FileDiff, button: IconButton, count: NSTextField, box: CodeBox?, open: IconButton)] = []
-  override init(frame: NSRect) { super.init(frame: frame); addSubview(title) }
+  override init(frame: NSRect) { super.init(frame: frame); [title, review].forEach(addSubview) }
   required init?(coder: NSCoder) { fatalError("not used") }
 
   func show(_ diffs: [FileDiff], _ workspace: String) {
     guard diffs != rows.map(\.diff) else { return }
     for row in rows { row.button.removeFromSuperview(); row.count.removeFromSuperview(); row.box?.removeFromSuperview(); row.open.removeFromSuperview() }
-    title.stringValue = L("\(diffs.count.of("file")) changed", "更改了 \(diffs.count) 个文件")
+    let words = NSMutableAttributedString(string: L("\(diffs.count.of("file")) changed", "更改了 \(diffs.count) 个文件") + "   ", attributes: [.foregroundColor: Theme.muted, .font: NSFont.ui(ofSize: 13)])
+    let digits = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+    words.append(NSAttributedString(string: "+\(diffs.reduce(0) { $0 + $1.additions })", attributes: [.foregroundColor: Theme.added, .font: digits]))
+    words.append(NSAttributedString(string: "  −\(diffs.reduce(0) { $0 + $1.deletions })", attributes: [.foregroundColor: Theme.removed, .font: digits]))
+    title.attributedStringValue = words
     rows = diffs.map { diff in
       let name = diff.path.hasPrefix(workspace + "/") ? String(diff.path.dropFirst(workspace.count + 1)) : diff.path
       let button = IconButton("chevron-right", name, title: name, size: 13, font: .monospacedSystemFont(ofSize: 13, weight: .regular), tint: Theme.text) { [weak self] in self?.toggle(diff) }
@@ -698,8 +801,10 @@ private final class ChangesView: Block {
     ChatView.of(self)?.resized()
   }
   override func arrange(_ width: CGFloat) -> CGFloat {
-    title.frame = NSRect(x: 0, y: 0, width: width, height: 18)
-    var y: CGFloat = 24
+    let wide = min(width, ceil(title.attributedStringValue.size().width) + 6)
+    title.frame = NSRect(x: 0, y: 3, width: wide, height: 18)
+    review.frame = NSRect(x: min(wide + 6, max(0, width - review.wantedWidth)), y: 0, width: review.wantedWidth, height: 24)
+    var y: CGFloat = 30
     for row in rows {
       let count = ceil(row.count.attributedStringValue.size().width) + 6 + 28
       row.button.frame = NSRect(x: 0, y: y, width: min(row.button.wantedWidth, width - count - 10), height: 26)
@@ -769,10 +874,10 @@ private final class ProcessButton: NSButton {
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   @objc private func fire() { run() }
-  /// `now` says what is being done.
-  func show(_ count: Int, open: Bool, done: Bool, now: String) {
+  /// `now` says what is being done, `all` what was done.
+  func show(_ count: Int, open: Bool, done: Bool, now: String, all: String) {
     isEnabled = count > 0
-    text = count == 0 ? L("Working…", "处理中…") : "\(done ? L("Work", "查看过程") : now)  \(count)"
+    text = count == 0 ? L("Working…", "处理中…") : done ? all : "\(now)  \(count)"
     self.open = open
     self.done = done
     spinner.isHidden = done
@@ -916,7 +1021,29 @@ final class TurnView: Block {
       if case .message(_, _, let attachments) = record.body { message.show(store.text(record), attachments, voices, more: voices.agent != nil && record.id != turn.users.first?.id) }
       return message
     }
-    trace = isOpen ? turn.activity.map { item($0, outcome: false) } : []
+    /// What steps that follow each other share, if they are shown as one.
+    func run(_ record: TimelineRecord) -> String? {
+      guard case .tool(let name, let state, let summary, let diff) = record.body, state != .running else { return nil }
+      let kind = ToolKind.of(name)
+      if kind.reads || kind.searches { return "look" }
+      let path = ToolKind.subject(summary, diff)
+      return kind.edits && !path.isEmpty ? "edit " + path : nil
+    }
+    trace = []
+    var from = 0
+    while isOpen, from < turn.activity.count {
+      let key = run(turn.activity[from])
+      var to = from + 1
+      if key != nil { while to < turn.activity.count, run(turn.activity[to]) == key { to += 1 } }
+      let steps = turn.activity[from..<to]
+      // Two files read are two lines; more of them are a list of their own.
+      if let key, steps.count >= (key == "look" ? 3 : 2) {
+        let group = view(steps[from], "g") { StepGroup() }
+        group.show(Array(steps), steps.compactMap { item($0, outcome: false) as? ToolView })
+        trace.append(group)
+      } else { trace += steps.map { item($0, outcome: false) } }
+      from = to
+    }
     outcomes = turn.outcomes.map { item($0, outcome: true) }
     for (key, view) in views where !used.contains(key) {
       // Folded work keeps what the user opened in it.
@@ -925,7 +1052,7 @@ final class TurnView: Block {
     for view in users + trace + outcomes where view.superview !== self { addSubview(view) }
     // Also before the first step, so a message that was sent shows that it is being answered.
     process.isHidden = turn.activity.isEmpty && (turn.completed || turn.job != nil || !turn.outcomes.isEmpty)
-    process.show(turn.activity.count, open: isOpen, done: turn.completed, now: Self.doing(turn.activity.last))
+    process.show(turn.activity.count, open: isOpen, done: turn.completed, now: Self.doing(turn.activity.last), all: turn.completed ? Self.done(turn.activity) : "")
     if turn.completed, !turn.diffs.isEmpty {
       let list = changes ?? ChangesView()
       if changes == nil { changes = list; addSubview(list) }
@@ -959,9 +1086,37 @@ final class TurnView: Block {
     default: L("Working", "执行过程")
     }
   }
+  /// What was done, by kind: the three that tell most.
+  private static func done(_ activity: [TimelineRecord]) -> String {
+    var commands = 0, searches = 0, helpers = 0, others = 0, read: Set<String> = [], edited: Set<String> = []
+    for record in activity {
+      switch record.body {
+      case .tool(let name, _, let summary, let diff):
+        let kind = ToolKind.of(name), subject = ToolKind.subject(summary, diff)
+        if kind.command { commands += 1 } else if kind.edits { edited.insert(subject) } else if kind.reads { read.insert(subject) } else if kind.searches { searches += 1 } else { others += 1 }
+      case .subagent: helpers += 1
+      default: break
+      }
+    }
+    let parts = [
+      commands == 0 ? nil : L("ran " + commands.of("command"), "运行 \(commands) 条命令"),
+      edited.isEmpty ? nil : L("edited " + edited.count.of("file"), "编辑 \(edited.count) 个文件"),
+      read.isEmpty ? nil : L("read " + read.count.of("file"), "读取 \(read.count) 个文件"),
+      searches == 0 ? nil : L(searches == 1 ? "1 search" : "\(searches) searches", "搜索 \(searches) 次"),
+      helpers == 0 ? nil : L(helpers.of("helper"), "\(helpers) 个子任务"),
+      others == 0 ? nil : L(others.of("other step"), "其他 \(others) 步"),
+    ].compactMap { $0 }.prefix(3).joined(separator: " · ")
+    return parts.isEmpty ? L("Thoughts", "思考过程") : parts.prefix(1).uppercased() + parts.dropFirst()
+  }
   private func toggle() {
     chosen = !isOpen
     ChatView.of(self)?.refresh(self)
+  }
+  /// Answers the request that waits here. False when there is none.
+  func permit(_ allow: Bool) -> Bool {
+    guard let card = outcomes.compactMap({ $0 as? PermissionCard }).last(where: \.waits) else { return false }
+    card.reply(allow)
+    return true
   }
 
   override func arrange(_ width: CGFloat) -> CGFloat {
@@ -976,7 +1131,7 @@ final class TurnView: Block {
     // Steps stand close as one list; words between them have air.
     for (index, view) in trace.enumerated() {
       let next = index + 1 < trace.count ? trace[index + 1] : nil
-      let close = (view as? ToolView)?.open == false && (next as? ToolView)?.open == false
+      let close = (view as? Step)?.open == false && (next as? Step)?.open == false
       place(view, gap: next == nil ? 22 : close ? 2 : 12)
     }
     outcomes.forEach { place($0) }

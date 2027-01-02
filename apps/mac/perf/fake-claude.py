@@ -132,6 +132,14 @@ while True:
         use(f"read{turn}", "Read", {"file_path": "src/login.ts"}); answer(f"read{turn}", "export function redirectAfterLogin() {}\n" * 3)
         use(f"test{turn}", "Bash", {"command": "npm test"}); answer(f"test{turn}", "12 passed\n")
         block("text", GUIDE); done()
+    elif "explore" in text:
+        # What an agent does most: looks around, then changes one file several times.
+        for n, name in enumerate(("src/login.ts", "src/app.ts", "src/session.ts")): use(f"look{turn}-{n}", "Read", {"file_path": name}); answer(f"look{turn}-{n}", "export {}\n")
+        for n, word in enumerate(("redirect", "session.save")): use(f"grep{turn}-{n}", "Grep", {"pattern": word, "path": "src"}); answer(f"grep{turn}-{n}", "src/login.ts:1\n")
+        use(f"test{turn}", "Bash", {"command": "npm test"}); answer(f"test{turn}", "1 failed\n")
+        for n in range(3): use(f"edit{turn}-{n}", "Edit", {"file_path": "src/login.ts", "old_string": f"a{n}", "new_string": f"b{n}"}); answer(f"edit{turn}-{n}", "ok")
+        use(f"other{turn}", "Edit", {"file_path": "src/app.ts", "old_string": "x", "new_string": "y"}); answer(f"other{turn}", "ok")
+        block("text", "explored"); done()
     elif "formulas" in text: block("text", RICH, 40, 0.01); done()
     elif "slowly" in text: block("thinking", "hm"); use(f"slow{turn}", "Bash", {"command": "sleep 4"}); time.sleep(4); answer(f"slow{turn}", "ok"); block("text", "slept"); done()
     elif "nothing" in text: use(f"none{turn}", "Bash", {"command": "true"}); answer(f"none{turn}", "ok"); done()

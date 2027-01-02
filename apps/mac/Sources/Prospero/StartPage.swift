@@ -295,8 +295,8 @@ final class StartPage: NSView, ComposerOwner {
       }
     }
     if !menu.items.isEmpty { menu.addItem(.separator()) }
-    menu.addItem(ActionItem(L("Set Up Accounts…", "管理账号…"), icon: "user") { [weak self] in self?.manage(.accounts) })
-    menu.addItem(ActionItem(L("Set Up Sources…", "管理模型源…"), icon: "key-round") { [weak self] in self?.manage(.sources) })
+    menu.addItem(ActionItem(L("Set Up Accounts…", "管理账号…"), icon: Page.accounts.icon) { [weak self] in self?.manage(.accounts) })
+    menu.addItem(ActionItem(L("Set Up Sources…", "管理模型源…"), icon: Page.sources.icon) { [weak self] in self?.manage(.sources) })
     pop(menu, view)
   }
   /// What is chosen here waits for the account.

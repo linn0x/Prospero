@@ -26,6 +26,8 @@ import UniformTypeIdentifiers
   func focused()
   /// Escape in the field. False when it means nothing here.
   func cancel() -> Bool
+  /// Return in the empty field. False when it means nothing here.
+  func confirm() -> Bool
 }
 extension ComposerOwner {
   func chooseAgent(from view: IconButton) {}
@@ -41,6 +43,7 @@ extension ComposerOwner {
   func jump() {}
   func focused() {}
   func cancel() -> Bool { false }
+  func confirm() -> Bool { false }
 }
 
 /// The files of a workspace are read once for a while; every letter typed looks among them.
@@ -169,7 +172,9 @@ final class Composer: NSView {
       // In an empty field the arrow brings back what was last asked.
       let plain = !hasMarkedText() && event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty
       if event.keyCode == 126, string.isEmpty, plain, composer?.recall() == true { return }
+      // With nothing written, Return and Escape answer what waits for an answer.
       if event.keyCode == 53, plain, composer?.owner?.cancel() == true { return }
+      if [36, 76].contains(event.keyCode), plain, composer?.empty == true, composer?.owner?.confirm() == true { return }
       // While an input method is composing, Return belongs to it.
       if [36, 76].contains(event.keyCode), !hasMarkedText(), event.modifierFlags.intersection([.shift, .option]).isEmpty { composer?.submit(); return }
       super.keyDown(with: event)
@@ -363,7 +368,7 @@ final class Composer: NSView {
   /// Opens the choice of models, as the command does.
   func showModels() { if model.isEnabled { owner?.chooseModel(from: model) } }
 
-  private var empty: Bool { pictures.isEmpty && !field.string.contains { !$0.isWhitespace } }
+  var empty: Bool { pictures.isEmpty && !field.string.contains { !$0.isWhitespace } }
   private func refresh() {
     hint.isHidden = !field.string.isEmpty && opens == nil
     scroll.isHidden = opens != nil
