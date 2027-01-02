@@ -25,12 +25,14 @@ func anAnswerIsShownAsItArrives() async throws {
 
   let store = TimelineStore(session.id) { DaemonEndpoint.read(home: home) }
   func answer() -> TimelineRecord? { store.records.last { if case .message(user: false, _, _) = $0.body { true } else { false } } }
-  var shown = "", lengths = 0, stored: Set<Int64> = [], shrank: [String] = []
+  var shown = "", lengths = 0, stored: Set<Int64> = [], shrank: [String] = [], early: Set<String> = [], of = ""
   store.onChange = {
     guard let record = answer() else { return }
+    if record.id != of { of = record.id; shown = ""; early = [] }
     let text = store.text(record)
     if !text.hasPrefix(shown) { shrank.append("\(shown.utf8.count) → \(text.utf8.count)") }
     if text.utf8.count != shown.utf8.count { lengths += 1 }
+    if text != record.preview { early.insert(text) }
     stored.insert(record.revision)
     shown = text
   }
@@ -52,4 +54,13 @@ func anAnswerIsShownAsItArrives() async throws {
   #expect(shrank.isEmpty, "the text got shorter: \(shrank.prefix(3))")
   // It came far more often than it was stored: the store is written about once a second.
   #expect(lengths > 3 * stored.count, "shown \(lengths) times, stored \(stored.count) times")
+
+  // The store has a short text without the white space at its end. What comes
+  // after such an end is shown at once all the same, with the space between.
+  shrank = []
+  try await client.say(session.id, "paragraphs")
+  try await until("the end of the second turn") { store.turns.count == 2 && store.turns.last?.completed == true }
+  #expect(store.text(try #require(answer())) == "One.\n\nTwo.\n\nThree.")
+  #expect(shrank.isEmpty, "the text got shorter: \(shrank.prefix(3))")
+  #expect(early.isSuperset(of: ["One.\n\nTwo.", "One.\n\nTwo.\n\nThree."]), "shown ahead of the store: \(early.sorted())")
 }

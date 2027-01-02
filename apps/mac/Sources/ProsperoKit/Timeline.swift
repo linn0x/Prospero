@@ -197,9 +197,11 @@ public struct Turn: Hashable, Identifiable, Sendable {
   }
 }
 
+/// Something to choose while writing a message: a skill, a file or a command.
 public struct SkillSuggestion: Decodable, Hashable, Sendable {
   public var value: String
   public var label, detail: String?
+  public init(value: String, label: String? = nil, detail: String? = nil) { self.value = value; self.label = label; self.detail = detail }
 }
 
 extension DaemonClient {
@@ -273,12 +275,24 @@ public final class TimelineStore {
     // How far the stored text goes, in the bytes the daemon counts.
     let over = Int(texts[record.id]?.bytes ?? record.bytes)
     if over >= more.start + more.bytes.count { ahead[record.id] = nil; return stored }
-    // A text too long to be read whole is not all here: nothing can follow it.
-    if stored.utf8.count != over { return stored }
     // What lies between the two has not been read yet; it is on its way.
     if over < more.start { return stored }
     if let whole = more.whole, whole.over == over, whole.count == more.bytes.count { return whole.text }
-    let text = stored + String(decoding: more.bytes.dropFirst(over - more.start), as: UTF8.self)
+    var text = stored
+    if texts[record.id] == nil, !record.isCut {
+      // A short text is stored cleaned up, without the white space at its end.
+      // What came ahead has that white space; it goes back in between, and the
+      // text is shown without white space at its end, as the store will have it.
+      let known = more.bytes.prefix(over - more.start)
+      let white = known.suffix(from: known.lastIndex { ![0x20, 0x09, 0x0A, 0x0D].contains($0) }.map { $0 + 1 } ?? known.startIndex)
+      text += String(decoding: white + more.bytes.dropFirst(over - more.start), as: UTF8.self)
+      while text.last?.isWhitespace == true { text.removeLast() }
+    } else if stored.utf8.count == over {
+      text += String(decoding: more.bytes.dropFirst(over - more.start), as: UTF8.self)
+    } else {
+      // A text too long to be read whole is not all here: nothing can follow it.
+      return stored
+    }
     more.whole = (over, more.bytes.count, text)
     ahead[record.id] = more
     return text

@@ -216,7 +216,9 @@ fn send_live_text(
         if write.text.len() == known.len() {
             continue;
         }
-        let offset = known.len();
+        // A short text is stored without the white space at its end: what
+        // follows it is sent with the white space that comes before it.
+        let offset = known.trim_end_matches([' ', '\t', '\n', '\r']).len();
         // Nobody listening is no failure.
         let _ = live.send(LiveText {
             session: session.clone(),
@@ -7761,6 +7763,20 @@ mod persistence_tests {
         ));
         let sent = heard.try_recv().unwrap();
         assert_eq!((sent.offset, sent.text.as_str()), (15, "！"));
+        // The store drops the white space at the end of a short text, so what
+        // follows white space brings it along.
+        let pending = vec![write("a", "你好，世界！\n\n")];
+        assert!(send_live_text(
+            &live, &session, &pending, &stored, &mut shown
+        ));
+        let sent = heard.try_recv().unwrap();
+        assert_eq!((sent.offset, sent.text.as_str()), (18, "\n\n"));
+        let pending = vec![write("a", "你好，世界！\n\n再见")];
+        assert!(send_live_text(
+            &live, &session, &pending, &stored, &mut shown
+        ));
+        let sent = heard.try_recv().unwrap();
+        assert_eq!((sent.offset, sent.text.as_str()), (18, "\n\n再见"));
         // A text that changed and did not grow cannot be sent on: the store is asked.
         let rewritten = vec![write("a", "你们好")];
         assert!(!send_live_text(

@@ -304,26 +304,32 @@ async fn set_effort(connection: &Value, account_id: &str) {
 }
 
 async fn wait_operation(connection: &Value, operation_id: &str) -> Value {
-    timeout(Duration::from_secs(90), async {
+    // What the operation last said is what tells why it did not get there.
+    let mut last = Value::Null;
+    let done = timeout(Duration::from_secs(90), async {
         loop {
-            let value = request(
+            last = request(
                 connection,
                 reqwest::Method::GET,
                 &format!("/v1/operations/{operation_id}"),
                 None,
             )
             .await;
-            match value["state"].as_str().unwrap() {
-                "SUCCEEDED" => return value,
+            match last["state"].as_str().unwrap() {
+                "SUCCEEDED" => return,
                 "FAILED" | "CANCELLED" => {
-                    panic!("account fixture operation did not succeed: {operation_id}")
+                    panic!("account fixture operation did not succeed: {operation_id}: {last}")
                 }
                 _ => sleep(Duration::from_millis(50)).await,
             }
         }
     })
-    .await
-    .unwrap()
+    .await;
+    assert!(
+        done.is_ok(),
+        "account fixture operation did not finish: {operation_id}: {last}"
+    );
+    last
 }
 
 async fn wait_capture(workspace: &Path) -> Value {

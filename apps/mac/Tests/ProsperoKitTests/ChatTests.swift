@@ -104,6 +104,40 @@ final class ChatTests: XCTestCase {
     XCTAssertEqual(store.records[1].ahead, 0)
   }
 
+  /// The store has a short text without the white space at its end, and counts its bytes with it.
+  @MainActor func testTextAheadOfAShortTextKeepsItsWhiteSpace() {
+    let store = TimelineStore("s") { nil }
+    func stored(_ text: String, bytes: Int64, revision: Int64) -> TimelineRecord {
+      TimelineRecord(id: "a", position: 2, revision: revision, body: .message(user: false, final: true, attachments: []), preview: text, bytes: bytes)
+    }
+    func live(_ offset: Int, _ text: String) { store.arrived(.init(id: "a", offset: offset, text: text)) }
+    var shown = ""
+    func grows(to expected: String, line: UInt = #line) {
+      let text = store.text(store.records[1])
+      XCTAssertEqual(text, expected, line: line)
+      XCTAssert(text.hasPrefix(shown), "it got shorter", line: line)
+      shown = text
+    }
+    store.merge([user("u"), stored("One.", bytes: 4, revision: 1)])
+    // White space at the end is not shown before something follows it.
+    live(4, "\n")
+    grows(to: "One.")
+    live(4, "\n\nTwo.\n")
+    grows(to: "One.\n\nTwo.")
+    // The store catches up to where the text ends in white space, and has it without.
+    store.merge([stored("One.\n\nTwo.", bytes: 11, revision: 2)])
+    grows(to: "One.\n\nTwo.")
+    // What follows brings that white space along, so it is not lost in between.
+    live(10, "\n\nThree")
+    grows(to: "One.\n\nTwo.\n\nThree")
+    store.merge([stored("One.\n\nTwo.", bytes: 12, revision: 3)])
+    grows(to: "One.\n\nTwo.\n\nThree")
+    live(17, " and four ")
+    grows(to: "One.\n\nTwo.\n\nThree and four")
+    store.merge([stored("One.\n\nTwo.\n\nThree and four", bytes: 27, revision: 4)])
+    grows(to: "One.\n\nTwo.\n\nThree and four")
+  }
+
   func testBlocks() {
     let text = """
     # Title ##

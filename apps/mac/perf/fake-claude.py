@@ -137,6 +137,8 @@ while True:
     elif "nothing" in text: use(f"none{turn}", "Bash", {"command": "true"}); answer(f"none{turn}", "ok"); done()
     elif "colors" in text: block("text", "\x1b[31mred words\x1b[0m\n\n![the plan](https://example.com/plan.png)"); done()
     elif "stream" in text: block("text", long(40), 60, 0.03); done()
+    # Parts that end in white space, further apart than the store is written.
+    elif "paragraphs" in text: block("text", "One.\n\nTwo.\n\nThree.", 6, 1.6); done()
     elif "twice" in text: block("text", "first half"); block("thinking", "pause"); block("text", "second half"); done()
     elif "flood" in text: block("text", (long(400))[:50000], 15, 0.005); done()
     elif "turns" in text: block("text", long(4)); done()
