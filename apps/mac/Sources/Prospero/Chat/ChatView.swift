@@ -2,7 +2,7 @@ import AppKit
 import ProsperoKit
 
 /// A conversation: its turns below each other and the message field.
-final class ChatView: NSView, LinkOpener {
+final class ChatView: NSView, LinkOpener, ComposerOwner {
   let id: String
   var onFocus: (() -> Void)?
   var onReady: (() -> Void)?
@@ -182,21 +182,11 @@ final class ChatView: NSView, LinkOpener {
     return nil
   }
 
-  /// The files of the workspace are read once for a while; every letter typed looks among them.
-  private var known: (paths: [String], at: Date)?, reading: Task<[String], Never>?
+  private let names = FileLookup()
   func files(_ query: String) async -> [SkillSuggestion] {
-    if known == nil || Date().timeIntervalSince(known!.at) > 20 {
-      let task = reading ?? Task { [weak self, id] in
-        guard let client = self?.app.store.client else { return [] }
-        return (try? await ProjectAccess(client, session: id).files().paths) ?? []
-      }
-      reading = task
-      let paths = await task.value
-      reading = nil
-      if !paths.isEmpty || known == nil { known = (paths, Date()) }
-    }
-    return FileTree.find(query, in: known?.paths ?? [], limit: 30).map { SkillSuggestion(value: $0, label: ProjectPath.name($0), detail: ProjectPath.parent($0)) }
+    await names.find(query, in: id) { [weak self, id] in self?.app.store.client.map { ProjectAccess($0, session: id) } }
   }
+  func focused() { onFocus?() }
 
   private var commandList: [(name: String, detail: String, run: (ChatView) -> Void)] {
     let controller = { (chat: ChatView) in chat.window?.windowController as? WindowController }

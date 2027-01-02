@@ -288,7 +288,7 @@ final class PaneHost: NSView {
   func setFont(_ size: Double) { for case let pane as SessionPane in panes.values { pane.terminal?.setFont(size) } }
 
   func update() {
-    let store = model.app.store, pages = model.app.browser.pages, tab = model.layout.tab
+    let store = model.app.store, pages = model.app.browser.pages, tab = model.tab
     let wanted = tab?.tree.sessions.filter { store.sessions[$0] != nil || pages[$0] != nil || SwarmSummary.parse($0) != nil || model.app.bots.pane($0) != nil || RemoteSession.parse($0) != nil } ?? []
     // A resumed session has a new process, and needs a new terminal.
     for case (let id, let pane as SessionPane) in panes where store.loaded {
@@ -346,6 +346,8 @@ final class PaneHost: NSView {
   }
 
   /// Gives the keyboard to the focused pane, unless a dialog or field has it.
+  func chat(_ id: String) -> ChatView? { (panes[id] as? SessionPane)?.chat }
+
   func takeFocus() {
     // A page covers the panes.
     guard model.page == nil else { return }
@@ -417,7 +419,7 @@ final class PaneHost: NSView {
   }
 
   private func place() {
-    guard bounds.width > 0, let tab = model.layout.tab else {
+    guard bounds.width > 0, let tab = model.tab else {
       dividers.forEach { $0.removeFromSuperview() }
       dividers = []
       return

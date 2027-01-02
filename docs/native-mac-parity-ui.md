@@ -123,6 +123,8 @@ Non-obvious: with `bots.v1` the Prospero Bot tab goes to Bots mode; without it, 
 
 ### New session dialog — large
 
+Since 2027-01-02 the native app has no dialog for this. A new session begins on a page of its own (StartPage.swift), which is also what a window without a tab shows: the message field with the workspace above it and the agent, session type, model and approval as menus in it. What is written there is the first message; a terminal opens with Return. Every choice below is there, "(NewSession.swift)" included; New Swarm is in the File menu and the palette only. The form that is left (NewSession.swift) hands work to a child session. Checked by perf/start.py.
+
 Sources: App.tsx (2442-2997), workspace/session-launch-preferences.ts, shared/session-launch-options.ts, model-sources/source-state.ts and source selector, remote-workspaces/AddWorkspaceDialog.tsx (WorkspacePicker), workspace/LaunchModelFields.tsx.
 Reached from: Cmd+N, sidebar header, project "+", tab "+", command palette, Quick open on a project without sessions.
 

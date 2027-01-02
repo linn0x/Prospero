@@ -59,7 +59,7 @@ final class TabStrip: NSView {
       let mark = Mark.order.first(where: marks.contains) ?? .none
       let team = app.swarms.pane(tab.focused).flatMap { $0.isActive && $0.workingCount > 0 ? "\($0.workingCount)/\($0.memberCount)" : nil }
       let icon = sessions[tab.focused].map { Icon.agent($0.agent.rawValue) } ?? (SwarmSummary.parse(tab.focused) == nil ? nil : Icon.image("users", 15)) ?? app.bots.pane(tab.focused).map { Icon.sign($0.avatar) } ?? (RemoteSession.parse(tab.focused) == nil ? nil : Icon.image("square-terminal", 15)) ?? Icon.image("globe", 15)
-      item.show([names[tab.id], team].compactMap { $0 }.joined(separator: "  "), icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected, alone: group.tabs.count == 1)
+      item.show([names[tab.id], team].compactMap { $0 }.joined(separator: "  "), icon: icon, panes: tab.tree.sessions.count, mark: mark, selected: tab.id == group.selected && !model.starting, alone: group.tabs.count == 1)
       item.toolTip = tab.tree.sessions.map(about).joined(separator: "\n\n")
     }
     let ids = group.tabs.map(\.id)
@@ -344,7 +344,7 @@ final class Toolbar: NSView {
       let place = (session.workspace as NSString).abbreviatingWithTildeInPath
       menu.addItem(.sectionHeader(title: [place, session.agent.rawValue, kind, session.model].compactMap { $0 }.joined(separator: " · ")))
     }
-    if model.layout.tab != nil {
+    if model.tab != nil {
     menu.addItem(ActionItem(L("Split Right", "向右分屏"), icon: "columns-2") { [model] in model.split(.right) })
     menu.addItem(ActionItem(L("Split Down", "向下分屏"), icon: "rows-2") { [model] in model.split(.down) })
     if model.isSplit { menu.addItem(ActionItem(L("Move to Its Own Tab", "移到单独的标签页"), icon: "external-link") { [model] in model.detach() }) }

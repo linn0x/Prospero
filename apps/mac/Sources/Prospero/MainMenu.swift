@@ -33,7 +33,7 @@ enum MainMenu {
     ])
     _ = menu(L("File", "文件"), [
       item(L("New Terminal", "新建终端"), #selector(W.newTerminal(_:)), "t"),
-      item(L("New Session…", "新建会话…"), #selector(W.newSession(_:)), "n"),
+      item(L("New Session", "新建会话"), #selector(W.newSession(_:)), "n"),
       item(L("New Swarm…", "新建 Swarm…"), #selector(W.newSwarm(_:))),
       item(L("New Bot…", "新建 Bot…"), #selector(W.newBot(_:))),
       item(L("New Browser Page", "新建网页"), #selector(W.newBrowser(_:)), "b", [.command, .shift]),
@@ -42,8 +42,9 @@ enum MainMenu {
       item(L("Open Session or Project…", "打开会话或项目…"), #selector(W.openSession(_:)), "p", [.command, .shift]),
       item(L("Command Palette…", "命令面板…"), #selector(W.commandPalette(_:)), "k"), .separator(),
       item(L("Archived Sessions…", "已归档的会话…"), #selector(W.showArchived(_:))),
-      item(L("Rename Session…", "重命名会话…"), #selector(W.renameSession(_:))),
-      item(L("Archive Session", "归档会话"), #selector(W.archiveSession(_:))), .separator(),
+      item(L("Rename Session…", "重命名会话…"), #selector(W.renameSession(_:)), "r", [.command, .option]),
+      item(L("Pin or Unpin Session", "置顶或取消置顶会话"), #selector(W.pinSession(_:)), "p", [.command, .option]),
+      item(L("Archive Session", "归档会话"), #selector(W.archiveSession(_:)), "a", [.command, .shift]), .separator(),
       item(L("Save File", "保存文件"), #selector(W.saveFile(_:)), "s"),
       item(L("Close", "关闭"), #selector(W.closePane(_:)), "w"),
       item(L("Close Window", "关闭窗口"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
@@ -66,7 +67,8 @@ enum MainMenu {
       item(L("Split Right", "向右分屏"), #selector(W.splitRight(_:)), "d"),
       item(L("Split Down", "向下分屏"), #selector(W.splitDown(_:)), "d", [.command, .shift]),
       .separator(), item(L("Previous Session", "返回上一个会话"), #selector(W.goBack(_:)), arrows[0], [.command, .control]),
-      item(L("Next Session", "前往下一个会话"), #selector(W.goForward(_:)), arrows[1], [.command, .control]), .separator(),
+      item(L("Next Session", "前往下一个会话"), #selector(W.goForward(_:)), arrows[1], [.command, .control]),
+      item(L("Next Session That Waits", "下一个待处理的会话"), #selector(W.nextWaiting(_:)), "a", [.command, .option]), .separator(),
       item(L("Previous Question", "上一个提问"), #selector(W.stepQuestion(_:)), arrows[2], [.command, .control], tag: -1),
       item(L("Next Question", "下一个提问"), #selector(W.stepQuestion(_:)), arrows[3], [.command, .control], tag: 1), .separator(),
     ] + edges.indices.map { item(edges[$0], #selector(W.focusPane(_:)), arrows[$0], [.command, .option], tag: $0) } + [

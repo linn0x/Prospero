@@ -124,7 +124,7 @@ final class Palette: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTabl
         all.append(Entry(title: title, detail: keys, symbol: symbol) { [controller] in _ = controller.perform(action, with: nil) })
       }
       add(L("New Terminal", "新建终端"), "⌘T", "square-terminal", #selector(WindowController.newTerminal(_:)))
-      add(L("New Session…", "新建会话…"), "⌘N", "plus", #selector(WindowController.newSession(_:)))
+      add(L("New Session", "新建会话"), "⌘N", "plus", #selector(WindowController.newSession(_:)))
       add(L("New Swarm…", "新建 Swarm…"), "", "users", #selector(WindowController.newSwarm(_:)))
       add(L("New Bot…", "新建 Bot…"), "", "bot", #selector(WindowController.newBot(_:)))
       add(L("New Browser Page", "新建网页"), "⇧⌘B", "globe", #selector(WindowController.newBrowser(_:)))

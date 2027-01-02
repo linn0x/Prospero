@@ -324,7 +324,7 @@ private final class ProjectView: NSView {
   func update(_ tool: ToolsDock.Tool?) {
     name.stringValue = model.app.projectName(tools.root)
     // With no session in front, the project of the tools can be chosen.
-    pick.isHidden = model.layout.tab != nil || model.app.projects.filter { !RemoteWorkspace.isRemote($0) }.count < 2
+    pick.isHidden = model.tab != nil || model.app.projects.filter { !RemoteWorkspace.isRemote($0) }.count < 2
     if let tool, tool != active {
       active = tool
       let list = lists[tool] ?? {

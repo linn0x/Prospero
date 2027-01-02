@@ -39,8 +39,6 @@ final class RuntimeChoice {
   /// Why there is no list of models.
   private(set) var problem: String?
   private(set) var loading = false
-  /// Opens where accounts and sources are set up, if the form can wait.
-  @ObservationIgnored var manage: ((Page) -> Void)?
   /// The model that runs now, if the list does not have it.
   private(set) var unlisted: String?
   /// What cannot be chosen here.
@@ -149,13 +147,6 @@ struct RuntimeFields: View {
           if runtime.takesAPI { Segments(value: $runtime.usesAPI, options: [(false, L("Subscription", "订阅账号")), (true, L("API", "API 模型源"))]).frame(maxWidth: .infinity, alignment: .leading) }
           if runtime.usesAPI { api } else { subscription }
         }
-        // In the line of the first label, or of the choice above it.
-        .overlay(alignment: .topTrailing) {
-          if let manage = runtime.manage {
-            Button(runtime.usesAPI ? L("Set Up Sources…", "管理模型源…") : L("Set Up Accounts…", "管理账号…")) { manage(runtime.usesAPI ? .sources : .accounts) }
-              .buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)).help(L("What you chose here is kept", "这里已选的内容会保留"))
-          }
-        }
       }
       if runtime.missingAgent {
         HStack(spacing: 10) {
@@ -244,8 +235,6 @@ struct RuntimeFields: View {
 /// A sheet with a title, its fields and the buttons below them.
 struct FormSheet<Content: View, Extra: View>: View {
   let title, action: String
-  /// Another way to begin, at the right of the title.
-  var aside: (name: String, go: () -> Void)?
   var icon = "plus"
   let busy, ready: Bool
   let cancel, go: () -> Void
@@ -253,11 +242,7 @@ struct FormSheet<Content: View, Extra: View>: View {
   @ViewBuilder let extra: Extra
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        Text(title).font(.ui(size: 16, weight: .semibold))
-        Spacer()
-        if let aside { Button(aside.name, action: aside.go).buttonStyle(.plain).font(.ui(size: 13)).foregroundStyle(Color(Theme.muted)) }
-      }.padding(18)
+      Text(title).font(.ui(size: 16, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading).padding(18)
       VStack(alignment: .leading, spacing: 20) { content }.padding(.horizontal, 18).padding(.bottom, 20)
       Rectangle().fill(Color(Theme.border)).frame(height: 1)
       HStack(spacing: 8) {

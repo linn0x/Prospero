@@ -56,7 +56,7 @@ with App(theme, language, env=fakes) as a:
 
     # A session on it, chosen from the model.
     before = {s["id"] for s in a.call("/v1/sessions/sidebar?limit=50")["items"]}; new = lambda: next(a.call("/v1/sessions/" + s["id"]) for s in a.call("/v1/sessions/sidebar?limit=50")["items"] if s["id"] not in before)
-    a.choose(more("Model 2"), T("New Session with It…", "用它新建会话…")); a.offers(T("API model", "API 模型")); time.sleep(.5); a.shot("new-api"); a.press(T("Create Session", "创建会话")); a.until(new, "a session", 20)
+    a.choose(more("Model 2"), T("New Session with It…", "用它新建会话…")); a.offers("Model 2", T("Workspace", "工作区")); time.sleep(.5); a.shot("new-api"); a.press("~" + T("Message", "消息")); a.run("type", a.app.pid, "hello"); a.until(new, "a session", 20)
     session = new(); bound = next(x for x in accounts() if x["id"] == session["accountId"]); assert bound["modelSource"]["routeName"] == "Model 2" and not bound["isDefault"], bound; assert native()["isDefault"]; a.ok("a session on a model source")
     time.sleep(1); chip = lambda: new().get("model") or T("Model", "模型"); a.press(chip()); time.sleep(1); a.shot("switch"); a.choose(chip(), "Model 1"); a.until(lambda: next(x for x in accounts() if x["id"] == new()["accountId"])["modelSource"]["routeName"] == "Model 1", "another model", 20); time.sleep(2.5); a.choose(chip(), "Second"); a.until(lambda: next(x for x in accounts() if x["id"] == new()["accountId"])["modelSource"]["credentialName"] == "Second", "another key", 20); a.ok("change the model of a session")
 

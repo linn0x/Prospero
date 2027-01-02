@@ -29,7 +29,7 @@ with App(theme, language, files={"website/hello.txt": "hello\n"}, env={"PROSPERO
     a.command(back); a.command(back); a.offers(T("Send", "发送")); a.ok("settings are in the history")
 
     for _ in range(16): a.command(T("Close", "关闭"))
-    a.sees(T("No session open", "没有打开的会话")); a.shot("start"); a.press("Chat 15, website, " + T("Idle", "空闲")); a.until(lambda: tabs() == [chats[15]], "the session from the start screen"); a.ok("start screen")
+    a.offers(T("Workspace", "工作区"), T("Send", "发送")); a.shot("start"); a.press("Chat 15, website, " + T("Idle", "空闲")); a.until(lambda: tabs() == [chats[15]], "the session from the start screen"); a.ok("start screen")
 
     a.call("/v1/terminals", {"title": "Keys", "agent": "shell", "workspace": root, "size": {"cols": 80, "rows": 24}}); out = a.project / "keys.txt"
     a.press("Keys, " + T("Running", "运行中")); a.until(lambda: "website %" in a.texts(), "a prompt", 20); key = lambda code, mods="": (a.run("key", a.app.pid, code, mods), time.sleep(.1))

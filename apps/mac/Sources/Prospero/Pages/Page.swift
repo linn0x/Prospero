@@ -86,11 +86,11 @@ struct PageView: View {
       if model.rail { PageList(model: model, back: false).padding(.top, 8).padding(.bottom, 16).padding(.horizontal, 10).frame(width: 176) }
       // A new page starts at its top.
       VStack(spacing: 0) {
-      if model.app.draft != nil {
+      if model.app.draft {
         HStack(spacing: 10) {
           Text(L("Your new session is waiting.", "新建会话还没完成。")).font(.ui(size: 13))
           Spacer()
-          Button(L("Discard", "放弃")) { model.app.draft = nil }.buttonStyle(PillStyle(small: true))
+          Button(L("Discard", "放弃")) { model.app.draft = false }.buttonStyle(PillStyle(small: true))
           Button(L("Continue", "继续创建")) { model.app.front?.newSession(nil) }.buttonStyle(PillStyle(prominent: true, small: true))
         }.padding(.horizontal, 16).padding(.vertical, 8).background(Color(Theme.secondary))
       }

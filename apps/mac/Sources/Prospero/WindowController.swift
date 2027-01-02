@@ -269,6 +269,8 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     case #selector(find(_:)): pane != nil || inTools
     case #selector(findNext(_:)), #selector(findPrevious(_:)): inTools && content.panel?.finder != nil || pane?.finder != nil
     case #selector(goBack(_:)): model.canGo(-1)
+    case #selector(renameSession(_:)), #selector(pinSession(_:)), #selector(archiveSession(_:)): model.session != nil
+    case #selector(nextWaiting(_:)): waiting.contains { $0.id != model.current }
     case #selector(stepQuestion(_:)): (pane as? SessionPane)?.chat != nil
     case #selector(moveTab(_:)): model.layout.group.tabs.count > 1
     case #selector(goForward(_:)): model.canGo(1)
@@ -278,10 +280,21 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   @objc func closePane(_ sender: Any?) {
     if repeating { return }
     if inTools, let file { return closeFile(file) }
-    if model.page != nil { model.page = nil } else if let current = model.current { model.close(current) } else { window?.performClose(nil) }
+    // The page where a session begins gives way to the tab behind it.
+    if model.page != nil { model.page = nil } else if model.starting, model.layout.tab != nil { model.starting = false }
+    else if let current = model.current { model.close(current) } else { window?.performClose(nil) }
   }
   @objc func archiveSession(_ sender: Any?) { if !repeating, let session = model.session { model.app.setArchived(session, true) } }
   @objc func renameSession(_ sender: Any?) { if !repeating, let session = model.session { model.app.rename(session, in: window) } }
+  @objc func pinSession(_ sender: Any?) { if !repeating, let id = model.session?.id { model.app.togglePin(session: id) } }
+  /// The sessions that wait for the user, one after the other.
+  private var waiting: [Session] { let app = model.app; return app.sorted(app.store.sessions.values.filter { !$0.isArchived && $0.needsAttention }) }
+  @objc func nextWaiting(_ sender: Any?) {
+    let all = waiting
+    guard !repeating, !all.isEmpty else { return }
+    let here = all.firstIndex { $0.id == model.current }
+    model.visit(all[here.map { ($0 + 1) % all.count } ?? 0].id)
+  }
   @objc func nextTab(_ sender: Any?) { model.step(1) }
   @objc func previousTab(_ sender: Any?) { model.step(-1) }
   @objc func selectTab(_ sender: NSMenuItem) { model.select(index: sender.tag) }
@@ -319,16 +332,15 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
   }
 
   func open(_ session: String) { model.find(session) }
-  func newChild(of parent: Session) { showNew { NewSessionForm(app: $0, project: parent.workspace, parent: parent, done: $1) } }
+  func chat(_ id: String) -> ChatView? { content.host.chat(id) }
+  func newChild(of parent: Session) {
+    showSheet { [model] close in NewSessionForm(app: model.app, parent: parent) { session in close(); if let session { model.open(session.id) } } }
+  }
+  /// No form: the page where it begins, with what was chosen last.
   func newSession(in project: String?, source: SourceChoice? = nil) {
     if let project, RemoteWorkspace.isRemote(project) { return model.app.newTerminal(in: project) { [model] in model.open($0) } }
-    // What was put aside to set up an account goes on.
-    let draft = project == nil && source == nil ? model.app.draft : nil
-    let project = project ?? model.folder ?? ""
-    showNew { NewSessionForm(app: $0, project: project, source: source, draft: draft, done: $1) }
-  }
-  private func showNew(_ make: (AppModel, @escaping (Session?) -> Void) -> NewSessionForm) {
-    showSheet { [model] close in make(model.app) { session in close(); if let session { model.open(session.id) } } }
+    model.start()
+    content.start.begin(in: project, source: source)
   }
   /// `make` gets what closes the sheet.
   func showSheet(_ make: (@escaping () -> Void) -> some View) {
@@ -439,7 +451,7 @@ final class RootView: Surface {
   /// Call before the change is laid out, and what it returns after that.
   func slide() -> (() -> Void)? {
     let next = Shape(rail: model.rail, focused: model.focusMode, tools: model.showsTools)
-    let place = (tab: model.layout.tab?.id, page: model.page != nil)
+    let place = (tab: model.tab?.id, page: model.page != nil)
     defer { if shape != next { shape = next; needsLayout = true }; scene = place }
     guard shape != next || scene.map({ $0 != place }) != false else { return nil }
     guard let scene, scene == place, let window, window.isVisible, !window.inLiveResize,
@@ -592,7 +604,7 @@ final class ContentView: NSView {
   let host: PaneHost
   private let tabs: TabStrip
   private let tools: Toolbar
-  private let empty: NSView
+  let start: StartPage
   /// The way out of focus mode for whoever does not know the shortcut.
   private lazy var leave = IconButton("minimize-2", L("Exit Focus Mode (⌥⌘F)", "退出专注模式 (⌥⌘F)"), size: 14) { [model] in model.focusMode = false }
   private let request: BrowserRequestBar
@@ -607,10 +619,11 @@ final class ContentView: NSView {
     tabs = TabStrip(model)
     tools = Toolbar(model)
     request = BrowserRequestBar(model.app.browser)
-    empty = StartView.make(model)
+    start = StartPage(model)
     super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
     leave.isHidden = true
-    [host, empty, tabs, tools, leave, request].forEach(addSubview)
+    start.isHidden = true
+    [host, start, tabs, tools, leave, request].forEach(addSubview)
   }
   required init?(coder: NSCoder) { fatalError("not used") }
   override var isFlipped: Bool { true }
@@ -637,14 +650,14 @@ final class ContentView: NSView {
   var movers: [(view: NSView, at: CGFloat, goal: CGFloat)] {
     var all: [(view: NSView, at: CGFloat)] = []
     if !tabs.isHidden { all.append((tabs, frame.minX + tabs.frame.minX)) }
-    if !empty.isHidden { all.append((empty, frame.minX + empty.frame.midX)) }
+    if !start.isHidden { all.append((start, frame.minX + start.frame.midX)) }
     if !host.isHidden { all += host.movers.map { ($0.view, frame.minX + host.frame.minX + $0.anchor) } }
     let tools = panel.map { (view: $0 as NSView, at: frame.minX + $0.frame.minX, goal: showsTools ? frame.minX + $0.frame.minX : frame.maxX) }
     return all.map { ($0.view, $0.at, $0.at) } + (tools.map { [$0] } ?? [])
   }
 
   func update() {
-    let page = model.page != nil, blank = model.layout.tab == nil
+    let page = model.page != nil, blank = model.tab == nil
     let head = model.hasHead
     tabs.isHidden = model.focusMode || page || head
     tools.isHidden = model.focusMode || page
@@ -653,7 +666,9 @@ final class ContentView: NSView {
     tabs.update()
     tools.update()
     host.isHidden = blank || page
-    empty.isHidden = !blank || page
+    let began = start.isHidden && blank && !page
+    start.isHidden = !blank || page
+    if began { start.appear() }
     if page, pageView == nil {
       let view = PageView.make(model)
       pageView = view
@@ -715,6 +730,6 @@ final class ContentView: NSView {
     // top, because the line being typed is usually at the bottom.
     request.frame = NSRect(x: 8, y: 44, width: max(0, bounds.width - 16), height: 48)
     leave.frame = NSRect(x: bounds.width - 40, y: 6, width: 28, height: 28)
-    empty.frame = NSRect(x: 8, y: inner.top, width: max(0, edge - 8), height: max(0, bounds.height - inner.top - 8))
+    start.frame = NSRect(x: 8, y: inner.top, width: max(0, edge - 8), height: max(0, bounds.height - inner.top - 8))
   }
 }

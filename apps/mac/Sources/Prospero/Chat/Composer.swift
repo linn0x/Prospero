@@ -2,6 +2,63 @@ import AppKit
 import ProsperoKit
 import UniformTypeIdentifiers
 
+/// Whose message field it is: a conversation, or the page where one begins.
+@MainActor protocol ComposerOwner: AnyObject {
+  var workspace: String { get }
+  func say(_ draft: Composer.Draft, steer: Bool) async throws
+  func chooseModel(from view: PillButton)
+  func chooseOptions(from view: IconButton)
+  func files(_ query: String) async -> [SkillSuggestion]
+  func skills(_ query: String) async -> [SkillSuggestion]
+  func composerResized()
+  // What only one of them has.
+  func chooseAgent(from view: IconButton)
+  func commands(_ query: String) -> [SkillSuggestion]
+  func run(command: String)
+  func lastPrompt() -> String?
+  func stop()
+  func resume() async throws
+  func keepDraft()
+  func changeQueue(_ item: String, guide: Bool)
+  func editQueued(_ item: QueuedMessage)
+  func page(_ pages: CGFloat)
+  func jump()
+  func focused()
+  /// Escape in the field. False when it means nothing here.
+  func cancel() -> Bool
+}
+extension ComposerOwner {
+  func chooseAgent(from view: IconButton) {}
+  func commands(_ query: String) -> [SkillSuggestion] { [] }
+  func run(command: String) {}
+  func lastPrompt() -> String? { nil }
+  func stop() {}
+  func resume() async throws {}
+  func keepDraft() {}
+  func changeQueue(_ item: String, guide: Bool) {}
+  func editQueued(_ item: QueuedMessage) {}
+  func page(_ pages: CGFloat) {}
+  func jump() {}
+  func focused() {}
+  func cancel() -> Bool { false }
+}
+
+/// The files of a workspace are read once for a while; every letter typed looks among them.
+@MainActor final class FileLookup {
+  private var known: (place: String, paths: [String], at: Date)?, reading: (place: String, task: Task<[String], Never>)?
+  /// `place` names the workspace: another one is read anew.
+  func find(_ query: String, in place: String, _ access: @escaping @MainActor () -> ProjectAccess?) async -> [SkillSuggestion] {
+    if known?.place != place || Date().timeIntervalSince(known!.at) > 20 {
+      let task = reading?.place == place ? reading!.task : Task { (try? await access()?.files().paths) ?? [] }
+      reading = (place, task)
+      let paths = await task.value
+      if reading?.place == place { reading = nil }
+      if !paths.isEmpty || known?.place != place { known = (place, paths, Date()) }
+    }
+    return FileTree.find(query, in: known?.place == place ? known!.paths : [], limit: 30).map { SkillSuggestion(value: $0, label: ProjectPath.name($0), detail: ProjectPath.parent($0)) }
+  }
+}
+
 /// The message field with its pictures and choices.
 final class Composer: NSView {
   /// What was written and not sent.
@@ -13,6 +70,7 @@ final class Composer: NSView {
   private let scroll = NSScrollView(), hint = NSTextField(labelWithString: ""), note = NSTextField(labelWithString: "")
   let field = Field()
   private var pictures: [ChatAttachment] = [], chips: [IconButton] = [], rows: [(item: QueuedMessage, view: QueueRow)] = []
+  private lazy var agent: IconButton = IconButton(nil, "Agent", size: 15, font: .ui(ofSize: 13)) { [weak self] in self?.owner?.chooseAgent(from: self!.agent) }
   private lazy var model: PillButton = PillButton(L("Model", "模型"), .quiet, radius: 7) { [weak self] in self?.owner?.chooseModel(from: self!.model) }
   private lazy var options: IconButton = IconButton("shield-check", L("Options", "选项"), size: 14, font: .ui(ofSize: 13)) { [weak self] in self?.owner?.chooseOptions(from: self!.options) }
   private lazy var queue = PillButton(L("Queue", "排队"), .quiet, radius: 7) { [weak self] in self?.steers = false }
@@ -20,21 +78,35 @@ final class Composer: NSView {
   private lazy var attach = IconButton("plus", L("Add pictures or files", "添加图片或文件"), size: 17, radius: 8) { [weak self] in self?.chooseFiles() }
   private lazy var send: SendButton = SendButton { [weak self] in if let self { if send.stops { owner?.stop() } else { submit() } } }
   private lazy var resume = PillButton(L("Resume", "恢复"), .primary) { [weak self] in self?.submit() }
-  weak var owner: ChatView?
-  private static var prompt: String { L("Message — @ a file, $ a skill, / a command", "发送消息；@ 引用文件，$ 加载 Skill，/ 执行命令") }
+  weak var owner: (any ComposerOwner)?
+  /// What the empty field says.
+  var prompt = L("Message — @ a file, $ a skill, / a command", "发送消息；@ 引用文件，$ 加载 Skill，/ 执行命令") { didSet { name() } }
+  /// Nothing is written: the button starts what is named here.
+  var opens: String? { didSet { if opens != oldValue {
+    let held = window?.firstResponder === field || window?.firstResponder === self
+    name(); refresh()
+    if held { focus() }
+  } } }
+  /// Something else than the message is missing.
+  var ready = true { didSet { if ready != oldValue { refresh() } } }
+  /// What is written stays in sight until it is sent: the page is left only then.
+  var keeps = false
   /// Files, skills and commands to choose from; shown by the owner above this view.
   private(set) lazy var skills = SkillList { [weak self] in self?.insert($0) }
   private var steers = false { didSet { queue.chosen = !steers; steer.chosen = steers } }
   var busy = false { didSet { if busy != oldValue { steers = false; refresh() } } }
   /// An archived conversation can be read; to go on, it is resumed first.
   var archived = false { didSet { if archived != oldValue {
-    field.isEditable = !archived
-    hint.stringValue = archived ? L("This conversation is archived.", "这个会话已归档。") : Self.prompt
+    name()
     refresh()
   } } }
+  private func name() {
+    field.isEditable = !archived && opens == nil && !(keeps && sending)
+    hint.stringValue = archived ? L("This conversation is archived.", "这个会话已归档。") : opens ?? prompt
+  }
   /// The agent cannot be told anything yet.
   var starting = false { didSet { if starting != oldValue { refresh() } } }
-  private var sending = false { didSet { refresh() } }
+  private var sending = false { didSet { if keeps { name() }; refresh() } }
 
   /// Floats a little above the conversation.
   private final class Raised: Surface {
@@ -95,7 +167,9 @@ final class Composer: NSView {
     override func keyDown(with event: NSEvent) {
       if !hasMarkedText(), composer?.skills.take(event) == true { return }
       // In an empty field the arrow brings back what was last asked.
-      if event.keyCode == 126, string.isEmpty, !hasMarkedText(), event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty, composer?.recall() == true { return }
+      let plain = !hasMarkedText() && event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty
+      if event.keyCode == 126, string.isEmpty, plain, composer?.recall() == true { return }
+      if event.keyCode == 53, plain, composer?.owner?.cancel() == true { return }
       // While an input method is composing, Return belongs to it.
       if [36, 76].contains(event.keyCode), !hasMarkedText(), event.modifierFlags.intersection([.shift, .option]).isEmpty { composer?.submit(); return }
       super.keyDown(with: event)
@@ -115,7 +189,7 @@ final class Composer: NSView {
       if let text = board.string(forType: .string) { insertText(text, replacementRange: selectedRange()) }
     }
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool { composer?.take(from: info.draggingPasteboard) == true || super.performDragOperation(info) }
-    override func becomeFirstResponder() -> Bool { composer?.owner?.onFocus?(); return super.becomeFirstResponder() }
+    override func becomeFirstResponder() -> Bool { composer?.owner?.focused(); return super.becomeFirstResponder() }
     override func resignFirstResponder() -> Bool { composer?.skills.show([]); return super.resignFirstResponder() }
     override func didChangeText() { super.didChangeText(); composer?.edited() }
   }
@@ -175,7 +249,7 @@ final class Composer: NSView {
     scroll.scrollerStyle = .overlay
     scroll.automaticallyAdjustsContentInsets = false
     scroll.documentView = field
-    hint.stringValue = Self.prompt
+    hint.stringValue = prompt
     hint.font = .ui(ofSize: 16)
     hint.textColor = Theme.muted
     note.font = .ui(ofSize: 13)
@@ -188,9 +262,11 @@ final class Composer: NSView {
     queue.chosen = true
     model.opens = true
     options.opens = true
+    agent.opens = true
+    agent.isHidden = true
     addSubview(note)
     resume.isHidden = true
-    for view in [scroll, hint, model, options, queue, steer, attach, send, resume] as [NSView] { box.addSubview(view) }
+    for view in [scroll, hint, agent, model, options, queue, steer, attach, send, resume] as [NSView] { box.addSubview(view) }
     field.string = draft.text
     pictures = draft.pictures
     refresh()
@@ -201,7 +277,17 @@ final class Composer: NSView {
   var draft: Draft { Draft(text: field.string, pictures: pictures) }
   func setModel(_ name: String?) { model.title = name ?? L("Model", "模型"); needsLayout = true }
   func setOptions(_ name: String) { options.label = name; needsLayout = true }
-  func report(_ problem: String?) { note.stringValue = problem ?? ""; note.textColor = Theme.red; note.toolTip = problem; note.isHidden = problem == nil; owner?.composerResized() }
+  /// The page where a session begins chooses who works; `nil` for each of them leaves it out.
+  func setChoices(agent name: String?, icon: NSImage?, model title: String?, options policy: String?) {
+    agent.label = name ?? ""; agent.icon = icon; agent.isHidden = name == nil
+    model.title = title ?? ""; shows.model = title != nil
+    options.label = policy ?? ""; shows.options = policy != nil
+    needsLayout = true
+  }
+  private var shows = (model: true, options: true)
+  func report(_ problem: String?, mild: Bool = false) {
+    note.stringValue = problem ?? ""; note.textColor = mild ? Theme.yellow : Theme.red; note.toolTip = problem; note.isHidden = problem == nil; owner?.composerResized()
+  }
 
   /// A message taken back from the queue, before what is already typed.
   func takeBack(_ text: String) {
@@ -279,11 +365,13 @@ final class Composer: NSView {
 
   private var empty: Bool { pictures.isEmpty && !field.string.contains { !$0.isWhitespace } }
   private func refresh() {
-    hint.isHidden = !field.string.isEmpty
+    hint.isHidden = !field.string.isEmpty && opens == nil
+    scroll.isHidden = opens != nil
     [options, attach].forEach { $0.isEnabled = !archived }
+    attach.isHidden = opens != nil
     model.isEnabled = !archived && !starting
     send.stops = busy && empty && !archived
-    send.isEnabled = !sending && (send.stops || !empty)
+    send.isEnabled = !sending && (send.stops || ready && (!empty || opens != nil))
     send.isHidden = archived
     resume.isHidden = !archived
     resume.isEnabled = !sending
@@ -362,23 +450,29 @@ final class Composer: NSView {
       }
       return
     }
-    let sent = draft
-    guard !sending, !empty, let owner else { return }
+    // What is written stays for when there is a field again.
+    let sent = opens == nil ? draft : Draft()
+    guard !sending, ready, !empty || opens != nil, let owner else { return }
     guard sent.text.count <= Self.longest else { return report(L("A message can have 20,000 characters at most.", "一条消息最多 20,000 个字符。")) }
     sending = true
     report(nil)
-    field.string = ""
-    pictures = []
-    edited()
+    let written = opens == nil
+    if written, !keeps { field.string = ""; pictures = []; edited() }
     let steer = busy && steers
     if !sent.pictures.isEmpty { note.stringValue = L("Sending \(sent.pictures.count) pictures…", "正在发送 \(sent.pictures.count) 张图片…"); note.textColor = Theme.muted; note.isHidden = false; owner.composerResized() }
     Task {
-      do { try await owner.say(sent, steer: steer); if !sent.pictures.isEmpty { report(nil) } } catch {
+      do {
+        try await owner.say(sent, steer: steer)
+        if !sent.pictures.isEmpty { report(nil) }
+        if written, keeps { field.string = ""; pictures = []; edited() }
+      } catch {
         // What was typed meanwhile stays, after the message that failed.
-        let typed = field.string
-        field.string = typed.isEmpty ? sent.text : sent.text + "\n\n" + typed
-        pictures = Array((sent.pictures + pictures).prefix(Self.mostPictures))
-        edited()
+        if written, !keeps {
+          let typed = field.string
+          field.string = typed.isEmpty ? sent.text : sent.text + "\n\n" + typed
+          pictures = Array((sent.pictures + pictures).prefix(Self.mostPictures))
+          edited()
+        }
         report(error.localizedDescription)
       }
       sending = false
@@ -414,8 +508,8 @@ final class Composer: NSView {
     hint.frame = NSRect(x: 16, y: y + 10, width: width - 34, height: 22)
     y += text
     attach.frame = NSRect(x: 9, y: y + 5, width: 30, height: 30)
-    var x: CGFloat = 43
-    for (view, wide, shown) in [(model as NSView, model.wantedWidth, true), (options, options.wantedWidth, true), (queue, queue.wantedWidth, busy), (steer, steer.wantedWidth, busy)] {
+    var x: CGFloat = attach.isHidden ? 10 : 43
+    for (view, wide, shown) in [(agent as NSView, agent.wantedWidth, !agent.isHidden), (model, model.wantedWidth, shows.model), (options, options.wantedWidth, shows.options), (queue, queue.wantedWidth, busy), (steer, steer.wantedWidth, busy)] {
       view.isHidden = !shown
       if shown { view.frame = NSRect(x: x, y: y + 6, width: wide, height: 28); x += wide + 6 }
     }
@@ -423,5 +517,15 @@ final class Composer: NSView {
     let wide = resume.wantedWidth
     resume.frame = NSRect(x: width - wide - 12, y: y + 5, width: wide, height: 30)
   }
-  override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
+  override func mouseDown(with event: NSEvent) { focus() }
+
+  /// Takes the keyboard: the field, or the whole of it when there is nothing to write.
+  func focus() { window?.makeFirstResponder(opens == nil ? field : self) }
+  override var acceptsFirstResponder: Bool { opens != nil }
+  override func keyDown(with event: NSEvent) {
+    let plain = event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty
+    if [36, 76].contains(event.keyCode), plain { return submit() }
+    if event.keyCode == 53, plain, owner?.cancel() == true { return }
+    super.keyDown(with: event)
+  }
 }

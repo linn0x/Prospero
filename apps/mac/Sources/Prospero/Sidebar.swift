@@ -361,7 +361,7 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
       let pinned = app.preferences.values.pinnedProjects.contains(path)
       menu.addItem(.sectionHeader(title: app.projectName(path)))
       let remote = app.remotes.workspace(path)
-      if remote == nil { menu.addItem(ActionItem(L("New Session…", "新建会话"), icon: "message-square") { [weak self] in self?.controller?.newSession(in: path) }) }
+      if remote == nil { menu.addItem(ActionItem(L("New Session", "新建会话"), icon: "message-square") { [weak self] in self?.controller?.newSession(in: path) }) }
       menu.addItem(ActionItem(L("New Terminal", "新建终端"), icon: "square-terminal") { [model] in model.app.newTerminal(in: path) { model.open($0) } })
       if remote == nil {
         menu.addItem(ActionItem(L("New Swarm…", "新建 Swarm…"), icon: "users") { [weak self] in if let controller = self?.controller { SwarmForms.create(in: path, controller) } })

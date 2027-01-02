@@ -31,9 +31,12 @@ def check(model, effort):
                 },
             })
             app.press("新建会话")
-            app.press("API 模型源")
-            app.offers("推理强度")
-            app.press("创建会话")
+            app.sees("回车在终端里打开 Pi")
+            # A model with efforts opens their menu: its first item is the model as it is.
+            app.choose("默认模型", "%Test route")
+            app.press("%默认强度")
+            app.offers("Test route")
+            app.press("发送")
             app.until(lambda: args.exists() and len(args.read_text().splitlines()) >= 4, "Pi launch arguments")
             assert args.read_text().splitlines() == [
                 "--model", f"prospero/{model}", "--thinking", effort,

@@ -264,7 +264,7 @@ final class AppModel {
   var visibleSessions: Set<String> {
     guard NSApp.isActive, let model = windows.first(where: { $0.window?.isKeyWindow == true })?.model,
       model.page == nil else { return [] }
-    return Set(model.layout.tab?.tree.sessions ?? [])
+    return Set(model.tab?.tree.sessions ?? [])
   }
 
   func isVisible(_ id: String) -> Bool { visibleSessions.contains(id) }
@@ -505,8 +505,8 @@ final class AppModel {
   }
 
   /// A new session put aside while the user sets up an account or a source.
-  var draft: Draft?
-  struct Draft { var runtime: RuntimeChoice; var project, policy: String }
+  /// A session that was being begun waits while an account is set up.
+  var draft = false
   // MARK: Projects
 
   func projectName(_ path: String) -> String {
@@ -559,7 +559,7 @@ final class WindowModel {
   /// The head of a Bot or swarm that is alone stands beside the window's
   /// buttons, in place of its title. This much room is theirs.
   var headRoom: CGFloat = 0
-  var hasHead: Bool { !focusMode && !rail && page == nil && layout.group.tabs.count == 1 && layout.tab?.tree.sessions.count == 1 && current.map { app.swarms.pane($0) != nil || app.bots.pane($0) != nil } == true }
+  var hasHead: Bool { !focusMode && !rail && page == nil && layout.group.tabs.count == 1 && tab?.tree.sessions.count == 1 && current.map { app.swarms.pane($0) != nil || app.bots.pane($0) != nil } == true }
   var focusMode = false { didSet {
     guard focusMode != oldValue else { return }
     // It hides the sidebar, and with it the way out of the settings.
@@ -593,7 +593,12 @@ final class WindowModel {
 
   init(app: AppModel, layout: WindowLayout) { self.app = app; self.layout = layout; focusMode = app.preferences.values.focusMode && layout.tab != nil }
 
-  var current: String? { layout.tab?.focused }
+  /// The page where a session begins is shown in place of the tab.
+  var starting = false
+  func start() { page = nil; starting = true }
+  /// The tab that is shown.
+  var tab: SessionTab? { starting ? nil : layout.tab }
+  var current: String? { tab?.focused }
   var session: Session? { current.flatMap { app.store.sessions[$0] } }
   /// Where a new session goes when nothing else is said.
   var workspace: String? { layout.workspace.flatMap { $0 == Bot.place ? nil : $0 } ?? app.projects.first }
@@ -659,9 +664,11 @@ final class WindowModel {
     if let workspace = home(of: id) { change { $0.open(id, in: workspace) } }
   }
 
-  private func change(_ edit: (inout WindowLayout) -> Void) {
+  /// `staying` keeps the page where a session begins: what changes is not what is shown.
+  private func change(staying: Bool = false, _ edit: (inout WindowLayout) -> Void) {
     page = nil
     let before = current
+    if !staying { starting = false }
     var next = layout
     edit(&next)
     guard next != layout else { return }
@@ -719,8 +726,8 @@ final class WindowModel {
     app.remotes.open(remote) { id in self.change { $0.open(id, in: remote.id) } }
   }
   func leave(_ workspace: String) { let shown = page; change { $0.leave(workspace) }; put(shown) }
-  func close(_ id: String) { change { $0.close(id) } }
-  func closeTab(_ tab: SessionTab) { change { layout in tab.tree.sessions.forEach { layout.close($0) } } }
+  func close(_ id: String) { change(staying: true) { $0.close(id) } }
+  func closeTab(_ tab: SessionTab) { change(staying: true) { layout in tab.tree.sessions.forEach { layout.close($0) } } }
   func focus(_ id: String) { if current != id { change { $0.focus(id) } } }
   func focus(_ edge: PaneTree.Edge) { change { $0.focus(edge) } }
   func step(_ offset: Int) { change { $0.step(offset) } }
@@ -737,11 +744,11 @@ final class WindowModel {
     move(id, to: index + step)
     return index + step + 1
   }
-  func closeOthers(_ id: UUID) { change { layout in layout.group.tabs.filter { $0.id != id }.flatMap(\.tree.sessions).forEach { layout.close($0) } } }
+  func closeOthers(_ id: UUID) { change(staying: true) { layout in layout.group.tabs.filter { $0.id != id }.flatMap(\.tree.sessions).forEach { layout.close($0) } } }
   func setRatio(_ ratio: Double, at path: [Bool]) { layout.setRatio(ratio, at: path) }
 
   func split(_ edge: PaneTree.Edge) {
-    guard layout.tab != nil, let workspace = isBot ? folder : session?.workspace ?? layout.workspace else { return }
+    guard tab != nil, let workspace = isBot ? folder : session?.workspace ?? layout.workspace else { return }
     app.newTerminal(in: workspace) { new in self.change { $0.split(new, at: edge) } }
   }
   /// An open or closed session of the same project, beside the one that is shown.
@@ -749,7 +756,7 @@ final class WindowModel {
     page == nil && !isBot && current != nil && current != id && app.store.sessions[id].map { !$0.isArchived && home(of: id) == layout.workspace } == true
   }
   func place(_ id: String, _ edge: PaneTree.Edge) { change { $0.split(id, at: edge) } }
-  var isSplit: Bool { (layout.tab?.tree.sessions.count ?? 0) > 1 }
+  var isSplit: Bool { (tab?.tree.sessions.count ?? 0) > 1 }
   /// The focused half of a split gets a tab of its own.
   func detach() {
     guard isSplit, let id = current, let workspace = layout.workspace else { return }
