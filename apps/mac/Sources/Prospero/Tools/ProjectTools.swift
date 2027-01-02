@@ -9,6 +9,8 @@ final class FileDocument: Identifiable {
   let path: String
   /// nil for the file itself, else which of its two diffs.
   let staged: Bool?
+  /// Not a file: the changes of the whole project on one page.
+  let isReview: Bool
   nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
   private(set) var body = Body.loading
   private(set) var dirty = false
@@ -36,8 +38,8 @@ final class FileDocument: Identifiable {
   @ObservationIgnored fileprivate var stale = false
   @ObservationIgnored private unowned let tools: ProjectTools
 
-  init(_ path: String, staged: Bool?, in tools: ProjectTools) {
-    self.path = path; self.staged = staged; self.tools = tools
+  init(_ path: String, staged: Bool?, in tools: ProjectTools, review: Bool = false) {
+    self.path = path; self.staged = staged; self.tools = tools; isReview = review
     preview = staged == nil && ProjectPath.language(path) == "markdown"
     observer = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: nil) { [weak self] note in
       let edited = (note.object as? NSTextStorage)?.editedMask.contains(.editedCharacters) == true
@@ -62,6 +64,7 @@ final class FileDocument: Identifiable {
     loads += 1
     let ticket = loads
     stale = false
+    if isReview { return await tools.review.load() }
     do {
       let access = try await tools.access()
       if let staged {
@@ -164,7 +167,7 @@ final class ProjectTools {
   var showsList = true
 
   func open(_ path: String, staged: Bool? = nil, line: Int? = nil) {
-    let document = documents.first { $0.path == path && $0.staged == staged } ?? {
+    let document = documents.first { $0.path == path && $0.staged == staged && !$0.isReview } ?? {
       let new = FileDocument(path, staged: staged, in: self)
       documents.append(new)
       Task { await new.load() }
@@ -276,6 +279,7 @@ final class ProjectTools {
   // MARK: Git
 
   private(set) var status: GitStatus?
+  private(set) var branches: GitBranches?
   private(set) var history: [GitCommit] = []
   private(set) var gitError: String?
   private(set) var gitBusy = false
@@ -294,14 +298,48 @@ final class ProjectTools {
         let access = try await access()
         async let status = access.status(), history = access.history()
         let (now, commits) = try await (status, history)
+        // A daemon of before knows no branches; the rest is shown without them.
+        let named = try? await access.branches()
         guard ticket == gitTurn else { return }
         if self.status != now { self.status = now }
         if self.history != commits { self.history = commits }
+        if branches != named { branches = named }
         if gitError != nil { gitError = nil }
       } catch { if ticket == gitTurn { gitError = error.localizedDescription } }
     }
   }
   func stage(_ files: [GitFile], undo: Bool) { change { try await $0.stage(files, undo: undo) } }
+  /// Part of a change, as a patch of its own: "stage", "unstage" or "discard".
+  func apply(_ patch: String, to target: String) { change { try await $0.apply(patch, to: target) } }
+  func discard(_ path: String) { change { try await $0.discard(path) } }
+  func sync(_ op: String) {
+    change {
+      let said = try await $0.sync(op)
+      self.gitNotice = said.split(separator: "\n").last.map(String.init) ?? (op == "push" ? L("Pushed", "已推送") : L("Up to date", "已是最新"))
+    }
+  }
+  func switchTo(_ branch: String, create: Bool) { change { try await $0.switchTo(branch, create: create) } }
+  /// Asks before something that cannot be undone.
+  func confirm(_ title: String, _ action: String, in window: NSWindow?, _ done: @escaping @MainActor () -> Void) {
+    app.confirm(title, L("This cannot be undone.", "此操作无法撤销。"), action, in: window, done)
+  }
+  func ask(_ title: String, in window: NSWindow?, _ done: @escaping (String) -> Void) { app.ask(title, value: "", limit: 200, in: window, done) }
+
+  // MARK: Review
+
+  @ObservationIgnored private(set) lazy var review = Review(self)
+  /// Opens the page with every change, at one kind of them if it is named.
+  func showReview(_ scope: Review.Scope? = nil) {
+    gitWanted = true
+    if let scope, review.scope != scope { review.scope = scope }
+    let document = documents.first(where: \.isReview) ?? {
+      let new = FileDocument("", staged: nil, in: self, review: true)
+      documents.append(new)
+      return new
+    }()
+    select(document)
+    Task { await review.load() }
+  }
   func commit() {
     let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
@@ -318,9 +356,43 @@ final class ProjectTools {
       // Also after a failure: a slow hook may have finished since.
       refreshGit()
       changeError = problem
-      for document in documents where document.staged != nil { if document === selected { await document.load() } else { document.stale = true } }
+      for document in documents where document.staged != nil || document.isReview { if document === selected { await document.load() } else { document.stale = true } }
     }
   }
   /// Why the last change failed. Reading again does not clear it.
   var changeError: String?
+}
+
+/// Every change of the project on one page: what is not staged, what is, or
+/// what the branch did since it left the main one.
+@MainActor @Observable
+final class Review {
+  enum Scope: String, CaseIterable { case worktree, staged, branch
+    var title: String { switch self { case .worktree: L("Unstaged", "未暂存"); case .staged: L("Staged", "已暂存"); case .branch: L("Branch", "分支") } }
+    var hint: String { switch self { case .worktree: L("Changes that are not staged", "未暂存的改动"); case .staged: L("Changes that are staged", "已暂存的改动"); case .branch: L("Changes since the branch began", "分支开始以来的改动") } }
+  }
+  var scope = Scope.worktree { didSet { if scope != oldValue { found = nil; Task { await load() } } } }
+  /// nil until it was read once.
+  private(set) var found: GitReview?
+  private(set) var error: String?
+  /// What was chosen for a file; the others show their lines unless they are many.
+  var folds: [String: Bool] = [:]
+  @ObservationIgnored private var turn = 0
+  @ObservationIgnored private unowned let tools: ProjectTools
+  init(_ tools: ProjectTools) { self.tools = tools }
+
+  func folded(_ file: FilePatch) -> Bool { folds[file.path] ?? (file.patch.hunks.reduce(0) { $0 + $1.lines.count } > 800) }
+  func load() async {
+    turn += 1
+    let ticket = turn
+    do {
+      let next = try await tools.access().review(scope.rawValue)
+      guard ticket == turn else { return }
+      if found != next { found = next }
+      if error != nil { error = nil }
+    } catch {
+      guard ticket == turn else { return }
+      self.error = error.localizedDescription
+    }
+  }
 }

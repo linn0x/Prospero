@@ -508,23 +508,50 @@ pub fn workspace_size(root: &Path) -> Result<(Option<u64>, bool)> {
 }
 
 async fn git(cwd: PathBuf, args: Vec<String>, tolerant: bool) -> Result<String> {
-    let output = tokio::time::timeout(
-        Duration::from_secs(30),
-        Command::new("git")
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .envs(std::env::vars().filter(|(key, _)| !key.to_ascii_uppercase().starts_with("GIT_")))
-            .env("LC_ALL", "C")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_LITERAL_PATHSPECS", "1")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .output(),
-    )
-    .await
-    .map_err(|_| Error::Timeout)?
-    .map_err(|_| Error::Invalid("git failed".into()))?;
+    git_run(cwd, args, tolerant, None, 30)
+        .await
+        .map(|(out, _)| out)
+}
+
+/// Runs git with what it reads, if anything, and gives what it wrote to both
+/// of its outputs. Nothing is ever asked of a person: a command that would
+/// need a password fails.
+async fn git_run(
+    cwd: PathBuf,
+    args: Vec<String>,
+    tolerant: bool,
+    input: Option<String>,
+    seconds: u64,
+) -> Result<(String, String)> {
+    use tokio::io::AsyncWriteExt;
+    let mut child = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .envs(std::env::vars().filter(|(key, _)| !key.to_ascii_uppercase().starts_with("GIT_")))
+        .env("LC_ALL", "C")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| Error::Invalid("git failed".into()))?;
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        // Git may stop reading before the end; what it says then is the answer.
+        let _ = stdin.write_all(text.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    }
+    let output = tokio::time::timeout(Duration::from_secs(seconds), child.wait_with_output())
+        .await
+        .map_err(|_| Error::Timeout)?
+        .map_err(|_| Error::Invalid("git failed".into()))?;
     if !output.status.success() && (!tolerant || output.stdout.is_empty()) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         if stderr.to_ascii_lowercase().contains("not a git repository") {
@@ -539,7 +566,10 @@ async fn git(cwd: PathBuf, args: Vec<String>, tolerant: bool) -> Result<String> 
     } else {
         &output.stdout
     };
-    Ok(String::from_utf8_lossy(bytes).to_string())
+    Ok((
+        String::from_utf8_lossy(bytes).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    ))
 }
 
 fn search_ignored(part: &str) -> bool {
@@ -1208,6 +1238,324 @@ pub async fn git_discard(root: PathBuf, rel: String) -> Result<()> {
     .map(|_| ())
 }
 
+/// The branch that this one left: what the remote calls its main one, or a
+/// branch of a usual name. On the main branch that is its copy on the remote,
+/// so what was not sent yet shows. None where there is no such branch.
+async fn git_base(top: PathBuf) -> Option<(String, String)> {
+    let current = workspace_branch(top.clone()).await.ok().flatten();
+    let mut names = Vec::new();
+    if let Ok(head) = git(
+        top.clone(),
+        vec![
+            "symbolic-ref".into(),
+            "--short".into(),
+            "-q".into(),
+            "refs/remotes/origin/HEAD".into(),
+        ],
+        false,
+    )
+    .await
+    {
+        names.push(head.trim().to_owned());
+    }
+    names.extend(["origin/main", "origin/master", "main", "master"].map(String::from));
+    for name in names {
+        if name.is_empty() || current.as_deref() == Some(name.as_str()) {
+            continue;
+        }
+        let Ok(base) = git(
+            top.clone(),
+            vec!["merge-base".into(), "HEAD".into(), name.clone()],
+            false,
+        )
+        .await
+        else {
+            continue;
+        };
+        return Some((name, base.trim().to_owned()));
+    }
+    None
+}
+
+/// Files that git does not know yet are shown whole, up to these limits.
+const MAX_NEW_FILES: usize = 60;
+const MAX_NEW_FILE_BYTES: u64 = 256 * 1024;
+
+/// Every change of one kind in one text, as git prints it: `worktree` is what
+/// is not staged, with the files git does not know; `staged` what is;
+/// `branch` everything since this branch left the main one. With it comes
+/// whether it was cut off, and for a branch the name of the one it left.
+pub async fn git_review(root: PathBuf, scope: &str) -> Result<(String, bool, Option<String>)> {
+    let top = git_top(root).await?;
+    // Names are printed as they are, not as escapes of their bytes.
+    let mut args: Vec<String> = [
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+    ]
+    .map(String::from)
+    .into();
+    let mut base = None;
+    match scope {
+        "worktree" => {}
+        "staged" => args.push("--cached".into()),
+        "branch" => {
+            let Some((name, commit)) = git_base(top.clone()).await else {
+                return Ok((String::new(), false, None));
+            };
+            base = Some(name);
+            args.push(commit);
+        }
+        _ => return Err(Error::Invalid("invalid scope".into())),
+    }
+    args.push("--".into());
+    let mut output = git(top.clone(), args, false).await?;
+    let mut truncated = output.len() >= MAX_GIT_OUTPUT;
+    if scope != "staged" && !truncated {
+        let names = git(
+            top.clone(),
+            ["ls-files", "--others", "--exclude-standard", "-z"]
+                .map(String::from)
+                .into(),
+            false,
+        )
+        .await?;
+        let names = names
+            .split('\0')
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>();
+        truncated = names.len() > MAX_NEW_FILES;
+        for name in names.into_iter().take(MAX_NEW_FILES) {
+            if validate_desktop_rel_path(name, false).is_err() {
+                continue;
+            }
+            let size = std::fs::symlink_metadata(top.join(name))
+                .map(|meta| if meta.is_file() { meta.len() } else { u64::MAX })
+                .unwrap_or(u64::MAX);
+            if size > MAX_NEW_FILE_BYTES {
+                // Said, not shown: the file is named and nothing of it is read.
+                output.push_str(&format!(
+                    "diff --git a/{name} b/{name}\nnew file mode 100644\nBinary files /dev/null and b/{name} differ\n"
+                ));
+                continue;
+            }
+            let one = git(
+                top.clone(),
+                vec![
+                    "-c".into(),
+                    "core.quotepath=false".into(),
+                    "diff".into(),
+                    "--no-index".into(),
+                    "--no-color".into(),
+                    "--no-ext-diff".into(),
+                    "--".into(),
+                    "/dev/null".into(),
+                    name.into(),
+                ],
+                true,
+            )
+            .await
+            .unwrap_or_default();
+            if output.len() + one.len() > MAX_GIT_OUTPUT {
+                truncated = true;
+                break;
+            }
+            output.push_str(&one);
+        }
+    }
+    Ok((output, truncated, base))
+}
+
+/// Takes part of a change, as a patch of its own, into the index or out of
+/// it, or out of the folder. A patch that no longer fits is refused whole.
+/// Discarding never removes a file that git does not know: there would be no
+/// way back.
+pub async fn git_apply(root: PathBuf, patch: String, target: &str) -> Result<()> {
+    if patch.len() > 1024 * 1024 || !patch.starts_with("diff --git ") {
+        return Err(Error::Invalid("invalid patch".into()));
+    }
+    let mut args: Vec<String> = ["apply", "--whitespace=nowarn"].map(String::from).into();
+    match target {
+        "stage" => args.push("--cached".into()),
+        "unstage" => args.extend(["--cached", "--reverse"].map(String::from)),
+        "discard" => {
+            if patch.lines().any(|line| line.starts_with("new file mode ")) {
+                return Err(Error::Invalid("a new file is not discarded".into()));
+            }
+            args.push("--reverse".into());
+        }
+        _ => return Err(Error::Invalid("invalid target".into())),
+    }
+    args.push("-".into());
+    git_run(git_top(root).await?, args, false, Some(patch), 30)
+        .await
+        .map(|_| ())
+}
+
+/// Sends the branch to its remote, or brings what is there: `push`, `pull`
+/// or `fetch`. A pull only moves forward. Gives what git said.
+pub async fn git_sync(root: PathBuf, op: &str) -> Result<String> {
+    let args: Vec<String> = match op {
+        "fetch" => ["fetch", "--prune"].map(String::from).into(),
+        "pull" => ["pull", "--ff-only"].map(String::from).into(),
+        "push" => {
+            let upstream = git(
+                root.clone(),
+                ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]
+                    .map(String::from)
+                    .into(),
+                false,
+            )
+            .await
+            .is_ok();
+            if upstream {
+                vec!["push".into()]
+            } else {
+                let branch = git(
+                    root.clone(),
+                    ["symbolic-ref", "--short", "-q", "HEAD"]
+                        .map(String::from)
+                        .into(),
+                    false,
+                )
+                .await
+                .map_err(|_| Error::Invalid("not on a branch".into()))?;
+                let remotes = git(root.clone(), vec!["remote".into()], false).await?;
+                let remote = remotes
+                    .lines()
+                    .find(|name| *name == "origin")
+                    .or_else(|| remotes.lines().next())
+                    .ok_or_else(|| Error::Invalid("no remote".into()))?
+                    .to_owned();
+                vec![
+                    "push".into(),
+                    "--set-upstream".into(),
+                    remote,
+                    branch.trim().to_owned(),
+                ]
+            }
+        }
+        _ => return Err(Error::Invalid("invalid operation".into())),
+    };
+    let (out, said) = git_run(root, args, false, None, 180).await?;
+    // Git tells of a push where errors go.
+    Ok([said.trim(), out.trim()]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .lines()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// The page of the repository on GitHub, from where it is fetched. Whatever
+/// the address holds about who fetches is left out.
+fn web_address(remote: &str) -> Option<String> {
+    let remote = remote.trim().trim_end_matches('/');
+    let path = if let Some(rest) = remote.strip_prefix("git@github.com:") {
+        rest
+    } else {
+        let rest = ["https://", "http://", "ssh://", "git://"]
+            .iter()
+            .find_map(|scheme| remote.strip_prefix(scheme))?;
+        let rest = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+        rest.strip_prefix("github.com/")
+            .or_else(|| rest.strip_prefix("github.com:"))?
+    };
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let mut parts = path.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    (parts.next().is_none() && plain(owner) && plain(name))
+        .then(|| format!("https://github.com/{owner}/{name}"))
+}
+
+/// The local branches, the newest first, and where the repository is on the web.
+pub async fn git_branches(root: PathBuf) -> Result<serde_json::Value> {
+    let current = git(
+        root.clone(),
+        ["symbolic-ref", "--short", "-q", "HEAD"]
+            .map(String::from)
+            .into(),
+        false,
+    )
+    .await
+    .ok()
+    .map(|name| name.trim().to_owned());
+    let listed = git(
+        root.clone(),
+        [
+            "for-each-ref",
+            "--count=200",
+            "--sort=-committerdate",
+            "--format=%(refname:short)%00%(upstream:short)",
+            "refs/heads",
+        ]
+        .map(String::from)
+        .into(),
+        false,
+    )
+    .await?;
+    let branches = listed
+        .lines()
+        .filter_map(|line| {
+            let (name, upstream) = line.split_once('\0')?;
+            Some(serde_json::json!({
+                "name": name,
+                "upstream": (!upstream.is_empty()).then_some(upstream),
+            }))
+        })
+        .collect::<Vec<_>>();
+    let web = match git(
+        root.clone(),
+        ["remote", "get-url", "origin"].map(String::from).into(),
+        false,
+    )
+    .await
+    {
+        Ok(remote) => web_address(&remote),
+        Err(_) => None,
+    };
+    let base = git_base(git_top(root).await?).await.map(|(name, _)| name);
+    Ok(serde_json::json!({ "current": current, "branches": branches, "web": web, "base": base }))
+}
+
+/// Goes to a branch, or makes one from here and goes to it. Git refuses when
+/// changes in the folder would be lost.
+pub async fn git_switch(root: PathBuf, branch: String, create: bool) -> Result<()> {
+    let name = branch.trim().to_owned();
+    if name.is_empty() || name.len() > 200 || name.starts_with('-') {
+        return Err(Error::Invalid("invalid branch name".into()));
+    }
+    git(
+        root.clone(),
+        vec!["check-ref-format".into(), "--branch".into(), name.clone()],
+        false,
+    )
+    .await
+    .map_err(|_| Error::Invalid("invalid branch name".into()))?;
+    let mut args = vec!["switch".into()];
+    if create {
+        args.push("--create".into());
+    }
+    args.push(name);
+    git(root, args, false).await.map(|_| ())
+}
+
 pub async fn git_history(sid: String, root: PathBuf) -> Result<GitHistoryResult> {
     if git(
         root.clone(),
@@ -1277,4 +1625,31 @@ pub async fn git_commit(root: PathBuf, message: String) -> Result<String> {
     .await?
     .trim()
     .to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_address;
+
+    #[test]
+    fn the_page_of_a_repository_names_nobody() {
+        let page = Some("https://github.com/owner/name".to_owned());
+        for remote in [
+            "git@github.com:owner/name.git",
+            "https://github.com/owner/name",
+            "https://user:secret@github.com/owner/name.git\n",
+            "ssh://git@github.com/owner/name.git",
+        ] {
+            assert_eq!(web_address(remote), page, "{remote}");
+        }
+        for remote in [
+            "https://example.com/owner/name.git",
+            "/srv/git/name.git",
+            "https://github.com/owner",
+            "https://github.com/owner/name/extra",
+            "git@github.com:owner/na me.git",
+        ] {
+            assert_eq!(web_address(remote), None, "{remote}");
+        }
+    }
 }

@@ -551,6 +551,11 @@ impl Api {
             .route("/v1/sessions/{id}/git/stage", post(git_stage))
             .route("/v1/sessions/{id}/git/discard", post(git_discard))
             .route("/v1/sessions/{id}/git/commit", post(git_commit))
+            .route("/v1/sessions/{id}/git/review", get(git_review))
+            .route("/v1/sessions/{id}/git/apply", post(git_apply))
+            .route("/v1/sessions/{id}/git/sync", post(git_sync))
+            .route("/v1/sessions/{id}/git/branches", get(git_branches))
+            .route("/v1/sessions/{id}/git/switch", post(git_switch))
             .route(
                 "/v1/agent-sessions/{id}/approval-policy",
                 post(agent_approval_policy),
@@ -5551,6 +5556,7 @@ fn health_capabilities() -> Vec<String> {
         "session.workspace.summary",
         "session.fs",
         "session.git",
+        "session.git.review.v1",
         "relay.host.v1",
     ]
     .map(str::to_owned)
@@ -8157,6 +8163,103 @@ async fn git_commit(
         sid: id,
         op: "commit".into(),
         detail: Some(detail),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitReviewQuery {
+    scope: String,
+}
+
+/// Every change of one kind, in one text.
+async fn git_review(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    query: std::result::Result<Query<GitReviewQuery>, axum::extract::rejection::QueryRejection>,
+) -> JsonResult<serde_json::Value> {
+    let Query(query) = query.map_err(|_| Error::Invalid("invalid git review query".into()))?;
+    let root = project_root(&api, &id).await?;
+    let (patch, truncated, base) = crate::project::git_review(root, &query.scope).await?;
+    Ok(Json(
+        serde_json::json!({ "patch": patch, "truncated": truncated, "base": base }),
+    ))
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitApplyRequest {
+    patch: String,
+    target: String,
+}
+
+async fn git_apply(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<GitApplyRequest>, axum::extract::rejection::JsonRejection>,
+) -> std::result::Result<Json<GitDone>, ApiError> {
+    let Json(input) = body.map_err(|_| Error::Invalid("invalid git apply".into()))?;
+    let root = project_root(&api, &id).await?;
+    crate::project::git_apply(root, input.patch, &input.target).await?;
+    Ok(Json(GitDone {
+        r#type: "git.done".into(),
+        sid: id,
+        op: input.target,
+        detail: None,
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitSyncRequest {
+    op: String,
+}
+
+async fn git_sync(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<GitSyncRequest>, axum::extract::rejection::JsonRejection>,
+) -> std::result::Result<Json<GitDone>, ApiError> {
+    let Json(input) = body.map_err(|_| Error::Invalid("invalid git sync".into()))?;
+    let root = project_root(&api, &id).await?;
+    let detail = crate::project::git_sync(root, &input.op).await?;
+    Ok(Json(GitDone {
+        r#type: "git.done".into(),
+        sid: id,
+        op: input.op,
+        detail: Some(detail),
+    }))
+}
+
+async fn git_branches(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+) -> JsonResult<serde_json::Value> {
+    let root = project_root(&api, &id).await?;
+    Ok(Json(crate::project::git_branches(root).await?))
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitSwitchRequest {
+    branch: String,
+    #[serde(default)]
+    create: bool,
+}
+
+async fn git_switch(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<GitSwitchRequest>, axum::extract::rejection::JsonRejection>,
+) -> std::result::Result<Json<GitDone>, ApiError> {
+    let Json(input) = body.map_err(|_| Error::Invalid("invalid git switch".into()))?;
+    let root = project_root(&api, &id).await?;
+    crate::project::git_switch(root, input.branch, input.create).await?;
+    Ok(Json(GitDone {
+        r#type: "git.done".into(),
+        sid: id,
+        op: "switch".into(),
+        detail: None,
     }))
 }
 

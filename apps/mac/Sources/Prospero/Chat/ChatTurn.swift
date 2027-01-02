@@ -11,6 +11,9 @@ final class PillButton: NSButton {
   var opens = false
   /// The key that does the same, shown after the title.
   var key = "" { didSet { needsDisplay = true } }
+  /// What it is called when its title holds more than its name, such as a count.
+  var name: String?
+  override func accessibilityTitle() -> String? { name ?? title }
   private var hint: NSAttributedString {
     let color = switch look { case .primary: Theme.onAccent; case .danger: Theme.red; default: Theme.muted }
     return NSAttributedString(string: key, attributes: [.font: NSFont.ui(ofSize: 12), .foregroundColor: color.withAlphaComponent(0.65)])

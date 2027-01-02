@@ -43,6 +43,107 @@ public struct GitStatus: Decodable, Equatable, Sendable {
   }
 }
 public struct GitCommit: Decodable, Equatable, Sendable { public var hash, subject, author, date: String }
+public struct GitBranches: Decodable, Equatable, Sendable {
+  public struct Branch: Decodable, Equatable, Sendable { public var name: String; public var upstream: String? }
+  /// nil when no branch is checked out.
+  public var current: String?
+  public var branches: [Branch]
+  /// The page of the repository, when it is on GitHub.
+  public var web: String?
+  /// The branch that this one left.
+  public var base: String?
+}
+public struct GitReview: Equatable, Sendable {
+  public var files: [FilePatch]
+  public var truncated: Bool
+  public var base: String?
+  public init(files: [FilePatch] = [], truncated: Bool = false, base: String? = nil) { self.files = files; self.truncated = truncated; self.base = base }
+}
+
+/// The changes of one file in a patch of many, with each part as git wrote it,
+/// so that a part can be given back to git alone.
+public struct FilePatch: Equatable, Sendable {
+  public var path: String
+  /// The name before, when it was renamed.
+  public var from: String?
+  /// The lines before the first hunk.
+  public var head: String
+  /// Each hunk, from its title to its last line.
+  public var parts: [String]
+  public var patch: Patch
+  public var isNew = false, isDeleted = false
+
+  /// One hunk as a patch of its own.
+  public func only(_ index: Int) -> String { head + parts[index] }
+  public var whole: String { head + parts.joined() }
+
+  public static func split(_ text: String) -> [FilePatch] {
+    var files: [FilePatch] = [], head: [String] = [], parts: [[String]] = [], old = 0, new = 0
+    func close() {
+      guard let first = head.first, first.hasPrefix("diff --git ") else { head = []; parts = []; return }
+      let lines = head.map { $0 + "\n" }.joined(), hunks = parts.map { $0.map { $0 + "\n" }.joined() }
+      var file = FilePatch(path: "", head: lines, parts: hunks, patch: Patch(lines + hunks.joined()))
+      var before: String?, after: String?
+      for line in head.dropFirst() {
+        if line.hasPrefix("--- ") { before = name(String(line.dropFirst(4)), "a/") }
+        else if line.hasPrefix("+++ ") { after = name(String(line.dropFirst(4)), "b/") }
+        else if line.hasPrefix("rename from ") { file.from = unquoted(String(line.dropFirst(12))) }
+        else if line.hasPrefix("rename to ") { after = unquoted(String(line.dropFirst(10))) }
+        else if line.hasPrefix("new file mode ") { file.isNew = true }
+        else if line.hasPrefix("deleted file mode ") { file.isDeleted = true }
+      }
+      file.path = after ?? before ?? named(String(first.dropFirst(11)))
+      head = []; parts = []
+      if !file.path.isEmpty { files.append(file) }
+    }
+    // Git ends a line with "\n" alone; a "\r" before it belongs to the line.
+    var lines = text.components(separatedBy: "\n")
+    if lines.last == "" { lines.removeLast() }
+    for line in lines {
+      if old > 0 || new > 0 {
+        parts[parts.count - 1].append(line)
+        switch line.first { case "+": new -= 1; case "-": old -= 1; case "\\": break; default: old -= 1; new -= 1 }
+      } else if line.hasPrefix("diff --git ") { close(); head = [line] }
+      else if line.hasPrefix("@@ "), let match = line.wholeMatch(of: /@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@.*/.dotMatchesNewlines()) {
+        old = match.1.flatMap { Int($0) } ?? 1; new = match.2.flatMap { Int($0) } ?? 1
+        parts.append([line])
+      } else if line.hasPrefix("\\"), !parts.isEmpty { parts[parts.count - 1].append(line) }
+      else if parts.isEmpty { head.append(line) }
+    }
+    close()
+    return files
+  }
+  /// The name after "--- " or "+++ ": nil for /dev/null.
+  private static func name(_ text: String, _ side: String) -> String? {
+    // Git puts a tab after a name with spaces in it.
+    let text = unquoted(text.hasSuffix("\t") ? String(text.dropLast()) : text)
+    return text == "/dev/null" ? nil : text.hasPrefix(side) ? String(text.dropFirst(2)) : text
+  }
+  /// The name in "a/x b/x", which is said twice where nothing else says it.
+  private static func named(_ text: String) -> String {
+    if text.hasPrefix("\"") { return text.components(separatedBy: "\" \"").last.map { unquoted("\"" + $0) }.map { $0.hasPrefix("b/") ? String($0.dropFirst(2)) : $0 } ?? "" }
+    let units = Array(text.utf8), half = (units.count - 1) / 2
+    if units.count % 2 == 1, units.count > 5, units[half] == 32, text.hasPrefix("a/") { return String(decoding: units[(half + 3)...], as: UTF8.self) }
+    return text.range(of: " b/").map { String(text[$0.upperBound...]) } ?? ""
+  }
+  /// A name that git put in quotes, with its escapes undone.
+  private static func unquoted(_ text: String) -> String {
+    guard text.count >= 2, text.hasPrefix("\""), text.hasSuffix("\"") else { return text }
+    var bytes: [UInt8] = [], units = Array(text.utf8.dropFirst().dropLast())[...]
+    while let unit = units.popFirst() {
+      guard unit == 92, let next = units.popFirst() else { bytes.append(unit); continue }
+      switch next {
+      case 110: bytes.append(10); case 116: bytes.append(9); case 114: bytes.append(13)
+      case 48...55:
+        var value = Int(next - 48)
+        for _ in 0..<2 { if let digit = units.first, (48...55).contains(digit) { value = value * 8 + Int(digit - 48); units.removeFirst() } }
+        bytes.append(UInt8(truncatingIfNeeded: value))
+      default: bytes.append(next)
+      }
+    }
+    return String(decoding: bytes, as: UTF8.self)
+  }
+}
 
 public struct SearchMatch: Decodable, Equatable, Sendable { public var path: String; public var line, column: Int; public var text: String }
 public struct SearchResult: Decodable, Equatable, Sendable { public var matches: [SearchMatch]; public var scanned, skipped: Int; public var truncated: Bool }
@@ -107,6 +208,27 @@ public struct ProjectAccess: Sendable {
     for paths in GitStatus.batches(files) { let _: Ignored = try await client.post(base + "/git/stage", Request(paths: paths, unstage: undo), timeout: 60) }
   }
   public func commit(_ message: String) async throws { let _: Ignored = try await client.post(base + "/git/commit", ["message": message], timeout: 60) }
+  /// Every change of one kind: "worktree", "staged" or "branch".
+  public func review(_ scope: String) async throws -> GitReview {
+    struct Raw: Decodable { var patch: String; var truncated: Bool; var base: String? }
+    let raw: Raw = try await client.get(base + "/git/review", ["scope": scope], timeout: 60)
+    return GitReview(files: FilePatch.split(raw.patch), truncated: raw.truncated, base: raw.base)
+  }
+  /// Takes part of a change into the index ("stage"), out of it ("unstage") or out of the folder ("discard").
+  public func apply(_ patch: String, to target: String) async throws { let _: Ignored = try await client.post(base + "/git/apply", ["patch": patch, "target": target], timeout: 60) }
+  /// Undoes what is not staged of a file that git knows.
+  public func discard(_ path: String) async throws { let _: Ignored = try await client.post(base + "/git/discard", ["path": path], timeout: 60) }
+  /// "push", "pull" or "fetch"; gives what git said.
+  public func sync(_ op: String) async throws -> String {
+    struct Done: Decodable { var detail: String? }
+    let done: Done = try await client.post(base + "/git/sync", ["op": op], timeout: 200)
+    return done.detail ?? ""
+  }
+  public func branches() async throws -> GitBranches { try await client.get(base + "/git/branches", timeout: 60) }
+  public func switchTo(_ branch: String, create: Bool) async throws {
+    struct Request: Encodable { var branch: String; var create: Bool }
+    let _: Ignored = try await client.post(base + "/git/switch", Request(branch: branch, create: create), timeout: 60)
+  }
 }
 
 /// Text that comes back out byte for byte. A file in another encoding is not text here.

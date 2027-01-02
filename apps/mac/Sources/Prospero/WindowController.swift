@@ -161,6 +161,12 @@ final class WindowController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     update()
     content.panel?.focus(tool)
   }
+  /// Every change of the project, on one page of the tools.
+  func showReview() {
+    model.showTool(.git)
+    model.tools?.showReview()
+    update()
+  }
   private func findInFile(_ action: NSTextFinder.Action) -> Bool {
     guard inTools, let text = content.panel?.finder else { return false }
     let item = NSMenuItem()

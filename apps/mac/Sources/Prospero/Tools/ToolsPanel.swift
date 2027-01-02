@@ -14,6 +14,8 @@ final class ToolsPanel: Surface {
   private var project: ProjectView?
   private var terminal: ShellView?, details: NSView?
   private let empty = NSTextField(wrappingLabelWithString: "")
+  /// The session in front is at work: when it stops, its files have changed.
+  private var working = false
 
   init(_ model: WindowModel) {
     self.model = model
@@ -31,6 +33,9 @@ final class ToolsPanel: Surface {
 
   func update() {
     let tools = model.tools, dock = model.dock
+    let busy = model.current.flatMap { model.app.store.sessions[$0] }.map { $0.status == .running } ?? false
+    if working, !busy { tools?.refresh() }
+    working = busy
     if project?.tools !== tools {
       project?.close()
       project = tools.map { ProjectView($0, model) }
@@ -146,8 +151,9 @@ private final class ToolsStrip: NSView {
     }
     for (tab, file) in zip(tabs.dropFirst(dock.tools.count), files) {
       let look = ProjectPath.look(file.path), selected = onFile && tools?.selected === file
-      tab.show(ProjectPath.name(file.path), icon: look.icon, tint: look.tint, note: file.staged.map { $0 ? L("Staged", "已暂存") : "Diff" } ?? "", dirty: file.dirty, small: false, selected: selected)
-      tab.toolTip = file.path
+      if file.isReview { tab.show(L("Review", "审查"), icon: "git-compare", tint: nil, note: "", dirty: false, small: false, selected: selected) }
+      else { tab.show(ProjectPath.name(file.path), icon: look.icon, tint: look.tint, note: file.staged.map { $0 ? L("Staged", "已暂存") : "Diff" } ?? "", dirty: file.dirty, small: false, selected: selected) }
+      tab.toolTip = file.isReview ? L("Review the changes", "审查改动") : file.path
       tab.onSelect = { [weak tools] in tools?.select(file) }
       tab.onClose = { [weak self] in (self?.window?.windowController as? WindowController)?.closeFile(file) }
       tab.onDrag = { [weak self, weak tab] event, ended in if let self, let tab, let tools { drag(file, tab, event, ended, tools) } }
@@ -282,7 +288,7 @@ private final class ProjectView: NSView {
   private let side = Surface(.clear), sideLine = Surface(Theme.border), headLine = Surface(Theme.border), backLine = Surface(Theme.border)
   private let name = NSTextField(labelWithString: ""), folder = NSImageView(image: Icon.image("folder-open", 14))
   private var lists: [ToolsDock.Tool: ToolList] = [:], active: ToolsDock.Tool?
-  private var file: FileView?
+  private var file: (any DocumentView)?
   private var controller: WindowController? { window?.windowController as? WindowController }
   private lazy var pick = IconButton("chevron-down", L("Choose the project", "选择项目"), size: 13) { [weak self] in self?.choose() }
   private func choose() {
@@ -339,7 +345,7 @@ private final class ProjectView: NSView {
     if file?.document !== tools.selected {
       let held = file.map { view in (window?.firstResponder as? NSView)?.isDescendant(of: view) == true } ?? false
       file?.close()
-      file = tools.selected.map { FileView($0, tools) }
+      file = tools.selected.map { document -> any DocumentView in if document.isReview { ReviewView(document, tools) } else { FileView(document, tools) } }
       if let file { addSubview(file) }
       if held { DispatchQueue.main.async { [weak self] in self?.focusFile() } }
     }
@@ -581,7 +587,10 @@ private final class SearchList: ToolList {
 
 private final class GitList: ToolList {
   private enum Row { case head(String, Int, [GitFile]?, Bool), file(GitFile, Bool), commit(GitCommit), note(String) }
-  private let branch = NSTextField(labelWithString: ""), mark = NSImageView(image: Icon.image("git-branch", 15)), ahead = NSTextField(labelWithString: "")
+  private lazy var branch = IconButton("git-branch", L("Switch branch", "切换分支"), title: "", size: 14, font: .ui(ofSize: 13, weight: .semibold), tint: Theme.text) { [weak self] in self?.chooseBranch() }
+  private lazy var pull = IconButton("arrow-down", L("Pull", "拉取"), title: "", size: 13, font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular)) { [tools] in tools.sync("pull") }
+  private lazy var push = IconButton("arrow-up", L("Push", "推送"), title: "", size: 13, font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular)) { [tools] in tools.sync("push") }
+  private lazy var review = IconButton("git-compare", L("Review the changes", "审查改动"), size: 14) { [tools] in tools.showReview() }
   private let caption = NSTextField(labelWithString: L("Commit message", "提交说明")), box = Surface(Theme.field, line: Theme.border, radius: 9), scroll = NSScrollView(), message = CommitText()
   private let hint = NSTextField(labelWithString: L("Describe your changes…", "描述本次更改…")), note = NSTextField(wrappingLabelWithString: ""), list = RowList(L("Changes", "变更"))
   private lazy var commit = PillButton(L("Commit staged changes", "提交已暂存的更改"), .primary, icon: "check", radius: 8) { [tools] in tools.commit() }
@@ -590,13 +599,8 @@ private final class GitList: ToolList {
 
   override init(_ tools: ProjectTools) {
     super.init(tools)
-    mark.contentTintColor = Theme.muted
-    branch.font = .ui(ofSize: 13, weight: .semibold)
-    branch.lineBreakMode = .byTruncatingTail
-    branch.textColor = Theme.text
-    ahead.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-    ahead.textColor = Theme.muted
-    ahead.alignment = .right
+    branch.leftAligned = true
+    branch.opens = true
     caption.font = .ui(ofSize: 13, weight: .medium)
     caption.textColor = Theme.text
     hint.font = .ui(ofSize: 13)
@@ -623,7 +627,8 @@ private final class GitList: ToolList {
     commit.font = .ui(ofSize: 13, weight: .medium)
     retry.font = .ui(ofSize: 12, weight: .medium)
     [box, scroll, hint].forEach(addSubview)
-    [mark, branch, ahead, caption, commit, note, retry, list].forEach(addSubview)
+    [branch, pull, push, review, caption, commit, note, retry, list].forEach(addSubview)
+    list.menuFor = { [weak self] in self?.menu($0) }
     watch()
   }
   required init?(coder: NSCoder) { fatalError("not used") }
@@ -631,10 +636,22 @@ private final class GitList: ToolList {
 
   override func update() {
     let status = tools.status, busy = tools.gitBusy, repository = status?.branch != nil
-    branch.stringValue = status?.branch ?? ""
-    ahead.stringValue = "↑\(status?.ahead ?? 0) ↓\(status?.behind ?? 0)"
-    ahead.toolTip = L("Commits ahead and behind", "领先与落后的提交数")
-    [mark, branch, ahead, caption, box, scroll, commit].forEach { $0.isHidden = !repository }
+    branch.label = status?.branch ?? ""
+    branch.toolTip = L("Switch branch", "切换分支")
+    branch.setAccessibilityLabel(L("Branch ", "分支 ") + (status?.branch ?? ""))
+    let ahead = status?.ahead ?? 0, behind = status?.behind ?? 0, tracked = tools.branches?.branches.first { $0.name == tools.branches?.current }?.upstream != nil
+    pull.label = behind > 0 ? String(behind) : ""
+    pull.toolTip = behind > 0 ? L("Pull \(behind.of("commit"))", "拉取 \(behind) 个提交") : L("Pull", "拉取")
+    push.label = ahead > 0 ? String(ahead) : ""
+    push.toolTip = ahead > 0 ? L("Push \(ahead.of("commit"))", "推送 \(ahead) 个提交") : tracked ? L("Push", "推送") : L("Push and track this branch", "推送并跟踪这个分支")
+    pull.setAccessibilityLabel(L("Pull", "拉取"))
+    push.setAccessibilityLabel(L("Push", "推送"))
+    pull.tint = behind > 0 ? Theme.text : Theme.muted
+    push.tint = ahead > 0 ? Theme.text : Theme.muted
+    // Nothing is brought from where the branch is not kept.
+    pull.isEnabled = !busy && tracked
+    push.isEnabled = !busy && tools.branches?.current != nil
+    [branch, pull, push, review, caption, box, scroll, commit].forEach { $0.isHidden = !repository }
     if message.string != tools.message { message.string = tools.message }
     message.isEditable = !busy
     hint.isHidden = !repository || !tools.message.isEmpty
@@ -661,6 +678,37 @@ private final class GitList: ToolList {
     _ = tools.showsFile
     list.show(rows.count, height: { [weak self] in switch self?.rows[$0] { case .head: 38; case .commit: 44; case .file(let file, _): file.path.contains("/") ? 42 : 32; default: 32 } }, look: { [weak self] in self?.look($0) ?? RowLook() })
     needsLayout = true
+  }
+
+  /// The branches to go to, a new one, and the page where a pull request is made.
+  private func chooseBranch() {
+    let menu = NSMenu(), known = tools.branches, busy = tools.gitBusy
+    for entry in known?.branches ?? [] {
+      let item = ActionItem(entry.name, enabled: !busy && entry.name != known?.current) { [tools] in tools.switchTo(entry.name, create: false) }
+      item.state = entry.name == known?.current ? .on : .off
+      menu.addItem(item)
+    }
+    if menu.items.count > 0 { menu.addItem(.separator()) }
+    menu.addItem(ActionItem(L("New Branch…", "新建分支…"), icon: "plus", enabled: !busy) { [weak self, tools] in tools.ask(L("Name of the new branch", "新分支的名称"), in: self?.window) { tools.switchTo($0, create: true) } })
+    menu.addItem(ActionItem(L("Fetch", "获取远程更新"), icon: "refresh-cw", enabled: !busy) { [tools] in tools.sync("fetch") })
+    if let web = known?.web, let current = known?.current, let page = URL(string: web + "/compare/" + (current.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? current) + "?expand=1") {
+      menu.addItem(.separator())
+      menu.addItem(ActionItem(L("Create Pull Request on GitHub", "在 GitHub 上创建 PR"), icon: "git-pull-request") { NSWorkspace.shared.open(page) })
+    }
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: branch.bounds.maxY + 4), in: branch)
+  }
+  private func menu(_ index: Int) -> NSMenu? {
+    guard rows.indices.contains(index), case .file(let file, let staged) = rows[index] else { return nil }
+    let menu = NSMenu(), tools = tools, free = !tools.gitBusy
+    menu.addItem(ActionItem(staged ? L("Unstage", "取消暂存") : L("Stage", "暂存"), icon: staged ? "minus" : "plus", enabled: free) { tools.stage([file], undo: staged) })
+    if file.worktree != "D" || staged { menu.addItem(ActionItem(L("Open File", "打开文件"), icon: "external-link") { [weak self] in self?.controller?.openFile(file.path) }) }
+    // What git does not know yet has nothing to go back to.
+    if !staged, !file.untracked {
+      menu.addItem(.separator())
+      let name = ProjectPath.name(file.path)
+      menu.addItem(ActionItem(L("Discard Changes…", "还原改动…"), icon: "undo-2", enabled: free) { [weak self] in tools.confirm(L("Discard the changes of \(name)?", "还原 \(name) 的改动？"), L("Discard", "还原"), in: self?.window) { tools.discard(file.path) } })
+    }
+    return menu
   }
 
   private static let read = ISO8601DateFormatter()
@@ -692,10 +740,9 @@ private final class GitList: ToolList {
     let width = max(0, bounds.width - 24)
     var y: CGFloat = 0
     if !branch.isHidden {
-      let side = ahead.intrinsicContentSize.width + 4
-      mark.frame = NSRect(x: 14, y: 13, width: 15, height: 15)
-      branch.frame = NSRect(x: 36, y: 12, width: max(0, bounds.width - 54 - side), height: 17)
-      ahead.frame = NSRect(x: bounds.width - 14 - side, y: 13, width: side, height: 15)
+      var end = bounds.width - 8
+      for button in [push, pull, review] { let wide = max(26, button.wantedWidth); end -= wide; button.frame = NSRect(x: end, y: 7, width: wide, height: 26); end -= 2 }
+      branch.frame = NSRect(x: 8, y: 7, width: min(branch.wantedWidth, max(0, end - 12)), height: 26)
       caption.frame = NSRect(x: 12, y: 40, width: width, height: 17)
       box.frame = NSRect(x: 12, y: 62, width: width, height: 66)
       scroll.frame = box.frame.insetBy(dx: 5, dy: 1)

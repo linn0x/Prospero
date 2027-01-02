@@ -157,3 +157,76 @@ private func file(_ name: String, _ kind: String = "file") -> ProjectFile { Proj
 @Test func linksNameLines() {
   #expect(ChatLink.line("src/a.swift:12") == 12 && ChatLink.line("src/a.swift:12:4") == 12 && ChatLink.line("a.swift#L7") == 7 && ChatLink.line("a.swift") == nil)
 }
+
+@Test func aPatchOfManyFilesIsSplitIntoPartsThatGitTakesBack() {
+  let text = """
+    diff --git a/src/login.ts b/src/login.ts
+    index 1111111..2222222 100644
+    --- a/src/login.ts
+    +++ b/src/login.ts
+    @@ -1,3 +1,3 @@
+    -one
+    +1
+     two
+     three
+    @@ -18,3 +18,3 @@ function login() {
+     eighteen
+     nineteen
+    -twenty
+    +20
+    \\ No newline at end of file
+    diff --git a/my notes.txt b/my notes.txt
+    new file mode 100644
+    index 0000000..3333333
+    --- /dev/null
+    +++ b/my notes.txt\t
+    @@ -0,0 +1 @@
+    +diff --git a/x b/x
+    diff --git a/old name.ts b/new name.ts
+    similarity index 100%
+    rename from old name.ts
+    rename to new name.ts
+    diff --git a/dot.png b/dot.png
+    index 4444444..5555555 100644
+    Binary files a/dot.png and b/dot.png differ
+    diff --git a/gone.txt b/gone.txt
+    deleted file mode 100644
+    index 6666666..0000000
+    --- a/gone.txt
+    +++ /dev/null
+    @@ -1 +0,0 @@
+    -bye
+    diff --git "a/we\\"ird\\344\\270\\255.txt" "b/we\\"ird\\344\\270\\255.txt"
+    index 7777777..8888888 100644
+    --- "a/we\\"ird\\344\\270\\255.txt"
+    +++ "b/we\\"ird\\344\\270\\255.txt"
+    @@ -1 +1 @@
+    -a\r
+    +b\r
+
+    """
+  let files = FilePatch.split(text)
+  #expect(files.map(\.path) == ["src/login.ts", "my notes.txt", "new name.ts", "dot.png", "gone.txt", "we\"ird中.txt"])
+  #expect(files.map(\.parts.count) == [2, 1, 0, 0, 1, 1])
+  #expect(files[0].patch.added == 2 && files[0].patch.removed == 2 && files[0].patch.hunks[1].lines.last?.unended == true)
+  #expect(files[0].only(1) == """
+    diff --git a/src/login.ts b/src/login.ts
+    index 1111111..2222222 100644
+    --- a/src/login.ts
+    +++ b/src/login.ts
+    @@ -18,3 +18,3 @@ function login() {
+     eighteen
+     nineteen
+    -twenty
+    +20
+    \\ No newline at end of file
+
+    """)
+  // Every byte comes back: git is given what it wrote.
+  #expect(files.map(\.whole).joined() == text)
+  #expect(files[1].isNew && files[1].patch.hunks[0].lines.map(\.text) == ["diff --git a/x b/x"])
+  #expect(files[2].from == "old name.ts" && files[2].patch.raw != nil)
+  #expect(files[3].patch.binary && files[4].isDeleted && !files[4].isNew)
+  #expect(files[5].parts[0] == "@@ -1 +1 @@\n-a\r\n+b\r\n")
+  #expect(FilePatch.split("").isEmpty && FilePatch.split("warning: something\n").isEmpty)
+}

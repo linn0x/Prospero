@@ -15,9 +15,13 @@ private final class CodeLayout: NSLayoutManager, NSLayoutManagerDelegate {
 
   func layoutManager(_ manager: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>, lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
     baselineOffset: UnsafeMutablePointer<CGFloat>, in container: NSTextContainer, forGlyphRange glyphs: NSRange) -> Bool {
-    rect.pointee.size.height = Self.line
-    used.pointee.size.height = Self.line
-    baselineOffset.pointee = Self.baseline
+    // A few lines, such as the name of a file over its changes, are higher than the rest.
+    var height = Self.line
+    let at = manager.characterIndexForGlyph(at: glyphs.location)
+    if let code { MainActor.assumeIsolated { if !code.heights.isEmpty { height = code.heights[code.line(at: at)] ?? Self.line } } }
+    rect.pointee.size.height = height
+    used.pointee.size.height = height
+    baselineOffset.pointee = Self.baseline + ((height - Self.line) / 2).rounded()
     return true
   }
   override func setExtraLineFragmentRect(_ rect: NSRect, usedRect: NSRect, textContainer: NSTextContainer) {
@@ -37,6 +41,13 @@ private final class CodeLayout: NSLayoutManager, NSLayoutManagerDelegate {
 final class CodeText: NSTextView {
   fileprivate weak var code: CodeView?
   var indent = "  ", lineEnd = "\n"
+  /// Adds to the menu of a secondary click.
+  var extras: ((NSMenu) -> Void)?
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let menu = super.menu(for: event)
+    if let menu { extras?(menu) }
+    return menu
+  }
 
   override func insertNewline(_ sender: Any?) {
     let text = string as NSString, at = selectedRange().location, start = text.lineRange(for: NSRange(location: at, length: 0)).location
@@ -95,6 +106,10 @@ final class CodeView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
   var looks: [LineLook] = []
   /// The numbers to show; nil counts the lines.
   var numbers: [[Int?]]?
+  /// Lines that are higher than the others, by their index.
+  var heights: [Int: CGFloat] = [:]
+  /// Parts in languages of their own, as in the changes of many files.
+  var segments: [(range: NSRange, language: String)] = [] { didSet { scan(after: .zero) } }
   fileprivate(set) var target: Int?
   var onCursor: ((Int, Int) -> Void)?, onScroll: (() -> Void)?, onEdit: (() -> Void)?
 
@@ -234,7 +249,7 @@ final class CodeView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
     return low
   }
   /// The first row of each line in a range, in the text container.
-  fileprivate func eachLine(in range: NSRange, _ body: (Int, NSRect) -> Void) {
+  func eachLine(in range: NSRange, _ body: (Int, NSRect) -> Void) {
     let lines = lines, length = (text.string as NSString).length
     var index = line(at: range.location)
     while index < lines.count, lines[index] <= NSMaxRange(range) {
@@ -258,7 +273,7 @@ final class CodeView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
       }
     }
   }
-  fileprivate var visibleRange: NSRange {
+  var visibleRange: NSRange {
     guard let container = text.textContainer else { return NSRange() }
     var area = text.visibleRect
     area.origin.y -= text.textContainerOrigin.y
@@ -295,13 +310,19 @@ final class CodeView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
   private func scan(after delay: Duration) {
     scanning?.cancel()
     guard (text.string as NSString).length < 1_500_000 else { return }
-    let language = language
+    let language = language, segments = segments
     scanning = Task { [weak self] in
       if delay > .zero { try? await Task.sleep(for: delay) }
       guard !Task.isCancelled, let code = self?.text.string else { return }
       // A copy: the text goes on changing while it is read.
       let copy = String(decoding: Array(code.utf16), as: UTF16.self)
-      let found = await Task.detached(priority: .userInitiated) { CodeColor.scan(copy, language: language) }.value
+      let found = await Task.detached(priority: .userInitiated) {
+        if segments.isEmpty { return CodeColor.scan(copy, language: language) }
+        let whole = copy as NSString
+        return segments.flatMap { part in
+          NSMaxRange(part.range) <= whole.length && !part.language.isEmpty ? CodeColor.scan(whole.substring(with: part.range), language: part.language).map { (NSRange(location: $0.0.location + part.range.location, length: $0.0.length), $0.1) } : []
+        }
+      }.value
       guard !Task.isCancelled, let self else { return }
       tokens = found
       let all = NSRange(location: 0, length: (text.string as NSString).length)

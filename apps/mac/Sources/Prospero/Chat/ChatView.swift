@@ -190,14 +190,14 @@ final class ChatView: NSView, LinkOpener, ComposerOwner {
   /// The request that waits is allowed or denied from the keyboard.
   func confirm() -> Bool { turns.reversed().contains { $0.view.superview != nil && $0.view.permit(true) } }
   func cancel() -> Bool { composer.empty && turns.reversed().contains { $0.view.superview != nil && $0.view.permit(false) } }
-  func review() { (window?.windowController as? WindowController)?.showTool(.git) }
+  func review() { (window?.windowController as? WindowController)?.showReview() }
 
   private var commandList: [(name: String, detail: String, run: (ChatView) -> Void)] {
     let controller = { (chat: ChatView) in chat.window?.windowController as? WindowController }
     return [
       ("new", L("Start a new session", "新建会话"), { controller($0)?.newSession(nil) }),
       ("model", L("Choose the model", "选择模型"), { $0.composer.showModels() }),
-      ("review", L("Review the changes", "审查改动"), { controller($0)?.showTool(.git) }),
+      ("review", L("Review the changes", "审查改动"), { controller($0)?.showReview() }),
       ("files", L("Show the files", "查看文件"), { controller($0)?.showTool(.files) }),
       ("terminal", L("Open a terminal here", "打开终端"), { controller($0)?.showTool(.terminal) }),
       ("child", L("Hand part of the work to a child session", "派发子会话"), { $0.startChild() }),

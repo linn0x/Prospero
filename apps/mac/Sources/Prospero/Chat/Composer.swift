@@ -294,6 +294,15 @@ final class Composer: NSView {
     note.stringValue = problem ?? ""; note.textColor = mild ? Theme.yellow : Theme.red; note.toolTip = problem; note.isHidden = problem == nil; owner?.composerResized()
   }
 
+  /// Lines from somewhere else, after what is already typed; what is said about them comes next.
+  func quote(_ text: String) {
+    let typed = field.string
+    field.string = typed.isEmpty || typed.hasSuffix("\n") ? typed + text : typed + "\n" + text
+    field.setSelectedRange(NSRange(location: (field.string as NSString).length, length: 0))
+    window?.makeFirstResponder(field)
+    edited()
+  }
+
   /// A message taken back from the queue, before what is already typed.
   func takeBack(_ text: String) {
     let typed = field.string.trimmingCharacters(in: .whitespacesAndNewlines)
