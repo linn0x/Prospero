@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-// type <pid> <text>: types the text into a program that need not be in front, then Return.
+// type <pid> <text> [-]: types the text into a program that need not be in front, then Return; with "-", no Return.
 let pid = pid_t(CommandLine.arguments[1])!, source = CGEventSource(stateID: .privateState)
 func press(_ code: CGKeyCode, _ text: String?) {
   for down in [true, false] {
@@ -12,4 +12,4 @@ func press(_ code: CGKeyCode, _ text: String?) {
   }
 }
 for letter in CommandLine.arguments[2] { press(0, String(letter)) }
-press(36, nil)
+if CommandLine.arguments.count < 4 { press(36, nil) }

@@ -17,7 +17,7 @@ with App(theme, language, files={"website/src/hello.txt": "hello file\n", "websi
     a.ok("formulas, notes, tags and names of pictures")
     name = T("Open file ", "打开文件 "); a.offers(name + "src/hello.txt", name + "chart.png"); assert "etc/passwd" not in a.buttons(); a.press(name + "src/hello.txt"); a.sees("hello file"); a.shot("file"); a.ok("files of an answer")
 
-    tell("slowly"); a.offers(T("Running Bash", "正在运行 Bash") + "  2"); a.shot("doing"); a.until(idle, "idle", 20); a.sees("slept"); a.ok("what is being done")
+    tell("slowly"); a.offers(T("Ran", "运行") + " sleep 4  2"); a.shot("doing"); a.until(idle, "idle", 20); a.sees("slept"); a.ok("what is being done")
     tell("nothing"); a.sees(T("Turn complete without an answer", "本轮完成，没有最终答复")); a.until(idle, "idle")
     tell("fail"); a.sees(T("Turn failed without an answer", "本轮失败，没有最终答复")); a.ok("a turn without an answer")
 

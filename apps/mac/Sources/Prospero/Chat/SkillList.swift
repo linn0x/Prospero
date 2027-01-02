@@ -4,7 +4,7 @@ import ProsperoKit
 /// Skills that fit what follows `$` in the message field. The field keeps the keyboard.
 final class SkillList: Surface {
   private let scroll = NSScrollView(), choose: (SkillSuggestion) -> Void
-  private var items: [SkillSuggestion] = [], rows: [Row] = [], chosen = 0
+  private var items: [SkillSuggestion] = [], rows: [Row] = [], chosen = 0, mark = "$"
   private static let tall: CGFloat = 46, most: CGFloat = 224
 
   init(_ choose: @escaping (SkillSuggestion) -> Void) {
@@ -20,17 +20,19 @@ final class SkillList: Surface {
     addSubview(scroll)
     isHidden = true
     setAccessibilityRole(.list)
-    setAccessibilityLabel(L("Skills", "Skill"))
+    setAccessibilityLabel(L("Suggestions", "候选"))
   }
   required init?(coder: NSCoder) { fatalError("not used") }
 
   var wantedHeight: CGFloat { min(Self.most, CGFloat(items.count) * Self.tall + 8) }
 
-  func show(_ next: [SkillSuggestion]) {
-    guard next != items else { return }
+  /// `mark` is what was typed to ask for them: `$` for skills, `@` for files, `/` for commands.
+  func show(_ next: [SkillSuggestion], mark: String = "$") {
+    guard next != items || mark != self.mark else { return }
     items = next
+    self.mark = mark
     rows.forEach { $0.removeFromSuperview() }
-    rows = next.enumerated().map { index, item in Row(item, over: { [weak self] in self?.select(index, reveal: false) }) { [weak self] in self?.choose(item) } }
+    rows = next.enumerated().map { index, item in Row(item, mark, over: { [weak self] in self?.select(index, reveal: false) }) { [weak self] in self?.choose(item) } }
     rows.forEach { scroll.documentView?.addSubview($0) }
     isHidden = next.isEmpty
     select(0)
@@ -69,8 +71,8 @@ final class SkillList: Surface {
   private final class Row: NSView {
     private let name: NSTextField, detail: NSTextField, over: () -> Void, press: () -> Void
     var chosen = false { didSet { if chosen != oldValue { needsDisplay = true; setAccessibilitySelected(chosen) } } }
-    init(_ item: SkillSuggestion, over: @escaping () -> Void, press: @escaping () -> Void) {
-      name = NSTextField(labelWithString: "$" + (item.label ?? item.value))
+    init(_ item: SkillSuggestion, _ mark: String, over: @escaping () -> Void, press: @escaping () -> Void) {
+      name = NSTextField(labelWithString: mark + (item.label ?? item.value))
       detail = NSTextField(labelWithString: (item.detail ?? "").replacingOccurrences(of: "\n", with: " "))
       self.over = over
       self.press = press

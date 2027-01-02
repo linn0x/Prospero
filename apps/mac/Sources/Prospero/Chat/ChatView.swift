@@ -145,7 +145,7 @@ final class ChatView: NSView, LinkOpener {
     composer.archived = session.isArchived
     composer.starting = session.status == .starting
     composer.setModel(session.model.map { String($0.prefix(28)) })
-    composer.setOptions(L("Options", "选项") + " · " + (session.agent.chatApprovals ? Self.policy(session.approvalPolicy) : L("No tool prompts", "工具免审批")))
+    composer.setOptions(session.agent.chatApprovals ? Self.policy(session.approvalPolicy) : L("No tool prompts", "工具免审批"))
     if session.revision != revision { revision = session.revision; loadQueue() }
   }
   static func policy(_ name: String?) -> String {
@@ -173,6 +173,52 @@ final class ChatView: NSView, LinkOpener {
   func resume() async throws { app.store.adopt(try await client().resume(id)) }
 
   func skills(_ query: String) async -> [SkillSuggestion] { (try? await client().skills(id, query)) ?? [] }
+
+  var workspace: String { app.store.sessions[id]?.workspace ?? "" }
+  func stop() { if let session = app.store.sessions[id] { app.interrupt(session) } }
+  /// What the user asked last, as it was written.
+  func lastPrompt() -> String? {
+    for turn in store.turns.reversed() { if let asked = turn.users.last(where: { !$0.isChildReport }) { return store.text(asked) } }
+    return nil
+  }
+
+  /// The files of the workspace are read once for a while; every letter typed looks among them.
+  private var known: (paths: [String], at: Date)?, reading: Task<[String], Never>?
+  func files(_ query: String) async -> [SkillSuggestion] {
+    if known == nil || Date().timeIntervalSince(known!.at) > 20 {
+      let task = reading ?? Task { [weak self, id] in
+        guard let client = self?.app.store.client else { return [] }
+        return (try? await ProjectAccess(client, session: id).files().paths) ?? []
+      }
+      reading = task
+      let paths = await task.value
+      reading = nil
+      if !paths.isEmpty || known == nil { known = (paths, Date()) }
+    }
+    return FileTree.find(query, in: known?.paths ?? [], limit: 30).map { SkillSuggestion(value: $0, label: ProjectPath.name($0), detail: ProjectPath.parent($0)) }
+  }
+
+  private var commandList: [(name: String, detail: String, run: (ChatView) -> Void)] {
+    let controller = { (chat: ChatView) in chat.window?.windowController as? WindowController }
+    return [
+      ("new", L("Start a new session", "新建会话"), { controller($0)?.newSession(nil) }),
+      ("model", L("Choose the model", "选择模型"), { $0.composer.showModels() }),
+      ("review", L("Review the changes", "审查改动"), { controller($0)?.showTool(.git) }),
+      ("files", L("Show the files", "查看文件"), { controller($0)?.showTool(.files) }),
+      ("terminal", L("Open a terminal here", "打开终端"), { controller($0)?.showTool(.terminal) }),
+      ("child", L("Hand part of the work to a child session", "派发子会话"), { $0.startChild() }),
+      ("stop", L("Stop this turn", "停止本轮"), { $0.stop() }),
+      ("rename", L("Rename this session", "重命名会话"), { chat in if let session = chat.app.store.sessions[chat.id] { chat.app.rename(session, in: chat.window) } }),
+      ("pin", L("Pin or unpin this session", "置顶或取消置顶"), { $0.app.togglePin(session: $0.id) }),
+      ("archive", L("Archive this session", "归档会话"), { chat in if let session = chat.app.store.sessions[chat.id] { chat.app.setArchived(session, true) } }),
+    ]
+  }
+  /// What the app itself can do from the message field. Anything else that begins with a slash goes to the agent.
+  func commands(_ query: String) -> [SkillSuggestion] {
+    let query = query.lowercased()
+    return commandList.filter { query.isEmpty || $0.name.hasPrefix(query) }.map { SkillSuggestion(value: $0.name, detail: $0.detail) }
+  }
+  func run(command name: String) { commandList.first { $0.name == name }?.run(self) }
 
   func say(_ draft: Composer.Draft, steer: Bool) async throws {
     if let talk, try await talk.say(draft, after: store.turns.last?.id ?? "") { return jump() }
@@ -288,7 +334,7 @@ final class ChatView: NSView, LinkOpener {
     }
   }
   /// Hands part of the work to a session of any agent.
-  private func startChild() {
+  fileprivate func startChild() {
     guard let session = app.store.sessions[id], let controller = window?.windowController as? WindowController else { return }
     controller.newChild(of: session)
   }
